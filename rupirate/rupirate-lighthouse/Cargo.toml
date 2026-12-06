@@ -1,8 +1,8 @@
 [package]
 name = "rupirate-lighthouse"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
 description = "Run Google Lighthouse via its CLI and parse the JSON report."
 

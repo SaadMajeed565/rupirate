@@ -1,8 +1,8 @@
 [package]
 name = "rupirate-sitemap"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
 description = "XML sitemaps for Laravel Rust: build urlsets and sitemap indexes by hand or by crawling the site, Spatie Sitemap style."
 keywords = ["laravel", "laravel-rust", "sitemap", "seo", "xml"]

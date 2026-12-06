@@ -1,8 +1,8 @@
 [package]
 name = "rupirate-site-search"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
 description = "Site search for Laravel Rust: index pages and models in an in-memory inverted index and search them, Spatie Site Search style."
 keywords = ["laravel", "laravel-rust", "search", "site-search"]

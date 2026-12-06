@@ -1,8 +1,8 @@
 [package]
 name = "rupirate-honeypot"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
 description = "Spam protection for forms with a honeypot field and a time check, for Laravel Rust. A port of spatie/laravel-honeypot."
 keywords = ["laravel", "laravel-rust"]

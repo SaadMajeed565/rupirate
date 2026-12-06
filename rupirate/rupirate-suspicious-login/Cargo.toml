@@ -1,8 +1,8 @@
 [package]
 name = "rupirate-suspicious-login"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
 description = "Detect logins from new devices or locations for Laravel Rust, Spatie Suspicious Login style."
 keywords = ["laravel", "laravel-rust", "security", "login", "suspicious-login"]

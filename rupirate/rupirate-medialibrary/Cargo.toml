@@ -1,8 +1,8 @@
 [package]
 name = "rupirate-medialibrary"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
 description = "Attach files and image conversions to models, for Laravel Rust. A port of spatie/laravel-medialibrary."
 keywords = ["laravel", "laravel-rust"]

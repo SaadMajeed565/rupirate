@@ -5297,7 +5297,7 @@ dependencies = [
 
 [[package]]
 name = "rupirate-cashier"
-version = "0.2.0"
+version = "0.2.2"
 dependencies = [
  "hmac 0.13.0",
  "laravel-rust",
@@ -5517,7 +5517,7 @@ dependencies = [
 
 [[package]]
 name = "rupirate-passport"
-version = "0.1.4"
+version = "0.1.6"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -5563,9 +5563,10 @@ dependencies = [
 
 [[package]]
 name = "rupirate-permission"
-version = "0.1.0"
+version = "0.2.3"
 dependencies = [
  "laravel-rust",
+ "log",
  "serde",
  "serde_json",
  "tokio",
@@ -5612,7 +5613,7 @@ dependencies = [
 
 [[package]]
 name = "rupirate-sanctum"
-version = "0.2.0"
+version = "0.2.2"
 dependencies = [
  "laravel-rust",
  "log",
@@ -5698,11 +5699,14 @@ dependencies = [
 
 [[package]]
 name = "rupirate-socialite"
-version = "0.1.0"
+version = "0.2.2"
 dependencies = [
  "laravel-rust",
+ "log",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
+ "subtle",
  "tokio",
 ]
 

@@ -1,8 +1,8 @@
 [package]
 name = "rupirate-image"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
 description = "Image manipulation for Laravel Rust: read an image, chain operations on it, encode it."
 repository = "https://github.com/SaadMajeed565/rupirate"
 

@@ -235,13 +235,29 @@ impl ServiceProvider for PassportServiceProvider {
                     ),
                     throttle.as_ref(),
                 );
-                route.get(
-                    &format!("{prefix}/admin/clients"),
-                    crate::http::admin_clients,
+                // The admin API is gated by its own token (see
+                // `admin_gate`), but it is still throttled like the
+                // other client-authenticated endpoints so a stolen
+                // admin token cannot be exercised without limit.
+                apply_throttle(
+                    route.get(
+                        &format!("{prefix}/admin/clients"),
+                        crate::http::admin_clients,
+                    ),
+                    throttle.as_ref(),
                 );
-                route.get(&format!("{prefix}/admin/tokens"), crate::http::admin_tokens);
-                route.get(&format!("{prefix}/admin/stats"), crate::http::admin_stats);
-                route.get(&format!("{prefix}/admin/audit"), crate::http::admin_audit);
+                apply_throttle(
+                    route.get(&format!("{prefix}/admin/tokens"), crate::http::admin_tokens),
+                    throttle.as_ref(),
+                );
+                apply_throttle(
+                    route.get(&format!("{prefix}/admin/stats"), crate::http::admin_stats),
+                    throttle.as_ref(),
+                );
+                apply_throttle(
+                    route.get(&format!("{prefix}/admin/audit"), crate::http::admin_audit),
+                    throttle.as_ref(),
+                );
             });
         }
 

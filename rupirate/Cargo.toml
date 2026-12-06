@@ -34,8 +34,3 @@ members = [
     "rupirate-ssl-certificate",
     "rupirate-spatie-image", "rupirate-dompdf", "rupirate-image", "rupirate-sanctum", "rupirate-data",
 ]
-
-[workspace.package]
-version = "0.1.0"
-edition = "2021"
-license = "MIT"

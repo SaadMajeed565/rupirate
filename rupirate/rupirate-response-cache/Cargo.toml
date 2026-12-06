@@ -1,8 +1,8 @@
 [package]
 name = "rupirate-response-cache"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
 description = "Full-page response caching for Laravel Rust: cache GET/HEAD responses in the app cache and serve them with an X-Cache header, Spatie Response Cache style."
 keywords = ["laravel", "laravel-rust", "response-cache", "cache", "http"]
