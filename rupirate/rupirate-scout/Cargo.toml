@@ -1,11 +1,22 @@
 [package]
 name = "rupirate-scout"
+# Standalone: version, edition, and license are set here, not inherited
+# from the workspace, so this crate publishes on its own with
+# `cargo publish`. Keep them in step with the workspace when it changes.
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
 description = "Full-text search for Laravel Rust: a standalone search abstraction (model → searchable array → engine) with Meilisearch, Algolia and Typesense HTTP drivers, an in-memory collection engine, and an Algolia engine for the framework's own laravel::search."
 keywords = ["laravel", "laravel-rust", "search"]
+# What ships in the published crate. `tests/` is not shipped: consumers
+# do not run this crate's tests.
+include = [
+    "src/**/*",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+]
 
 [lib]
 name = "rupirate_scout"

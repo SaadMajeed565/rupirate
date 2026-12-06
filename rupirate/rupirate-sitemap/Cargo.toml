@@ -1,11 +1,22 @@
 [package]
 name = "rupirate-sitemap"
+# Standalone: version, edition, and license are set here, not inherited
+# from the workspace, so this crate publishes on its own with
+# `cargo publish`. Keep them in step with the workspace when it changes.
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
 description = "XML sitemaps for Laravel Rust: build urlsets and sitemap indexes by hand or by crawling the site, Spatie Sitemap style."
 keywords = ["laravel", "laravel-rust", "sitemap", "seo", "xml"]
+# What ships in the published crate. `tests/` is not shipped: consumers
+# do not run this crate's tests.
+include = [
+    "src/**/*",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+]
 
 [lib]
 name = "rupirate_sitemap"

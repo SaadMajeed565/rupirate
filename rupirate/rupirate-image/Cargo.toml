@@ -1,9 +1,20 @@
 [package]
 name = "rupirate-image"
+# Standalone: version, edition, and license are set here, not inherited
+# from the workspace, so this crate publishes on its own with
+# `cargo publish`. Keep them in step with the workspace when it changes.
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
 description = "Image manipulation for Laravel Rust: read an image, chain operations on it, encode it."
+# What ships in the published crate. `tests/` is not shipped: consumers
+# do not run this crate's tests.
+include = [
+    "src/**/*",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+]
 repository = "https://github.com/SaadMajeed565/rupirate"
 
 [lib]
