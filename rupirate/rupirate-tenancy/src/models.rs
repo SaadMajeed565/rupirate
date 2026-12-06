@@ -20,3 +20,21 @@ pub struct Tenant {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
+
+/// A secondary domain for a tenant, stored in the central database's
+/// `tenant_domains` table.
+///
+/// A tenant's legacy single `domain` (on the `tenants` table) keeps
+/// working; rows here are extra domains that also identify the tenant
+/// (see [`crate::Tenancy::find_by_domain`]).
+#[model]
+pub struct TenantDomain {
+    #[key]
+    pub id: i64,
+    /// The id of the tenant this domain belongs to.
+    pub tenant_id: String,
+    /// The domain, stored normalized (lowercased, trailing dot stripped).
+    pub domain: String,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}

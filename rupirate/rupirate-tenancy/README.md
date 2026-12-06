@@ -1,134 +1,99 @@
 # rupirate-tenancy
 
-Multi-tenancy for Laravel Rust, in the spirit of
-[stancl/tenancy](https://github.com/stancl/tenancy) for Laravel PHP.
+Multi-tenancy for Laravel Rust: tenant identification, per-tenant database connections, and cache, storage, and queue scoping.
 
-Tenants live in the central database's `tenants` table. Each tenant gets a
-runtime database connection (`tenant_<id>`), identified by domain,
-subdomain, or header through the `IdentifyTenant` middleware. Cache keys,
-storage paths, and queue names scope to the tenant, so tenants never read
-each other's data.
+Inspired by stancl/tenancy for Laravel PHP, rebuilt natively in Rust. Tenants live in the central `tenants` table, each with its own runtime database connection, and the `IdentifyTenant` middleware routes each request to its tenant. This package is not affiliated with stancl or with Laravel.
 
-## Install
+## Features
+
+- Tenant identification by domain, subdomain, header, or path.
+- Per-tenant database connections, switched by `run_as` or by middleware.
+- Central lookups that keep working inside `run_as`.
+- Multiple domains per tenant, derived database names, and create-and-migrate.
+- Tenant-aware routes and fail-closed identification for tenant-only pages.
+- Cache, storage, session, and key-value data scoped per tenant, with per-tenant cache flush and Redis key prefixing.
+- Automatic tenant queue dispatch, with a helper that re-enters the tenant inside jobs.
+- Lifecycle events and commands to list, create, delete, migrate, and seed tenants.
+
+## Installation
 
 ```toml
 [dependencies]
-rupirate-tenancy = { path = "../rupirate/rupirate-tenancy" }
+rupirate-tenancy = "0.3.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-tenancy = { path = "../rupirate-tenancy" }
+```
+
+Register the provider:
 
 ```rust
+use laravel::Application;
+use rupirate_tenancy::TenancyServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_tenancy::TenancyServiceProvider);
-})
-```
-
-Run the app's migrations once — the provider registers the `tenants`
-table migration, so `laravel migrate` creates it on the central database.
-
-## Usage
-
-Create a tenant:
-
-```bash
-laravel tenants:create acme acme.example.com --database=postgres://localhost/acme
-laravel tenants:list
-laravel tenants:delete acme
-laravel tenants:migrate              # run the app's migrations on every tenant database
-laravel tenants:migrate --tenant=acme --dry-run
-```
-
-The `database` value is the tenant database's connection URL. When it
-holds no `://`, the `TENANCY_DATABASE_URL_TEMPLATE` builds the URL from
-it (`sqlite:///data/{tenant}.db`, for example). SQLite file URLs need
-`?mode=rwc` (or a pre-existing file) — sqlx does not create the file.
-
-Identify tenants on the routes that serve them:
-
-```rust
-use rupirate_tenancy::IdentifyTenant;
-
-route.middleware(IdentifyTenant).group(|route| {
-    route.get("/dashboard", dashboard::show);
+    providers.add(TenancyServiceProvider);
 });
 ```
 
-While a tenant is current, every model query and `db::table` call runs
-on the tenant's database. Requests with no matching tenant run on as
-central requests, so central routes (marketing pages, tenant signup)
-keep working. The `header` strategy is the exception: a header naming
-an unknown tenant is a `404`.
+Then run `migrate` once. The provider registers the `tenants` and `tenant_domains` table migrations, so they run on the central database.
 
-Work as a tenant outside a request (commands, jobs, tests):
+## Quick Start
 
 ```rust
-let tenancy = app.resolve::<Tenancy>().await;
-let tenant = tenancy.find("acme").await?.unwrap();
+use laravel::resolve;
+use rupirate_tenancy::Tenancy;
+
+let tenancy = resolve::<Tenancy>().await?;
+
+let tenant = tenancy
+    .create("acme", "acme.example.com", "sqlite::memory:")
+    .await?;
+
 tenancy.run_as(&tenant, async {
-    // models and db::table use the tenant's database here
+    // Model queries here use acme's database.
 }).await?;
+
+tenancy.forget(&tenant).await?;
 ```
 
-Tenant-scoped cache and storage:
-
-```rust
-let cache = tenancy.cache();
-cache.put("dashboard", &report, 10.minutes()).await?;
-// stored as tenant:acme:dashboard on the default store
-
-let storage = tenancy.storage();
-storage.put("invoices/1.pdf", pdf_bytes).await?;
-// stored as tenants/acme/invoices/1.pdf on the configured disk
-```
-
-Per-tenant queues: dispatch while a tenant is current and the job's
-context carries the tenant id; name the queue with
-`tenancy.queue_name(&tenant)` (`tenant-acme` by default).
+**Note:** `run_as` leaves the tenant current when it returns, so call `forget` before you create another tenant in the same task.
 
 ## Configuration
 
-| Setting | Env | Default |
-| --- | --- | --- |
-| Identification strategy (`domain`, `subdomain`, `header`) | `TENANCY_IDENTIFICATION` | `domain` |
-| Header holding the tenant id | `TENANCY_HEADER` | `X-Tenant` |
-| Runtime connection prefix | `TENANCY_CONNECTION_PREFIX` | `tenant_` |
-| URL template for non-URL database values | `TENANCY_DATABASE_URL_TEMPLATE` | _(empty)_ |
-| Cache key prefix | `TENANCY_CACHE_PREFIX` | `tenant` |
-| Storage disk | `TENANCY_STORAGE_DISK` | `local` |
-| Storage directory prefix | `TENANCY_STORAGE_PREFIX` | `tenants` |
-| Queue name prefix | `TENANCY_QUEUE_PREFIX` | `tenant-` |
+| Env var | Default |
+|---|---|
+| `TENANCY_IDENTIFICATION` | `domain` |
+| `TENANCY_HEADER` | `X-Tenant` |
+| `TENANCY_CONNECTION_PREFIX` | `tenant_` |
+| `TENANCY_DATABASE_URL_TEMPLATE` | _(empty)_ |
+| `TENANCY_CACHE_PREFIX` | `tenant` |
+| `TENANCY_STORAGE_DISK` | `local` |
+| `TENANCY_STORAGE_PREFIX` | `tenants` |
+| `TENANCY_QUEUE_PREFIX` | `tenant-` |
+| `TENANCY_DATABASE_DIRECTORY` | `storage/app/tenants` |
+| `TENANCY_BASE_DOMAIN` | _(empty)_ |
+| `TENANCY_CENTRAL_DOMAINS` | _(empty)_ |
+| `TENANCY_EXEMPT_DOMAINS` | _(empty)_ |
+| `TENANCY_FAIL_CLOSED` | `false` |
+| `TENANCY_DATABASE_NAME_PREFIX` | _(empty)_ |
+| `TENANCY_DATABASE_NAME_SUFFIX` | _(empty)_ |
 
-## How it works
+## Documentation
 
-- The provider registers the `Tenancy` singleton, the `tenants:*`
-  commands, and the `tenants` table migration. At boot it pre-registers
-  every tenant's database connection (best effort — a central database
-  that isn't migrated yet just means tenants register lazily on first
-  use).
-- `Tenancy::initialize` registers the connection once per process and
-  stores the tenant id in the request context (`tenant`), which queued
-  jobs and workflows inherit. Central lookups always query the default
-  connection explicitly, so they work even inside `run_as`.
-- `tenants:migrate` runs the app's migrations per tenant in a fresh
-  process of the app binary (`migrate --database=tenant_<id> --force`),
-  because the framework runs migrations on one named connection at a
-  time.
-- No queue driver changes: queue scoping is by queue name, and the
-  framework already propagates context values into dispatched jobs.
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
 
 ## Limitations
 
-- The framework (0.1.4) has no `Artisan::call` equivalent and does not
-  expose its `Migrator` to packages, so `tenants:migrate` re-invokes the
-  app binary instead of running migrations in-process.
-- Tenant databases are registered at runtime from the `tenants` table;
-  a connection only exists once a tenant is known (boot pre-registration
-  or first use). Code that names a tenant connection before any tenant
-  exists will fail until the tenant is created.
-- Cache scoping is by key prefix (the framework has no cache tags in
-  0.1.4); there is no single call that flushes one tenant's keys.
+- No `tenants:rollback`: the framework has no migration rollback API and migrations have no down step.
+- No Redis wrapper: `redis_key` prefixes keys only, and no live Redis verification is possible on this VM.
+- The key-value store upsert uses `ON CONFLICT`, which works on SQLite and Postgres, not MySQL; cache flush is best-effort under concurrent writes.
+- Subprocess commands (`tenants:seed`, `create --migrate`) re-invoke the app binary and need a real app binary. Database proofs are SQLite only.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

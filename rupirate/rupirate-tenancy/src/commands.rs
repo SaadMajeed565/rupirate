@@ -1,3 +1,19 @@
+//! Tenant commands: `tenants:list`, `tenants:create`, `tenants:delete`,
+//! `tenants:migrate`, and `tenants:seed`.
+//!
+//! `tenants:rollback` is deliberately absent (blocked, not forgotten).
+//! The framework's migrator only runs forward: in laravel-rust-database
+//! 0.1.4, `Migrator` exposes only `migrate()`, `ran()`, `has_run()`, and
+//! `load_schema()`; a `Migration` holds only a name and a single `Step`
+//! wrapping the migration file's `migrate` function, with no `down`
+//! step; and the only migration commands are `migrate`,
+//! `migrate:fresh`, and `migrate:status`. The framework docs say
+//! "Migrations only run forward, so to undo a change, add a new
+//! migration." There is nothing for a rollback to run, and
+//! `migrate:fresh` (drop every table, then migrate) is not a rollback,
+//! so it is not shipped under that name. A rollback needs a framework
+//! `down` step first.
+
 use laravel::console::{clap, Console};
 use laravel::container::Inject;
 
@@ -36,9 +52,7 @@ fn redact_database_url(url: &str) -> String {
     };
     let rest = &url[scheme_end + 3..];
     // Authority ends at the first '/', '?' or '#'.
-    let authority_end = rest
-        .find(['/', '?', '#'])
-        .unwrap_or(rest.len());
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let authority = &rest[..authority_end];
     let Some(at) = authority.rfind('@') else {
         return url.to_owned();
@@ -90,9 +104,7 @@ pub fn validate_database_url(url: &str) -> Result<(), String> {
     if scheme == "sqlite" {
         let path = rest.split(['?', '#']).next().unwrap_or("");
         if path.is_empty() {
-            return Err(format!(
-                "invalid SQLite database URL `{url}`: no file path"
-            ));
+            return Err(format!("invalid SQLite database URL `{url}`: no file path"));
         }
         // An in-memory database needs no file and no mode.
         if path == ":memory:" {
@@ -117,7 +129,20 @@ pub fn validate_database_url(url: &str) -> Result<(), String> {
 ///
 /// ```text
 /// laravel tenants:create acme acme.example.com --database=sqlite:///data/acme.db
+/// laravel tenants:create acme acme.example.com --derive-database --migrate
 /// ```
+///
+/// With `--derive-database`, the database URL is derived from the
+/// tenant id (see [`Tenancy::derived_database_url`]) and `--database`
+/// must be omitted. With `--migrate`, the application's migrations run
+/// on the new tenant's database after the create, by re-invoking the
+/// application binary (`migrate --database=tenant_<id> --force`); for
+/// Postgres/MySQL the database must already exist, because the crate
+/// cannot create server-side databases. SQLite files are created on
+/// first use (`mode=rwc`); the `--migrate` step is what populates the
+/// new database. The migrate step lives in the CLI layer only, since it
+/// needs the application binary: there is no migrate option on the
+/// [`Tenancy::create`] service method.
 #[derive(clap::Parser)]
 #[command(name = "tenants:create")]
 pub struct CreateTenant {
@@ -125,24 +150,93 @@ pub struct CreateTenant {
     id: String,
     /// The domain that identifies the tenant, e.g. `acme.example.com`.
     domain: String,
-    /// The tenant database's connection URL (or a name for the configured template).
+    /// The tenant database's connection URL, e.g. `sqlite:///data/acme.db?mode=rwc`.
+    /// A bare template name is rejected here; use the service method to create
+    /// a tenant from a template name. Optional when `--derive-database` is set.
     #[arg(long)]
-    database: String,
+    database: Option<String>,
+    /// Derive the database URL from the tenant id instead of passing
+    /// `--database` (see [`Tenancy::derived_database_url`]).
+    #[arg(long)]
+    derive_database: bool,
+    /// Run the application's migrations on the new tenant's database
+    /// after creating it. For Postgres/MySQL the database must already
+    /// exist; the crate cannot create server-side databases.
+    #[arg(long)]
+    migrate: bool,
+    /// Print the migrate command instead of running it (only used with
+    /// `--migrate`).
+    #[arg(long)]
+    dry_run: bool,
+    /// Allow a SQLite database file outside the configured tenant
+    /// database directory (`TENANCY_DATABASE_DIRECTORY`). The file must
+    /// still not be another tenant's database.
+    #[arg(long)]
+    allow_outside_directory: bool,
 }
 
 #[laravel::console::command]
 impl CreateTenant {
     async fn handle(self, console: &mut Console, tenancy: Inject<Tenancy>) -> laravel::Result<()> {
-        if let Err(error) = validate_database_url(&self.database) {
+        if let Err(error) = crate::tenancy::validate_tenant_id(&self.id) {
             return Err(laravel::Error::msg(error));
         }
-        let tenant = tenancy
-            .create(&self.id, &self.domain, &self.database)
-            .await?;
+        if self.derive_database && self.database.is_some() {
+            return Err(laravel::Error::msg(
+                "tenants:create takes either --database or --derive-database, not both",
+            ));
+        }
+        let tenant = if self.derive_database {
+            tenancy
+                .create_with_derived_database(&self.id, &self.domain)
+                .await?
+        } else {
+            let Some(database) = &self.database else {
+                return Err(laravel::Error::msg(
+                    "tenants:create needs --database or --derive-database",
+                ));
+            };
+            if let Err(error) = validate_database_url(database) {
+                return Err(laravel::Error::msg(error));
+            }
+            tenancy
+                .create_with_options(
+                    &self.id,
+                    &self.domain,
+                    database,
+                    crate::tenancy::CreateOptions {
+                        allow_outside_directory: self.allow_outside_directory,
+                    },
+                )
+                .await?
+        };
         console.success(format!(
             "Tenant `{}` created ({} → {}).",
-            tenant.id, tenant.domain, tenant.database
+            tenant.id,
+            tenant.domain,
+            redact_database_url(&tenant.database)
         ));
+        if self.migrate {
+            console.step(format!("Migrating tenant `{}`...", tenant.id));
+            let args = migrate_args(&tenancy, &tenant);
+            let label = format!("Migrating tenant `{}`", tenant.id);
+            if !run_app_command(console, &args, self.dry_run, &label).await? {
+                return Err(laravel::Error::msg(format!(
+                    "migrating tenant `{}` failed",
+                    tenant.id
+                )));
+            }
+            if !self.dry_run {
+                console.success(format!("Tenant `{}` migrated.", tenant.id));
+                if let Err(error) = laravel::event::dispatch(crate::events::TenantMigrated {
+                    tenant: tenant.clone(),
+                })
+                .await
+                {
+                    log::warn!("tenancy: TenantMigrated dispatch failed: {error}");
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -182,8 +276,8 @@ impl DeleteTenant {
             return Ok(());
         }
         let id = tenant.id.clone();
-        tenancy.forget(&tenant).await?;
-        tenant.delete().await?;
+        tenancy.delete(&tenant).await?;
+        log::info!("tenancy: tenant `{id}` deleted");
         console.success(format!("Tenant `{id}` deleted."));
         Ok(())
     }
@@ -228,31 +322,24 @@ impl MigrateTenants {
 
         let mut failures = 0;
         for tenant in &tenants {
-            let connection = tenancy.connection_name(tenant);
-            let args = [
-                "migrate".to_owned(),
-                format!("--database={connection}"),
-                "--force".to_owned(),
-            ];
+            let args = migrate_args(&tenancy, tenant);
+            let label = format!("Migrating tenant `{}`", tenant.id);
             if self.dry_run {
-                console.line(format!("{} {}", exe_name(), args.join(" ")));
+                run_app_command(console, &args, true, &label).await?;
                 continue;
             }
             console.step(format!("Migrating tenant `{}`...", tenant.id));
-            let output = tokio::task::spawn_blocking({
-                let args = args.clone();
-                move || std::process::Command::new(exe_path()).args(&args).output()
-            })
-            .await??;
-            if output.status.success() {
+            if run_app_command(console, &args, false, &label).await? {
                 console.success(format!("Tenant `{}` migrated.", tenant.id));
+                if let Err(error) = laravel::event::dispatch(crate::events::TenantMigrated {
+                    tenant: tenant.clone(),
+                })
+                .await
+                {
+                    log::warn!("tenancy: TenantMigrated dispatch failed: {error}");
+                }
             } else {
                 failures += 1;
-                console.error(format!(
-                    "Migrating tenant `{}` failed:\n{}",
-                    tenant.id,
-                    String::from_utf8_lossy(&output.stderr)
-                ));
             }
         }
         if failures > 0 {
@@ -264,16 +351,149 @@ impl MigrateTenants {
     }
 }
 
-/// The application binary's path, for re-invoking it.
-fn exe_path() -> std::path::PathBuf {
-    std::env::current_exe().expect("the application binary has a path")
+/// Run the application's seeders on every tenant database (or one
+/// `--tenant`).
+///
+/// Each tenant's seeders run in a fresh process of the application
+/// binary (`db:seed [seeder] --database=tenant_<id> [--force]`), because
+/// the framework runs seeders on one named connection at a time. The
+/// provider pre-registers every tenant's connection at boot, so the
+/// subprocess finds it. Without `--force`, the `db:seed` subprocess
+/// asks for confirmation, so non-interactive runs need `--force`.
+/// `--dry-run` prints the commands instead of running them.
+#[derive(clap::Parser)]
+#[command(name = "tenants:seed")]
+pub struct SeedTenants {
+    /// Seed only this tenant.
+    #[arg(long)]
+    tenant: Option<String>,
+    /// The seeder to run, instead of the default.
+    #[arg(long)]
+    seeder: Option<String>,
+    /// Run without asking for confirmation in production (passed
+    /// through to `db:seed`).
+    #[arg(long)]
+    force: bool,
+    /// Print the seed commands instead of running them.
+    #[arg(long)]
+    dry_run: bool,
 }
 
-/// The binary's file name, for `--dry-run` output.
+#[laravel::console::command]
+impl SeedTenants {
+    async fn handle(self, console: &mut Console, tenancy: Inject<Tenancy>) -> laravel::Result<()> {
+        let tenants: Vec<Tenant> = match &self.tenant {
+            Some(id) => match tenancy.find(id).await? {
+                Some(tenant) => vec![tenant],
+                None => {
+                    return Err(laravel::Error::msg(format!("no tenant with id `{id}`")));
+                }
+            },
+            None => tenancy.all().await?,
+        };
+        if tenants.is_empty() {
+            console.info("No tenants found.");
+            return Ok(());
+        }
+
+        let mut failures = 0;
+        for tenant in &tenants {
+            let mut args = vec!["db:seed".to_owned()];
+            if let Some(seeder) = &self.seeder {
+                args.push(seeder.clone());
+            }
+            args.push(format!("--database={}", tenancy.connection_name(tenant)));
+            if self.force {
+                args.push("--force".to_owned());
+            }
+            let label = format!("Seeding tenant `{}`", tenant.id);
+            if self.dry_run {
+                run_app_command(console, &args, true, &label).await?;
+                continue;
+            }
+            console.step(format!("Seeding tenant `{}`...", tenant.id));
+            if run_app_command(console, &args, false, &label).await? {
+                console.success(format!("Tenant `{}` seeded.", tenant.id));
+            } else {
+                failures += 1;
+            }
+        }
+        if failures > 0 {
+            return Err(laravel::Error::msg(format!(
+                "{failures} tenant seed(s) failed"
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// The `migrate` subprocess arguments for one tenant:
+/// `migrate --database=tenant_<id> --force`.
+fn migrate_args(tenancy: &Tenancy, tenant: &Tenant) -> Vec<String> {
+    vec![
+        "migrate".to_owned(),
+        format!("--database={}", tenancy.connection_name(tenant)),
+        "--force".to_owned(),
+    ]
+}
+
+/// Re-invoke the application binary with `args` in a subprocess, the
+/// shared mechanism `tenants:migrate`, `tenants:seed`, and
+/// `tenants:create --migrate` all use. Each tenant's migrations and
+/// seeders run in a fresh process because the framework runs them on
+/// one named connection at a time.
+///
+/// With `dry_run`, prints the command instead of running it and returns
+/// `true`. Otherwise returns `true` when the subprocess succeeded and
+/// `false` when it failed, after printing `{failure} failed:` with the
+/// subprocess's stderr, so the caller can count failures across
+/// tenants instead of stopping at the first one.
+async fn run_app_command(
+    console: &mut Console,
+    args: &[String],
+    dry_run: bool,
+    failure: &str,
+) -> laravel::Result<bool> {
+    if dry_run {
+        console.line(format!("{} {}", exe_name(), args.join(" ")));
+        return Ok(true);
+    }
+    let exe = exe_path()?;
+    let output = tokio::task::spawn_blocking({
+        let args = args.to_vec();
+        move || std::process::Command::new(exe).args(&args).output()
+    })
+    .await??;
+    if output.status.success() {
+        Ok(true)
+    } else {
+        console.error(format!(
+            "{failure} failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+        Ok(false)
+    }
+}
+
+/// The application binary's path, for re-invoking it. Returns an error
+/// instead of panicking when the binary has no resolvable path.
+fn exe_path() -> laravel::Result<std::path::PathBuf> {
+    std::env::current_exe().map_err(|error| {
+        laravel::Error::msg(format!(
+            "tenancy: could not resolve the application binary's path: {error}"
+        ))
+    })
+}
+
+/// The binary's file name, for `--dry-run` output. Falls back to `app`
+/// when the path cannot be resolved.
 fn exe_name() -> String {
-    exe_path()
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
+    std::env::current_exe()
+        .ok()
+        .and_then(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
         .unwrap_or_else(|| "app".to_owned())
 }
 
@@ -331,9 +551,7 @@ mod tests {
         assert!(validate_database_url("").is_err());
 
         // Other drivers: a well-formed URL is accepted.
-        assert!(
-            validate_database_url("postgres://user:pass@localhost:5432/testbed").is_ok()
-        );
+        assert!(validate_database_url("postgres://user:pass@localhost:5432/testbed").is_ok());
         assert!(validate_database_url("mysql://root@127.0.0.1:3306/app").is_ok());
         // ...but a bare host with nothing after the scheme is not.
         assert!(validate_database_url("postgres://").is_err());

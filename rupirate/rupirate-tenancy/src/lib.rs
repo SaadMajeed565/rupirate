@@ -25,16 +25,25 @@
 pub mod cache;
 pub mod commands;
 pub mod config;
+pub mod dispatch;
+pub mod events;
+pub mod ids;
 pub mod middleware;
 pub mod models;
 pub mod provider;
+pub mod redis;
+pub mod session;
 pub mod storage;
+pub mod store;
 pub mod tenancy;
 
 pub use cache::TenantCache;
 pub use config::TenancyConfig;
-pub use middleware::IdentifyTenant;
-pub use models::Tenant;
+pub use events::{TenantCreated, TenantDeleted, TenantMigrated};
+pub use middleware::{tenant_group, IdentifyTenant, RequireTenant};
+pub use models::{Tenant, TenantDomain};
 pub use provider::TenancyServiceProvider;
+pub use session::TenantSession;
 pub use storage::TenantStorage;
-pub use tenancy::{Tenancy, TENANT_CONTEXT_KEY};
+pub use store::TenantStore;
+pub use tenancy::{validate_tenant_id, CreateOptions, Tenancy, TENANT_CONTEXT_KEY};

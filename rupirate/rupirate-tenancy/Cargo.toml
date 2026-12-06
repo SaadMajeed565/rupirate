@@ -1,21 +1,40 @@
 [package]
 name = "rupirate-tenancy"
-version = "0.1.0"
+# Standalone: version, edition, and license are set here, not inherited
+# from the workspace, so this crate publishes on its own with
+# `cargo publish`. Keep them in step with the workspace when it changes.
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
 description = "Multi-tenancy for Laravel Rust, in the spirit of stancl/tenancy: tenant identification, per-tenant database connections, and cache/storage/queue scoping."
 keywords = ["laravel", "laravel-rust", "tenancy", "multi-tenant"]
+# What ships in the published crate. `build.rs` is real (it tells
+# cargo to re-run when the migrations change); `database/` holds
+# the migrations (embedded at compile time by `migrations!`).
+# `tests/` is not shipped: consumers do not run this crate's tests.
+include = [
+    "src/**/*",
+    "database/**/*",
+    "build.rs",
+    "README.md",
+    "CHANGELOG.md",
+    "DOCUMENTATION.md",
+    "LICENSE",
+]
 
 [lib]
 name = "rupirate_tenancy"
 path = "src/lib.rs"
 
 [dependencies]
-laravel-rust = { version = "0.1", default-features = false, features = ["database"] }
+laravel-rust = { version = "0.1", default-features = false, features = ["database", "database-sqlite"] }
+log = "0.4"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tokio = { version = "1", features = ["rt"] }
 tracing = "0.1"
+uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 laravel-rust = { version = "0.1", default-features = false, features = ["database-sqlite"] }

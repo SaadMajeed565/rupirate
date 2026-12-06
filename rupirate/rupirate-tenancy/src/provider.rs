@@ -1,5 +1,6 @@
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};
+use laravel::db;
 use laravel::foundation::ServiceProvider;
 
 use crate::config::TenancyConfig;
@@ -37,6 +38,7 @@ impl ServiceProvider for TenancyServiceProvider {
         app.commands().add::<crate::commands::CreateTenant>();
         app.commands().add::<crate::commands::DeleteTenant>();
         app.commands().add::<crate::commands::MigrateTenants>();
+        app.commands().add::<crate::commands::SeedTenants>();
 
         // Discovers the `#[command]` functions in this crate (`tenants:list`).
         app.discover(env!("CARGO_CRATE_NAME"));
@@ -48,6 +50,9 @@ impl ServiceProvider for TenancyServiceProvider {
     async fn boot(&self, app: &Container) -> laravel::Result<()> {
         match app.resolve::<Tenancy>().await {
             Ok(tenancy) => {
+                // Re-assert the central connection name at boot, when no
+                // `using_connection` override can be active.
+                tenancy.set_central_connection_name(db::manager().default_connection_name());
                 if let Err(error) = tenancy.register_all().await {
                     tracing::warn!(
                         "rupirate-tenancy: could not pre-register tenant connections ({error}); \
