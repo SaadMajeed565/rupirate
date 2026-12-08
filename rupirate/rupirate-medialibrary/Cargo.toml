@@ -3,7 +3,7 @@ name = "rupirate-medialibrary"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
@@ -16,6 +16,7 @@ include = [
     "database/**/*",
     "build.rs",
     "README.md",
+    "DOCUMENTATION.md",
     "CHANGELOG.md",
     "LICENSE",
 ]
@@ -25,11 +26,24 @@ name = "rupirate_medialibrary"
 path = "src/lib.rs"
 
 [dependencies]
-laravel-rust = { version = "0.1", default-features = false, features = ["database", "database-sqlite"] }
+laravel-rust = { version = "0.2", default-features = false, features = ["database", "database-sqlite"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 image = "0.25"
+# UUID v4 for media rows (gap 8); base64 for add_media_from_base64
+# (gap 10 — the framework has no base64 helper); url for the SSRF
+# guard on add_media_from_url (gap 10, mirrors rupirate-crawler);
+# futures-util for streaming a download with a size cap (gap 10).
+uuid = { version = "1", features = ["v4"] }
+base64 = "0.22"
+url = "2"
+futures-util = "0.3"
+# log for warn-on-dispatch-failure (events, queued conversions).
+log = "0.4"
+# tokio (rt only) so PDF/video rendering runs on a blocking thread
+# via spawn_blocking instead of stalling the async executor.
+tokio = { version = "1", features = ["rt"] }
 
 [dev-dependencies]
-laravel-rust = { version = "0.1", default-features = false, features = ["database", "database-sqlite"] }
+laravel-rust = { version = "0.2", default-features = false, features = ["database", "database-sqlite"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

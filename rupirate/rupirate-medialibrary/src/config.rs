@@ -24,4 +24,9 @@ pub struct MediaLibraryConfig {
     /// before they are written to disk or the database (default: 20 MiB).
     #[env("MEDIA_MAX_FILE_BYTES", default = 20_971_520)]
     pub max_file_bytes: u64,
+
+    /// Maximum rows `media_for` returns in one call (default: 1000).
+    /// Use `media_for_paged` for more rows (L3).
+    #[env("MEDIA_LIST_LIMIT", default = 1000)]
+    pub list_limit: u32,
 }

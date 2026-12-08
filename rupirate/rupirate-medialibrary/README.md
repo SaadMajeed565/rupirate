@@ -1,74 +1,89 @@
 # rupirate-medialibrary
 
 Attach files and image conversions to any model, for Laravel Rust.
-A port of `spatie/laravel-medialibrary`.
 
-## Install
+The library stores one `media` row per attached file, generates image conversions such as thumbnails, and serves them back by model and collection. It is inspired by Spatie `spatie/laravel-medialibrary` for Laravel PHP, rebuilt natively in Rust. It is not affiliated with Spatie or Laravel.
+
+## Features
+
+- Attach files to any model, grouped into named collections.
+- Image conversion chains: crop, fit, exact, format, quality, sharpen, blur, grayscale, and watermark.
+- Queued conversions, responsive width variants, and PDF and video previews.
+- Per-collection disks, collection rules, custom properties, UUIDs, and ordering.
+- Add media from a URL, base64 data, or a disk path, with an SSRF guard on URL fetches.
+- Events for add, delete, and regeneration, plus custom URL, path, and file-name generators.
+
+## Installation
 
 ```toml
 [dependencies]
-rupirate-medialibrary = { path = "../rupirate/rupirate-medialibrary" }
+rupirate-medialibrary = "0.2.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-medialibrary = { path = "../rupirate-medialibrary" }
+```
+
+Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
     providers.add(rupirate_medialibrary::MediaLibraryServiceProvider);
-})
+});
 ```
 
-Run migrations (`laravel migrate`) to create the `media` table.
+Then run the migrations:
 
-## Usage
+```sh
+laravel migrate
+```
+
+## Quick Start
 
 ```rust
-use laravel::container::Inject;
 use rupirate_medialibrary::MediaLibrary;
 
 let library = app.resolve::<MediaLibrary>().await;
 
-// Attach a file to a model (model type + id, collection, name, file name, bytes, mime).
 let media = library
-    .add_media("post", post.id, "images", "hero", "hero.jpg", &bytes, Some("image/jpeg"))
+    .add_media("post", post_id, "images", "hero", "hero.jpg", &bytes, Some("image/jpeg"))
     .await?;
 
-// Images get `thumb` (150x150) and `preview` (800x800) conversions.
-let url = library.url(&media, Some("thumb")); // /storage/media/1/conversions/thumb-hero.jpg
-let original = library.url(&media, None);
+let thumb_url = library.url(&media, Some("thumb"));
+let original_url = library.url(&media, None);
 
-let images = library.media_for("post", post.id, "images").await?;
-let first = library.first_media("post", post.id, "images").await?;
+let images = library.media_for("post", post_id, "images").await?;
+let first = library.first_media("post", post_id, "images").await?;
 let bytes = library.read(&media, Some("thumb"))?;
 library.delete_media(media.id).await?;
 ```
 
-Custom conversions:
-
-```rust
-use rupirate_medialibrary::Conversion;
-let library = MediaLibrary::new(&config)
-    .with_conversions(vec![Conversion::new("card", 600, 400)]);
-```
-
-## Commands
-
-- `media:regenerate` — re-generate conversions for every stored image.
-- `media:clear` — delete every media row and file.
+**Note:** Authorization is your app's job. The library performs no ownership checks, so check the caller owns the model before you expose add, read, or delete.
 
 ## Configuration
 
 | Env | Default | Meaning |
 |---|---|---|
-| `MEDIA_DISK_ROOT` | `storage/app/media` | Directory files are stored under |
+| `MEDIA_DISK_ROOT` | `storage/app/media` | Directory files are stored under (relative paths resolve against the application base path) |
 | `MEDIA_URL_PREFIX` | `/storage/media` | URL prefix files are served from |
-| `MEDIA_DISK` | `local` | Disk name recorded on each row |
+| `MEDIA_DISK` | `local` | Disk name recorded on each media row |
+| `MEDIA_MAX_FILE_BYTES` | `20971520` | Maximum accepted upload size in bytes |
+| `MEDIA_LIST_LIMIT` | `1000` | Maximum rows `media_for` returns in one call |
 
-Files live under `<disk root>/<media id>/`, conversions under
-`<disk root>/<media id>/conversions/`. Serve `disk_root` at
-`url_prefix` from your app (e.g. via the `public` disk) or add your own
-route that calls `library.read(...)`.
+## Documentation
+
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+
+## Limitations
+
+- PDF and video previews need `pdftoppm` and `ffmpeg` installed at runtime. Without them those media get no conversions.
+- WebP output is lossless in the `image` crate, so `quality()` is ignored for WebP. AVIF output is not supported and the conversion fails instead of producing corrupt bytes.
+- Queued conversions need a running queue worker with the framework queue configured. Without one they never run.
+- Database behaviour is proven against SQLite only.
+
+## License
+
+Licensed under the [MIT License](LICENSE).

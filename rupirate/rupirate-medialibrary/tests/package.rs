@@ -12,7 +12,10 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 /// media disk root per test, and the media library provider.
 fn create_app(max_file_bytes: Option<&str>) -> Application {
     let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-    let root = std::env::temp_dir().join(format!("rupirate-media-test-{n}"));
+    // PID in the name: roots are deterministic per process (COUNTER
+    // restarts at 0), and these tests plant symlinks — a re-run must
+    // not collide with leftovers from the previous run.
+    let root = std::env::temp_dir().join(format!("rupirate-media-test-{}-{n}", std::process::id()));
     let mut app = Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_env("DATABASE_URL", "sqlite::memory:")
@@ -216,7 +219,11 @@ async fn oversized_uploads_are_rejected(app: Application) {
         "expected size limit error, got {:?}",
         err
     );
-    assert!(library.media_for("post", 10, "docs").await.unwrap().is_empty());
+    assert!(library
+        .media_for("post", 10, "docs")
+        .await
+        .unwrap()
+        .is_empty());
 }
 
 #[laravel::test(app = create)]
@@ -256,10 +263,7 @@ async fn symlink_escape_is_blocked_on_read(app: Application) {
         .unwrap();
     let target = library.root().join("outside-secret");
     std::fs::write(&target, b"secret").unwrap();
-    let link = library
-        .root()
-        .join(media.id.to_string())
-        .join("photo.png");
+    let link = library.root().join(media.id.to_string()).join("photo.png");
     std::fs::remove_file(&link).unwrap();
     symlink(&target, &link).unwrap();
     assert!(library.read(&media, None).is_err());
@@ -280,10 +284,103 @@ async fn clear_command_removes_everything(app: Application) {
         )
         .await
         .unwrap();
-    app.command("media:clear").await.assert_successful();
+    app.command("media:clear --force").await.assert_successful();
     assert!(library
         .media_for("post", 5, "images")
         .await
         .unwrap()
         .is_empty());
+}
+
+#[laravel::test(app = create)]
+async fn clear_command_refuses_without_force(app: Application) {
+    let library = app.resolve::<MediaLibrary>().await;
+    let media = library
+        .add_media(
+            "post",
+            5,
+            "images",
+            "photo",
+            "photo.png",
+            &png_bytes(10, 10),
+            Some("image/png"),
+        )
+        .await
+        .unwrap();
+    app.command("media:clear")
+        .await
+        .assert_failed()
+        .assert_error_output_contains("--force");
+    // Nothing was deleted.
+    assert!(library.find(media.id).await.unwrap().is_some());
+    assert!(library
+        .root()
+        .join(media.id.to_string())
+        .join("photo.png")
+        .exists());
+}
+
+#[laravel::test(app = create)]
+async fn avif_upload_stores_without_conversions(app: Application) {
+    // A valid AVIF file is an image this crate cannot decode; it must
+    // still attach, stored with no conversions (like SVG), not fail.
+    let library = app.resolve::<MediaLibrary>().await;
+    let avif: Vec<u8> = b"\x00\x00\x00\x20ftypavif\x00\x00\x00\x00avifmif1miaf".to_vec();
+    let media = library
+        .add_media(
+            "post",
+            1,
+            "images",
+            "photo",
+            "photo.avif",
+            &avif,
+            Some("image/avif"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(media.mime_type.as_deref(), Some("image/avif"));
+    assert!(media.conversions.clone().unwrap_or_default().is_empty());
+    assert!(library.read(&media, None).is_ok());
+}
+
+#[laravel::test(app = create)]
+async fn ico_upload_stores_without_conversions(app: Application) {
+    // Same rule as AVIF: a valid ICO file stores without conversions.
+    let library = app.resolve::<MediaLibrary>().await;
+    let ico: Vec<u8> = vec![0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x10, 0x10, 0x00, 0x00];
+    let media = library
+        .add_media(
+            "post",
+            1,
+            "images",
+            "icon",
+            "icon.ico",
+            &ico,
+            Some("image/x-icon"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(media.mime_type.as_deref(), Some("image/x-icon"));
+    assert!(media.conversions.clone().unwrap_or_default().is_empty());
+}
+
+#[laravel::test(app = create)]
+async fn corrupt_png_still_fails_the_attach(app: Application) {
+    // The AVIF/ICO fix must not let a corrupt file in a decodable
+    // format through: a PNG header with garbage after it is an error.
+    let library = app.resolve::<MediaLibrary>().await;
+    let mut corrupt = png_bytes(10, 10);
+    corrupt.truncate(corrupt.len() / 2);
+    let result = library
+        .add_media(
+            "post",
+            1,
+            "images",
+            "photo",
+            "photo.png",
+            &corrupt,
+            Some("image/png"),
+        )
+        .await;
+    assert!(result.is_err());
 }

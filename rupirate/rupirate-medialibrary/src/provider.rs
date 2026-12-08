@@ -1,9 +1,14 @@
+use std::path::PathBuf;
+
 use laravel::config::{Config, Env};
 use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
 
 use crate::config::MediaLibraryConfig;
 use crate::library::MediaLibrary;
+
+// Laravel Rust 0.2: `migrations!` is a module-level declaration.
+laravel::db::migrations!(fn migrations = "database/migrations");
 
 /// Entry point for the media library package.
 ///
@@ -23,13 +28,28 @@ impl ServiceProvider for MediaLibraryServiceProvider {
 
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
-            Ok(MediaLibrary::new(
-                app.config().section::<MediaLibraryConfig>(),
-            ))
+            let mut config = app.config().section::<MediaLibraryConfig>().clone();
+            // L5: a relative disk root resolves against the application
+            // base path (the config doc comment promises this);
+            // absolute roots are used as-is.
+            let root = PathBuf::from(&config.disk_root);
+            if root.is_relative() {
+                config.disk_root = app
+                    .config()
+                    .app
+                    .base_path
+                    .join(root)
+                    .to_string_lossy()
+                    .into_owned();
+            }
+            Ok(MediaLibrary::new(&config))
         });
 
-        app.migrations()
-            .add(laravel::db::migrations!("database/migrations"));
+        // Command structs are not auto-discovered (only `#[command]`
+        // functions are), so the clear command is registered explicitly.
+        app.commands().add::<crate::commands::ClearMedia>();
+
+        app.migrations().add(migrations());
 
         // Discovers the `#[command]` functions in this crate.
         app.discover(env!("CARGO_CRATE_NAME"));
