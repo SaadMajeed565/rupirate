@@ -12,6 +12,7 @@ description = "Image manipulation for Laravel Rust: read an image, chain operati
 include = [
     "src/**/*",
     "README.md",
+    "DOCUMENTATION.md",
     "CHANGELOG.md",
     "LICENSE",
 ]
@@ -22,5 +23,5 @@ name = "rupirate_image"
 path = "src/lib.rs"
 
 [dependencies]
-laravel-rust = { version = "0.1", default-features = false }
+laravel-rust = { version = "0.2", default-features = false }
 image = "0.25"

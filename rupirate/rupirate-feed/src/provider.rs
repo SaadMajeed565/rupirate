@@ -2,6 +2,7 @@ use laravel::config::{Config, Env};
 use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
 
+use crate::config::FeedConfig;
 use crate::registry::FeedRegistry;
 
 /// Entry point for the feed package.
@@ -22,6 +23,17 @@ use crate::registry::FeedRegistry;
 ///     Feed::new("My Blog", "Posts", "https://example.com").item(...)
 /// });
 /// ```
+///
+/// A feed can also load its items asynchronously on each request, for
+/// example from the database:
+///
+/// ```ignore
+/// app.resolve::<FeedRegistry>().await.register_items(
+///     "blog",
+///     Feed::new("My Blog", "Posts", "https://example.com"),
+///     || async { Ok(load_posts().await) },
+/// );
+/// ```
 pub struct FeedServiceProvider;
 
 impl ServiceProvider for FeedServiceProvider {
@@ -30,6 +42,8 @@ impl ServiceProvider for FeedServiceProvider {
     }
 
     fn register(&self, app: &mut Registrar) {
+        app.singleton(|app| async move { Ok(app.config().section::<FeedConfig>().clone()) });
+
         app.singleton(|_app| async move { Ok(FeedRegistry::new()) });
 
         app.routing().web(|route| {

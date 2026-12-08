@@ -1,22 +1,32 @@
 # rupirate-excel
 
-Spreadsheet import/export for Laravel Rust — the
-[maatwebsite/excel](https://github.com/SpartnerNL/Laravel-Excel) idea,
-in Rust. Read and write CSV and XLSX, import in chunks, and map rows
-to your own types.
+Spreadsheet import/export for Laravel Rust: read and write XLSX, XLS, ODS, CSV, and TSV, import in chunks, and map rows to your own types.
+
+This crate brings the [maatwebsite/excel](https://github.com/Maatwebsite/Laravel-Excel) idea to Laravel Rust: the same import and export shape, in Rust, with no PHP. It is not affiliated with Maatwebsite or Laravel Excel.
+
+## Features
+
+- Read XLSX, XLS, ODS, CSV, and TSV; write XLSX, CSV, and TSV
+- Chunked imports that stream CSV and bound memory on XLSX
+- Typed row mapping with `FromExcelRow` and `ToExcelRow`
+- Import options: pick a sheet, skip rows, cap rows, skip empty rows
+- Formula cells, date serial conversion, column widths, bold headers, freeze panes, and document properties
+- CSV formula-injection escaping, plus file-size and row-count limits for untrusted files
+- Download responses and save-to-disk exports
 
 ## Install
 
 ```toml
 [dependencies]
-rupirate-excel = { path = "../rupirate/rupirate-excel" }
+rupirate-excel = "0.1.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or, from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-excel = { path = "../rupirate-excel" }
+```
 
 Register the provider in `src/app.rs`:
 
@@ -26,15 +36,13 @@ Application::configure().with_providers(|providers| {
 })
 ```
 
-## Usage
-
-### Export
+## Quick Start
 
 ```rust
 use laravel::container::Inject;
 use rupirate_excel::{Cell, Excel, Spreadsheet};
 
-pub async fn export(excel: Inject<Excel>) -> laravel::Result<laravel::http::Download> {
+pub async fn export_users(excel: Inject<Excel>) -> laravel::Result<laravel::http::Download> {
     let sheet = Spreadsheet::from_rows(
         "Users",
         ["Name", "Age"],
@@ -44,64 +52,16 @@ pub async fn export(excel: Inject<Excel>) -> laravel::Result<laravel::http::Down
 }
 ```
 
-`download_csv` works the same way. Or take the bytes yourself with
-`write_xlsx` / `write_csv`.
-
-### Import
+Import it back in chunks:
 
 ```rust
-use rupirate_excel::{Excel, FromExcelRow, Row};
-
-// Map rows to your own type.
-struct User { name: String, age: i64 }
-
-impl FromExcelRow for User {
-    fn from_row(row: Row<'_>) -> Result<Self, rupirate_excel::ExcelError> {
-        Ok(Self {
-            name: row.string_by_heading("Name").unwrap_or("").to_owned(),
-            age: row.by_heading("Age").and_then(|c| c.as_i64()).unwrap_or(0),
-        })
-    }
-}
-
-// Read the whole file at once:
-let spreadsheet = excel.read_xlsx(&bytes)?;
-let users: Vec<User> = excel.rows_as(spreadsheet.first_sheet().unwrap())?;
-
-// ...or in chunks, so a big file never holds every row in memory:
 let total = excel.import_xlsx_in_chunks(&bytes, None, |rows| {
     for row in rows {
-        let name = row.by_heading("Name").and_then(|c| c.as_str());
+        let name = row.string_by_heading("Name").unwrap_or("");
         // ... store the row ...
     }
     Ok(())
 })?;
-```
-
-`import_csv_in_chunks` streams CSV records; XLSX files are fully parsed
-before chunking starts (chunking bounds what your callback holds at once,
-not the parse). The chunk size defaults to `EXCEL_CHUNK_SIZE` (1000) and
-can be overridden per import.
-
-`read` guesses the format from the file extension (`xlsx` / `csv`).
-
-### Rows and cells
-
-- `Sheet::headings()` — the first row, stringified. `Sheet::data()` —
-  the data rows as `Row`s with headings attached.
-- `Row::cell(i)`, `Row::by_heading("Name")`, `Row::string(i)`,
-  `Row::string_by_heading("Name")`.
-- `Cell` is `Empty | Text(String) | Number(f64) | Bool(bool) |
-  DateTime(f64)` — dates stay as Excel serial numbers so nothing is
-  lost. Converters: `as_str`, `to_string_value`, `as_f64`, `as_i64`,
-  `as_bool`.
-
-### Typed export
-
-Implement `ToExcelRow` for a type (`headings()` + `to_row()`), then:
-
-```rust
-let sheet = rupirate_excel::excel::from_typed_rows("Users", &users);
 ```
 
 ## Config
@@ -112,6 +72,23 @@ let sheet = rupirate_excel::excel::from_typed_rows("Users", &users);
 | `delimiter` | `EXCEL_CSV_DELIMITER` | `,` |
 | `has_headers` | `EXCEL_CSV_HAS_HEADERS` | `true` |
 | `xlsx_has_headers` | `EXCEL_XLSX_HAS_HEADERS` | `true` |
+| `max_file_bytes` | `EXCEL_MAX_FILE_BYTES` | `0` (no limit) |
+| `max_rows` | `EXCEL_MAX_ROWS` | `0` (no limit) |
+| `csv_use_bom` | `EXCEL_CSV_USE_BOM` | `false` |
 
-When a file has no header row, set the matching flag to `false` and read
-columns by index (`row.cell(0)`).
+When a file has no header row, set the matching flag to `false` and read columns by index (`row.cell(0)`).
+
+## Documentation
+
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide: every format, the import options, formulas and dates, styling, CSV safety, and the limits for untrusted files.
+
+## Limitations
+
+- ODS and XLS are read-only in this crate. There is no ODS or XLS writer here.
+- XLSX files are fully parsed before chunking starts, so set `max_file_bytes` and `max_rows` when you read files from untrusted sources.
+- No queued exports or imports, charts, drawings, or rule-engine validation. Validate rows in `FromExcelRow` and collect failures with `rows_as_collecting`.
+- Formula cells are written as live formulas in XLSX only. In CSV they are escaped as text.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

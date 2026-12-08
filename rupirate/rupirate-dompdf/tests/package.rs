@@ -1,5 +1,7 @@
 use laravel::Application;
-use rupirate_dompdf::{Dompdf, DompdfConfig, DompdfServiceProvider, Orientation, PaperSize};
+use rupirate_dompdf::{
+    DocumentMetadata, Dompdf, DompdfConfig, DompdfServiceProvider, Orientation, PaperSize,
+};
 use serde::Serialize;
 
 /// Minimal test application: testing env + the dompdf provider.
@@ -179,4 +181,251 @@ async fn config_defaults(app: Application) {
     assert_eq!(config.paper, "a4");
     assert_eq!(config.orientation, "portrait");
     assert!(config.font_embedding);
+    assert_eq!(config.max_html_bytes, 10_000_000);
+}
+
+const PNG_1X1_B64: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+fn png_bytes() -> Vec<u8> {
+    include_bytes!("fixtures/logo.png").to_vec()
+}
+
+fn has_embedded_image(pdf: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(pdf);
+    text.contains("/Subtype/Image") || text.contains("/Subtype /Image")
+}
+
+#[laravel::test(app = create)]
+async fn load_file_renders_html_file(app: Application) {
+    let path = std::env::temp_dir().join(format!(
+        "rupirate-dompdf-{}.html",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::write(&path, document("<h1>From file</h1>")).unwrap();
+    let pdf = app.resolve::<Dompdf>().await;
+    let mut doc = pdf.load_file(&path).unwrap();
+    let bytes = doc.render().unwrap();
+    assert!(bytes.starts_with(b"%PDF-"));
+    let _ = std::fs::remove_file(&path);
+
+    assert!(pdf
+        .load_file("/nonexistent/rupirate-dompdf-missing.html")
+        .is_err());
+}
+
+#[laravel::test(app = create)]
+async fn document_load_file_replaces_html(app: Application) {
+    let path = std::env::temp_dir().join(format!(
+        "rupirate-dompdf-{}.html",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::write(&path, document("<h1>Replaced</h1>")).unwrap();
+    let pdf = app.resolve::<Dompdf>().await;
+    let mut doc = pdf.load_html(document("<p>Before</p>"));
+    doc.load_file(&path).unwrap();
+    assert!(doc.render().unwrap().starts_with(b"%PDF-"));
+    let _ = std::fs::remove_file(&path);
+}
+
+#[laravel::test(app = create)]
+async fn output_is_render_alias(app: Application) {
+    let pdf = app.resolve::<Dompdf>().await;
+    let mut doc = pdf.load_html(document("<p>Hi</p>"));
+    let bytes = doc.output().unwrap();
+    assert!(bytes.starts_with(b"%PDF-"));
+    assert!(bytes.len() > 1_000);
+}
+
+#[laravel::test(app = create)]
+async fn data_uri_image_is_embedded(app: Application) {
+    let pdf = app.resolve::<Dompdf>().await;
+    let html =
+        format!("<html><body><img src=\"data:image/png;base64,{PNG_1X1_B64}\"></body></html>");
+    let mut doc = pdf.load_html(html);
+    let bytes = doc.render().unwrap();
+    assert!(
+        has_embedded_image(&bytes),
+        "data-URI PNG embedded in the PDF"
+    );
+}
+
+#[laravel::test(app = create)]
+async fn registered_image_is_embedded(app: Application) {
+    let pdf = app.resolve::<Dompdf>().await;
+    let mut doc = pdf.load_html(document("<img src=\"logo.png\">"));
+    doc.add_image("logo.png", png_bytes());
+    let bytes = doc.render().unwrap();
+    assert!(
+        has_embedded_image(&bytes),
+        "registered PNG embedded in the PDF"
+    );
+}
+
+#[laravel::test(app = create)]
+async fn remote_image_is_never_fetched(app: Application) {
+    let pdf = app.resolve::<Dompdf>().await;
+    let mut doc = pdf.load_html(document(
+        "<img src=\"http://127.0.0.1:9/x.png\"><img src=\"https://example.invalid/x.png\"><p>Hi</p>",
+    ));
+    let bytes = doc.render().unwrap();
+    assert!(
+        bytes.starts_with(b"%PDF-"),
+        "remote images are skipped, not fetched"
+    );
+    assert!(!has_embedded_image(&bytes), "no remote image embedded");
+}
+
+#[laravel::test(app = create)]
+async fn custom_font_is_registered(app: Application) {
+    let ttf = std::fs::read("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf").unwrap();
+    let pdf = app.resolve::<Dompdf>().await;
+    let mut doc = pdf.load_html(document(
+        "<p style=\"font-family: ProbeFont\">Hello probe</p>",
+    ));
+    doc.add_font("ProbeFont", ttf);
+    let bytes = doc.render().unwrap();
+    assert!(bytes.starts_with(b"%PDF-"));
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(
+        text.contains("ProbeFont") || text.contains("DejaVu"),
+        "registered font is used in the PDF"
+    );
+}
+
+#[laravel::test(app = create)]
+async fn metadata_is_written_to_info_dict(app: Application) {
+    let pdf = app.resolve::<Dompdf>().await;
+    let mut doc = pdf.load_html(document("<p>Hi</p>"));
+    doc.set_metadata(
+        DocumentMetadata::new()
+            .title("Acme Report")
+            .author("Acme Author")
+            .subject("Acme Subject")
+            .keywords(["one", "two"])
+            .creator("Acme App"),
+    );
+    let bytes = doc.render().unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    for needle in [
+        "Acme Report",
+        "Acme Author",
+        "Acme Subject",
+        "one,two",
+        "Acme App",
+    ] {
+        assert!(text.contains(needle), "info dict contains {needle}");
+    }
+}
+
+#[laravel::test(app = create)]
+async fn html_title_becomes_document_title(app: Application) {
+    let pdf = app.resolve::<Dompdf>().await;
+    let mut doc = pdf.load_html(document("<p>Hi</p>"));
+    let bytes = doc.render().unwrap();
+    assert!(
+        String::from_utf8_lossy(&bytes).contains("/Title(t)"),
+        "title from <title>"
+    );
+}
+
+#[laravel::test(app = create)]
+async fn pdf_a_marks_icc_and_xmp(app: Application) {
+    let pdf = app.resolve::<Dompdf>().await;
+    let mut doc = pdf.load_html(document("<p>Hi</p>"));
+    doc.set_pdf_a(true);
+    let bytes = doc.render().unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(
+        text.contains("OutputIntent"),
+        "PDF/A carries an ICC output intent"
+    );
+    assert!(text.contains("/Metadata"), "PDF/A carries XMP metadata");
+    assert!(text.contains("PDF/A-3"), "PDF/A identifier present");
+}
+
+#[laravel::test(app = create)]
+async fn warnings_can_be_disabled(app: Application) {
+    let pdf = app.resolve::<Dompdf>().await;
+    let html =
+        format!("<html><body><img src=\"data:image/png;base64,{PNG_1X1_B64}\"></body></html>");
+    let mut doc = pdf.load_html(&html);
+    doc.render().unwrap();
+    assert!(!doc.warnings().is_empty(), "image decode is reported");
+
+    let mut doc = pdf.load_html(html);
+    doc.set_warnings(false);
+    doc.render().unwrap();
+    assert!(doc.warnings().is_empty(), "warnings disabled, none stored");
+}
+
+#[laravel::test(app = create)]
+async fn oversized_html_is_rejected(app: Application) {
+    let pdf = app.resolve::<Dompdf>().await;
+    let mut doc = pdf.load_html(document("<p>Hi</p>"));
+    doc.set_max_html_bytes(10);
+    assert!(
+        doc.render().is_err(),
+        "11+ byte HTML over a 10 byte limit errors"
+    );
+    doc.set_max_html_bytes(0);
+    assert!(doc.render().is_ok(), "a 0 limit disables the check");
+}
+
+#[laravel::test(app = create)]
+async fn hostile_filename_cannot_break_disposition(app: Application) {
+    let pdf = app.resolve::<Dompdf>().await;
+    let mut doc = pdf.load_html(document("<p>Hi</p>"));
+    let download = doc.download("in\"voice\r\n.pdf").unwrap();
+    let value = download
+        .headers()
+        .get("content-disposition")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(value, "attachment; filename=\"invoice.pdf\"");
+    assert!(
+        !value.contains('\r') && !value.contains('\n'),
+        "no CR/LF in the header"
+    );
+    assert_eq!(
+        value.matches('"').count(),
+        2,
+        "only the wrapping quotes remain"
+    );
+}
+
+#[laravel::test(app = create)]
+async fn hostile_html_entities_do_not_leak_files(app: Application) {
+    let pdf = app.resolve::<Dompdf>().await;
+    let html = "<!DOCTYPE foo [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]><html><body><p>&xxe;</p></body></html>";
+    let mut doc = pdf.load_html(html);
+    let bytes = doc.render().unwrap();
+    assert!(bytes.starts_with(b"%PDF-"), "entity HTML still renders");
+    assert!(
+        !bytes.windows(11).any(|w| w == b"/etc/passwd"),
+        "no local file path in the PDF"
+    );
+}
+
+#[laravel::test(app = create)]
+async fn new_paper_sizes_change_page_dimensions(app: Application) {
+    let pdf = app.resolve::<Dompdf>().await;
+    let mut doc = pdf.load_html(document("<p>Hi</p>"));
+    doc.set_paper(PaperSize::A6, Orientation::Portrait);
+    let (w, h) = media_box(&doc.render().unwrap());
+    assert!((w - 297.64).abs() < 1.0, "A6 width in points, got {w}");
+    assert!((h - 419.53).abs() < 1.0, "A6 height in points, got {h}");
+
+    doc.set_paper_by_name("tabloid", "landscape");
+    let (w, h) = media_box(&doc.render().unwrap());
+    assert!((w - 1224.0).abs() < 1.0, "tabloid landscape width, got {w}");
+    assert!((h - 792.0).abs() < 1.0, "tabloid landscape height, got {h}");
 }

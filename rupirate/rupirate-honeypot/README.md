@@ -1,20 +1,33 @@
 # rupirate-honeypot
 
 Spam protection for forms, for Laravel Rust.
-A port of `spatie/laravel-honeypot`.
 
-## Install
+A hidden honeypot field plus a signed timestamp catch bots that fill every field or submit impossibly fast. It is a port of `spatie/laravel-honeypot` for Laravel PHP, rebuilt natively in Rust. It is not affiliated with Spatie or Laravel.
+
+## Features
+
+- Hidden honeypot field with a per-render randomized name, so bots cannot learn one fixed field name.
+- Signed time token (HMAC-SHA256, constant-time verification) that rejects too-fast, stale, future, and forged submissions.
+- Per-form scopes bind a token to one form, so a token cannot be replayed on another form.
+- Spam responders: blank page, `422` rejection, or redirect back, plus your own responder and a `SpamDetectedEvent`.
+- A validation rule for the normal validation pipeline, and a MiniJinja `honeypot_fields()` helper.
+- Works on forms, JSON, and multipart submissions; query parameters cannot replace body fields.
+
+## Installation
 
 ```toml
 [dependencies]
-rupirate-honeypot = { path = "../rupirate/rupirate-honeypot" }
+rupirate-honeypot = "0.1.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-honeypot = { path = "../rupirate-honeypot" }
+```
+
+Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
@@ -22,36 +35,23 @@ Application::configure().with_providers(|providers| {
 })
 ```
 
-## Usage
-
-Render the honeypot fields into your form (a hidden field bots fill
-in, plus a signed timestamp):
+## Quick Start
 
 ```rust
 use laravel::container::Inject;
-use rupirate_honeypot::Honeypot;
+use laravel::http::Response;
+use rupirate_honeypot::{validate_honeypot, Honeypot};
 
-async fn show_form(honeypot: Inject<Honeypot>) -> Html {
-    Html::raw(format!("<form method=\"post\" action=\"/contact\">{}<button>Send</button></form>", honeypot.render()))
+async fn show_form(honeypot: Inject<Honeypot>) -> Response {
+    let html = format!(
+        "<form method=\"post\" action=\"/contact\">{}<button>Send</button></form>",
+        honeypot.render()
+    );
+    Response::new(html).with_header("content-type", "text/html")
 }
-```
 
-Protect the route that accepts the form with the middleware — it
-rejects submissions with a filled honeypot field, a missing or
-tampered time token, a submission faster than a human could type, or
-a stale form (all with `422`):
-
-```rust
-use rupirate_honeypot::validate_honeypot;
-
+// Protect the route that accepts the form:
 route.post("/contact", contact::store).middleware(validate_honeypot);
-```
-
-Or validate manually in a handler:
-
-```rust
-let fields: std::collections::HashMap<String, String> = request.parse().unwrap_or_default();
-honeypot.validate(&fields)?; // Err(HoneypotError) on spam
 ```
 
 ## Configuration
@@ -59,8 +59,27 @@ honeypot.validate(&fields)?; // Err(HoneypotError) on spam
 | Env | Default | Meaning |
 |---|---|---|
 | `HONEYPOT_ENABLED` | `true` | Whether the check runs |
-| `HONEYPOT_FIELD` | `extra_email` | Honeypot field name (must stay empty) |
-| `HONEYPOT_TIME_FIELD` | `honeypot_time` | Signed timestamp field name |
-| `HONEYPOT_MIN_SECONDS` | `3` | Minimum seconds between render and submit |
+| `HONEYPOT_FIELDS_REQUIRED` | `true` | Whether both fields must be present on every protected submission |
+| `HONEYPOT_NAME` | `extra_email` | Honeypot field name (a random suffix is added per render unless `HONEYPOT_RANDOMIZE` is false) |
+| `HONEYPOT_VALID_FROM` | `honeypot_time` | Signed timestamp field name |
+| `HONEYPOT_RANDOMIZE` | `true` | Randomize the honeypot field name on every render |
+| `HONEYPOT_VALID_FROM_TIMESTAMP` | `true` | Whether the timing check runs |
+| `HONEYPOT_SECONDS` | `1` | Minimum seconds between render and submit |
 | `HONEYPOT_MAX_SECONDS` | `7200` | Maximum form age in seconds |
-| `HONEYPOT_SECRET` | _(random per process)_ | HMAC secret for the time token — set it in production so tokens survive restarts and work across servers |
+| `HONEYPOT_SCOPE` | `honeypot` | Scope the token is bound to |
+| `HONEYPOT_SECRET` | _(random per process)_ | HMAC secret; set it in production so tokens survive restarts and work across servers |
+
+## Documentation
+
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide: responders, events, the validation rule, templates, and Inertia forms.
+
+## Limitations
+
+- Tokens are stateless and can be replayed within their lifetime, so use CSRF protection and throttling alongside the honeypot.
+- A token rendered on one server only validates on another when both share `HONEYPOT_SECRET`.
+- With `HONEYPOT_FIELDS_REQUIRED` false, a submission carrying a randomized trap field but no token is treated as having no honeypot fields.
+- The middleware validates with the configured scope. To scope one form differently, render with `with_scope` and validate the submission yourself in the handler.
+
+## License
+
+MIT

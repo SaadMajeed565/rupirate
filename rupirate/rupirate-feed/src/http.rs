@@ -4,6 +4,7 @@ use laravel::container::Inject;
 use laravel::http::{Query, Response};
 use laravel::routing::Params;
 
+use crate::config::FeedConfig;
 use crate::feed::FeedFormat;
 use crate::registry::FeedRegistry;
 
@@ -15,15 +16,26 @@ pub struct FeedQuery {
 }
 
 /// Render a registered feed, or 404 when the name isn't registered.
+///
+/// The format comes from `?format=` first, then the feed's own
+/// [`FeedFormat`], then the `FEED_DEFAULT_FORMAT` config value. A
+/// builder error keeps its status; a rendering error becomes a 500.
 pub async fn show_feed(
     Params(name): Params<String>,
     Query(query): Query<FeedQuery>,
     registry: Inject<FeedRegistry>,
+    config: Inject<FeedConfig>,
 ) -> laravel::Result<Response> {
-    let Some(feed) = registry.build(&name) else {
+    let Some(built) = registry.build(&name).await else {
         laravel::abort!(404, "Feed not found.");
     };
-    let format = FeedFormat::from_name(query.format.as_deref().unwrap_or("rss"));
-    let (body, media_type) = feed.render(format);
-    Ok(Response::new(body).with_header("content-type", format!("{media_type}; charset=utf-8")))
+    let feed = built?;
+    let format = query
+        .format
+        .as_deref()
+        .map(FeedFormat::from_name)
+        .or(feed.format)
+        .unwrap_or_else(|| FeedFormat::from_name(&config.default_format));
+    feed.to_response(format)
+        .map_err(|error| laravel::Error::new(500, error))
 }

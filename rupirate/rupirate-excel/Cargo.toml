@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
-description = "Spreadsheet import/export for Laravel Rust: CSV + XLSX read/write, chunked imports, row mapping (maatwebsite/excel for Rust)."
+description = "Spreadsheet import/export for Laravel Rust: XLSX/XLS/ODS/CSV/TSV read, XLSX/CSV/TSV write, chunked imports, row mapping (maatwebsite/excel for Rust)."
 keywords = ["laravel", "laravel-rust", "excel", "spreadsheet", "csv"]
 # What ships in the published crate. `tests/` is not shipped: consumers
 # do not run this crate's tests.
@@ -23,7 +23,7 @@ name = "rupirate_excel"
 path = "src/lib.rs"
 
 [dependencies]
-laravel-rust = { version = "0.1", default-features = false }
+laravel-rust = { version = "0.2", default-features = false }
 calamine = "0.38"
 csv = "1"
 rust_xlsxwriter = "0.105"
@@ -32,6 +32,8 @@ serde_json = "1"
 thiserror = "2"
 
 [dev-dependencies]
-laravel-rust = { version = "0.1", default-features = false }
+laravel-rust = { version = "0.2", default-features = false }
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+# Tests only: inspect the XML inside generated XLSX files.
+zip = "2"

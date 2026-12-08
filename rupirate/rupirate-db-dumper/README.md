@@ -1,38 +1,83 @@
 # rupirate-db-dumper
 
-Dump MySQL, PostgreSQL and SQLite databases via their CLI tools.
+Dump MySQL, PostgreSQL, SQLite and MongoDB databases via their native CLI tools.
 
-A framework-agnostic plain Rust library in the
-[rupirate](https://github.com/SaadMajeed565/rupirate) workspace — no Laravel Rust dependency,
-no service provider, no config. Depend on it from any Rust app.
+You build a dumper for one database, set the connection on the builder, and write the dump to a file or get it as a string. It is inspired by Spatie `spatie/db-dumper` for Laravel PHP and its Rust port, rebuilt natively in Rust. It is not affiliated with Spatie or Laravel. You use it for nightly backups, for dumps before a migration, or for moving a database between machines.
 
-## Install
+## Features
+
+- MySQL and MariaDB dumps with `mysqldump`, PostgreSQL with `pg_dump`, SQLite with `sqlite3`, MongoDB with `mongodump`.
+- Table selection: dump only some tables, exclude some tables, or dump the structure of some tables without their data.
+- Compression with the `gzip` and `bzip2` binaries, or your own compressor.
+- Passwords passed by environment variable for MySQL and PostgreSQL, never on the command line.
+- Database URLs: `mysql://`, `postgres://`, `sqlite:` and `mongodb://`.
+- Streaming file dumps: the dump goes straight to the file, parent directories are created, and a failed dump leaves no file behind.
+- Command inspection: build the validated dump command without running it.
+
+## Dumpers
+
+| Database | Dumper | Tool |
+| --- | --- | --- |
+| MySQL / MariaDB | `MysqlDumper` | `mysqldump` |
+| PostgreSQL | `PostgresDumper` | `pg_dump` |
+| SQLite | `SqliteDumper` | `sqlite3` |
+| MongoDB | `MongoDumper` | `mongodump` |
+
+All four implement the `Dumper` trait: `command_line()`,
+`dump_to_string()` and `dump_to_file()`. `MongoDumper` also has
+`dump_to_directory()`, which writes the native `mongodump` directory
+layout instead of a single archive file.
+
+## Installation
 
 ```toml
 [dependencies]
-rupirate-db-dumper = { path = "../rupirate/rupirate-db-dumper" }
+rupirate-db-dumper = "0.1.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-db-dumper = { path = "../rupirate-db-dumper" }
+```
 
-## Usage
+The dump tools themselves are not bundled. Install `mysqldump`, `pg_dump`, `sqlite3` or `mongodump` on the machine that runs the dump.
+
+## Quick Start
 
 ```rust
-use rupirate_db_dumper::{SqliteDumper, Dumper};
+use rupirate_db_dumper::{Dumper, GzipCompressor, MysqlDumper};
 
-let dumper = SqliteDumper::new("/tmp/example.db")
-    .sqlite_binary("sqlite3");
-// let sql = dumper.dump_to_string().unwrap();
+let path = MysqlDumper::new("shop")
+    .host("db.example.com")
+    .username("backup")
+    .password("s3cret")
+    .include_routines()
+    .use_compressor(GzipCompressor)
+    .dump_to_file("dumps/shop.sql.gz")?;
+
+println!("Wrote {}", path.display());
 ```
 
-The commented-out `dump_to_string()` line is the real call — it needs the `sqlite3` CLI and a real database file.
+The dump is written to `dumps/shop.sql.gz`, compressed with `gzip`. The `dumps/` directory is created if it does not exist.
 
-See the crate documentation (`cargo doc --open -p rupirate-db-dumper`) and the
-integration tests under `tests/` for more.
+## Configuration
+
+This crate has no environment variables, no config file, and no service provider. You configure everything on the dumper builders. The builders chain, and every dumper is `Clone`.
+
+The only environment variables involved are the ones the crate sets on the dump processes themselves: `MYSQL_PWD` for MySQL and `PGPASSWORD` for PostgreSQL. See [DOCUMENTATION.md](DOCUMENTATION.md) for the defaults.
+
+## Documentation
+
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+
+## Limitations
+
+- The native dump binary must be installed and must match the server: `mysqldump` 8 against MySQL 5.7 needs `do_not_use_column_statistics()`, and `pg_dump` must be at or above the server major version.
+- MongoDB passes its password as a `--password=` argument because `mongodump` offers no environment variable for it. It is redacted from `command_line()` and `Debug` output, but it is visible in the process list while the dump runs.
+- MySQL and PostgreSQL dumps are proven only against command-line checks and fake binaries on this machine. No live MySQL or PostgreSQL server was available here, and no live MongoDB server either; only SQLite dumps ran against a real database.
+- `dump_to_string()` converts the dump lossily to text. Use `dump_to_file()` when the bytes must be exact.
 
 ## License
 

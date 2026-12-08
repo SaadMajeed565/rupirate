@@ -17,22 +17,23 @@ pub enum ExcelError {
         message: String,
     },
 
-    /// A cell couldn't be read as the requested type.
-    #[error("cell {row}:{col}: expected {expected}, found {found}")]
-    InvalidCell {
-        /// The 0-based row in the sheet.
-        row: usize,
-        /// The 0-based column in the sheet.
-        col: usize,
-        /// The type the caller wanted.
-        expected: &'static str,
-        /// What the cell actually holds.
-        found: String,
+    /// The input file is larger than the configured `max_file_bytes`.
+    #[error("file is {size} bytes, over the {max} byte limit")]
+    FileTooLarge {
+        /// The input size in bytes.
+        size: usize,
+        /// The configured limit in bytes.
+        max: usize,
     },
 
-    /// The sheet has no rows at all.
-    #[error("the sheet `{0}` is empty")]
-    EmptySheet(String),
+    /// A sheet has more rows than the configured `max_rows`.
+    #[error("sheet has {rows} rows, over the {max} row limit")]
+    TooManyRows {
+        /// The sheet's row count, headings included.
+        rows: usize,
+        /// The configured limit in rows.
+        max: usize,
+    },
 
     /// A sheet by that name doesn't exist.
     #[error("no sheet named `{0}`")]

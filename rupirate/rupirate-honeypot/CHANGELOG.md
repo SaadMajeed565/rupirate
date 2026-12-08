@@ -2,6 +2,7 @@
 
 All notable changes to `rupirate-honeypot` will be documented in this file.
 
-## 0.1.0 — 2026-12-02
+## 0.1.0 — 2026-12-08
 
-- Initial release.
+- First release. Full port of `spatie/laravel-honeypot`: randomized honeypot field names, signed time token with minimum and maximum age, per-form scopes, spam responders (blank page, reject, redirect back), `SpamDetectedEvent`, a validation rule, and a MiniJinja `honeypot_fields()` helper.
+- Env names follow upstream (`HONEYPOT_NAME`, `HONEYPOT_SECONDS`, `HONEYPOT_VALID_FROM`); the pre-release names `HONEYPOT_FIELD` and `HONEYPOT_MIN_SECONDS` are renamed. Minimum age default is `1` second, matching upstream.

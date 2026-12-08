@@ -15,6 +15,7 @@ include = [
     "src/**/*",
     "resources/**/*",
     "README.md",
+    "DOCUMENTATION.md",
     "CHANGELOG.md",
     "LICENSE",
 ]
@@ -24,10 +25,10 @@ name = "rupirate_dompdf"
 path = "src/lib.rs"
 
 [dependencies]
-laravel-rust = { version = "0.1", default-features = false, features = ["minijinja"] }
-printpdf = "0.8"
+laravel-rust = { version = "0.2", default-features = false, features = ["minijinja"] }
+printpdf = { version = "0.8", features = ["png", "jpeg", "gif", "webp", "bmp"] }
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
-laravel-rust = { version = "0.1", default-features = false, features = ["minijinja"] }
+laravel-rust = { version = "0.2", default-features = false, features = ["minijinja"] }
 serde = { version = "1", features = ["derive"] }

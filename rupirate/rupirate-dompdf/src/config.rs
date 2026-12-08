@@ -23,4 +23,10 @@ pub struct DompdfConfig {
     /// render the same everywhere; disabling them makes smaller files.
     #[env("DOMPDF_FONT_EMBEDDING", default = true)]
     pub font_embedding: bool,
+
+    /// The largest HTML input `render` accepts, in bytes. Larger inputs
+    /// are rejected with an error instead of being rendered, so one huge
+    /// request cannot exhaust memory. Set to `0` to disable the limit.
+    #[env("DOMPDF_MAX_HTML_BYTES", default = 10_000_000)]
+    pub max_html_bytes: usize,
 }

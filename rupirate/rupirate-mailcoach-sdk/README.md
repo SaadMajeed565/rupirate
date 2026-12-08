@@ -1,19 +1,33 @@
 # rupirate-mailcoach-sdk
 
-Mailcoach API client for Laravel Rust. A port of `spatie/mailcoach-sdk-php`.
+Mailcoach API client for Laravel Rust.
 
-## Install
+You manage email lists, subscribers, campaigns, templates, automation mails, and transactional mail through the Mailcoach REST API, on Mailcoach Cloud or self-hosted Mailcoach v6+. It is inspired by Spatie `spatie/mailcoach-sdk-php` and Spatie's official Rust SDK, rebuilt natively in Rust. It is not affiliated with Spatie or Mailcoach.
+
+## Features
+
+- Email lists, subscribers, campaigns, templates, automation mails, and transactional mail, in the shape of the upstream SDKs.
+- Typed errors: status, kind, message, field validation errors, and `Retry-After` stay attached to every failure.
+- Pagination with `next_page` and `previous_page`; links outside the API origin or path are rejected before credentials are sent.
+- List options: page, page size, sort, and `filter[name]` filters, URL-encoded once.
+- `find_by_email`, `unsubscribe_email`, `resend_confirmation`, campaign statistics (opens, clicks, unsubscribes, bounces), and custom endpoints.
+- 30-second total timeout, no redirects, no retries; the token never appears in `Debug` output or error messages.
+
+## Installation
 
 ```toml
 [dependencies]
-rupirate-mailcoach-sdk = { path = "../rupirate/rupirate-mailcoach-sdk" }
+rupirate-mailcoach-sdk = "0.1.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-mailcoach-sdk = { path = "../rupirate-mailcoach-sdk" }
+```
+
+Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
@@ -21,50 +35,46 @@ Application::configure().with_providers(|providers| {
 })
 ```
 
-## Usage
-
-Inject `Mailcoach` wherever it is needed, or build one directly:
+## Quick Start
 
 ```rust
-use rupirate_mailcoach_sdk::Mailcoach;
+use rupirate_mailcoach_sdk::{CreateSubscriber, ListOptions, Mailcoach};
 
-let mailcoach = Mailcoach::new("api-token", "https://my-app.mailcoach.app/api");
+let mailcoach = app.resolve::<Mailcoach>().await;
 
-// Email lists
-let lists = mailcoach.email_lists().await?;
-let list = mailcoach.email_list("list-uuid").await?;
-let list = mailcoach.create_email_list(serde_json::json!({ "name": "Newsletter" })).await?;
-
-// Subscribers
-let subscribers = mailcoach.subscribers("list-uuid").await?;
-let subscriber = mailcoach.create_subscriber("list-uuid", serde_json::json!({
-    "email": "john@example.com",
-    "first_name": "John",
-})).await?;
-mailcoach.confirm_subscriber("subscriber-uuid").await?;
-mailcoach.add_tags("subscriber-uuid", &["newsletter"]).await?;
-
-// Campaigns
-let campaign = mailcoach.create_campaign(serde_json::json!({
-    "email_list_uuid": "list-uuid",
-    "name": "November newsletter",
-    "subject": "News from us",
-})).await?;
-mailcoach.send_test_campaign(&campaign.uuid, "john@example.com").await?;
+let lists = mailcoach.email_lists(&ListOptions::default()).await?;
+let subscriber = mailcoach
+    .create_subscriber("list-uuid", CreateSubscriber::new("john@example.com"))
+    .await?;
+let campaign = mailcoach
+    .create_campaign(serde_json::json!({
+        "email_list_uuid": "list-uuid",
+        "name": "November newsletter",
+    }))
+    .await?;
+mailcoach.send_test_campaign(&campaign.uuid, &["john@example.com"]).await?;
 mailcoach.send_campaign(&campaign.uuid).await?;
-
-// Automations
-mailcoach.trigger_automation("automation-uuid", &["subscriber-uuid"]).await?;
 ```
-
-List endpoints return `Paginated<T>` (`data` + `links.next` + `meta`);
-follow the next page with `mailcoach.next_page(&page).await?`.
-
-Works with both Mailcoach Cloud and self-hosted Mailcoach v6+.
 
 ## Configuration
 
 | Env | Default | Meaning |
 |---|---|---|
-| `MAILCOACH_URL` | _(empty)_ | Mailcoach API base URL, e.g. `https://my-app.mailcoach.app/api` |
+| `MAILCOACH_URL` | _(empty)_ | Mailcoach API base URL; `/api` is appended when missing |
 | `MAILCOACH_API_TOKEN` | _(empty)_ | Mailcoach API token |
+| `MAILCOACH_TIMEOUT_SECONDS` | `30` | Total timeout per request, in seconds; zero is rejected |
+
+## Documentation
+
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide: every method, list options, error handling, and custom endpoints.
+
+## Limitations
+
+- The SDK never retries: a timed-out write has an unknown server-side outcome, so retrying could double-send.
+- Action calls (`confirm`, `unsubscribe`, tag changes, sends) return `()`; the API may answer them with an empty body.
+- Webhooks, segments, suppressions, and subscriber imports are not typed methods; use the custom `get`, `post`, `put`, `patch`, and `delete` endpoints for them.
+- Responses are decoded strictly: a 2xx body that is not JSON of the expected type fails with a `Decode` error.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

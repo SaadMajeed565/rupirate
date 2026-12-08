@@ -1,18 +1,72 @@
 //! Feed building and rendering: RSS 2.0, Atom 1.0, and JSON Feed 1.1.
+//!
+//! A [`Feed`] holds metadata and items and renders in any format. Item
+//! links and ids that are relative resolve against the feed's home page
+//! URL, following the upstream rules: an id resolves against the origin
+//! (`42` on `https://example.com/feed` becomes `https://example.com/42`),
+//! a link follows standard URL joining, and an absolute id such as
+//! `urn:post:42` stays unchanged.
 
-use chrono::{DateTime, Utc};
+use std::sync::Arc;
+
+use chrono::{DateTime, Datelike, Utc};
+use laravel::http::Response;
 use serde_json::json;
+use url::Url;
+
+use crate::error::FeedError;
+
+/// A downloadable attachment on a feed item (a podcast episode, a file).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Enclosure {
+    /// The attachment URL (absolute, or relative to the feed's home page).
+    pub url: String,
+    /// The attachment media type, e.g. `audio/mpeg`.
+    pub mime_type: String,
+    /// The attachment size in bytes.
+    pub length: u64,
+}
+
+impl Enclosure {
+    pub fn new(url: impl Into<String>, mime_type: impl Into<String>, length: u64) -> Self {
+        Self {
+            url: url.into(),
+            mime_type: mime_type.into(),
+            length,
+        }
+    }
+}
 
 /// One feed item.
 #[derive(Debug, Clone)]
 pub struct FeedItem {
+    /// A stable id for the item. Relative ids resolve against the feed's
+    /// origin when rendered; absolute ids stay unchanged.
     pub id: String,
     pub title: String,
+    /// The canonical URL of the item (absolute, or relative to the feed's
+    /// home page URL).
     pub link: String,
+    /// A short summary. Rendered as the RSS description, the Atom summary,
+    /// and the JSON Feed summary.
     pub summary: Option<String>,
+    /// The full content, usually HTML. Rendered as the Atom content and
+    /// the JSON Feed `content_html`; in RSS it is the description when
+    /// there is no summary.
     pub content: Option<String>,
+    /// The author name.
     pub author: Option<String>,
+    /// The author email address.
+    pub author_email: Option<String>,
+    /// Categories (RSS `<category>`, Atom `<category term>`, JSON `tags`).
+    pub categories: Vec<String>,
+    /// A downloadable attachment.
+    pub enclosure: Option<Enclosure>,
+    /// An image for the item (JSON Feed `image`).
+    pub image: Option<String>,
+    /// When the item last changed.
     pub updated: DateTime<Utc>,
+    /// When the item was first published, when different from `updated`.
     pub published: Option<DateTime<Utc>>,
 }
 
@@ -25,6 +79,10 @@ impl FeedItem {
             summary: None,
             content: None,
             author: None,
+            author_email: None,
+            categories: Vec::new(),
+            enclosure: None,
+            image: None,
             updated: Utc::now(),
             published: None,
         }
@@ -45,6 +103,33 @@ impl FeedItem {
         self
     }
 
+    pub fn author_email(mut self, author_email: impl Into<String>) -> Self {
+        self.author_email = Some(author_email.into());
+        self
+    }
+
+    /// Add one category.
+    pub fn category(mut self, category: impl Into<String>) -> Self {
+        self.categories.push(category.into());
+        self
+    }
+
+    /// Set all categories, replacing any already set.
+    pub fn categories(mut self, categories: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.categories = categories.into_iter().map(Into::into).collect();
+        self
+    }
+
+    pub fn enclosure(mut self, enclosure: Enclosure) -> Self {
+        self.enclosure = Some(enclosure);
+        self
+    }
+
+    pub fn image(mut self, image: impl Into<String>) -> Self {
+        self.image = Some(image.into());
+        self
+    }
+
     pub fn updated(mut self, updated: DateTime<Utc>) -> Self {
         self.updated = updated;
         self
@@ -56,13 +141,116 @@ impl FeedItem {
     }
 }
 
+/// Convert an application-owned model into a feed item, without
+/// constraining how the model is stored. Implement this on a model, or
+/// on a reference to one when the model must stay available after the
+/// conversion.
+pub trait Feedable {
+    fn into_feed_item(self) -> FeedItem;
+}
+
+impl Feedable for FeedItem {
+    fn into_feed_item(self) -> FeedItem {
+        self
+    }
+}
+
+/// A custom feed renderer: a function that renders a feed to a string,
+/// used instead of the built-in serializers when set on a [`Feed`].
+pub type FeedRenderer = Arc<dyn Fn(&Feed) -> Result<String, FeedError> + Send + Sync>;
+
 /// A feed: metadata plus items, renderable as RSS, Atom, or JSON Feed.
-#[derive(Debug, Clone, Default)]
+///
+/// Items keep their order, count, and duplicates: rendering never sorts,
+/// truncates, or deduplicates them. The feed's update timestamp is the
+/// latest item's `updated`, unless the feed has no items, in which case
+/// the explicit [`Feed::updated`] timestamp is used.
+#[derive(Clone)]
 pub struct Feed {
     pub title: String,
     pub description: String,
+    /// The home page URL. Item links and ids resolve against it, and it
+    /// is the JSON Feed `home_page_url` and the RSS/Atom alternate link.
     pub link: String,
+    /// The feed's own URL, used as the Atom feed id and self link, the
+    /// RSS self link, and the JSON Feed `feed_url`. Defaults to `link`.
+    pub feed_url: Option<String>,
+    /// The feed language, e.g. `en-US`. Defaults to `en-US`.
+    pub language: Option<String>,
+    /// A feed image: the RSS `<image>` block, the Atom `<logo>`, and the
+    /// JSON Feed `icon`.
+    pub image: Option<String>,
+    /// A favicon URL, rendered as the JSON Feed `favicon`.
+    pub favicon: Option<String>,
+    /// A copyright notice: the RSS `<copyright>` and the Atom `<rights>`.
+    pub copyright: Option<String>,
+    /// The generator name, e.g. `rupirate-feed 0.1.0`.
+    pub generator: Option<String>,
+    /// An XML stylesheet, rendered as an `<?xml-stylesheet?>` processing
+    /// instruction in RSS and Atom. JSON ignores it.
+    pub stylesheet: Option<String>,
+    /// The feed's update timestamp. Used when the feed has no items; a
+    /// feed with items always uses its latest item. An empty Atom feed
+    /// without this timestamp cannot render.
+    pub updated: Option<DateTime<Utc>>,
+    /// The format this feed renders in when no format is requested.
+    /// Defaults to RSS.
+    pub format: Option<FeedFormat>,
+    /// Override the media type of the feed's discovery link.
+    pub discovery_type: Option<String>,
+    /// Override the whole `Content-Type` header of the feed response.
+    pub content_type: Option<String>,
+    /// A custom renderer. When set, [`Feed::render`] calls it instead of
+    /// the built-in serializers, so an application can render any
+    /// template it likes.
+    pub renderer: Option<FeedRenderer>,
     pub items: Vec<FeedItem>,
+}
+
+impl std::fmt::Debug for Feed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Feed")
+            .field("title", &self.title)
+            .field("description", &self.description)
+            .field("link", &self.link)
+            .field("feed_url", &self.feed_url)
+            .field("language", &self.language)
+            .field("image", &self.image)
+            .field("favicon", &self.favicon)
+            .field("copyright", &self.copyright)
+            .field("generator", &self.generator)
+            .field("stylesheet", &self.stylesheet)
+            .field("updated", &self.updated)
+            .field("format", &self.format)
+            .field("discovery_type", &self.discovery_type)
+            .field("content_type", &self.content_type)
+            .field("renderer", &self.renderer.as_ref().map(|_| "…"))
+            .field("items", &self.items)
+            .finish()
+    }
+}
+
+impl Default for Feed {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            description: String::new(),
+            link: String::new(),
+            feed_url: None,
+            language: Some("en-US".to_string()),
+            image: None,
+            favicon: None,
+            copyright: None,
+            generator: None,
+            stylesheet: None,
+            updated: None,
+            format: None,
+            discovery_type: None,
+            content_type: None,
+            renderer: None,
+            items: Vec::new(),
+        }
+    }
 }
 
 impl Feed {
@@ -75,8 +263,73 @@ impl Feed {
             title: title.into(),
             description: description.into(),
             link: link.into(),
-            items: Vec::new(),
+            ..Default::default()
         }
+    }
+
+    pub fn feed_url(mut self, feed_url: impl Into<String>) -> Self {
+        self.feed_url = Some(feed_url.into());
+        self
+    }
+
+    pub fn language(mut self, language: impl Into<String>) -> Self {
+        self.language = Some(language.into());
+        self
+    }
+
+    pub fn image(mut self, image: impl Into<String>) -> Self {
+        self.image = Some(image.into());
+        self
+    }
+
+    pub fn favicon(mut self, favicon: impl Into<String>) -> Self {
+        self.favicon = Some(favicon.into());
+        self
+    }
+
+    pub fn copyright(mut self, copyright: impl Into<String>) -> Self {
+        self.copyright = Some(copyright.into());
+        self
+    }
+
+    pub fn generator(mut self, generator: impl Into<String>) -> Self {
+        self.generator = Some(generator.into());
+        self
+    }
+
+    pub fn stylesheet(mut self, stylesheet: impl Into<String>) -> Self {
+        self.stylesheet = Some(stylesheet.into());
+        self
+    }
+
+    pub fn updated(mut self, updated: DateTime<Utc>) -> Self {
+        self.updated = Some(updated);
+        self
+    }
+
+    pub fn format(mut self, format: FeedFormat) -> Self {
+        self.format = Some(format);
+        self
+    }
+
+    pub fn discovery_type(mut self, discovery_type: impl Into<String>) -> Self {
+        self.discovery_type = Some(discovery_type.into());
+        self
+    }
+
+    pub fn content_type(mut self, content_type: impl Into<String>) -> Self {
+        self.content_type = Some(content_type.into());
+        self
+    }
+
+    /// Set a custom renderer, called by [`Feed::render`] instead of the
+    /// built-in serializers.
+    pub fn renderer(
+        mut self,
+        renderer: impl Fn(&Feed) -> Result<String, FeedError> + Send + Sync + 'static,
+    ) -> Self {
+        self.renderer = Some(Arc::new(renderer));
+        self
     }
 
     pub fn item(mut self, item: FeedItem) -> Self {
@@ -89,70 +342,209 @@ impl Feed {
         self
     }
 
-    /// The feed's latest update, or now when it has no items.
-    pub fn updated(&self) -> DateTime<Utc> {
+    /// Add items converted from application models.
+    pub fn items_from<T: Feedable>(mut self, items: impl IntoIterator<Item = T>) -> Self {
         self.items
-            .iter()
-            .map(|i| i.updated)
-            .max()
-            .unwrap_or_else(Utc::now)
+            .extend(items.into_iter().map(Feedable::into_feed_item));
+        self
+    }
+
+    /// The feed's latest update: the latest item's `updated`, or the
+    /// explicit [`Feed::updated`] timestamp when the feed has no items.
+    /// `None` when the feed has no items and no explicit timestamp.
+    pub fn updated_at(&self) -> Option<DateTime<Utc>> {
+        self.items.iter().map(|i| i.updated).max().or(self.updated)
+    }
+
+    /// The feed's own URL: `feed_url` when set, otherwise the home page
+    /// URL.
+    pub fn self_url(&self) -> &str {
+        self.feed_url.as_deref().unwrap_or(&self.link)
+    }
+
+    /// The format this feed renders in by default.
+    pub fn default_format(&self) -> FeedFormat {
+        self.format.unwrap_or(FeedFormat::Rss)
+    }
+
+    /// The media type of this feed's discovery link: the
+    /// `discovery_type` override, or the default format's media type.
+    pub fn discovery_media_type(&self) -> &str {
+        self.discovery_type
+            .as_deref()
+            .unwrap_or_else(|| self.default_format().media_type())
+    }
+
+    /// A `<link rel="alternate">` tag for this feed, for a page's
+    /// `<head>`. Feed readers use it to discover the feed.
+    pub fn discovery_link(&self) -> Result<String, FeedError> {
+        let urls = self.resolved_urls()?;
+        Ok(format!(
+            "<link rel=\"alternate\" type=\"{}\" title=\"{}\" href=\"{}\">",
+            escape(self.discovery_media_type())?,
+            escape(&self.title)?,
+            escape(urls.feed.as_str())?,
+        ))
     }
 
     /// Render as RSS 2.0.
-    pub fn to_rss(&self) -> String {
-        let mut out = String::from(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\">\n<channel>\n",
+    pub fn to_rss(&self) -> Result<String, FeedError> {
+        if let Some(renderer) = &self.renderer {
+            return renderer(self);
+        }
+        let urls = self.resolved_urls()?;
+        let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+        if let Some(stylesheet) = &self.stylesheet {
+            out.push_str(&format!(
+                "<?xml-stylesheet href=\"{}\" type=\"text/xsl\"?>\n",
+                escape(&resolve_link(&urls.home, stylesheet)?)?
+            ));
+        }
+        out.push_str(
+            "<rss version=\"2.0\" xmlns:atom=\"http://www.w3.org/2005/Atom\">\n<channel>\n",
         );
         out.push_str(&format!(
-            "<title>{}</title>\n<link>{}</link>\n<description>{}</description>\n",
-            escape(&self.title),
-            escape(&self.link),
-            escape(&self.description)
+            "<atom:link href=\"{}\" rel=\"self\" type=\"application/rss+xml\"/>\n",
+            escape(urls.feed.as_str())?
         ));
+        out.push_str(&format!(
+            "<title>{}</title>\n<link>{}</link>\n<description>{}</description>\n",
+            escape(&self.title)?,
+            escape(urls.home.as_str())?,
+            escape(&self.description)?,
+        ));
+        if let Some(language) = &self.language {
+            out.push_str(&format!("<language>{}</language>\n", escape(language)?));
+        }
+        if let Some(updated) = self.updated_at() {
+            let date = rfc2822(updated)?;
+            out.push_str(&format!(
+                "<pubDate>{date}</pubDate>\n<lastBuildDate>{date}</lastBuildDate>\n"
+            ));
+        }
+        if let Some(copyright) = &self.copyright {
+            out.push_str(&format!("<copyright>{}</copyright>\n", escape(copyright)?));
+        }
+        if let Some(generator) = &self.generator {
+            out.push_str(&format!("<generator>{}</generator>\n", escape(generator)?));
+        }
+        if let Some(image) = &self.image {
+            out.push_str("<image>\n");
+            out.push_str(&format!(
+                "<url>{}</url>\n<title>{}</title>\n<link>{}</link>\n",
+                escape(&resolve_link(&urls.home, image)?)?,
+                escape(&self.title)?,
+                escape(urls.home.as_str())?,
+            ));
+            out.push_str("</image>\n");
+        }
         for item in &self.items {
+            let id = resolve_id(&urls.home, &item.id)?;
+            let link = resolve_link(&urls.home, &item.link)?;
+            let is_permalink = Url::parse(&id)
+                .map(|u| matches!(u.scheme(), "http" | "https"))
+                .unwrap_or(false);
             out.push_str("<item>\n");
-            out.push_str(&format!("<title>{}</title>\n", escape(&item.title)));
-            out.push_str(&format!("<link>{}</link>\n", escape(&item.link)));
-            out.push_str(&format!("<guid>{}</guid>\n", escape(&item.id)));
-            if let Some(summary) = &item.summary {
-                out.push_str(&format!("<description>{}</description>\n", escape(summary)));
+            out.push_str(&format!("<title>{}</title>\n", escape(&item.title)?));
+            out.push_str(&format!("<link>{}</link>\n", escape(&link)?));
+            out.push_str(&format!(
+                "<guid isPermaLink=\"{}\">{}</guid>\n",
+                is_permalink,
+                escape(&id)?
+            ));
+            if let Some(description) = item.summary.as_ref().or(item.content.as_ref()) {
+                out.push_str(&format!(
+                    "<description>{}</description>\n",
+                    escape(description)?
+                ));
             }
-            if let Some(author) = &item.author {
-                out.push_str(&format!("<author>{}</author>\n", escape(author)));
+            if item.author.is_some() || item.author_email.is_some() {
+                out.push_str(&format!(
+                    "<author>{}</author>\n",
+                    escape(&rss_author(item))?
+                ));
             }
             out.push_str(&format!(
                 "<pubDate>{}</pubDate>\n",
-                item.published
-                    .unwrap_or(item.updated)
-                    .format("%a, %d %b %Y %H:%M:%S GMT")
+                rfc2822(item.published.unwrap_or(item.updated))?
             ));
+            for category in &item.categories {
+                out.push_str(&format!("<category>{}</category>\n", escape(category)?));
+            }
+            if let Some(enclosure) = &item.enclosure {
+                out.push_str(&format!(
+                    "<enclosure url=\"{}\" length=\"{}\" type=\"{}\"/>\n",
+                    escape(&resolve_link(&urls.home, &enclosure.url)?)?,
+                    enclosure.length,
+                    escape(&enclosure.mime_type)?,
+                ));
+            }
             out.push_str("</item>\n");
         }
         out.push_str("</channel>\n</rss>\n");
-        out
+        Ok(out)
     }
 
     /// Render as Atom 1.0.
-    pub fn to_atom(&self) -> String {
-        let mut out = String::from(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\">\n",
-        );
-        out.push_str(&format!("<title>{}</title>\n", escape(&self.title)));
+    pub fn to_atom(&self) -> Result<String, FeedError> {
+        if let Some(renderer) = &self.renderer {
+            return renderer(self);
+        }
+        let urls = self.resolved_urls()?;
+        let Some(updated) = self.updated_at() else {
+            return Err(FeedError::MissingUpdated);
+        };
+        let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+        if let Some(stylesheet) = &self.stylesheet {
+            out.push_str(&format!(
+                "<?xml-stylesheet href=\"{}\" type=\"text/xsl\"?>\n",
+                escape(&resolve_link(&urls.home, stylesheet)?)?
+            ));
+        }
+        out.push_str("<feed xmlns=\"http://www.w3.org/2005/Atom\"");
+        if let Some(language) = &self.language {
+            out.push_str(&format!(" xml:lang=\"{}\"", escape(language)?));
+        }
+        out.push_str(">\n");
+        out.push_str(&format!("<title>{}</title>\n", escape(&self.title)?));
+        if !self.description.is_empty() {
+            out.push_str(&format!(
+                "<subtitle>{}</subtitle>\n",
+                escape(&self.description)?
+            ));
+        }
         out.push_str(&format!(
-            "<subtitle>{}</subtitle>\n",
-            escape(&self.description)
+            "<link rel=\"self\" href=\"{}\"/>\n",
+            escape(urls.feed.as_str())?
         ));
-        out.push_str(&format!("<link href=\"{}\"/>\n", escape(&self.link)));
-        out.push_str(&format!("<id>{}</id>\n", escape(&self.link)));
         out.push_str(&format!(
-            "<updated>{}</updated>\n",
-            self.updated().to_rfc3339()
+            "<link rel=\"alternate\" href=\"{}\"/>\n",
+            escape(urls.home.as_str())?
         ));
+        out.push_str(&format!("<id>{}</id>\n", escape(urls.feed.as_str())?));
+        out.push_str(&format!("<updated>{}</updated>\n", updated.to_rfc3339()));
+        if let Some(copyright) = &self.copyright {
+            out.push_str(&format!("<rights>{}</rights>\n", escape(copyright)?));
+        }
+        if let Some(image) = &self.image {
+            out.push_str(&format!(
+                "<logo>{}</logo>\n",
+                escape(&resolve_link(&urls.home, image)?)?
+            ));
+        }
+        if let Some(generator) = &self.generator {
+            out.push_str(&format!("<generator>{}</generator>\n", escape(generator)?));
+        }
         for item in &self.items {
+            let id = resolve_id(&urls.home, &item.id)?;
+            let link = resolve_link(&urls.home, &item.link)?;
             out.push_str("<entry>\n");
-            out.push_str(&format!("<title>{}</title>\n", escape(&item.title)));
-            out.push_str(&format!("<link href=\"{}\"/>\n", escape(&item.link)));
-            out.push_str(&format!("<id>{}</id>\n", escape(&item.id)));
+            out.push_str(&format!("<title>{}</title>\n", escape(&item.title)?));
+            out.push_str(&format!(
+                "<link rel=\"alternate\" href=\"{}\"/>\n",
+                escape(&link)?
+            ));
+            out.push_str(&format!("<id>{}</id>\n", escape(&id)?));
             out.push_str(&format!(
                 "<updated>{}</updated>\n",
                 item.updated.to_rfc3339()
@@ -164,72 +556,239 @@ impl Feed {
                 ));
             }
             if let Some(summary) = &item.summary {
-                out.push_str(&format!("<summary>{}</summary>\n", escape(summary)));
+                out.push_str(&format!(
+                    "<summary type=\"html\">{}</summary>\n",
+                    escape(summary)?
+                ));
             }
             if let Some(content) = &item.content {
                 out.push_str(&format!(
                     "<content type=\"html\">{}</content>\n",
-                    escape(content)
+                    escape(content)?
                 ));
             }
-            if let Some(author) = &item.author {
+            if item.author.is_some() || item.author_email.is_some() {
+                out.push_str("<author>\n");
+                if let Some(author) = &item.author {
+                    out.push_str(&format!("<name>{}</name>\n", escape(author)?));
+                }
+                if let Some(email) = &item.author_email {
+                    out.push_str(&format!("<email>{}</email>\n", escape(email)?));
+                }
+                out.push_str("</author>\n");
+            }
+            for category in &item.categories {
+                out.push_str(&format!("<category term=\"{}\"/>\n", escape(category)?));
+            }
+            if let Some(enclosure) = &item.enclosure {
                 out.push_str(&format!(
-                    "<author><name>{}</name></author>\n",
-                    escape(author)
+                    "<link rel=\"enclosure\" href=\"{}\" length=\"{}\" type=\"{}\"/>\n",
+                    escape(&resolve_link(&urls.home, &enclosure.url)?)?,
+                    enclosure.length,
+                    escape(&enclosure.mime_type)?,
                 ));
             }
             out.push_str("</entry>\n");
         }
         out.push_str("</feed>\n");
-        out
+        Ok(out)
     }
 
     /// Render as JSON Feed 1.1.
-    pub fn to_json(&self) -> String {
-        let items: Vec<_> = self
-            .items
-            .iter()
-            .map(|item| {
-                let mut object = json!({
-                    "id": item.id,
-                    "title": item.title,
-                    "url": item.link,
-                    "date_modified": item.updated.to_rfc3339(),
-                });
-                if let Some(summary) = &item.summary {
-                    object["summary"] = json!(summary);
-                }
-                if let Some(content) = &item.content {
-                    object["content_html"] = json!(content);
-                }
-                if let Some(published) = item.published {
-                    object["date_published"] = json!(published.to_rfc3339());
-                }
-                if let Some(author) = &item.author {
-                    object["author"] = json!({ "name": author });
-                }
-                object
-            })
-            .collect();
-        serde_json::to_string_pretty(&json!({
+    pub fn to_json(&self) -> Result<String, FeedError> {
+        if let Some(renderer) = &self.renderer {
+            return renderer(self);
+        }
+        let urls = self.resolved_urls()?;
+        let mut items = Vec::with_capacity(self.items.len());
+        for item in &self.items {
+            let mut object = json!({
+                "id": resolve_id(&urls.home, &item.id)?,
+                "title": item.title,
+                "url": resolve_link(&urls.home, &item.link)?,
+                "date_modified": item.updated.to_rfc3339(),
+            });
+            if let Some(summary) = &item.summary {
+                object["summary"] = json!(summary);
+            }
+            if let Some(content) = item.content.as_ref().or(item.summary.as_ref()) {
+                object["content_html"] = json!(content);
+            }
+            if let Some(published) = item.published {
+                object["date_published"] = json!(published.to_rfc3339());
+            }
+            if let Some(author) = &item.author {
+                object["authors"] = json!([{ "name": author }]);
+            }
+            if let Some(image) = &item.image {
+                object["image"] = json!(resolve_link(&urls.home, image)?);
+            }
+            if let Some(enclosure) = &item.enclosure {
+                object["attachments"] = json!([{
+                    "url": resolve_link(&urls.home, &enclosure.url)?,
+                    "mime_type": enclosure.mime_type,
+                    "size_in_bytes": enclosure.length,
+                }]);
+            }
+            if !item.categories.is_empty() {
+                object["tags"] = json!(item.categories);
+            }
+            items.push(object);
+        }
+        let mut feed = json!({
             "version": "https://jsonfeed.org/version/1.1",
             "title": self.title,
-            "description": self.description,
-            "home_page_url": self.link,
-            "feed_url": self.link,
+            "home_page_url": urls.home.as_str(),
+            "feed_url": urls.feed.as_str(),
             "items": items,
-        }))
-        .unwrap_or_default()
+        });
+        if !self.description.is_empty() {
+            feed["description"] = json!(self.description);
+        }
+        if let Some(language) = &self.language {
+            feed["language"] = json!(language);
+        }
+        if let Some(image) = &self.image {
+            feed["icon"] = json!(resolve_link(&urls.home, image)?);
+        }
+        if let Some(favicon) = &self.favicon {
+            feed["favicon"] = json!(resolve_link(&urls.home, favicon)?);
+        }
+        let mut authors: Vec<&str> = Vec::new();
+        for item in &self.items {
+            if let Some(author) = &item.author {
+                if !authors.contains(&author.as_str()) {
+                    authors.push(author.as_str());
+                }
+            }
+        }
+        if !authors.is_empty() {
+            feed["authors"] = json!(authors
+                .iter()
+                .map(|name| json!({ "name": name }))
+                .collect::<Vec<_>>());
+        }
+        serde_json::to_string_pretty(&feed)
+            .map_err(|error| FeedError::Serialization(error.to_string()))
     }
 
-    /// Render in the requested format, with its media type.
-    pub fn render(&self, format: FeedFormat) -> (String, &'static str) {
-        match format {
-            FeedFormat::Rss => (self.to_rss(), "application/rss+xml"),
-            FeedFormat::Atom => (self.to_atom(), "application/atom+xml"),
-            FeedFormat::Json => (self.to_json(), "application/feed+json"),
+    /// Render in the requested format, with its media type. When a
+    /// custom renderer is set, it renders instead and the format is
+    /// ignored.
+    pub fn render(&self, format: FeedFormat) -> Result<(String, &'static str), FeedError> {
+        if let Some(renderer) = &self.renderer {
+            let body = renderer(self)?;
+            return Ok((body, format.media_type()));
         }
+        let body = match format {
+            FeedFormat::Rss => self.to_rss()?,
+            FeedFormat::Atom => self.to_atom()?,
+            FeedFormat::Json => self.to_json()?,
+        };
+        Ok((body, format.media_type()))
     }
+
+    /// Render in the feed's default format.
+    pub fn render_default(&self) -> Result<(String, &'static str), FeedError> {
+        self.render(self.default_format())
+    }
+
+    /// Render as an HTTP response in the requested format, with the
+    /// feed's `content_type` override when set.
+    pub fn to_response(&self, format: FeedFormat) -> Result<Response, FeedError> {
+        let (body, media_type) = self.render(format)?;
+        let content_type = self
+            .content_type
+            .clone()
+            .unwrap_or_else(|| format!("{media_type}; charset=utf-8"));
+        Ok(Response::new(body).with_header("content-type", content_type))
+    }
+
+    /// Parse and validate the home page and feed URLs. Both must be
+    /// absolute HTTP or HTTPS URLs; a relative feed URL resolves against
+    /// the home page URL.
+    fn resolved_urls(&self) -> Result<ResolvedUrls, FeedError> {
+        let home = Url::parse(&self.link).map_err(|_| FeedError::InvalidUrl(self.link.clone()))?;
+        if !matches!(home.scheme(), "http" | "https") {
+            return Err(FeedError::InvalidScheme(self.link.clone()));
+        }
+        let feed_raw = self.self_url();
+        let feed = match Url::parse(feed_raw) {
+            Ok(url) => url,
+            Err(_) => home
+                .join(feed_raw)
+                .map_err(|_| FeedError::InvalidUrl(feed_raw.to_string()))?,
+        };
+        if !matches!(feed.scheme(), "http" | "https") {
+            return Err(FeedError::InvalidScheme(feed_raw.to_string()));
+        }
+        Ok(ResolvedUrls { home, feed })
+    }
+}
+
+/// The home page and feed URLs, parsed and validated.
+struct ResolvedUrls {
+    home: Url,
+    feed: Url,
+}
+
+/// Resolve an item id: absolute ids stay unchanged, relative ids
+/// resolve against the feed's origin.
+fn resolve_id(home: &Url, id: &str) -> Result<String, FeedError> {
+    if Url::parse(id).is_ok() {
+        return Ok(id.to_string());
+    }
+    let origin = home.origin().ascii_serialization();
+    let joined = format!("{}/{}", origin, id.trim_start_matches('/'));
+    Url::parse(&joined)
+        .map(|url| url.to_string())
+        .map_err(|_| FeedError::InvalidUrl(id.to_string()))
+}
+
+/// Resolve an item link, enclosure, or image URL: absolute HTTP(S)
+/// URLs stay unchanged, relative URLs join against the home page URL.
+/// Any other scheme (such as `javascript:` or `ftp:`) is rejected:
+/// a feed link a reader turns into a hyperlink must be a web URL.
+fn resolve_link(home: &Url, link: &str) -> Result<String, FeedError> {
+    if let Ok(url) = Url::parse(link) {
+        if !matches!(url.scheme(), "http" | "https") {
+            return Err(FeedError::InvalidScheme(link.to_string()));
+        }
+        return Ok(url.to_string());
+    }
+    home.join(link)
+        .map(|url| url.to_string())
+        .map_err(|_| FeedError::InvalidUrl(link.to_string()))
+}
+
+/// The RSS `<author>` value: `Name <email>`, the name alone, or the
+/// email alone, matching the upstream rendering.
+fn rss_author(item: &FeedItem) -> String {
+    match (&item.author, &item.author_email) {
+        (Some(name), Some(email)) => format!("{name} <{email}>"),
+        (Some(name), None) => name.clone(),
+        (None, Some(email)) => email.clone(),
+        (None, None) => String::new(),
+    }
+}
+
+/// Format a date as RFC 2822 (`Wed, 02 Dec 2026 11:05:38 GMT`) for RSS.
+/// RSS needs a four-digit year.
+fn rfc2822(when: DateTime<Utc>) -> Result<String, FeedError> {
+    if !(1000..=9999).contains(&when.year()) {
+        return Err(FeedError::TimestampOutOfRange(when));
+    }
+    Ok(when.format("%a, %d %b %Y %H:%M:%S GMT").to_string())
+}
+
+/// Render discovery links for several feeds, in the order given,
+/// without loading entries.
+pub fn discovery_links(feeds: &[&Feed]) -> Result<String, FeedError> {
+    let mut links = Vec::with_capacity(feeds.len());
+    for feed in feeds {
+        links.push(feed.discovery_link()?);
+    }
+    Ok(links.join("\n"))
 }
 
 /// A feed output format.
@@ -250,10 +809,25 @@ impl FeedFormat {
             _ => FeedFormat::Rss,
         }
     }
+
+    /// The media type of a response in this format.
+    pub fn media_type(&self) -> &'static str {
+        match self {
+            FeedFormat::Rss => "application/rss+xml",
+            FeedFormat::Atom => "application/atom+xml",
+            FeedFormat::Json => "application/feed+json",
+        }
+    }
 }
 
-/// Escape text for XML element content and attribute values.
-pub fn escape(text: &str) -> String {
+/// Escape text for XML element content and attribute values, rejecting
+/// characters XML 1.0 forbids instead of emitting invalid XML.
+pub fn escape(text: &str) -> Result<String, FeedError> {
+    for c in text.chars() {
+        if is_forbidden_xml_char(c) {
+            return Err(FeedError::InvalidXmlCharacter(c));
+        }
+    }
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
@@ -265,7 +839,19 @@ pub fn escape(text: &str) -> String {
             _ => out.push(c),
         }
     }
-    out
+    Ok(out)
+}
+
+/// XML 1.0 allows tab, newline, and carriage return, U+0020–U+D7FF,
+/// U+E000–U+FFFD, and U+10000–U+10FFFF. Everything else is forbidden.
+fn is_forbidden_xml_char(c: char) -> bool {
+    let n = c as u32;
+    !(n == 0x9
+        || n == 0xA
+        || n == 0xD
+        || (0x20..=0xD7FF).contains(&n)
+        || (0xE000..=0xFFFD).contains(&n)
+        || (0x10000..=0x10FFFF).contains(&n))
 }
 
 #[cfg(test)]
@@ -275,50 +861,339 @@ mod tests {
 
     fn sample() -> Feed {
         let at = Utc.with_ymd_and_hms(2026, 12, 2, 11, 5, 38).unwrap();
-        Feed::new("My Blog", "Posts & news", "https://example.com").item(
-            FeedItem::new("1", "Hello <World>", "https://example.com/hello")
-                .summary("First & best")
-                .content("<p>Hello</p>")
-                .author("Taylor")
-                .updated(at)
-                .published(at),
-        )
+        Feed::new("My Blog", "Posts & news", "https://example.com")
+            .feed_url("https://example.com/feed")
+            .language("en-US")
+            .copyright("© 2026 Example")
+            .generator("rupirate-feed 0.1.0")
+            .image("https://example.com/logo.png")
+            .item(
+                FeedItem::new("1", "Hello <World>", "https://example.com/hello")
+                    .summary("First & best")
+                    .content("<p>Hello</p>")
+                    .author("Taylor")
+                    .author_email("taylor@example.com")
+                    .category("Rust")
+                    .category("News")
+                    .enclosure(Enclosure::new(
+                        "https://example.com/hello.mp3",
+                        "audio/mpeg",
+                        1234,
+                    ))
+                    .image("https://example.com/hello.png")
+                    .updated(at)
+                    .published(at),
+            )
     }
 
     #[test]
-    fn rss_escapes_and_dates() {
-        let rss = sample().to_rss();
+    fn rss_renders_full_feed() {
+        let rss = sample().to_rss().unwrap();
         assert!(rss.contains("<title>My Blog</title>"));
         assert!(rss.contains("<description>Posts &amp; news</description>"));
+        assert!(rss.contains("<language>en-US</language>"));
+        assert!(rss.contains("<pubDate>Wed, 02 Dec 2026 11:05:38 GMT</pubDate>"));
+        assert!(rss.contains("<lastBuildDate>Wed, 02 Dec 2026 11:05:38 GMT</lastBuildDate>"));
+        assert!(rss.contains("<copyright>© 2026 Example</copyright>"));
+        assert!(rss.contains("<generator>rupirate-feed 0.1.0</generator>"));
+        assert!(rss.contains("<atom:link href=\"https://example.com/feed\" rel=\"self\" type=\"application/rss+xml\"/>"));
+        assert!(rss.contains("<url>https://example.com/logo.png</url>"));
         assert!(rss.contains("<title>Hello &lt;World&gt;</title>"));
         assert!(rss.contains("<description>First &amp; best</description>"));
-        assert!(rss.contains("<pubDate>Wed, 02 Dec 2026 11:05:38 GMT</pubDate>"));
-        assert!(rss.contains("<guid>1</guid>"));
+        assert!(rss.contains("<author>Taylor &lt;taylor@example.com&gt;</author>"));
+        assert!(rss.contains("<guid isPermaLink=\"true\">https://example.com/1</guid>"));
+        assert!(rss.contains("<category>Rust</category>"));
+        assert!(rss.contains("<category>News</category>"));
+        assert!(rss.contains("<enclosure url=\"https://example.com/hello.mp3\" length=\"1234\" type=\"audio/mpeg\"/>"));
+    }
+
+    #[test]
+    fn rss_description_falls_back_to_content() {
+        let feed = Feed::new("Blog", "d", "https://example.com")
+            .item(FeedItem::new("1", "Hi", "https://example.com/hi").content("<p>Body</p>"));
+        assert!(feed
+            .to_rss()
+            .unwrap()
+            .contains("<description>&lt;p&gt;Body&lt;/p&gt;</description>"));
     }
 
     #[test]
     fn atom_renders_entries() {
-        let atom = sample().to_atom();
-        assert!(atom.contains("<feed xmlns=\"http://www.w3.org/2005/Atom\">"));
+        let atom = sample().to_atom().unwrap();
+        assert!(atom.contains("<feed xmlns=\"http://www.w3.org/2005/Atom\" xml:lang=\"en-US\">"));
+        assert!(atom.contains("<subtitle>Posts &amp; news</subtitle>"));
+        assert!(atom.contains("<link rel=\"self\" href=\"https://example.com/feed\"/>"));
+        assert!(atom.contains("<link rel=\"alternate\" href=\"https://example.com/\"/>"));
+        assert!(atom.contains("<id>https://example.com/feed</id>"));
         assert!(atom.contains("<updated>2026-12-02T11:05:38+00:00</updated>"));
+        assert!(atom.contains("<rights>© 2026 Example</rights>"));
+        assert!(atom.contains("<logo>https://example.com/logo.png</logo>"));
         assert!(atom.contains("<content type=\"html\">&lt;p&gt;Hello&lt;/p&gt;</content>"));
-        assert!(atom.contains("<author><name>Taylor</name></author>"));
+        assert!(atom.contains("<summary type=\"html\">First &amp; best</summary>"));
+        assert!(atom.contains("<name>Taylor</name>"));
+        assert!(atom.contains("<email>taylor@example.com</email>"));
+        assert!(atom.contains("<category term=\"Rust\"/>"));
+        assert!(atom.contains("<link rel=\"enclosure\" href=\"https://example.com/hello.mp3\" length=\"1234\" type=\"audio/mpeg\"/>"));
+        assert!(atom.contains("<id>https://example.com/1</id>"));
+    }
+
+    #[test]
+    fn atom_empty_feed_needs_explicit_updated() {
+        let feed = Feed::new("Blog", "d", "https://example.com");
+        assert_eq!(feed.to_atom().unwrap_err(), FeedError::MissingUpdated);
+        let at = Utc.with_ymd_and_hms(2026, 12, 2, 11, 5, 38).unwrap();
+        let feed = Feed::new("Blog", "d", "https://example.com").updated(at);
+        let atom = feed.to_atom().unwrap();
+        assert!(atom.contains("<updated>2026-12-02T11:05:38+00:00</updated>"));
+    }
+
+    #[test]
+    fn atom_uses_latest_item_even_with_explicit_updated() {
+        let at = Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap();
+        let later = Utc.with_ymd_and_hms(2026, 12, 2, 11, 5, 38).unwrap();
+        let feed = Feed::new("Blog", "d", "https://example.com")
+            .updated(at)
+            .item(FeedItem::new("1", "Hi", "https://example.com/hi").updated(later));
+        assert!(feed
+            .to_atom()
+            .unwrap()
+            .contains("<updated>2026-12-02T11:05:38+00:00</updated>"));
     }
 
     #[test]
     fn json_feed_parses_back() {
-        let parsed: serde_json::Value = serde_json::from_str(&sample().to_json()).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&sample().to_json().unwrap()).unwrap();
         assert_eq!(parsed["version"], "https://jsonfeed.org/version/1.1");
+        assert_eq!(parsed["home_page_url"], "https://example.com/");
+        assert_eq!(parsed["feed_url"], "https://example.com/feed");
+        assert_eq!(parsed["language"], "en-US");
+        assert_eq!(parsed["icon"], "https://example.com/logo.png");
+        assert_eq!(parsed["authors"][0]["name"], "Taylor");
+        assert_eq!(parsed["items"][0]["id"], "https://example.com/1");
         assert_eq!(parsed["items"][0]["title"], "Hello <World>");
         assert_eq!(parsed["items"][0]["content_html"], "<p>Hello</p>");
-        assert_eq!(parsed["items"][0]["author"]["name"], "Taylor");
+        assert_eq!(parsed["items"][0]["summary"], "First & best");
+        assert_eq!(parsed["items"][0]["authors"][0]["name"], "Taylor");
+        assert_eq!(parsed["items"][0]["image"], "https://example.com/hello.png");
+        assert_eq!(
+            parsed["items"][0]["attachments"][0]["mime_type"],
+            "audio/mpeg"
+        );
+        assert_eq!(parsed["items"][0]["attachments"][0]["size_in_bytes"], 1234);
+        assert_eq!(
+            parsed["items"][0]["tags"],
+            serde_json::json!(["Rust", "News"])
+        );
     }
 
     #[test]
-    fn format_names() {
+    fn relative_ids_and_links_resolve() {
+        let feed = Feed::new("Blog", "d", "https://example.com/blog/").item(
+            FeedItem::new("42", "Hi", "post/42")
+                .updated(Utc.with_ymd_and_hms(2026, 12, 2, 11, 5, 38).unwrap()),
+        );
+        let atom = feed.to_atom().unwrap();
+        assert!(atom.contains("<id>https://example.com/42</id>"));
+        assert!(
+            atom.contains("<link rel=\"alternate\" href=\"https://example.com/blog/post/42\"/>")
+        );
+        let rss = feed.to_rss().unwrap();
+        assert!(rss.contains("<guid isPermaLink=\"true\">https://example.com/42</guid>"));
+    }
+
+    #[test]
+    fn absolute_and_urn_ids_stay_unchanged() {
+        let feed = Feed::new("Blog", "d", "https://example.com").item(
+            FeedItem::new("urn:post:42", "Hi", "https://example.com/hi")
+                .updated(Utc.with_ymd_and_hms(2026, 12, 2, 11, 5, 38).unwrap()),
+        );
+        let atom = feed.to_atom().unwrap();
+        assert!(atom.contains("<id>urn:post:42</id>"));
+        let rss = feed.to_rss().unwrap();
+        assert!(rss.contains("<guid isPermaLink=\"false\">urn:post:42</guid>"));
+    }
+
+    #[test]
+    fn ids_with_spaces_are_percent_encoded() {
+        let feed = Feed::new("Blog", "d", "https://example.com").item(FeedItem::new(
+            "my post",
+            "Hi",
+            "https://example.com/hi",
+        ));
+        assert!(feed
+            .to_atom()
+            .unwrap()
+            .contains("<id>https://example.com/my%20post</id>"));
+    }
+
+    #[test]
+    fn non_web_item_links_are_rejected() {
+        for bad in [
+            "javascript:alert(1)",
+            "ftp://example.com/x.mp3",
+            "data:text/html,<b>x</b>",
+        ] {
+            let feed =
+                Feed::new("Blog", "d", "https://example.com").item(FeedItem::new("1", "Hi", bad));
+            assert!(
+                matches!(feed.to_rss().unwrap_err(), FeedError::InvalidScheme(_)),
+                "{bad} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn empty_rss_and_json_feeds_render() {
+        let feed = Feed::new("Blog", "d", "https://example.com");
+        let rss = feed.to_rss().unwrap();
+        assert!(rss.contains("<channel>"));
+        assert!(!rss.contains("<pubDate>"));
+        let parsed: serde_json::Value = serde_json::from_str(&feed.to_json().unwrap()).unwrap();
+        assert_eq!(parsed["items"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn invalid_urls_are_errors_not_silent_garbage() {
+        let feed = Feed::new("Blog", "d", "not a url");
+        assert_eq!(
+            feed.to_rss().unwrap_err(),
+            FeedError::InvalidUrl("not a url".to_string())
+        );
+        let feed = Feed::new("Blog", "d", "ftp://example.com");
+        assert_eq!(
+            feed.to_rss().unwrap_err(),
+            FeedError::InvalidScheme("ftp://example.com".to_string())
+        );
+        let feed = Feed::new("Blog", "d", "javascript:alert(1)");
+        assert!(matches!(
+            feed.to_rss().unwrap_err(),
+            FeedError::InvalidScheme(_)
+        ));
+    }
+
+    #[test]
+    fn forbidden_xml_characters_are_rejected() {
+        let feed = Feed::new("T\x01tle", "d", "https://example.com");
+        assert_eq!(
+            feed.to_rss().unwrap_err(),
+            FeedError::InvalidXmlCharacter('\u{1}')
+        );
+        let feed = Feed::new("Blog", "d", "https://example.com").item(FeedItem::new(
+            "1",
+            "Hi\u{0}",
+            "https://example.com/hi",
+        ));
+        assert_eq!(
+            feed.to_atom().unwrap_err(),
+            FeedError::InvalidXmlCharacter('\u{0}')
+        );
+        // Tab, newline, and carriage return are allowed in XML 1.0.
+        let feed = Feed::new("A\tB\nC", "d", "https://example.com");
+        assert!(feed.to_rss().is_ok());
+    }
+
+    #[test]
+    fn rss_rejects_dates_without_a_four_digit_year() {
+        let at = Utc.with_ymd_and_hms(999, 1, 1, 0, 0, 0).unwrap();
+        let feed = Feed::new("Blog", "d", "https://example.com")
+            .item(FeedItem::new("1", "Hi", "https://example.com/hi").updated(at));
+        assert_eq!(
+            feed.to_rss().unwrap_err(),
+            FeedError::TimestampOutOfRange(at)
+        );
+        // Atom and JSON use RFC 3339, so the same date renders fine.
+        assert!(feed.to_atom().is_ok());
+        assert!(feed.to_json().is_ok());
+    }
+
+    #[test]
+    fn discovery_links_render_in_order() {
+        let rss = Feed::new("Blog", "d", "https://example.com")
+            .feed_url("https://example.com/feed")
+            .format(FeedFormat::Rss);
+        let json = Feed::new("Blog JSON", "d", "https://example.com")
+            .feed_url("https://example.com/feed.json")
+            .format(FeedFormat::Json);
+        let links = discovery_links(&[&rss, &json]).unwrap();
+        assert!(links.contains("<link rel=\"alternate\" type=\"application/rss+xml\" title=\"Blog\" href=\"https://example.com/feed\">"));
+        assert!(links.contains("<link rel=\"alternate\" type=\"application/feed+json\" title=\"Blog JSON\" href=\"https://example.com/feed.json\">"));
+        assert!(links.find("rss+xml").unwrap() < links.find("feed+json").unwrap());
+    }
+
+    #[test]
+    fn discovery_type_override_is_used() {
+        let feed =
+            Feed::new("Blog", "d", "https://example.com").discovery_type("application/rss+xml");
+        assert_eq!(feed.discovery_media_type(), "application/rss+xml");
+    }
+
+    #[test]
+    fn custom_renderer_replaces_built_in_serializers() {
+        let feed = Feed::new("Blog", "d", "https://example.com")
+            .renderer(|feed| Ok(format!("<custom>{}</custom>", feed.title)));
+        let (body, media_type) = feed.render(FeedFormat::Atom).unwrap();
+        assert_eq!(body, "<custom>Blog</custom>");
+        assert_eq!(media_type, "application/atom+xml");
+    }
+
+    #[test]
+    fn feedable_models_convert_to_items() {
+        struct Post {
+            slug: String,
+            title: String,
+        }
+        impl Feedable for Post {
+            fn into_feed_item(self) -> FeedItem {
+                FeedItem::new(
+                    self.slug.clone(),
+                    self.title,
+                    format!("/posts/{}", self.slug),
+                )
+            }
+        }
+        let feed = Feed::new("Blog", "d", "https://example.com").items_from(vec![Post {
+            slug: "hello".to_string(),
+            title: "Hello".to_string(),
+        }]);
+        assert_eq!(feed.items.len(), 1);
+        assert_eq!(feed.items[0].id, "hello");
+    }
+
+    #[test]
+    fn stylesheet_instruction_is_rendered_for_xml_only() {
+        let feed = Feed::new("Blog", "d", "https://example.com")
+            .stylesheet("/feed.xsl")
+            .item(FeedItem::new("1", "Hi", "https://example.com/hi"));
+        let rss = feed.to_rss().unwrap();
+        assert!(rss.contains(
+            "<?xml-stylesheet href=\"https://example.com/feed.xsl\" type=\"text/xsl\"?>"
+        ));
+        let atom = feed.to_atom().unwrap();
+        assert!(atom.contains(
+            "<?xml-stylesheet href=\"https://example.com/feed.xsl\" type=\"text/xsl\"?>"
+        ));
+        let json = feed.to_json().unwrap();
+        assert!(!json.contains("xml-stylesheet"));
+    }
+
+    #[test]
+    fn format_names_and_media_types() {
         assert_eq!(FeedFormat::from_name("atom"), FeedFormat::Atom);
         assert_eq!(FeedFormat::from_name("JSON"), FeedFormat::Json);
         assert_eq!(FeedFormat::from_name("rss"), FeedFormat::Rss);
         assert_eq!(FeedFormat::from_name("other"), FeedFormat::Rss);
+        assert_eq!(FeedFormat::Rss.media_type(), "application/rss+xml");
+        assert_eq!(FeedFormat::Atom.media_type(), "application/atom+xml");
+        assert_eq!(FeedFormat::Json.media_type(), "application/feed+json");
+    }
+
+    #[test]
+    fn render_default_uses_the_feed_format() {
+        let feed = Feed::new("Blog", "d", "https://example.com")
+            .format(FeedFormat::Json)
+            .item(FeedItem::new("1", "Hi", "https://example.com/hi"));
+        let (body, media_type) = feed.render_default().unwrap();
+        assert_eq!(media_type, "application/feed+json");
+        assert!(body.contains("\"version\": \"https://jsonfeed.org/version/1.1\""));
     }
 }

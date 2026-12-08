@@ -23,14 +23,21 @@ name = "rupirate_honeypot"
 path = "src/lib.rs"
 
 [dependencies]
-laravel-rust = { version = "0.1", default-features = false }
+# `minijinja` is on so the provider can register the `honeypot_fields`
+# template helper. It is a default feature of the framework, so this
+# changes nothing for applications that already render views.
+laravel-rust = { version = "0.2", default-features = false, features = ["minijinja"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 hmac = "0.12"
 sha2 = "0.10"
 hex = "0.4"
 subtle = "2"
+# A real random secret and random field-name suffixes need OS entropy;
+# `getrandom` is the small, standard way to get it. The crate never
+# falls back to time or process id as a secret.
+getrandom = "0.4"
 
 [dev-dependencies]
-laravel-rust = { version = "0.1", default-features = false }
+laravel-rust = { version = "0.2", default-features = false, features = ["minijinja"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

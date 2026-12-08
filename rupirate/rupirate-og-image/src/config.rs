@@ -1,5 +1,7 @@
 use laravel::config::Section;
 
+use crate::og_image::OutputFormat;
+
 /// Configuration for the og-image package.
 ///
 /// Read from the environment when the provider's `config` hook runs.
@@ -31,7 +33,32 @@ pub struct OgImageConfig {
     /// Default subtitle font size in pixels.
     #[env("OG_IMAGE_SUBTITLE_SIZE", default = 36.0)]
     pub subtitle_size: f32,
-    /// Default output format: `png` or `svg`.
+    /// Default output format: `png`, `jpg` (JPEG), `webp`, or `svg`.
     #[env("OG_IMAGE_FORMAT", default = "png")]
     pub format: String,
+    /// JPEG quality (1-100) used for JPEG output. WebP output is
+    /// lossless; PNG and SVG ignore this.
+    #[env("OG_IMAGE_QUALITY", default = 90)]
+    pub quality: u8,
+    /// Directory cached images are written to by `generate_cached` and
+    /// served from by the `GET /og-image/{file}` route.
+    #[env("OG_IMAGE_CACHE_PATH", default = "storage/app/og-images")]
+    pub cache_path: String,
+    /// Serve cached images at `GET /og-image/{file}`. Set to false when
+    /// the application serves the files itself or defines its own route.
+    #[env("OG_IMAGE_SERVE_ROUTE", default = true)]
+    pub serve_route: bool,
+}
+
+impl OgImageConfig {
+    /// The configured output format, parsed; falls back to PNG on a bad
+    /// value instead of failing startup.
+    pub fn output_format(&self) -> OutputFormat {
+        OutputFormat::from_name(&self.format).unwrap_or(OutputFormat::Png)
+    }
+
+    /// JPEG quality clamped to 1-100.
+    pub fn jpeg_quality(&self) -> u8 {
+        self.quality.clamp(1, 100)
+    }
 }

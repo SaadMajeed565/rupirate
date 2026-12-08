@@ -8,3 +8,22 @@
   (`a4`, `letter`, `legal`, `a5`, `a3`; portrait/landscape),
   `render` to PDF bytes, `save`, `download`, `stream`, `warnings`.
 - Rendering via printpdf 0.8's HTML engine — no browser, no Chrome.
+- `load_file` on the factory and on `Document`; `output()` as the
+  upstream name for `render`; `set_warnings` to drop renderer warnings.
+- Fourteen paper sizes: A0, A1, A2, A3, A4, A5, A6, B4, B5, Letter,
+  Legal, Executive, Folio, Tabloid.
+- Images: base64 data-URI images embedded automatically, `add_image`
+  for application-supplied bytes (PNG, JPEG, GIF, WebP, BMP via
+  printpdf features). Remote images are never fetched.
+- Custom fonts with `add_font` (TTF/OTF bytes by family name),
+  per-document `set_default_font`, and `set_font_embedding`.
+- PDF metadata with `DocumentMetadata` (`set_metadata`) and PDF/A-3
+  marking with `set_pdf_a` (ICC output intent + XMP metadata; not
+  validated by a conformance checker).
+- HTML size limit: `DOMPDF_MAX_HTML_BYTES` (default 10,000,000),
+  overridable per document with `set_max_html_bytes`.
+- Security: download/stream filenames are sanitized (quotes, CR/LF,
+  control characters dropped); default font names are sanitized
+  before CSS injection.
+- Docs rewritten to the two-file spec: short README plus full
+  DOCUMENTATION.md.

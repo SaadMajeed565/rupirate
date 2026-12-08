@@ -13,6 +13,7 @@ description = "Business opening-hours logic: is it open now, when does it open n
 include = [
     "src/**/*",
     "README.md",
+    "DOCUMENTATION.md",
     "CHANGELOG.md",
     "LICENSE",
 ]
@@ -22,7 +23,19 @@ name = "rupirate_opening_hours"
 
 [dependencies]
 chrono = "0.4"
+chrono-tz = "0.10"
+serde_json = "1"
 thiserror = "2"
+# Optional: close on public holidays from the sibling rupirate-holidays
+# crate (0.1.0 is published). Off by default so the base crate stays
+# light; enable with `features = ["holidays"]`.
+rupirate-holidays = { version = "0.1", path = "../rupirate-holidays", optional = true }
+
+[features]
+default = []
+holidays = ["dep:rupirate-holidays"]
 
 [dev-dependencies]
 proptest = "1"
+# Dev-only: the holidays filter is exercised in tests with all features.
+rupirate-holidays = { version = "0.1", path = "../rupirate-holidays" }

@@ -1,6 +1,6 @@
 use image::ImageResult;
 
-use crate::{Format, Image, ImageConfig};
+use crate::{Format, Image, ImageConfig, Limits};
 
 /// Entry point for image work in an app: reads images and encodes them
 /// with the app's configured defaults.
@@ -14,6 +14,10 @@ use crate::{Format, Image, ImageConfig};
 ///     .thumbnail(400, 400);
 /// let bytes = manager.encode(&thumbnail, None).unwrap();
 /// ```
+///
+/// Reads go through the configured [`Limits`] (`IMAGE_MAX_WIDTH`,
+/// `IMAGE_MAX_HEIGHT`, `IMAGE_MAX_PIXELS`): an over-limit image is
+/// rejected before it is decoded.
 #[derive(Clone, Debug)]
 pub struct ImageManager {
     config: ImageConfig,
@@ -29,14 +33,48 @@ impl ImageManager {
         &self.config
     }
 
-    /// Decode an image from bytes.
-    pub fn read(&self, bytes: impl AsRef<[u8]>) -> ImageResult<Image> {
-        Image::read(bytes)
+    /// The decode limits from the config.
+    pub fn limits(&self) -> Limits {
+        self.config.limits()
     }
 
-    /// Decode an image from a file.
+    /// Decode an image from bytes, under the configured limits.
+    pub fn read(&self, bytes: impl AsRef<[u8]>) -> ImageResult<Image> {
+        Image::read_with_limits(bytes, self.config.limits())
+    }
+
+    /// Decode an image from bytes with explicit limits.
+    pub fn read_with_limits(&self, bytes: impl AsRef<[u8]>, limits: Limits) -> ImageResult<Image> {
+        Image::read_with_limits(bytes, limits)
+    }
+
+    /// Decode an image from bytes and apply its EXIF orientation, under
+    /// the configured limits.
+    pub fn read_oriented(&self, bytes: impl AsRef<[u8]>) -> ImageResult<Image> {
+        let bytes = bytes.as_ref();
+        let image = self.read(bytes)?;
+        Ok(image.apply_orientation(Image::exif_orientation(bytes).unwrap_or(1)))
+    }
+
+    /// Decode an image from a file, under the configured limits.
     pub fn open(&self, path: impl AsRef<std::path::Path>) -> ImageResult<Image> {
-        Image::open(path)
+        Image::open_with_limits(path, self.config.limits())
+    }
+
+    /// Decode an image from a file with explicit limits.
+    pub fn open_with_limits(
+        &self,
+        path: impl AsRef<std::path::Path>,
+        limits: Limits,
+    ) -> ImageResult<Image> {
+        Image::open_with_limits(path, limits)
+    }
+
+    /// Decode an image from a file and apply its EXIF orientation,
+    /// under the configured limits.
+    pub fn open_oriented(&self, path: impl AsRef<std::path::Path>) -> ImageResult<Image> {
+        let bytes = std::fs::read(path.as_ref()).map_err(image::ImageError::IoError)?;
+        self.read_oriented(bytes)
     }
 
     /// A blank black image.

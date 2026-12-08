@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use laravel::config::mail::MailerConfig;
 use laravel::config::{Config, Env};
 use laravel::container::Registrar;
@@ -38,7 +40,8 @@ impl ServiceProvider for MailcoachMailerServiceProvider {
                     config.domain.clone(),
                     config.token.clone(),
                     config.api_base_url.clone(),
-                ))
+                )
+                .with_timeout(Duration::from_secs(config.timeout_secs)))
             });
 
         // Discovers the `#[command]` functions in this crate.

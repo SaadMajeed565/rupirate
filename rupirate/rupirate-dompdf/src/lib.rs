@@ -26,6 +26,6 @@ pub mod paper;
 pub mod provider;
 
 pub use config::DompdfConfig;
-pub use dompdf::{Document, Dompdf};
+pub use dompdf::{Document, DocumentMetadata, Dompdf};
 pub use paper::{Orientation, PaperSize};
 pub use provider::DompdfServiceProvider;

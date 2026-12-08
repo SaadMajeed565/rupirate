@@ -1,26 +1,34 @@
 # rupirate-dompdf
 
-PDFs from HTML for Laravel Rust, in the spirit of
-[barryvdh/laravel-dompdf](https://github.com/barryvdh/laravel-dompdf)
-for Laravel PHP.
+PDFs from HTML for Laravel Rust, rendered with no browser and no Chrome.
 
-Rendering uses [printpdf](https://crates.io/crates/printpdf)'s HTML
-engine (kuchiki + fontconfig), so PDFs render with **no browser and no
-Chrome** — the difference from Spatie's PDF package, which drives
-headless Chrome.
+Render an invoice, a report, or any HTML page to PDF bytes, save it to disk, or return it as a download or an inline stream. It is inspired by `barryvdh/laravel-dompdf` for Laravel PHP, rebuilt natively in Rust on the printpdf HTML engine. It is not affiliated with barryvdh, dompdf, or Laravel.
 
-## Install
+## Features
+
+- Load HTML, a MiniJinja view, or an HTML file, and render it to PDF bytes.
+- Fourteen paper sizes from A0 to Tabloid, in portrait or landscape.
+- Outputs: raw bytes, save to disk, download, or inline stream.
+- Images from base64 data URIs and from bytes you register; remote images are never fetched.
+- Custom fonts registered by family name, from TTF or OTF bytes.
+- PDF metadata (title, author, subject, keywords, creator) and PDF/A-3 marking.
+- A warnings toggle and a configurable HTML size limit, with sanitized download filenames.
+
+## Installation
 
 ```toml
 [dependencies]
-rupirate-dompdf = { path = "../rupirate/rupirate-dompdf" }
+rupirate-dompdf = "0.1.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-dompdf = { path = "../rupirate-dompdf" }
+```
+
+Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
@@ -28,42 +36,25 @@ Application::configure().with_providers(|providers| {
 })
 ```
 
-## Usage
-
-Render HTML to PDF bytes:
+## Quick Start
 
 ```rust
-use rupirate_dompdf::{Dompdf, Orientation, PaperSize};
+use rupirate_dompdf::{Dompdf, DocumentMetadata, Orientation, PaperSize};
 
+let pdf = app.resolve::<Dompdf>().await;
+let mut document = pdf.load_view("invoices.show", invoice)?;
+document.set_paper(PaperSize::A4, Orientation::Portrait);
+document.set_metadata(DocumentMetadata::new().title("Invoice for Acme Corp"));
+return document.download("invoice.pdf");
+```
+
+Or render a plain HTML string:
+
+```rust
 let pdf = app.resolve::<Dompdf>().await;
 let mut document = pdf.load_html("<h1>Invoice</h1><p>Thank you for your order.</p>");
 let bytes = document.render()?;
 ```
-
-Render a MiniJinja view, set the paper, and respond with a download:
-
-```rust
-let pdf = app.resolve::<Dompdf>().await;
-let mut document = pdf.load_view("invoices.show", invoice)?;
-document.set_paper(PaperSize::A4, Orientation::Landscape);
-return document.download("invoice.pdf");
-```
-
-`Dompdf` is a stateless factory — each `load_html` / `load_view` call
-returns a fresh `Document`, so two requests never share a document's
-state.
-
-Other outputs:
-
-```rust
-document.save("invoices/2026-12-02-1.pdf")?;  // write to disk
-document.stream("invoice.pdf")?;               // inline, for the browser's PDF viewer
-document.warnings();                           // printpdf warnings from the last render
-```
-
-Paper sizes: `a4`, `letter`, `legal`, `a5`, `a3`; orientations
-`portrait` / `landscape`. `set_paper_by_name("letter", "landscape")`
-takes the same names as the config.
 
 ## Configuration
 
@@ -71,23 +62,21 @@ takes the same names as the config.
 | --- | --- | --- |
 | Default paper size | `DOMPDF_PAPER` | `a4` |
 | Default orientation | `DOMPDF_ORIENTATION` | `portrait` |
-| Default font family | `DOMPDF_DEFAULT_FONT` | _(empty — printpdf's default)_ |
+| Default font family | `DOMPDF_DEFAULT_FONT` | _(empty)_ |
 | Embed fonts | `DOMPDF_FONT_EMBEDDING` | `true` |
+| Max HTML bytes | `DOMPDF_MAX_HTML_BYTES` | `10000000` |
 
-The default font is applied as a `body { font-family: ... }` rule
-inserted before any author styles, so a template's own `body`
-font-family wins.
+## Documentation
+
+Full guide: [DOCUMENTATION.md](DOCUMENTATION.md).
 
 ## Limitations
 
-- printpdf's HTML engine covers everyday HTML/CSS (headings,
-  paragraphs, tables, inline styles). It is not a browser: JavaScript
-  does not run, and complex CSS layout (flexbox, grid, absolute
-  positioning) renders approximately or not at all. For pixel-perfect
-  browser rendering, use the Chrome-based PDF package instead.
-- Images are not yet supported: `load_html` passes no images to the
-  renderer, so `<img>` tags are skipped (and reported in `warnings()`).
-  Remote images need fetching first; a future version will resolve
-  them.
-- The rendered text uses system fonts resolved through fontconfig, so
-  the exact look depends on the fonts installed where the app runs.
+- printpdf's HTML engine covers everyday HTML and CSS (headings, paragraphs, tables, inline styles). JavaScript does not run, and flexbox, grid, and absolute positioning render approximately or not at all. For browser-exact rendering, use the Chrome-based PDF package instead.
+- Images support PNG, JPEG, GIF, WebP, and BMP only, and remote images are never fetched. Register their bytes with `add_image` instead.
+- `set_pdf_a` marks the file PDF/A-3 with an ICC output intent and XMP metadata, but no conformance checker has validated the output.
+- There is no headers, footers, or page-numbers API: the printpdf HTML engine has no page-script hook for them.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

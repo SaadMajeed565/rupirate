@@ -2,6 +2,12 @@
 
 All notable changes to `rupirate-feed` will be documented in this file.
 
-## 0.1.0 — 2026-12-02
+## 0.1.0 — 2026-12-08
 
 - Initial release.
+- RSS 2.0, Atom 1.0, and JSON Feed 1.1 rendering from one feed definition.
+- Named feeds served at `GET /feed/{name}` with `?format=rss|atom|json`, HEAD support, and `FEED_DEFAULT_FORMAT` config.
+- Async loaders: `register`, `register_async`, `register_fallible`, and `register_items`; `Feedable` trait for model conversion.
+- Feed metadata: feed URL, language, image, favicon, copyright, generator, and XML stylesheet.
+- Item fields: author email, categories, enclosures, and images in all three formats.
+- URL resolution and validation with typed `FeedError`s; discovery links and custom renderers.

@@ -34,6 +34,8 @@ pub mod spreadsheet;
 
 pub use config::ExcelConfig;
 pub use error::ExcelError;
-pub use excel::{Excel, FromExcelRow, ToExcelRow};
+pub use excel::{Excel, FromExcelRow, ImportFailure, ImportOptions, ToExcelRow};
 pub use provider::ExcelServiceProvider;
-pub use spreadsheet::{Cell, Format, Row, Sheet, Spreadsheet};
+pub use spreadsheet::{
+    excel_serial_to_date_parts, Cell, DocumentProperties, Format, Row, Sheet, Spreadsheet,
+};

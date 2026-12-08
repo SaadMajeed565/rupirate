@@ -1,14 +1,26 @@
 # Changelog
 
-## 0.1.0 — 2026-12-02
+## 0.1.0 — 2026-12-08
 
 - Initial release.
-- CSV + XLSX read/write (`calamine` for reading, `rust_xlsxwriter`
-  for writing, `csv` for CSV).
+- Read XLSX, XLS, ODS, CSV, and TSV (`calamine`); write XLSX
+  (`rust_xlsxwriter`), CSV, and TSV (`csv`).
 - `Spreadsheet` / `Sheet` / `Row` / `Cell` model, framework-free and
-  unit-tested; dates kept as Excel serials.
+  unit-tested; dates kept as Excel serials, with `as_date_parts` and
+  `excel_serial_to_date_parts` to convert them.
 - `FromExcelRow` / `ToExcelRow` traits for typed row mapping, with
-  `rows_as` and `from_typed_rows` helpers.
+  `rows_as`, `rows_as_collecting`, and `from_typed_rows` helpers.
 - Chunked imports: `import_xlsx_in_chunks`, `import_csv_in_chunks`
-  (CSV streams; XLSX parses fully, then chunks).
-- `Excel` service with `download_xlsx` / `download_csv` for handlers.
+  (CSV streams; XLSX parses fully, then chunks), plus
+  `ImportOptions` (sheet, start row, limit, skip empty rows) and
+  `import_xlsx_all_sheets_in_chunks`.
+- `Excel` service with `download_xlsx` / `download_csv` /
+  `download_tsv` for handlers and `save_xlsx` / `save_csv` /
+  `save_tsv` for disk.
+- Formulas (`Cell::Formula`), column widths, bold headers, freeze
+  panes, and document properties on XLSX export.
+- CSV safety: formula-injection escaping (including formula cells),
+  BOM stripping on read, optional BOM on write, non-UTF-8 input
+  rejected.
+- Limits for untrusted files: `EXCEL_MAX_FILE_BYTES` and
+  `EXCEL_MAX_ROWS` (both default to no limit).

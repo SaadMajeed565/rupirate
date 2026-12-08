@@ -1,40 +1,79 @@
 # rupirate-image-optimizer
 
-Optimize images via CLI tools (jpegoptim, pngquant, gifsicle, svgo).
+Optimize images via CLI tools (jpegoptim, pngquant, optipng, svgo, gifsicle, cwebp, avifenc).
 
-A framework-agnostic plain Rust library in the
-[rupirate](https://github.com/SaadMajeed565/rupirate) workspace — no Laravel Rust dependency,
-no service provider, no config. Depend on it from any Rust app.
+You point it at an image and it runs the right command-line optimizers for that format, in place or to a separate output file. It is inspired by Spatie `spatie/image-optimizer` for Laravel PHP, rebuilt natively in Rust with the same default tools and options. It is not affiliated with Spatie or Laravel.
 
-## Install
+## Features
+
+- Seven optimizers: jpegoptim, pngquant, optipng, svgo, gifsicle, cwebp, and avifenc (with avifdec).
+- Content-based format detection: a JPEG saved as `.png` is still optimized as a JPEG.
+- Missing binaries are skipped and reported, not fatal: partial installs work.
+- Failures are logged and the chain continues by default; `throws` or `on_error` aborts instead.
+- Per-optimizer timeouts (60 seconds by default) so a hung tool cannot block you forever.
+- Safe output mode publishes only a smaller, error-free result.
+- Custom optimizers and custom chains: add any command-line tool for any format.
+- Global quality setting applied to JPEG, PNG, WebP, and AVIF, like the upstream factory.
+
+## Installation
 
 ```toml
 [dependencies]
-rupirate-image-optimizer = { path = "../rupirate/rupirate-image-optimizer" }
+rupirate-image-optimizer = "0.1.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-image-optimizer = { path = "../rupirate-image-optimizer" }
+```
 
-## Usage
+Install the optimizer binaries you need (Debian/Ubuntu):
+
+```sh
+sudo apt-get install jpegoptim optipng pngquant gifsicle webp libavif-bin
+npm install -g svgo
+```
+
+## Quick Start
 
 ```rust
 use rupirate_image_optimizer::OptimizerChain;
 
-// Optimize a file in place; tools that are not installed are listed
-// in `report.skipped` instead of failing the run.
-let result = OptimizerChain::new().optimize("/tmp/photo.jpg");
-// let report = result.unwrap();
-// println!("optimized: {}, skipped: {:?}", report.optimized, report.skipped);
+let report = OptimizerChain::new().optimize("uploads/photo.jpg").unwrap();
+println!("saved {} bytes", report.bytes_saved());
+println!("skipped: {:?}", report.skipped);
+println!("failed: {:?}", report.failed);
+
+// Keep the original and write the result elsewhere.
+let report = OptimizerChain::new()
+    .optimize_to("uploads/photo.jpg", "uploads/photo-small.jpg")
+    .unwrap();
+println!("wrote {} ({} bytes)", report.output_path.display(), report.size_after);
+
+// Publish only a smaller, error-free result.
+let report = OptimizerChain::new()
+    .safe_output(true)
+    .optimize("uploads/photo.jpg")
+    .unwrap();
+println!("status: {:?}, saved {} bytes", report.status, report.bytes_saved());
 ```
 
-Runs without any optimizer installed: tools that are missing are listed in `report.skipped` instead of failing the run.
+## Configuration
 
-See the crate documentation (`cargo doc --open -p rupirate-image-optimizer`) and the
-integration tests under `tests/` for more.
+This crate has no environment variables, no config file, and no service provider. You configure everything on the `OptimizerChain`: `set_timeout`, `throws`, `on_error`, `safe_output`, `set_quality`, `set_binary_path`, and the per-tool binary setters. See [DOCUMENTATION.md](DOCUMENTATION.md) for the defaults.
+
+## Documentation
+
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+
+## Limitations
+
+- The optimizers are external binaries: you must install them, and this crate never optimizes without them.
+- Without safe output, a failure can leave a partial or larger file behind.
+- AVIF needs both `avifdec` and `avifenc`; if either is missing, AVIF files are skipped.
+- SVGO ships with no default options: it runs with the tool's own defaults, so its output follows your installed SVGO version.
 
 ## License
 

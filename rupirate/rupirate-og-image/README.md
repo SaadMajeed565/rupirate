@@ -1,23 +1,38 @@
 # rupirate-og-image
 
-Open Graph images for Laravel Rust — render 1200×630 social-share images
-with a title and subtitle, Spatie `spatie/laravel-og-image` style, rebuilt
-in Rust.
+Open Graph images for Laravel Rust: render 1200x630 social-share images
+(title and subtitle over a color or background image) as PNG, JPEG, WebP,
+or SVG, with content-hash caching and a route that serves the cached files.
 
-## Install
+You build the image with a small fluent builder, cache it under a
+content-hash filename, and point your pages at it with the meta-tag helper.
+It is inspired by [spatie/laravel-og-image](https://github.com/spatie/laravel-og-image)
+for Laravel PHP, rebuilt natively in Rust. It is not affiliated with Spatie.
+
+## Features
+
+- PNG, JPEG, WebP, and SVG rendering from one builder, no browser needed.
+- Content-hash caching: the same inputs always produce the same filename.
+- `GET /og-image/{file}` route serves cached images with immutable caching.
+- Meta-tag helper for `og:image`, `twitter:image`, and `twitter:card`.
+- Background color or cover-fitted background image, alignment and padding.
+- `og-image:generate` and `og-image:clear` console commands.
+
+## Installation
 
 ```toml
 [dependencies]
-rupirate-og-image = { path = "../rupirate/rupirate-og-image" }
+rupirate-og-image = "0.1.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-og-image = { path = "../rupirate-og-image" }
+```
 
-Register the provider in `src/app.rs`:
+Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
@@ -25,23 +40,19 @@ Application::configure().with_providers(|providers| {
 })
 ```
 
-## Usage
+## Quick Start
 
 ```rust
 use rupirate_og_image::OgImage;
 
-// PNG bytes (needs a TrueType font — see below)
-let png = OgImage::new()
+// Render a PNG and cache it under its content-hash filename.
+let og = OgImage::new()
     .title("How Counting Started")
-    .subtitle("A story in six minutes")
-    .background("#1a1a2e")
-    .render_png()?;
+    .subtitle("A story in six minutes");
+let path = og.generate_cached("storage/app/og-images")?;
 
-// SVG text — always available, needs no font
-let svg = OgImage::new().title("Hello").to_svg()?;
-
-// Write to disk (.svg writes SVG, anything else writes PNG)
-OgImage::new().title("Hello").save("storage/app/og-images/hello.png")?;
+// Put the tags in your page's <head> (base URL is your APP_URL).
+let tags = og.meta_tags("https://example.com");
 ```
 
 From a handler, inject the configured service:
@@ -51,30 +62,12 @@ use laravel::container::Inject;
 use rupirate_og_image::OgImage;
 
 async fn og(og: Inject<OgImage>) -> laravel::http::Response {
-    let png = og.clone().title("My Post").render_png().unwrap();
+    let png = (*og).clone().title("My Post").render_png().unwrap();
     laravel::http::Response::new(png)
 }
 ```
 
-Or generate from the console:
-
-```bash
-laravel og-image:generate "How Counting Started" --subtitle "A story in six minutes" --output og.png
-laravel og-image:generate "Hello" --svg --output og.svg
-laravel og-image:generate "Hello" --background "#0f766e"
-```
-
-## Fonts (PNG rendering)
-
-PNG rendering needs a TrueType font. By default the package looks for
-DejaVu Sans / Liberation Sans / Noto Sans in the usual system locations
-(Linux, macOS, Windows). Point it elsewhere with config or the builder:
-
-```rust
-OgImage::new().font("/path/to/MyFont-Bold.ttf")
-```
-
-## Config
+## Configuration
 
 All knobs live in the `OgImageConfig` section (`OG_IMAGE_*` env vars):
 
@@ -89,3 +82,24 @@ All knobs live in the `OgImageConfig` section (`OG_IMAGE_*` env vars):
 | `title_size` | `OG_IMAGE_TITLE_SIZE` | `72` |
 | `subtitle_size` | `OG_IMAGE_SUBTITLE_SIZE` | `36` |
 | `format` | `OG_IMAGE_FORMAT` | `png` |
+| `quality` | `OG_IMAGE_QUALITY` | `90` |
+| `cache_path` | `OG_IMAGE_CACHE_PATH` | `storage/app/og-images` |
+| `serve_route` | `OG_IMAGE_SERVE_ROUTE` | `true` |
+
+## Documentation
+
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide: rendering,
+formats, caching and the image route, meta tags, and commands.
+
+## Limitations
+
+- This crate renders title and subtitle text natively. It does not render
+  arbitrary HTML the way upstream does with a headless browser.
+- PNG, JPEG, and WebP rendering need a TrueType font; SVG does not.
+- The cache route only serves files this package generated, and it
+  regenerates a missing image only when its spec file is still present.
+- Single font for title and subtitle; no per-weight font selection.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

@@ -6,11 +6,17 @@
 //! carry a tampered/stale token. In the shape of Spatie Honeypot.
 
 pub mod config;
+pub mod event;
 pub mod honeypot;
 pub mod middleware;
 pub mod provider;
+pub mod responder;
+pub mod rule;
 
 pub use config::HoneypotConfig;
-pub use honeypot::{Honeypot, HoneypotError};
-pub use middleware::validate_honeypot;
+pub use event::SpamDetectedEvent;
+pub use honeypot::{Fields, Honeypot, HoneypotError};
+pub use middleware::{protect_against_spam, validate_honeypot};
 pub use provider::HoneypotServiceProvider;
+pub use responder::{BlankPageResponder, RedirectBackResponder, RejectSpam, SpamResponder};
+pub use rule::HoneypotRule;

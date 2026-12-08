@@ -5,12 +5,14 @@
 //! on the `FeedRegistry` are served at `GET /feed/{name}`.
 
 pub mod config;
+pub mod error;
 pub mod feed;
 pub mod http;
 pub mod provider;
 pub mod registry;
 
 pub use config::FeedConfig;
-pub use feed::{Feed, FeedFormat, FeedItem};
+pub use error::FeedError;
+pub use feed::{discovery_links, Enclosure, Feed, FeedFormat, FeedItem, FeedRenderer, Feedable};
 pub use provider::FeedServiceProvider;
 pub use registry::FeedRegistry;

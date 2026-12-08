@@ -1,20 +1,33 @@
 # rupirate-mailcoach-mailer
 
 Transactional mail through Mailcoach, for Laravel Rust.
-A port of `spatie/laravel-mailcoach-mailer`.
 
-## Install
+You send your application's mail through Mailcoach's transactional mail API, on Mailcoach Cloud or self-hosted Mailcoach. It is inspired by Spatie `spatie/laravel-mailcoach-mailer` and Spatie's official Rust mailer, rebuilt natively in Rust. It is not affiliated with Spatie or Mailcoach.
+
+## Features
+
+- A `mailcoach` mail transport for `POST /api/transactional-mails/send`, with saved-template options (`mail_name`, `replacements`, `fake`, `store`, `mailer`).
+- Attachments from bytes, files, storage, and URLs, base64-encoded with a combined 25 MiB limit; inline images keep their content ID.
+- Readable API failures: the server's message and field errors stay attached, and the framework HTTP error stays the source.
+- 30-second total timeout, no redirects, no retries; the token never appears in `Debug` output or error messages.
+- `mailcoach-mailer:send-test` command with `--mailer`, `--from`, and `--to` options.
+- Display names are preserved and quoted when they hold commas or quotes.
+
+## Installation
 
 ```toml
 [dependencies]
-rupirate-mailcoach-mailer = { path = "../rupirate/rupirate-mailcoach-mailer" }
+rupirate-mailcoach-mailer = "0.1.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-mailcoach-mailer = { path = "../rupirate-mailcoach-mailer" }
+```
+
+Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
@@ -22,41 +35,31 @@ Application::configure().with_providers(|providers| {
 })
 ```
 
-## Usage
-
-Send any mailable through Mailcoach with `.mailer("mailcoach")`, or
-make it the default mailer (`MAIL_MAILER=mailcoach`):
+## Quick Start
 
 ```rust
-use laravel::mail::Mail;
+use laravel::mail::{self, Mailable, Message};
+use rupirate_mailcoach_mailer::MailcoachOptions;
 
-Mail::to("john@example.com")
-    .mailer("mailcoach")
-    .send(OrderShippedMail { order })
+struct OrderShipped { order_id: u64 }
+
+impl Mailable for OrderShipped {
+    fn build(&self) -> laravel::Result<Message> {
+        Ok(Message::new().with(
+            MailcoachOptions::new("order-shipped")
+                .replacement("first_name", "Jane")
+                .replacement("order", serde_json::json!({"number": self.order_id})),
+        ))
+    }
+}
+
+mail::mailer("mailcoach")
+    .to("jane@example.com")
+    .send(OrderShipped { order_id: 42 })
     .await?;
 ```
 
-Use a saved Mailcoach template instead of the mailable's own HTML by
-attaching `MailcoachOptions` to the message:
-
-```rust
-use rupirate_mailcoach_mailer::MailcoachOptions;
-
-MailMessage::new()
-    .subject("Welcome!")
-    .with(MailcoachOptions {
-        mail_name: Some("welcome".into()),
-        ..Default::default()
-    })
-```
-
-`MailcoachOptions` also supports `fake: true` (log without sending),
-`store: false` (skip the transactional log), and `mailer` (the
-Mailcoach mailer to send with).
-
-## Commands
-
-- `mailcoach-mailer:send-test <email>` — send a test mail through Mailcoach.
+**Note:** make `mailcoach` the default mailer with `MAIL_MAILER=mailcoach`, and then plain `mail::to(..).send(..)` uses it.
 
 ## Configuration
 
@@ -64,7 +67,20 @@ Mailcoach mailer to send with).
 |---|---|---|
 | `MAILCOACH_DOMAIN` | _(empty)_ | Mailcoach domain, e.g. `my-app.mailcoach.app` |
 | `MAILCOACH_API_TOKEN` | _(empty)_ | Mailcoach API token |
-| `MAILCOACH_API_BASE_URL` | _(empty)_ | Full base URL of a self-hosted Mailcoach (overrides the domain) |
+| `MAILCOACH_API_BASE_URL` | _(empty)_ | Full base URL of a self-hosted Mailcoach; overrides the domain |
+| `MAILCOACH_TIMEOUT_SECONDS` | `30` | Total timeout per send, in seconds; zero is rejected |
 
-Mails are posted to `{base}/api/transactional-mails/send` with the
-token as a bearer token. A successful send returns the send UUID.
+## Documentation
+
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide: saved templates, replacements, attachments, queuing, failures, and the test command.
+
+## Limitations
+
+- The transport never retries and sends no idempotency key: a timed-out send may already have been accepted, so retrying could double-send.
+- Custom headers and tags are not supported by Mailcoach's transactional endpoint; the send fails instead of dropping them silently.
+- The crate has only been exercised against the framework HTTP fake and a local mock server, never against a live Mailcoach installation.
+- Configuration is checked when a mail is sent, not at boot, so a bad domain or token fails the first send.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

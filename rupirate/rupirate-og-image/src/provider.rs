@@ -14,6 +14,10 @@ use crate::og_image::OgImage;
 ///     providers.add(rupirate_og_image::OgImageServiceProvider);
 /// })
 /// ```
+///
+/// The provider also serves cached images at `GET /og-image/{file}` (the
+/// hash-named files [`OgImage::generate_cached`] writes), unless
+/// `OG_IMAGE_SERVE_ROUTE` is false.
 pub struct OgImageServiceProvider;
 
 impl ServiceProvider for OgImageServiceProvider {
@@ -27,6 +31,14 @@ impl ServiceProvider for OgImageServiceProvider {
                 app.config().section::<OgImageConfig>(),
             ))
         });
+
+        app.singleton(|app| async move { Ok(app.config().section::<OgImageConfig>().clone()) });
+
+        if app.config().section::<OgImageConfig>().serve_route {
+            app.routing().web(|route| {
+                route.get("/og-image/{file}", crate::http::show_og_image);
+            });
+        }
 
         // Discovers the `#[command]` functions in this crate.
         app.discover(env!("CARGO_CRATE_NAME"));

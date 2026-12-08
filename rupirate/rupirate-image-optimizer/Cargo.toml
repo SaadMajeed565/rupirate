@@ -13,6 +13,7 @@ description = "Optimize images via CLI tools (jpegoptim, pngquant, gifsicle, svg
 include = [
     "src/**/*",
     "README.md",
+    "DOCUMENTATION.md",
     "CHANGELOG.md",
     "LICENSE",
 ]
@@ -21,4 +22,5 @@ include = [
 name = "rupirate_image_optimizer"
 
 [dependencies]
+log = "0.4"
 thiserror = "2"

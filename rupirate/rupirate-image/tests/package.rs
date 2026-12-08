@@ -59,15 +59,17 @@ fn config_reads_env() {
     let config = ImageConfig {
         default_format: "webp".to_string(),
         jpeg_quality: 42,
+        ..Default::default()
     };
     assert_eq!(config.default_format(), Format::WebP);
     assert_eq!(config.jpeg_quality(), 42);
+    assert_eq!(config.limits(), rupirate_image::Limits::default());
     assert_eq!(Format::from_name("JPG"), Some(Format::Jpeg { quality: 90 }));
     assert_eq!(
         Format::from_path("photo.jpeg"),
         Some(Format::Jpeg { quality: 90 })
     );
-    assert_eq!(Format::from_name("tiff"), None);
+    assert_eq!(Format::from_name("avif"), None);
 }
 
 #[test]
@@ -78,4 +80,43 @@ fn save_and_open_round_trip() {
     assert_eq!(image.dimensions(), (40, 30));
     assert_eq!(image.pixel(0, 0)[0], 9);
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn manager_limits_reject_over_limit_images() {
+    let manager = ImageManager::new(Default::default());
+    let png = manager
+        .solid(100, 100, [1, 2, 3])
+        .encode(Format::Png)
+        .unwrap();
+    let tight = rupirate_image::Limits {
+        max_width: 50,
+        max_height: 50,
+        max_pixels: 2_500,
+    };
+    assert!(manager.read_with_limits(&png, tight).is_err());
+    assert!(manager.read(&png).is_ok());
+}
+
+#[test]
+fn manager_reads_oriented_and_detects_format() {
+    let manager = ImageManager::new(Default::default());
+    let png = manager
+        .solid(60, 40, [1, 2, 3])
+        .encode(Format::Png)
+        .unwrap();
+    assert_eq!(Image::format_of(&png), Some(Format::Png));
+    assert_eq!(Image::dimensions_of(&png).unwrap(), (60, 40));
+    assert_eq!(manager.read_oriented(&png).unwrap().dimensions(), (60, 40));
+    // TIFF and ICO round trip through the manager too.
+    let tiff = manager
+        .solid(20, 20, [4, 5, 6])
+        .encode(Format::Tiff)
+        .unwrap();
+    assert_eq!(Image::format_of(&tiff), Some(Format::Tiff));
+    let ico = manager
+        .solid(16, 16, [4, 5, 6])
+        .encode(Format::Ico)
+        .unwrap();
+    assert_eq!(manager.read(ico).unwrap().dimensions(), (16, 16));
 }

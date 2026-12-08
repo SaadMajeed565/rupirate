@@ -14,11 +14,14 @@
 mod config;
 mod format;
 mod image;
+mod limits;
 mod manager;
+mod orientation;
 mod provider;
 
 pub use config::ImageConfig;
 pub use format::Format;
 pub use image::{Image, Position};
+pub use limits::{Limits, MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS};
 pub use manager::ImageManager;
 pub use provider::ImageServiceProvider;
