@@ -23,9 +23,17 @@ name = "rupirate_site_search"
 path = "src/lib.rs"
 
 [dependencies]
-laravel-rust = { version = "0.1", default-features = false }
+laravel-rust = { version = "0.2", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Crawl engine: SSRF guards, robots.txt, throttles, link extraction.
+# rupirate-crawler 0.1.0 is live on crates.io, so this path dependency
+# still publishes (same pattern as rupirate-pdf -> rupirate-browsershot).
+rupirate-crawler = { version = "0.1", path = "../rupirate-crawler" }
+# tokio (rt only) so the blocking crawl runs on a blocking thread from
+# async console commands (same pattern as rupirate-medialibrary).
+tokio = { version = "1", features = ["rt"] }
+url = "2"
 
 [dev-dependencies]
-laravel-rust = { version = "0.1", default-features = false }
+laravel-rust = { version = "0.2", default-features = false }

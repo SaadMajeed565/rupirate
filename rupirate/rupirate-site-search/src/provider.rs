@@ -35,6 +35,11 @@ impl ServiceProvider for SiteSearchServiceProvider {
             route.get("/search", crate::http::search);
         });
 
+        // Struct commands are not picked up by `discover`; register
+        // them explicitly.
+        app.commands().add::<crate::commands::CreateProfile>();
+        app.commands().add::<crate::commands::CrawlSite>();
+
         // Discovers the `#[command]` functions in this crate.
         app.discover(env!("CARGO_CRATE_NAME"));
     }

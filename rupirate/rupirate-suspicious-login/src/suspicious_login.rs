@@ -7,35 +7,87 @@ use laravel::http::Request;
 use serde::Serialize;
 
 use crate::config::SuspiciousLoginConfig;
+use crate::location::Location;
+
+/// How much of a user-agent string is kept (characters). A client can
+/// send a multi-megabyte header; storing it whole on every login would
+/// bloat the attempts table, so anything longer is cut here. The cut
+/// happens before device parsing, so the stored string and the parsed
+/// device always agree.
+pub const MAX_USER_AGENT_CHARS: usize = 1024;
+
+/// Cut a user-agent string to `MAX_USER_AGENT_CHARS` characters, on a
+/// character boundary.
+pub fn bound_user_agent(user_agent: &str) -> String {
+    if user_agent.chars().count() <= MAX_USER_AGENT_CHARS {
+        user_agent.to_string()
+    } else {
+        user_agent.chars().take(MAX_USER_AGENT_CHARS).collect()
+    }
+}
 
 /// Where a login came from: IP + user agent.
 #[derive(Clone, Debug)]
 pub struct LoginContext {
     /// Source IP address.
     pub ip: IpAddr,
-    /// Full user-agent string.
+    /// Full user-agent string, bounded to `MAX_USER_AGENT_CHARS`.
     pub user_agent: String,
     /// When the login happened.
     pub at: SystemTime,
+    /// Raw value of the `suspicious_login_device` cookie, when the
+    /// request carried one. The monitor checks it against the user;
+    /// a cookie for another user, or a malformed one, counts as no
+    /// cookie.
+    pub device_cookie: Option<String>,
+    /// Location resolved before the check (for example from Cloudflare
+    /// headers, via `Location::from_cloudflare_headers`). When set,
+    /// the monitor uses it instead of calling its locator.
+    pub location: Option<Location>,
 }
 
 impl LoginContext {
     /// A login context for now.
     pub fn new(ip: IpAddr, user_agent: impl Into<String>) -> Self {
         Self {
-            ip,
-            user_agent: user_agent.into(),
+            // An IPv6-mapped IPv4 address is the same host as the
+            // IPv4 address: canonicalize it so the new-IP check, the
+            // stored IP, and the network all agree.
+            ip: canonical_ip(ip),
+            user_agent: bound_user_agent(&user_agent.into()),
             at: SystemTime::now(),
+            device_cookie: None,
+            location: None,
         }
     }
 
-    /// Build from an HTTP request (IP + `User-Agent` header).
+    /// Build from an HTTP request (IP + `User-Agent` header + device
+    /// cookie). This does not read Cloudflare location headers: any
+    /// client can send those, so they are only trusted behind
+    /// Cloudflare; use `with_location` with
+    /// `Location::from_cloudflare_headers` when the app really runs
+    /// behind it.
     pub fn from_request(request: &Request) -> Self {
         Self {
-            ip: request.ip(),
-            user_agent: request.header("user-agent").unwrap_or("").to_string(),
+            ip: canonical_ip(request.ip()),
+            user_agent: bound_user_agent(request.header("user-agent").unwrap_or("")),
             at: SystemTime::now(),
+            device_cookie: request.cookie(crate::device_cookie::COOKIE_NAME),
+            location: None,
         }
+    }
+
+    /// Attach a pre-resolved location (for example from Cloudflare
+    /// headers). The monitor uses it instead of its locator.
+    pub fn with_location(mut self, location: Location) -> Self {
+        self.location = Some(location);
+        self
+    }
+
+    /// Attach a raw device-cookie value, as `from_request` does.
+    pub fn with_device_cookie(mut self, cookie: impl Into<String>) -> Self {
+        self.device_cookie = Some(cookie.into());
+        self
     }
 
     /// The device this login came from, e.g. `Chrome on macOS`.
@@ -51,6 +103,21 @@ impl LoginContext {
 }
 
 /// The /24 (IPv4) or /64-ish prefix (IPv6) of an address.
+/// IPv4-mapped IPv6 addresses (`::ffff:203.0.113.10`) group with their
+/// IPv4 /24, so one host never gets two networks.
+/// An IPv6-mapped IPv4 address (`::ffff:8.8.8.8`) is the same host
+/// as its IPv4 address: return the IPv4 form. Anything else passes
+/// through unchanged.
+pub fn canonical_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => ip,
+        },
+        IpAddr::V4(_) => ip,
+    }
+}
+
 pub fn network_of(ip: &IpAddr) -> String {
     match ip {
         IpAddr::V4(v4) => {
@@ -58,6 +125,9 @@ pub fn network_of(ip: &IpAddr) -> String {
             format!("{}.{}.{}.0/24", octets[0], octets[1], octets[2])
         }
         IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return network_of(&IpAddr::V4(v4));
+            }
             let segments = v6.segments();
             format!(
                 "{:x}:{:x}:{:x}:{:x}::/64",
@@ -153,14 +223,10 @@ impl Verdict {
 }
 
 /// Dispatched when a suspicious login is detected, so applications can
-/// notify the user (mail, SMS, …) by listening for it.
-#[derive(Clone, Debug)]
-pub struct SuspiciousLoginDetected {
-    pub user_id: String,
-    pub ip: String,
-    pub device: String,
-    pub reason: String,
-}
+/// notify the user (mail, SMS, …) by listening for it. The full event
+/// type lives in [`crate::events`]; the lightweight path leaves
+/// `score` empty because it does not score logins.
+pub use crate::events::SuspiciousLoginDetected;
 
 /// Storage for known logins. Implement it to persist records (database,
 /// Redis, …); the default is in-memory.
@@ -221,9 +287,10 @@ impl LoginStore for InMemoryLoginStore {
 
 /// Detects logins from new devices or locations.
 ///
-/// There is no framework login event in Laravel Rust 0.1.4, so call
+/// There is no framework login event in Laravel Rust 0.2, so call
 /// [`SuspiciousLogin::check_and_record`] from your login handler after a
-/// successful login.
+/// successful login, or use the async [`crate::monitor::SuspiciousLoginMonitor`]
+/// for the full risk-scored path.
 #[derive(Clone)]
 pub struct SuspiciousLogin {
     store: Arc<dyn LoginStore>,
@@ -307,11 +374,22 @@ impl SuspiciousLogin {
         let verdict = self.check(user_id, context);
         self.record_login(user_id, context);
         if verdict.is_suspicious() && self.notify_on_suspicious {
+            let reason_name = match &verdict {
+                Verdict::NewDevice { .. } => "new_device",
+                Verdict::NewLocation { .. } => "new_location",
+                Verdict::NewDeviceAndLocation { .. } => "new_device_and_location",
+                Verdict::Known => "known",
+            };
             let _ = laravel::event::dispatch_background(SuspiciousLoginDetected {
                 user_id: user_id.to_string(),
                 ip: context.ip.to_string(),
                 device: context.device(),
                 reason: verdict.reason(),
+                // The lightweight path does not score: the reason
+                // carries the verdict, and the score stays unset.
+                score: None,
+                reasons: vec![crate::monitor::legacy_reason(reason_name, verdict.reason())],
+                attempt_id: None,
             });
         }
         verdict
@@ -336,6 +414,7 @@ mod tests {
         SuspiciousLogin::new(&SuspiciousLoginConfig {
             notify_on_suspicious: false,
             max_known_per_user: 10,
+            ..Default::default()
         })
     }
 
@@ -411,5 +490,30 @@ mod tests {
             network_of(&"203.0.114.10".parse().unwrap()),
             network_of(&"203.0.113.10".parse().unwrap())
         );
+    }
+
+    #[test]
+    fn ipv4_mapped_ipv6_groups_with_its_ipv4_network() {
+        assert_eq!(
+            network_of(&"::ffff:203.0.113.10".parse().unwrap()),
+            network_of(&"203.0.113.10".parse().unwrap())
+        );
+        assert_eq!(
+            network_of(&"::ffff:203.0.113.200".parse().unwrap()),
+            "203.0.113.0/24"
+        );
+    }
+
+    #[test]
+    fn user_agent_is_bounded_at_1024_chars() {
+        let long = "a".repeat(10_000);
+        let context = ctx("203.0.113.10", &long);
+        assert_eq!(context.user_agent.chars().count(), MAX_USER_AGENT_CHARS);
+        assert_eq!(bound_user_agent("short"), "short");
+        // Multi-byte characters are cut on a boundary, never split.
+        let wide = "é".repeat(2000);
+        let cut = bound_user_agent(&wide);
+        assert_eq!(cut.chars().count(), MAX_USER_AGENT_CHARS);
+        assert!(cut.is_char_boundary(cut.len()));
     }
 }

@@ -60,7 +60,7 @@ The provider lives in `src/provider.rs`. Add the crate to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-rupirate-tenancy = "0.3.0"
+rupirate-tenancy = "0.4.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -532,7 +532,7 @@ Each tenant's seeders run in a fresh process of the app binary (`db:seed [seeder
 
 ### Rollback is blocked
 
-There is no `tenants:rollback`, and that is deliberate, not forgotten. The framework's migrator only runs forward: in laravel-rust-database 0.1.4, `Migrator` exposes only `migrate()`, `ran()`, `has_run()`, and `load_schema()`; a `Migration` holds only a name and a single `Step` wrapping the migration file's `migrate` function, with no `down` step; and the only migration commands are `migrate`, `migrate:fresh`, and `migrate:status`. The framework docs say migrations only run forward, so to undo a change, add a new migration. There is nothing for a rollback to run, and `migrate:fresh` (drop every table, then migrate) is not a rollback, so it is not shipped under that name. A rollback needs a framework `down` step first.
+There is no `tenants:rollback`, and that is deliberate, not forgotten. The framework's migrator only runs forward: in laravel-rust-database 0.2.0, `Migrator` exposes only `migrate()`, `ran()`, `has_run()`, and `load_schema()`; a `Migration` holds only a name and a single `Step` wrapping the migration file's `migrate` function, with no `down` step; and the only migration commands are `migrate`, `migrate:fresh`, and `migrate:status`. The framework docs say migrations only run forward, so to undo a change, add a new migration. There is nothing for a rollback to run, and `migrate:fresh` (drop every table, then migrate) is not a rollback, so it is not shipped under that name. A rollback needs a framework `down` step first.
 
 ## Lifecycle Events
 

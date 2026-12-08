@@ -1,41 +1,81 @@
 # rupirate-simple-excel
 
-Simple spreadsheet read/write: CSV and basic XLSX.
+Simple spreadsheet read/write: CSV, XLSX, XLS, and ODS.
 
-A framework-agnostic plain Rust library in the
-[rupirate](https://github.com/SaadMajeed565/rupirate) workspace — no Laravel Rust dependency,
-no service provider, no config. Depend on it from any Rust app.
+A framework-agnostic Rust library in the
+[rupirate](https://github.com/SaadMajeed565/rupirate) workspace. It reads
+and writes simple spreadsheets as rows of strings, inspired by Spatie's
+`simple-excel` PHP package. It is not affiliated with Spatie. There is no
+service provider, no config, and no database: depend on it from any Rust
+app.
+
+## Features
+
+- Read CSV, XLSX, XLS, and ODS; write CSV and XLSX
+- Fluent reader with headers, sheet selection, skip and take, and custom delimiters
+- Sheet selection by name or index, with sheet listing
+- Lazy CSV row streaming that never loads the whole file
+- Fluent writer with map rows, automatic headers, and multi-sheet XLSX
+- CSV formula-injection escaping that leaves plain numbers alone
+- Read limits for untrusted files: file size, row count, and uncompressed size
+- Streaming writes into any writer, for HTTP responses and other sinks
 
 ## Install
 
 ```toml
 [dependencies]
-rupirate-simple-excel = { path = "../rupirate/rupirate-simple-excel" }
+rupirate-simple-excel = "0.1.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or, from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-simple-excel = { path = "../rupirate-simple-excel" }
+```
 
-## Usage
+No provider registration, no config, and no migration are needed.
+
+## Quick Start
 
 ```rust
-use rupirate_simple_excel::SimpleExcel;
+use rupirate_simple_excel::{SimpleExcelReader, SimpleExcelWriter};
 
-let rows = vec![
-    vec!["name".to_string(), "age".to_string()],
-    vec!["Ada".to_string(), "36".to_string()],
-];
-SimpleExcel::write_csv("/tmp/people.csv", &rows).unwrap();
-let back = SimpleExcel::read_csv("/tmp/people.csv").unwrap();
-assert_eq!(back.rows, rows);
+SimpleExcelWriter::create("people.csv")
+    .add_row_map([("name", "Ada"), ("age", "36")])
+    .add_row_map([("name", "Grace"), ("age", "28")])
+    .write()
+    .unwrap();
+
+let rows = SimpleExcelReader::create("people.csv")
+    .get_rows()
+    .unwrap();
+assert_eq!(rows[0]["name"], "Ada");
+assert_eq!(rows[1]["age"], "28");
 ```
 
-See the crate documentation (`cargo doc --open -p rupirate-simple-excel`) and the
-integration tests under `tests/` for more.
+## Configuration
+
+This crate has no configuration: no environment variables and no config
+file. Read limits are set per reader with `ReadLimits`, not through the
+environment.
+
+## Documentation
+
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide: every read
+and write option, lazy streaming, multi-sheet files, CSV safety, and the
+limits for untrusted files.
+
+## Limitations
+
+- XLSX files are written as minimal workbooks: inline strings, no
+  formulas, no charts, and only an optional bold header row.
+- XLS and ODS files are read-only. There is no XLS or ODS writer here.
+- XLSX reading loads the whole selected sheet, so set `max_rows` when
+  you read files from untrusted sources.
+- For typed cells, formulas, dates, and chunked imports, use
+  `rupirate-excel` instead. This crate only handles rows of strings.
 
 ## License
 
-MIT
+MIT. See [LICENSE](LICENSE).

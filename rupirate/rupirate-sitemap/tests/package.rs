@@ -25,6 +25,15 @@ async fn config_defaults_come_from_the_section(app: Application) {
     assert_eq!(config.base_url, "http://localhost");
     assert_eq!(config.default_changefreq, "weekly");
     assert_eq!(config.path, "public/sitemap.xml");
+    assert_eq!(config.crawl_max_pages, 200);
+    assert_eq!(config.crawl_timeout_secs, 10);
+    assert_eq!(config.crawl_concurrency, 10);
+    assert_eq!(config.crawl_max_depth, 0);
+    assert!(config.respect_robots);
+    assert_eq!(config.user_agent, "rupirate-sitemap/0.1.0");
+    assert_eq!(config.max_tags_per_sitemap, 0);
+    assert_eq!(config.stylesheet, None);
+    assert!(!config.serve_index);
 }
 
 #[laravel::test(app = create)]
@@ -61,4 +70,60 @@ async fn generate_command_writes_the_file(app: Application) {
     assert!(xml.contains("<loc>http://localhost/</loc>"));
     assert!(xml.contains("<loc>http://localhost/about</loc>"));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[laravel::test(app = create)]
+async fn generate_command_sorts_with_flag(app: Application) {
+    let sitemap = app.resolve::<Sitemap>().await;
+    sitemap.add_url_mut("/zoo");
+    sitemap.add_url_mut("/apple");
+    sitemap.add_url_mut("/middle");
+
+    let dir = std::env::temp_dir().join(format!("rupirate-sitemap-sort-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let output = dir.join("sitemap.xml");
+    app.command(&format!(
+        "sitemap:generate --sort --output {}",
+        output.display()
+    ))
+    .await
+    .assert_successful();
+
+    let xml = std::fs::read_to_string(&output).unwrap();
+    let apple = xml.find("/apple").unwrap();
+    let middle = xml.find("/middle").unwrap();
+    let zoo = xml.find("/zoo").unwrap();
+    assert!(apple < middle && middle < zoo);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[laravel::test(app = create)]
+async fn sitemap_route_returns_500_when_rendering_fails(app: Application) {
+    use rupirate_sitemap::{tags::Video, Url};
+
+    let sitemap = app.resolve::<Sitemap>().await;
+    sitemap.add_mut(
+        Url::new("http://localhost/broken-video").add_video(Video::new(
+            "http://localhost/t.jpg",
+            "T",
+            "D",
+        )),
+    );
+
+    // The route answers 500 instead of serving broken XML.
+    app.get("/sitemap.xml")
+        .await
+        .assert_status(500)
+        .assert_see("could not be rendered");
+}
+
+#[laravel::test(app = create)]
+async fn index_and_generator_services_are_registered(app: Application) {
+    use rupirate_sitemap::{SitemapGenerator, SitemapIndex};
+
+    let index = app.resolve::<SitemapIndex>().await;
+    assert!(index.is_empty());
+    let generator = app.resolve::<SitemapGenerator>().await;
+    assert_eq!(generator.sitemap().base_url(), "http://localhost");
 }

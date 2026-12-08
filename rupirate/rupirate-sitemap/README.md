@@ -1,22 +1,33 @@
 # rupirate-sitemap
 
-XML sitemaps for Laravel Rust — Spatie `spatie/laravel-sitemap` style.
-Build a sitemap by hand, or crawl the site and generate one.
+XML sitemaps for Laravel Rust.
 
-## Install
+You build a sitemap by hand or by crawling your site, and serve it at `GET /sitemap.xml`. It covers urlsets, sitemap indexes, Google image, video, and news extensions, alternate language versions, splitting large sitemaps, and grouped files. It is inspired by Spatie `spatie/laravel-sitemap` for Laravel PHP, rebuilt natively in Rust. It is not affiliated with Spatie or Laravel.
+
+## Features
+
+- Build a sitemap by hand (`Sitemap`, `Url`) or crawl the site (`SitemapGenerator`, `crawl`).
+- Google extensions: images, videos, news, and alternate language versions.
+- Split sitemaps over the limit into chunk files with an index, or group URLs into several files.
+- Same-host crawler with robots.txt, nofollow, crawl depth, concurrency, timeout, and redirects.
+- Sitemap indexes, XSL stylesheets, gzip output, and `validate()` checks.
+- `GET /sitemap.xml` route and `sitemap:generate` command.
+
+## Installation
 
 ```toml
 [dependencies]
-rupirate-sitemap = { path = "../rupirate/rupirate-sitemap" }
+rupirate-sitemap = "0.1.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-sitemap = { path = "../rupirate-sitemap" }
+```
 
-Register the provider in `src/app.rs`:
+Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
@@ -24,61 +35,54 @@ Application::configure().with_providers(|providers| {
 })
 ```
 
-A `GET /sitemap.xml` route serves the sitemap.
-
-## Usage
+## Quick Start
 
 ```rust
 use rupirate_sitemap::{Changefreq, Sitemap, Url};
 
-// By hand:
 let sitemap = Sitemap::new("https://example.com")
     .add_url("/")
     .add(
-        Url::new("https://example.com/about")
+        Url::new("https://example.com/blog/hello-world")
             .lastmod("2026-12-01")
-            .changefreq(Changefreq::Monthly)
+            .changefreq(Changefreq::Weekly)
             .priority(0.8),
     );
-let xml = sitemap.to_xml();
+let xml = sitemap.to_xml()?;
 sitemap.save(None)?; // writes the configured path
-
-// Via the service (shared, so the route sees what you added):
-sitemap.add_url_mut("/pricing");
-
-// Crawl the site instead:
-let report = rupirate_sitemap::crawler::crawl(&sitemap, 200).await?;
 ```
 
-From the console:
+The sitemap is now served at `GET /sitemap.xml`. To crawl the site instead of listing URLs by hand, call `rupirate_sitemap::crawl(&sitemap, 200).await` before you save.
 
-```bash
-laravel sitemap:generate                      # write the configured path
-laravel sitemap:generate --output sitemap.xml
-laravel sitemap:generate --crawl              # crawl first, then write
-```
+## Configuration
 
-`SitemapIndex` builds a `<sitemapindex>` for sites with several
-sitemap files:
+| Variable | Default | Description |
+| --- | --- | --- |
+| `SITEMAP_BASE_URL` | `http://localhost` | Base URL the sitemap is built for, and the crawl start. |
+| `SITEMAP_DEFAULT_CHANGEFREQ` | `weekly` | Default changefreq for URLs added without one. |
+| `SITEMAP_DEFAULT_PRIORITY` | `0.5` | Default priority for URLs added without one. |
+| `SITEMAP_PATH` | `public/sitemap.xml` | Default output path for `sitemap:generate`. |
+| `SITEMAP_CRAWL_MAX_PAGES` | `200` | Maximum pages the crawler visits. |
+| `SITEMAP_STYLESHEET` | _(unset)_ | XSL stylesheet URL for human-readable sitemaps. Unset means none. |
+| `SITEMAP_MAX_TAGS_PER_SITEMAP` | `0` | Maximum URLs per file before `save` splits. `0` disables splitting. |
+| `SITEMAP_CRAWL_TIMEOUT_SECS` | `10` | Per-request timeout in seconds for the crawler. |
+| `SITEMAP_CRAWL_CONCURRENCY` | `10` | Concurrent requests the crawler makes. |
+| `SITEMAP_CRAWL_MAX_DEPTH` | `0` | How deep the crawler follows links. `0` means no limit. |
+| `SITEMAP_RESPECT_ROBOTS` | `true` | Whether the crawler honours `robots.txt`. |
+| `SITEMAP_USER_AGENT` | `rupirate-sitemap/0.1.0` | User-Agent sent by the crawler. |
+| `SITEMAP_SERVE_INDEX` | `false` | Serve the shared sitemap index at `GET /sitemap-index.xml`. |
 
-```rust
-use rupirate_sitemap::SitemapIndex;
+## Documentation
 
-let xml = SitemapIndex::new()
-    .add("https://example.com/sitemap-posts.xml", Some("2026-12-01".into()))
-    .add("https://example.com/sitemap-pages.xml", None)
-    .to_xml();
-```
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
 
-The crawler follows same-host links only, skips non-HTML responses and
-asset URLs, and stops after `crawl_max_pages` fetches.
+## Limitations
 
-## Config
+- Pages whose links only exist after JavaScript runs are not discovered. The crawler is a plain HTTP client and does not execute JavaScript.
+- `Crawl-delay` from `robots.txt` is parsed and exposed on `RobotsRules`, but the concurrent crawler does not sleep to honour it.
+- Bodies without a `Content-Length` header are buffered fully before the size cap applies, so a very large page without that header can use more memory.
+- Crawling runs inside the application context only (a request, a command, or `Application::scope`). The framework HTTP client panics outside it.
 
-| Setting | Env | Default |
-|---|---|---|
-| `base_url` | `SITEMAP_BASE_URL` | `http://localhost` |
-| `default_changefreq` | `SITEMAP_DEFAULT_CHANGEFREQ` | `weekly` |
-| `default_priority` | `SITEMAP_DEFAULT_PRIORITY` | `0.5` |
-| `path` | `SITEMAP_PATH` | `public/sitemap.xml` |
-| `crawl_max_pages` | `SITEMAP_CRAWL_MAX_PAGES` | `200` |
+## License
+
+MIT

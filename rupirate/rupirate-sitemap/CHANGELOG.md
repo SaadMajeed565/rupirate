@@ -1,13 +1,39 @@
 # Changelog
 
-## 0.1.0 — 2026-12-02
+## 0.1.0 — 2026-12-08
 
 - Initial release.
-- `Sitemap` builder: `add` / `add_url` / `add_all`, dedup, defaults from
-  config, `to_xml`, `save`; `Url` with lastmod/changefreq/priority
-  (priority clamped 0.0–1.0).
-- `SitemapIndex` for `<sitemapindex>` documents.
-- Same-host crawler (`crawler::crawl`): follows links, skips non-HTML
-  and asset URLs, stops after `crawl_max_pages`.
-- `GET /sitemap.xml` route, `sitemap:generate` command (`--output`,
-  `--crawl`).
+- `Sitemap` builder: `add` / `add_url` / `add_all`, dedup by `loc`,
+  defaults from config, `to_xml` (fallible), `save`, `write_to_disk`,
+  `validate` / `is_valid`, `sort` / `sort_mut`, `has_url` / `get_url`;
+  `Url` with lastmod/changefreq/priority (priority clamped 0.0–1.0),
+  `path` / `segments` / `segment`.
+- Google extensions: `Image`, `Video` (content/player loc, options,
+  allow/deny, tags capped at 32), `News`, `Alternate` language
+  versions, free-form custom tags.
+- `Sitemapable` trait with `SitemapTag` (`Url` / `Loc` / `Many`).
+- XSL stylesheet on `Sitemap` and `SitemapIndex`, propagated to
+  chunks and indexes on split.
+- Splitting over `max_tags_per_sitemap` into chunk files with an
+  index at the requested path; grouped writing with
+  `write_grouped_to_file` (empty path excludes a URL, collisions fail
+  before writing); gzip output for `.gz` paths and `to_gzip()`.
+- `SitemapIndex` for `<sitemapindex>` documents: `add` / `add_mut`,
+  `has_sitemap` / `get_sitemap`, `save`, `write_to_disk`, `validate`.
+- Crawler: same-host (host-equality, not string prefix), robots.txt,
+  `rel="nofollow"` and meta robots / `X-Robots-Tag` nofollow,
+  `<base href>`, `.` / `..` normalisation, non-HTTP schemes rejected,
+  redirect targets re-checked against the crawl profile and filters,
+  crawl depth, bounded concurrency via `laravel::task::map`, request
+  timeout, User-Agent, body-size cap; fetch failures counted, never
+  fatal. `SitemapGenerator` builder, `CrawlProfile` trait,
+  `should_crawl` / `has_crawled` callbacks, `CrawlReport` with
+  visited/found/failed/skipped_robots.
+- `GET /sitemap.xml` route (500 on render error) and
+  `GET /sitemap-index.xml` when `SITEMAP_SERVE_INDEX` is true;
+  `sitemap:generate` command (`--output`, `--crawl`, `--max-pages`,
+  `--sort`).
+- Config: base URL, default changefreq/priority, path, crawl max
+  pages, stylesheet, max tags per sitemap, crawl timeout, crawl
+  concurrency, crawl max depth, respect robots, User-Agent,
+  serve index.

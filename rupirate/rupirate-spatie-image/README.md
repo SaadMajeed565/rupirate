@@ -2,39 +2,87 @@
 
 Image manipulation with a Spatie-style fluent API.
 
-A framework-agnostic plain Rust library in the
-[rupirate](https://github.com/SaadMajeed565/rupirate) workspace — no Laravel Rust dependency,
-no service provider, no config. Depend on it from any Rust app.
+Load an image, chain transformations on it, and save it back. It is inspired by Spatie `spatie/image` v3 for Laravel PHP, rebuilt natively in Rust on the `image` crate. It is not affiliated with Spatie or Laravel. You use it to resize photos, crop thumbnails, add watermarks, and convert formats, without a framework dependency.
 
-## Install
+## Features
+
+- Fluent chainable API: load, transform, save, with one call per manipulation.
+- Resizing with all six upstream fits: Contain, Max, Fill, FillMax, Stretch, and Crop.
+- Cropping by position, by exact coordinates, and around a focal point with zoom.
+- Watermarks with position, padding, size, and opacity.
+- Effects: blur, sharpen, pixelate, grayscale, sepia, invert, brightness, contrast, gamma, and colorize.
+- Format control: PNG, JPEG, GIF, WebP, BMP, TIFF, and ICO, with quality and base64 output.
+- EXIF orientation: phone photos load the way up with `load_oriented`.
+- Decompression-bomb limits: oversized images fail from their header before any decode.
+
+## Installation
 
 ```toml
 [dependencies]
-rupirate-spatie-image = { path = "../rupirate/rupirate-spatie-image" }
+rupirate-spatie-image = "0.1.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-spatie-image = { path = "../rupirate-spatie-image" }
+```
 
-## Usage
+## Quick Start
 
 ```rust
-use rupirate_spatie_image::Image;
+use rupirate_spatie_image::{AlignPosition, Image};
 
-// let image = Image::load("photo.jpg").unwrap()
-//     .resize(800, 600)
-//     .grayscale()
-//     .blur(1.5);
-// image.save("photo-small.jpg").unwrap();
+let logo = Image::load("logo.png").unwrap();
+Image::load("photo.jpg")
+    .unwrap()
+    .fit_mode(rupirate_spatie_image::Fit::Crop, 800, 600)
+    .watermark_position(&logo, AlignPosition::BottomRight)
+    .quality(85)
+    .save("photo-web.jpg")
+    .unwrap();
 ```
 
-Needs a real image file — the commented-out lines are the real call.
+The photo is cropped to 800 by 600, the logo is stamped in the
+bottom right corner, and the result is saved as a JPEG.
 
-See the crate documentation (`cargo doc --open -p rupirate-spatie-image`) and the
-integration tests under `tests/` for more.
+You can also work fully in memory, with bytes in and bytes out:
+
+```rust
+use rupirate_spatie_image::{Format, Image};
+
+let bytes: &[u8] = &std::fs::read("photo.jpg").unwrap();
+let thumb = Image::from_bytes(bytes)
+    .unwrap()
+    .width_to(200)
+    .format(Format::Jpeg { quality: 80 })
+    .to_bytes()
+    .unwrap();
+assert_eq!(Image::format_of(&thumb), Some(Format::Jpeg { quality: 85 }));
+```
+
+`format_of` reports the detected format from the bytes themselves.
+The quality it reports is 85 because detection cannot read the
+quality a JPEG was encoded with; the bytes were still encoded at 80.
+
+## Configuration
+
+This crate has no environment variables, no config file, and no service provider. You configure everything on the `Image` chain: `quality`, `format`, and `background` are methods, and size limits are passed per call with `load_with_limits` or `from_bytes_with_limits`.
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the defaults.
+
+## Documentation
+
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+
+## Limitations
+
+- Rotation is quarter turns only (90, 180, 270, and -90). Arbitrary angles need an affine transform this crate does not have.
+- No text overlay: rendering text needs a font file, and this crate bundles none.
+- No `optimize()`: lossless shrinking belongs to `rupirate-image-optimizer`, which shells out to `jpegoptim` and `pngquant`.
+- AVIF is not supported: it needs the `avif` feature of the `image` crate, a heavy dependency this crate does not enable.
+- Only the first frame of an animated GIF or WebP is decoded.
+- EXIF and ICC data are not preserved through a decode and encode round trip. Only the orientation tag is read.
 
 ## License
 

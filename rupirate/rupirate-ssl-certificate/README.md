@@ -2,37 +2,80 @@
 
 Fetch and validate SSL certificates for a host.
 
-A framework-agnostic plain Rust library in the
-[rupirate](https://github.com/SaadMajeed565/rupirate) workspace — no Laravel Rust dependency,
-no service provider, no config. Depend on it from any Rust app.
+You give it a host name and it opens a TLS connection, reads the certificate the server presents, and tells you whether it is valid, when it expires, and which domains it covers. It is inspired by Spatie `spatie/ssl-certificate` for Laravel PHP, rebuilt natively in Rust on rustls and x509-parser. It is not affiliated with Spatie or Laravel.
 
-## Install
+It also loads certificates from files and strings, so you can inspect a certificate you already have without opening a connection at all.
+
+## Features
+
+- Fetch the leaf certificate for a host, port, or URL, with chain verification against the Mozilla roots.
+- Download the full presented chain, leaf first, in server order.
+- Load certificates from a file (PEM or DER), a PEM string, or raw DER bytes, with no network access.
+- Validity checks: dates, expiry, days until expiry, lifespan, and domain coverage with wildcard support.
+- Full metadata: issuer and subject, serial number, SHA-1 and SHA-256 fingerprints, signature and public key algorithms, organizations, SAN DNS names and IP addresses.
+- Configurable timeout, verification off for inspecting expired or self-signed certificates, and custom CA bundles for private CAs.
+- IP address hosts and IP SANs, so you can check a certificate served on a bare IP.
+- Export back to PEM or to JSON.
+
+## Installation
 
 ```toml
 [dependencies]
-rupirate-ssl-certificate = { path = "../rupirate/rupirate-ssl-certificate" }
+rupirate-ssl-certificate = "0.1.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-ssl-certificate = { path = "../rupirate-ssl-certificate" }
+```
 
-## Usage
+## Quick Start
 
 ```rust
 use rupirate_ssl_certificate::SslCertificate;
 
-// let cert = SslCertificate::for_host("example.com").unwrap();
-// assert!(cert.is_valid());
-// println!("expires in {} days", cert.days_until_expiry());
+let cert = SslCertificate::for_host("example.com").unwrap();
+
+println!("valid: {}", cert.is_valid());
+println!("issuer: {}", cert.issuer_common_name.as_deref().unwrap_or(""));
+println!("expires in {} days", cert.days_until_expiry());
+println!("covers example.com: {}", cert.matches_domain("example.com"));
+println!("SHA-256: {}", cert.sha256_fingerprint);
+
+// Warn before the certificate expires.
+if cert.days_until_expiry() < 30 {
+    println!("WARNING: certificate expires soon");
+}
+
+// Or check the whole chain the server sends.
+let chain = SslCertificate::download_chain("example.com").unwrap();
+println!("chain length: {}", chain.len());
 ```
 
-Needs network access to fetch the live certificate — the commented-out lines are the real call.
+## Configuration
 
-See the crate documentation (`cargo doc --open -p rupirate-ssl-certificate`) and the
-integration tests under `tests/` for more.
+This crate has no environment variables, no config file, and no service provider. You configure everything on the `Downloader`:
+
+| Setting | Default |
+| --- | --- |
+| `timeout` | 10 seconds |
+| `verify` | `true` |
+| `with_ca_pem` | Mozilla roots |
+
+See [DOCUMENTATION.md](DOCUMENTATION.md) for what each setting does.
+
+## Documentation
+
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+
+## Limitations
+
+- `is_valid` checks dates and domain coverage only. It does not establish trust for a certificate loaded from a file or string, which was never chain verified.
+- Revocation is not checked. There is no CRL or OCSP support; upstream PHP does not check revocation either.
+- Verification of a private CA needs `with_ca_pem`. The Mozilla roots cannot verify certificates your own CA signed.
+- The API is blocking. There is no async download; run it on a worker thread if you call it from async code.
 
 ## License
 

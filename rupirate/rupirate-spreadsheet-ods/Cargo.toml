@@ -13,6 +13,7 @@ description = "ODS spreadsheet read/write."
 include = [
     "src/**/*",
     "README.md",
+    "DOCUMENTATION.md",
     "CHANGELOG.md",
     "LICENSE",
 ]

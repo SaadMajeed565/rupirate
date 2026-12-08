@@ -1,28 +1,44 @@
 # rupirate-spreadsheet-ods
 
-ODS spreadsheet read/write.
+ODS spreadsheet read/write: open, create, and edit `.ods` files.
 
-A framework-agnostic plain Rust library in the
-[rupirate](https://github.com/SaadMajeed565/rupirate) workspace — no Laravel Rust dependency,
-no service provider, no config. Depend on it from any Rust app.
+A framework-agnostic Rust library in the
+[rupirate](https://github.com/SaadMajeed565/rupirate) workspace. It reads
+and writes OpenDocument Spreadsheet files, the format LibreOffice Calc
+uses, inspired by the ODS reader and writer in PhpSpreadsheet. It is not
+affiliated with PhpOffice. There is no service provider, no config, and
+no database: depend on it from any Rust app.
+
+## Features
+
+- Read and write ODS files as rows of strings, with numbers kept as text
+- Read and write whole workbooks: every sheet, by name or by index
+- Typed cells: numbers, booleans, dates, and formulas with cached values
+- Formula cells keep their formula text next to the cached result
+- Repeated rows and columns expand on read, as LibreOffice writes them
+- Read limits for untrusted files: file size, XML size, rows, columns, and cells
+- Writer output opens in LibreOffice and in calamine, the reader the sibling crates use
 
 ## Install
 
 ```toml
 [dependencies]
-rupirate-spreadsheet-ods = { path = "../rupirate/rupirate-spreadsheet-ods" }
+rupirate-spreadsheet-ods = "0.1.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or, from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-spreadsheet-ods = { path = "../rupirate-spreadsheet-ods" }
+```
 
-## Usage
+No provider registration, no config, and no migration are needed.
+
+## Quick Start
 
 ```rust
-use rupirate_spreadsheet_ods::Ods;
+use rupirate_spreadsheet_ods::{Cell, Ods};
 
 let rows = vec![
     vec!["name".to_string(), "age".to_string()],
@@ -31,10 +47,41 @@ let rows = vec![
 Ods::write("/tmp/people.ods", "People", &rows).unwrap();
 let sheet = Ods::read("/tmp/people.ods").unwrap();
 assert_eq!(sheet.rows, rows);
+
+// Typed cells keep numbers, booleans, and dates distinct.
+let typed = vec![vec![
+    Cell::Text("Ada".into()),
+    Cell::Number(36.0),
+    Cell::Boolean(true),
+    Cell::Date("2026-12-08".into()),
+]];
+Ods::write_typed("/tmp/roster.ods", "Roster", &typed).unwrap();
 ```
 
-See the crate documentation (`cargo doc --open -p rupirate-spreadsheet-ods`) and the
-integration tests under `tests/` for more.
+## Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| (none) | - | This crate reads no environment variables. |
+
+Read limits are set per call with `ReadLimits`, not through the
+environment.
+
+## Documentation
+
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide: workbooks,
+typed cells, formulas, repeated rows and columns, and the limits for
+untrusted files.
+
+## Limitations
+
+- No cell styling, merged cells, column widths, or freeze panes. The
+  writer produces plain tables with no formatting.
+- No chart, image, print setting, or defined name support.
+- The string reader returns display values only. Use the typed reader
+  when you need numbers, booleans, dates, or formulas kept apart.
+- A sheet is capped at 1,048,576 rows, 16,384 columns, and 4,194,304
+  cells, and `content.xml` at 32 MiB, unless you raise the limits.
 
 ## License
 

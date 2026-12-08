@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 — 2026-12-07
+
+- Laravel Rust 0.2 support: the framework dependency moves from 0.1 to
+  0.2, and the migrations move to the module-level `migrations!`
+  declaration. No feature changes. Breaking because the framework
+  dependency crossed a minor.
+
 ## 0.3.0 — 2026-12-05
 
 - Fully-featured build: all 15 upstream stancl gaps closed.

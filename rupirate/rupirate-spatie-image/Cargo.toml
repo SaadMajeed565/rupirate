@@ -22,4 +22,6 @@ name = "rupirate_spatie_image"
 
 [dependencies]
 image = "0.25"
+# base64 for Image::base64 data URIs (upstream Spatie's base64()).
+base64 = "0.22"
 thiserror = "2"

@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
-description = "Simple spreadsheet read/write: CSV and basic XLSX."
+description = "Simple spreadsheet read/write: CSV, XLSX, XLS, and ODS."
 # What ships in the published crate. `tests/` is not shipped: consumers
 # do not run this crate's tests.
 include = [
@@ -25,3 +25,7 @@ calamine = "0.38"
 csv = "1"
 zip = "9"
 thiserror = "2"
+
+[dev-dependencies]
+# Integration tests inspect the XLSX zip directly (styles part checks).
+zip = "9"

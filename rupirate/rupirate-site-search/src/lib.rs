@@ -1,7 +1,7 @@
 //! Site Search — index content and search it.
 //!
-//! Spatie `spatie/laravel-site-search` style: an in-memory inverted index
-//! over documents (pages, models, anything implementing [`Searchable`]).
+//! Spatie `spatie/laravel-site-search` style: crawl a site (or index
+//! documents by hand) into an in-memory inverted index and search it.
 //!
 //! ```rust
 //! use rupirate_site_search::{Document, SiteSearch};
@@ -13,10 +13,14 @@
 
 pub mod commands;
 pub mod config;
+pub mod crawl;
+pub mod html;
 pub mod http;
 pub mod provider;
 pub mod search;
 
 pub use config::SiteSearchConfig;
+pub use crawl::{CrawlConfig, CrawlError, CrawlOutcome, SearchProfile};
+pub use html::ExtractedPage;
 pub use provider::SiteSearchServiceProvider;
-pub use search::{Document, SearchResult, Searchable, SiteSearch};
+pub use search::{Document, SearchPage, SearchResult, Searchable, SectionEntry, SiteSearch};

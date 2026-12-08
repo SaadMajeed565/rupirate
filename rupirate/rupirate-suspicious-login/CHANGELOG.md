@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 — 2026-12-02
+## 0.1.0 — 2026-12-08
 
 - Initial release.
 - `SuspiciousLogin` service: `check` / `record_login` /
@@ -10,3 +10,26 @@
   location proxy; `LoginStore` trait with an in-memory implementation.
 - `SuspiciousLoginDetected` event on suspicious logins.
 - `suspicious-login:list` and `suspicious-login:forget` commands.
+- Full risk-scored path: `SuspiciousLoginMonitor` with the upstream
+  default policy (new device 25, new IP 10, new country 30,
+  impossible travel 60, failed attempts 30, credential stuffing 40,
+  suspicious user agent 20; medium 40, high 70, scores capped at
+  100), presets (`default`, `monitor_only`, `none`), and custom
+  checks and actions.
+- Database attempt history (`suspicious_login_attempts` migration)
+  with an in-memory store alternative; failed-login recording;
+  `attempts_for`, `forget_user`, and `prune`.
+- Geolocation (`Locator` trait, `NullLocator`, `StaticLocator`,
+  Cloudflare headers) and IP reputation (`ReputationLookup` trait,
+  `NullReputationLookup`, `StaticReputationLookup`); extra checks
+  for multiple countries, unusual time, country lists, and IP
+  reputation.
+- Device cookie (`suspicious_login_device`, 365 days, HttpOnly,
+  SameSite=Lax, secure on HTTPS).
+- `Notify` and `Block` actions, queued `SuspiciousLoginMail`,
+  `LoginAttemptRecorded` / `SuspiciousLoginDetected` /
+  `SuspiciousLoginBlocked` events, and `attempt` / `login` helpers
+  through the guard (blocked logins log out with a 403).
+- New `suspicious-login:prune` command; `list` and `forget` now work
+  on the monitor's attempt history.
+- Full documentation: short README plus DOCUMENTATION.md.

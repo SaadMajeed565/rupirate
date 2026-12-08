@@ -1,21 +1,31 @@
 # rupirate-site-search
 
-Site search for Laravel Rust — Spatie `spatie/laravel-site-search`
-style. Index pages and models in an in-memory inverted index and search
-them, with title matches ranked above content matches.
+Site search for Laravel Rust: crawl a site (or index documents by hand) into an in-memory inverted index and search it, Spatie `spatie/laravel-site-search` style.
 
-## Install
+You point it at a site, it crawls the pages, and you get ranked results with snippets. You can also index any document yourself: a post, a product, a page. It is inspired by Spatie `spatie/laravel-site-search` for Laravel PHP, rebuilt natively in Rust. It is not affiliated with Spatie or Laravel.
+
+## Features
+
+- Crawl a site with same-origin and path-subtree rules, `robots.txt`, and SSRF protection.
+- In-memory inverted index with title boost, stopwords, and ANDed terms.
+- Search profiles saved to a file, with `site-search:crawl` and `site-search:create-profile` commands.
+- Highlighted snippets with escaped HTML, section deep links, and pagination.
+- Custom properties on documents, and heading entries with anchors.
+- JSON persistence for the index, plus a `GET /search?q=...` route.
+
+## Installation
 
 ```toml
 [dependencies]
-rupirate-site-search = { path = "../rupirate/rupirate-site-search" }
+rupirate-site-search = "0.1.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-site-search = { path = "../rupirate-site-search" }
+```
 
 Register the provider in `src/app.rs`:
 
@@ -25,55 +35,27 @@ Application::configure().with_providers(|providers| {
 })
 ```
 
-A `GET /search?q=…` JSON route is registered.
+No migration is needed. The index lives in memory; use `site-search:save` and `site-search:load` to persist it across restarts.
 
-## Usage
-
-Index content anywhere — a seeder, a command, a model hook:
+## Quick Start
 
 ```rust
-use rupirate_site_search::{Document, Searchable, SiteSearch};
+use rupirate_site_search::{CrawlConfig, Document, SiteSearch};
 
-// Directly:
-search.index(Document::new("post-1", "Hello World", "The body…", "/posts/1"));
-
-// Or from models:
-impl Searchable for Post {
-    fn search_document(&self) -> Document {
-        Document::new(format!("post-{}", self.id), &self.title, &self.body, format!("/posts/{}", self.id))
-            .kind("post")
-    }
-}
-search.index_searchable(posts);
-```
-
-Search:
-
-```rust
-let results = search.search("rust laravel");
+// Index documents by hand:
+let search = SiteSearch::new();
+search.index(Document::new("post-1", "Hello World", "The body.", "/posts/1").kind("post"));
+let results = search.search("hello");
 for hit in results {
-    println!("{} ({}) — {}", hit.document.title, hit.score, hit.document.url);
+    println!("{} ({}) - {}", hit.document.title, hit.score, hit.url_with_anchor());
 }
+
+// Or crawl a site (see DOCUMENTATION.md for profiles):
+let outcome = search.crawl(&CrawlConfig::new("https://example.com/blog")?)?;
+println!("indexed {} page(s)", outcome.pages_indexed);
 ```
 
-Search terms are ANDed; every term must appear in a document. Title
-matches score `title_boost` (default 3) per occurrence, content matches
-1. Stopwords and short terms are skipped when indexing and searching.
-
-## Commands
-
-```bash
-laravel site-search:stats   # how many documents are indexed
-laravel site-search:clear   # empty the index
-laravel site-search:save    # persist the index to JSON
-laravel site-search:load    # load the index back from JSON
-```
-
-The index lives in memory (per process). Use `site-search:save` /
-`site-search:load` (or `save_to_file` / `load_from_file`) to persist it
-across restarts.
-
-## Config
+## Configuration
 
 | Setting | Env | Default |
 |---|---|---|
@@ -81,3 +63,21 @@ across restarts.
 | `results_limit` | `SITE_SEARCH_RESULTS_LIMIT` | `10` |
 | `min_term_length` | `SITE_SEARCH_MIN_TERM_LENGTH` | `2` |
 | `index_path` | `SITE_SEARCH_INDEX_PATH` | `storage/app/site-search-index.json` |
+| `profiles_path` | `SITE_SEARCH_PROFILES_PATH` | `storage/app/site-search-profiles.json` |
+| `max_crawl_pages` | `SITE_SEARCH_MAX_CRAWL_PAGES` | `10000` |
+| `crawl_user_agent` | `SITE_SEARCH_CRAWL_USER_AGENT` | `rupirate-site-search` |
+
+## Documentation
+
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide: crawling rules, profiles, snippets, pagination, commands, and the HTTP route.
+
+## Limitations
+
+- The index is in-memory per process, so a restart loses it unless you save it first.
+- Search is exact-token only: no stemming, no prefix matches, no typo tolerance.
+- There is no Meilisearch or database driver; the store is the in-memory index plus JSON files.
+- Only English stopwords are skipped, and JavaScript-rendered pages are not crawled.
+
+## License
+
+MIT

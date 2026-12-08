@@ -13,6 +13,8 @@ keywords = ["laravel", "laravel-rust", "security", "login", "suspicious-login"]
 # do not run this crate's tests.
 include = [
     "src/**/*",
+    "database/**/*",
+    "build.rs",
     "README.md",
     "CHANGELOG.md",
     "LICENSE",
@@ -23,8 +25,15 @@ name = "rupirate_suspicious_login"
 path = "src/lib.rs"
 
 [dependencies]
-laravel-rust = { version = "0.1", default-features = false }
+# `database` + `database-sqlite` so the attempt history ships a migration
+# and works out of the box; applications on Postgres/MySQL enable their
+# driver on `laravel-rust` themselves (feature unification applies it
+# here too).
+laravel-rust = { version = "0.2", default-features = false, features = ["database", "database-sqlite"] }
 serde = { version = "1", features = ["derive"] }
+# Reasons and properties are stored as JSON in the attempts table.
+serde_json = "1"
 
 [dev-dependencies]
-laravel-rust = { version = "0.1", default-features = false }
+laravel-rust = { version = "0.2", default-features = false, features = ["database", "database-sqlite"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

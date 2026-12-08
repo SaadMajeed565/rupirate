@@ -1,10 +1,19 @@
 //! Simple spreadsheet read/write: CSV and basic XLSX.
 //!
-//! [`SimpleExcel`] reads a CSV or XLSX file into rows of strings and
-//! writes rows back out in either format. XLSX reading uses calamine;
-//! XLSX writing builds a minimal valid workbook (inline strings, one
-//! sheet) with the `zip` crate. This mirrors Spatie's Simple Excel
-//! package: deliberately basic, no formulas, no styling.
+//! [`SimpleExcel`] reads a CSV, XLSX, XLS, or ODS file into rows of
+//! strings and writes rows back out as CSV or XLSX. This mirrors Spatie's
+//! Simple Excel package: deliberately basic, no formulas, no styling
+//! beyond an optional bold header row. For typed cells, formulas, dates,
+//! and chunked imports, use `rupirate-excel` instead.
+//!
+//! For more control, use the builders:
+//!
+//! * [`SimpleExcelReader`] reads with header options, sheet selection,
+//!   skip/take, custom delimiters, and read limits for untrusted files,
+//!   plus a lazy row iterator for CSV.
+//! * [`SimpleExcelWriter`] writes row by row, sets headers from map
+//!   keys, writes several sheets to one XLSX file, and streams into any
+//!   writer instead of a file.
 //!
 //! ```rust
 //! use rupirate_simple_excel::SimpleExcel;
@@ -18,115 +27,45 @@
 //! assert_eq!(back.rows, rows);
 //! ```
 
-use std::collections::HashMap;
-use std::io::{Cursor, Write};
+mod error;
+mod reader;
+mod sheet;
+mod writer;
+
+pub use error::SimpleExcelError;
+pub use reader::{CsvRows, ReadLimits, SimpleExcelReader};
+pub use sheet::Sheet;
+pub use writer::{escape_csv_formula, SimpleExcelWriter};
+
+use std::io::Write;
 use std::path::Path;
-use thiserror::Error;
 
-/// Errors that can occur while reading or writing a spreadsheet.
-#[derive(Debug, Error)]
-pub enum SimpleExcelError {
-    /// The file could not be read.
-    #[error("could not read spreadsheet {path}: {source}")]
-    Unreadable {
-        /// The file path.
-        path: String,
-        /// The underlying I/O error.
-        #[source]
-        source: std::io::Error,
-    },
-    /// The file could not be written.
-    #[error("could not write spreadsheet {path}: {source}")]
-    Unwritable {
-        /// The file path.
-        path: String,
-        /// The underlying I/O error.
-        #[source]
-        source: std::io::Error,
-    },
-    /// The file extension is not one this crate supports.
-    #[error("unsupported spreadsheet format for {0} (expected .csv or .xlsx)")]
-    UnsupportedFormat(String),
-    /// The CSV data could not be parsed.
-    #[error("CSV error: {0}")]
-    Csv(#[from] csv::Error),
-    /// The XLSX file could not be parsed.
-    #[error("XLSX error: {0}")]
-    Xlsx(#[from] calamine::Error),
-    /// A ZIP archive error while writing XLSX.
-    #[error("XLSX write error: {0}")]
-    Zip(#[from] zip::result::ZipError),
-    /// A plain I/O error.
-    #[error("I/O error: {0}")]
-    Io(#[from] std::io::Error),
-}
+use reader::{read_csv_sheet, read_spreadsheet_sheet, spreadsheet_sheet_names, SheetSelection};
+use writer::{write_csv_rows_to, write_csv_rows_to_path, write_xlsx_sheets_to_file};
 
-/// A sheet of rows, each row a list of cell values as strings.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Sheet {
-    /// The sheet's name (CSV files always use `"Sheet1"`).
-    pub name: String,
-    /// Rows of cell values.
-    pub rows: Vec<Vec<String>>,
-}
-
-impl Sheet {
-    /// Create a sheet from rows.
-    pub fn new(name: impl Into<String>, rows: Vec<Vec<String>>) -> Self {
-        Self {
-            name: name.into(),
-            rows,
-        }
-    }
-
-    /// Interpret the first row as headers and return the remaining rows
-    /// as maps from header name to cell value.
-    pub fn rows_as_maps(&self) -> Vec<HashMap<String, String>> {
-        let mut out = Vec::new();
-        let mut rows = self.rows.iter();
-        let Some(headers) = rows.next() else {
-            return out;
-        };
-        for row in rows {
-            let mut map = HashMap::new();
-            for (i, header) in headers.iter().enumerate() {
-                let value = row.get(i).cloned().unwrap_or_default();
-                map.insert(header.clone(), value);
-            }
-            out.push(map);
-        }
-        out
-    }
+pub(crate) fn extension_of(path: &Path) -> String {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
 }
 
 /// Simple spreadsheet I/O.
-/// Escape one CSV field against formula injection (OWASP "CSV
-/// Injection"): when the value's first character after any leading
-/// spaces, tabs, or carriage returns is `=`, `+`, `-`, or `@`, prefix
-/// it with a single quote so spreadsheet apps treat it as text rather
-/// than executing it as a formula.
-fn escape_csv_formula(value: &str) -> std::borrow::Cow<'_, str> {
-    let first = value
-        .chars()
-        .find(|c| !matches!(c, ' ' | '\t' | '\r' | '\n'));
-    match first {
-        Some('=') | Some('+') | Some('-') | Some('@') => {
-            std::borrow::Cow::Owned(format!("'{value}"))
-        }
-        _ => std::borrow::Cow::Borrowed(value),
-    }
-}
-
 pub struct SimpleExcel;
 
 impl SimpleExcel {
-    /// Read a spreadsheet, dispatching on the file extension
-    /// (`.csv` or `.xlsx`).
+    /// Read a spreadsheet, dispatching on the file extension (`.csv`,
+    /// `.xlsx`, `.xls`, or `.ods`). For XLSX, XLS, and ODS files the
+    /// first sheet is read; use [`SimpleExcelReader`] to pick another
+    /// sheet. For untrusted files use
+    /// [`SimpleExcelReader::with_limits`] instead.
     pub fn read(path: impl AsRef<Path>) -> Result<Sheet, SimpleExcelError> {
         let path = path.as_ref();
         match extension_of(path).as_str() {
             "csv" => Self::read_csv(path),
-            "xlsx" => Self::read_xlsx(path),
+            "xlsx" | "xls" | "ods" => {
+                read_spreadsheet_sheet(path, &SheetSelection::First, &ReadLimits::default())
+            }
             _ => Err(SimpleExcelError::UnsupportedFormat(
                 path.display().to_string(),
             )),
@@ -146,196 +85,92 @@ impl SimpleExcel {
         }
     }
 
-    /// Read a CSV file.
-    pub fn read_csv(path: impl AsRef<Path>) -> Result<Sheet, SimpleExcelError> {
+    /// Write several sheets, dispatching on the file extension. XLSX
+    /// files get one sheet per entry; CSV files get the first sheet
+    /// only, the rest are dropped.
+    pub fn write_sheets(path: impl AsRef<Path>, sheets: &[Sheet]) -> Result<(), SimpleExcelError> {
         let path = path.as_ref();
-        let mut reader = csv::ReaderBuilder::new()
-            .has_headers(false)
-            .flexible(true)
-            .from_path(path)
-            .map_err(|e| {
-                if e.is_io_error() {
-                    if let csv::ErrorKind::Io(io_err) = e.into_kind() {
-                        return SimpleExcelError::Unreadable {
-                            path: path.display().to_string(),
-                            source: io_err,
-                        };
-                    }
-                    unreachable!("is_io_error implies the Io kind");
-                }
-                SimpleExcelError::Csv(e)
-            })?;
-        let mut rows = Vec::new();
-        for record in reader.records() {
-            let record = record?;
-            rows.push(record.iter().map(|s| s.to_string()).collect());
+        match extension_of(path).as_str() {
+            "csv" => {
+                let first = sheets
+                    .first()
+                    .map(|sheet| sheet.rows.clone())
+                    .unwrap_or_default();
+                Self::write_csv(path, &first)
+            }
+            "xlsx" => write_xlsx_sheets_to_file(path, sheets, false),
+            _ => Err(SimpleExcelError::UnsupportedFormat(
+                path.display().to_string(),
+            )),
         }
-        Ok(Sheet::new("Sheet1", rows))
     }
 
-    /// Write rows to a CSV file.
+    /// The sheet names of a file, in workbook order. CSV files report
+    /// `["Sheet1"]`.
+    pub fn sheet_names(path: impl AsRef<Path>) -> Result<Vec<String>, SimpleExcelError> {
+        spreadsheet_sheet_names(path.as_ref())
+    }
+
+    /// Read a CSV file. A leading UTF-8 byte order mark is ignored.
+    /// Blank lines are skipped by the CSV parser.
+    pub fn read_csv(path: impl AsRef<Path>) -> Result<Sheet, SimpleExcelError> {
+        read_csv_sheet(path.as_ref(), b',', b'"', &ReadLimits::default())
+    }
+
+    /// Write rows to a CSV file, without a byte order mark.
     ///
-    /// Cells starting with `=`, `+`, `-`, or `@` (after leading
-    /// whitespace) are prefixed with a single quote so spreadsheet apps
-    /// treat them as text, not formulas (CSV injection).
+    /// Cells starting with `=`, `+`, `-`, `@`, `|`, or `%` (after
+    /// leading whitespace) are prefixed with a single quote so
+    /// spreadsheet apps treat them as text, not formulas (CSV
+    /// injection). Plain numbers such as `-42` are left alone.
     pub fn write_csv(path: impl AsRef<Path>, rows: &[Vec<String>]) -> Result<(), SimpleExcelError> {
-        let path = path.as_ref();
-        let mut writer = csv::WriterBuilder::new()
-            .flexible(true)
-            .from_path(path)
-            .map_err(|e| {
-                if e.is_io_error() {
-                    if let csv::ErrorKind::Io(io_err) = e.into_kind() {
-                        return SimpleExcelError::Unwritable {
-                            path: path.display().to_string(),
-                            source: io_err,
-                        };
-                    }
-                    unreachable!("is_io_error implies the Io kind");
-                }
-                SimpleExcelError::Csv(e)
-            })?;
-        for row in rows {
-            let escaped: Vec<String> = row
-                .iter()
-                .map(|cell| escape_csv_formula(cell).into_owned())
-                .collect();
-            writer.write_record(&escaped)?;
-        }
-        writer.flush().map_err(|e| SimpleExcelError::Unwritable {
-            path: path.display().to_string(),
-            source: e,
-        })?;
-        Ok(())
+        write_csv_rows_to_path(path.as_ref(), rows, b',', b'"', false)
+    }
+
+    /// Write rows as CSV into any writer, streaming one row at a time,
+    /// without a byte order mark. The writer is returned.
+    pub fn write_csv_to<W: Write>(writer: W, rows: &[Vec<String>]) -> Result<W, SimpleExcelError> {
+        write_csv_rows_to(writer, rows, b',', b'"', false)
     }
 
     /// Read the first sheet of an XLSX file.
     pub fn read_xlsx(path: impl AsRef<Path>) -> Result<Sheet, SimpleExcelError> {
-        use calamine::Reader;
-        let path = path.as_ref();
-        let mut workbook: calamine::Xlsx<_> =
-            calamine::open_workbook(path).map_err(|e: calamine::XlsxError| match e {
-                calamine::XlsxError::Io(io_err) => SimpleExcelError::Unreadable {
-                    path: path.display().to_string(),
-                    source: io_err,
-                },
-                other => SimpleExcelError::Xlsx(other.into()),
-            })?;
-        let sheet_names = workbook.sheet_names();
-        let name = sheet_names
-            .first()
-            .cloned()
-            .unwrap_or_else(|| "Sheet1".to_string());
-        let range = workbook
-            .worksheet_range(&name)
-            .map_err(|e| SimpleExcelError::Xlsx(e.into()))?;
-        let rows: Vec<Vec<String>> = range
-            .rows()
-            .map(|row| row.iter().map(|cell| cell.to_string()).collect())
-            .collect();
-        Ok(Sheet::new(name, rows))
+        read_spreadsheet_sheet(
+            path.as_ref(),
+            &SheetSelection::First,
+            &ReadLimits::default(),
+        )
+    }
+
+    /// Read the first sheet of an XLS (Excel 97-2003) file.
+    pub fn read_xls(path: impl AsRef<Path>) -> Result<Sheet, SimpleExcelError> {
+        read_spreadsheet_sheet(
+            path.as_ref(),
+            &SheetSelection::First,
+            &ReadLimits::default(),
+        )
+    }
+
+    /// Read the first sheet of an ODS file.
+    pub fn read_ods(path: impl AsRef<Path>) -> Result<Sheet, SimpleExcelError> {
+        read_spreadsheet_sheet(
+            path.as_ref(),
+            &SheetSelection::First,
+            &ReadLimits::default(),
+        )
     }
 
     /// Write a sheet as a minimal XLSX workbook (one sheet, inline
     /// strings, no styling or formulas).
     pub fn write_xlsx(path: impl AsRef<Path>, sheet: &Sheet) -> Result<(), SimpleExcelError> {
-        let path = path.as_ref();
-        let mut buffer = Cursor::new(Vec::new());
-        {
-            let mut zip = zip::ZipWriter::new(&mut buffer);
-            let options = zip::write::SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Deflated);
-            let files: Vec<(&str, String)> = vec![
-                (
-                    "[Content_Types].xml",
-                    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#.to_string(),
-                ),
-                (
-                    "_rels/.rels",
-                    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#.to_string(),
-                ),
-                (
-                    "xl/workbook.xml",
-                    format!(
-                        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="{}" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
-                        xml_escape(&sheet.name)
-                    ),
-                ),
-                (
-                    "xl/_rels/workbook.xml.rels",
-                    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#.to_string(),
-                ),
-                ("xl/worksheets/sheet1.xml", sheet_xml(&sheet.rows)),
-            ];
-            for (name, contents) in files {
-                zip.start_file(name, options)?;
-                zip.write_all(contents.as_bytes())?;
-            }
-            zip.finish()?;
-        }
-        std::fs::write(path, buffer.into_inner()).map_err(|e| SimpleExcelError::Unwritable {
-            path: path.display().to_string(),
-            source: e,
-        })?;
-        Ok(())
+        write_xlsx_sheets_to_file(path.as_ref(), std::slice::from_ref(sheet), false)
     }
-}
 
-fn extension_of(path: &Path) -> String {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase()
-}
-
-fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-}
-
-fn column_letter(mut index: usize) -> String {
-    // 0 -> A, 25 -> Z, 26 -> AA
-    let mut letters = String::new();
-    loop {
-        letters.insert(0, (b'A' + (index % 26) as u8) as char);
-        if index < 26 {
-            break;
-        }
-        index = index / 26 - 1;
+    /// Write a sheet as a minimal XLSX workbook into any writer,
+    /// streaming the zip. The writer is returned.
+    pub fn write_xlsx_to<W: Write>(writer: W, sheet: &Sheet) -> Result<W, SimpleExcelError> {
+        writer::write_xlsx_sheets_to_writer(writer, std::slice::from_ref(sheet), false)
     }
-    letters
-}
-
-fn sheet_xml(rows: &[Vec<String>]) -> String {
-    let mut xml = String::from(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
-    );
-    for (r, row) in rows.iter().enumerate() {
-        xml.push_str(&format!("<row r=\"{}\">", r + 1));
-        for (c, cell) in row.iter().enumerate() {
-            let cell_ref = format!("{}{}", column_letter(c), r + 1);
-            // Numbers are written as numbers, everything else as an
-            // inline string.
-            if !cell.is_empty() && cell.parse::<f64>().is_ok() {
-                xml.push_str(&format!("<c r=\"{cell_ref}\"><v>{cell}</v></c>"));
-            } else {
-                xml.push_str(&format!(
-                    "<c r=\"{cell_ref}\" t=\"inlineStr\"><is><t>{}</t></is></c>",
-                    xml_escape(cell)
-                ));
-            }
-        }
-        xml.push_str("</row>");
-    }
-    xml.push_str("</sheetData></worksheet>");
-    xml
 }
 
 #[cfg(test)]
@@ -381,6 +216,35 @@ mod tests {
     }
 
     #[test]
+    fn csv_negative_numbers_round_trip_unchanged() {
+        let path = temp_path("negatives.csv");
+        let rows = vec![
+            vec!["-42".to_string(), "+42".to_string(), "-0.5".to_string()],
+            vec!["-2+3".to_string(), "safe".to_string()],
+        ];
+        SimpleExcel::write_csv(&path, &rows).unwrap();
+        let sheet = SimpleExcel::read_csv(&path).unwrap();
+        // Numbers come back as written; the formula-like "-2+3" is
+        // escaped on write, so it reads back with the quote prefix.
+        assert_eq!(sheet.rows[0], rows[0]);
+        assert_eq!(sheet.rows[1][0], "'-2+3");
+        assert_eq!(sheet.rows[1][1], "safe");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn csv_with_bom_reads_clean_headers() {
+        let path = temp_path("bom.csv");
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend_from_slice(b"name,age\nAda,36\n");
+        std::fs::write(&path, bytes).unwrap();
+        let sheet = SimpleExcel::read_csv(&path).unwrap();
+        assert_eq!(sheet.rows[0], vec!["name", "age"]);
+        assert_eq!(sheet.rows[1], vec!["Ada", "36"]);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
     fn xlsx_round_trip() {
         let path = temp_path("test.xlsx");
         let sheet = Sheet::new("People", sample_rows());
@@ -409,21 +273,49 @@ mod tests {
     }
 
     #[test]
-    fn csv_escapes_formula_injection() {
-        // SECURITY (Phase 3): same CSV-injection vector as rupirate-excel —
-        // cells starting with =, +, -, or @ must be quote-prefixed.
-        let path = temp_path("formula.csv");
-        let rows = vec![
-            vec!["=2+5+cmd|' /C calc'!A0".to_string()],
-            vec!["@SUM(1+1)".to_string()],
-            vec!["safe".to_string()],
-        ];
-        SimpleExcel::write_csv(&path, &rows).unwrap();
-        let content = std::fs::read_to_string(&path).unwrap();
-        assert!(content.contains("'=2+5+cmd"), "formula leaked: {content:?}");
-        assert!(content.contains("'@SUM"), "formula leaked: {content:?}");
-        assert!(content.contains("safe"), "{content:?}");
+    fn xlsx_number_like_strings_round_trip_unchanged() {
+        let path = temp_path("numbers.xlsx");
+        let rows = vec![vec![
+            "007".to_string(),
+            "1.50".to_string(),
+            "1e5".to_string(),
+            "+42".to_string(),
+            "NaN".to_string(),
+            "inf".to_string(),
+            "42".to_string(),
+            "-42".to_string(),
+        ]];
+        SimpleExcel::write_xlsx(&path, &Sheet::new("S", rows.clone())).unwrap();
+        let back = SimpleExcel::read_xlsx(&path).unwrap();
+        assert_eq!(back.rows, rows);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn xlsx_control_characters_are_stripped_not_fatal() {
+        let path = temp_path("control.xlsx");
+        let rows = vec![vec!["a\x00b\x01c".to_string(), "ok".to_string()]];
+        SimpleExcel::write_xlsx(&path, &Sheet::new("S", rows)).unwrap();
+        let back = SimpleExcel::read_xlsx(&path).unwrap();
+        assert_eq!(back.rows[0][0], "abc");
+        assert_eq!(back.rows[0][1], "ok");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn xlsx_invalid_sheet_name_is_an_error() {
+        let path = temp_path("badname.xlsx");
+        let sheet = Sheet::new("Bad[Name", sample_rows());
+        assert!(matches!(
+            SimpleExcel::write_xlsx(&path, &sheet).unwrap_err(),
+            SimpleExcelError::InvalidSheetName(_)
+        ));
+        let long = Sheet::new("x".repeat(32), sample_rows());
+        assert!(matches!(
+            SimpleExcel::write_xlsx(&path, &long).unwrap_err(),
+            SimpleExcelError::InvalidSheetName(_)
+        ));
+        assert!(!path.exists());
     }
 
     #[test]
@@ -444,6 +336,14 @@ mod tests {
             SimpleExcel::read("/tmp/file.txt").unwrap_err(),
             SimpleExcelError::UnsupportedFormat(_)
         ));
+        assert!(matches!(
+            SimpleExcel::write("/tmp/file.xls", &Sheet::new("S", sample_rows())).unwrap_err(),
+            SimpleExcelError::UnsupportedFormat(_)
+        ));
+        assert!(matches!(
+            SimpleExcel::write("/tmp/file.ods", &Sheet::new("S", sample_rows())).unwrap_err(),
+            SimpleExcelError::UnsupportedFormat(_)
+        ));
     }
 
     #[test]
@@ -452,25 +352,9 @@ mod tests {
             SimpleExcel::read_csv("/tmp/definitely-not-here-xyz.csv").unwrap_err(),
             SimpleExcelError::Unreadable { .. }
         ));
-    }
-
-    #[test]
-    fn rows_as_maps_uses_the_first_row_as_headers() {
-        let sheet = Sheet::new("S", sample_rows());
-        let maps = sheet.rows_as_maps();
-        assert_eq!(maps.len(), 2);
-        assert_eq!(maps[0]["name"], "Ada");
-        assert_eq!(maps[0]["age"], "36");
-        assert_eq!(maps[1]["city"], "New York");
-    }
-
-    #[test]
-    fn column_letters_are_correct() {
-        assert_eq!(column_letter(0), "A");
-        assert_eq!(column_letter(25), "Z");
-        assert_eq!(column_letter(26), "AA");
-        assert_eq!(column_letter(27), "AB");
-        assert_eq!(column_letter(701), "ZZ");
-        assert_eq!(column_letter(702), "AAA");
+        assert!(matches!(
+            SimpleExcel::read_xlsx("/tmp/definitely-not-here-xyz.xlsx").unwrap_err(),
+            SimpleExcelError::Unreadable { .. }
+        ));
     }
 }

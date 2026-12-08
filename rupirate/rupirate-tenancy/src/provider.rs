@@ -6,6 +6,9 @@ use laravel::foundation::ServiceProvider;
 use crate::config::TenancyConfig;
 use crate::Tenancy;
 
+// Laravel Rust 0.2: `migrations!` is a module-level declaration.
+laravel::db::migrations!(fn migrations = "database/migrations");
+
 /// Entry point for the tenancy package.
 ///
 /// Install it in an application with:
@@ -43,8 +46,7 @@ impl ServiceProvider for TenancyServiceProvider {
         // Discovers the `#[command]` functions in this crate (`tenants:list`).
         app.discover(env!("CARGO_CRATE_NAME"));
 
-        app.migrations()
-            .add(laravel::db::migrations!("database/migrations"));
+        app.migrations().add(migrations());
     }
 
     async fn boot(&self, app: &Container) -> laravel::Result<()> {

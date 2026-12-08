@@ -19,7 +19,7 @@ Inspired by stancl/tenancy for Laravel PHP, rebuilt natively in Rust. Tenants li
 
 ```toml
 [dependencies]
-rupirate-tenancy = "0.3.0"
+rupirate-tenancy = "0.4.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:

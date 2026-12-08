@@ -23,8 +23,10 @@ name = "rupirate_sitemap"
 path = "src/lib.rs"
 
 [dependencies]
-laravel-rust = { version = "0.1", default-features = false }
+laravel-rust = { version = "0.2", default-features = false }
 thiserror = "2"
+# Gzip output for `.xml.gz` paths. Already in the workspace lockfile.
+flate2 = "1"
 
 [dev-dependencies]
-laravel-rust = { version = "0.1", default-features = false }
+laravel-rust = { version = "0.2", default-features = false }

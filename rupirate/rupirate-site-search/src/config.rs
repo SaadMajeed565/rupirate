@@ -18,4 +18,16 @@ pub struct SiteSearchConfig {
         default = "storage/app/site-search-index.json"
     )]
     pub index_path: String,
+    /// Default path for saved crawl profiles.
+    #[env(
+        "SITE_SEARCH_PROFILES_PATH",
+        default = "storage/app/site-search-profiles.json"
+    )]
+    pub profiles_path: String,
+    /// Maximum pages one crawl fetches.
+    #[env("SITE_SEARCH_MAX_CRAWL_PAGES", default = 10000)]
+    pub max_crawl_pages: usize,
+    /// User-Agent sent by crawls.
+    #[env("SITE_SEARCH_CRAWL_USER_AGENT", default = "rupirate-site-search")]
+    pub crawl_user_agent: String,
 }
