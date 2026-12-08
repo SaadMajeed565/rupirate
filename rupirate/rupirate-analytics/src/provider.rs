@@ -24,11 +24,7 @@ impl ServiceProvider for AnalyticsServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
             let config = app.config().section::<AnalyticsConfig>();
-            Ok(Analytics::new(
-                config.property_id.clone(),
-                config.access_token.clone(),
-                config.base_url.clone(),
-            ))
+            Analytics::from_config(config)
         });
     }
 }

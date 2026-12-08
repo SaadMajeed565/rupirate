@@ -4,6 +4,7 @@ use laravel::foundation::ServiceProvider;
 
 use crate::backup::Backup;
 use crate::config::BackupConfig;
+use crate::notifications::Notifier;
 
 /// Entry point for the backup package.
 ///
@@ -23,6 +24,9 @@ impl ServiceProvider for BackupServiceProvider {
 
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move { Ok(Backup::new(app.config().section::<BackupConfig>())) });
+        app.singleton(
+            |app| async move { Ok(Notifier::new(app.config().section::<BackupConfig>())) },
+        );
 
         // Discovers the `#[command]` functions in this crate.
         app.discover(env!("CARGO_CRATE_NAME"));

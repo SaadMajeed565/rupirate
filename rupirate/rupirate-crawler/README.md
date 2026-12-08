@@ -2,30 +2,38 @@
 
 A small web crawler: fetch pages, follow links, observe responses.
 
-A framework-agnostic plain Rust library in the
-[rupirate](https://github.com/SaadMajeed565/rupirate) workspace — no Laravel Rust dependency,
-no service provider, no config. Depend on it from any Rust app.
+Crawl a website from one start URL: fetch pages, extract links, and handle each response through an observer. It is inspired by Spatie `spatie/crawler` for Laravel PHP, rebuilt natively in Rust. It is not affiliated with Spatie or Laravel. You use it to collect every page on a site, check a site for broken links, or feed pages into your own processing.
 
-## Install
+## Features
+
+- Breadth-first crawling with depth, page, and time limits, and a finish reason that says why the crawl stopped.
+- Crawl profiles, subdomain and www matching, and always/never wildcard patterns for filtering URLs.
+- `robots.txt`, meta robots, and `X-Robots-Tag` nofollow, with `Crawl-delay` support.
+- Concurrent fetching, adaptive throttling, and a fixed politeness delay.
+- Custom URL parsers: links, images, scripts, stylesheets, Open Graph images, and sitemaps.
+- Fake mode for tests, custom queues for resuming crawls, and a JavaScript rendering hook.
+- Response handling: status codes, headers, MIME filtering, and a body size cap.
+- SSRF protection: non-public hosts are blocked unless you opt in.
+
+## Installation
 
 ```toml
 [dependencies]
-rupirate-crawler = { path = "../rupirate/rupirate-crawler" }
+rupirate-crawler = "0.1.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-crawler = { path = "../rupirate-crawler" }
+```
 
-## Usage
+## Quick Start
 
 ```rust
-use rupirate_crawler::{Crawler, CrawlReport, Observer, Page};
-use std::io::{Read, Write};
-use std::net::TcpListener;
-use std::thread;
+use rupirate_crawler::{Crawler, FakeResponse, Observer, Page};
+use std::collections::HashMap;
 
 struct Collector(Vec<String>);
 
@@ -35,34 +43,37 @@ impl Observer for Collector {
     }
 }
 
-// A one-page site on localhost. The crawler blocks non-public hosts by
-// default (SSRF protection), so a local test server opts in explicitly.
-let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-let port = listener.local_addr().unwrap().port();
-thread::spawn(move || {
-    if let Ok((mut stream, _)) = listener.accept() {
-        let mut buf = [0u8; 1024];
-        let _ = stream.read(&mut buf);
-        let body = "<p>hello</p>";
-        let _ = stream.write_all(
-            format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}", body.len(), body)
-                .as_bytes(),
-        );
-    }
-});
+let mut pages = HashMap::new();
+pages.insert("https://example.com/".into(), FakeResponse::html("<a href=\"/about\">About</a>"));
+pages.insert("https://example.com/about".into(), FakeResponse::html("<p>About us</p>"));
 
 let mut seen = Collector(vec![]);
-let report: CrawlReport = Crawler::new()
-    .allow_private_hosts(true)
-    .max_pages(1)
-    .crawl(&format!("http://127.0.0.1:{port}/"), &mut seen)
+let report = Crawler::new()
+    .fake(pages)
+    .crawl("https://example.com/", &mut seen)
     .unwrap();
-assert_eq!(report.pages_crawled, 1);
-assert_eq!(seen.0.len(), 1);
+assert_eq!(report.pages_crawled, 2);
+assert_eq!(seen.0.len(), 2);
 ```
 
-See the crate documentation (`cargo doc --open -p rupirate-crawler`) and the
-integration tests under `tests/` for more.
+For a real crawl, drop the `.fake(...)` call and pass a public start URL.
+Local test servers need `.allow_private_hosts(true)`.
+
+## Configuration
+
+This crate has no environment variables, no config file, and no service provider. You configure everything on the `Crawler` builder. The builder methods chain, and `Crawler` is `Clone`.
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the defaults.
+
+## Documentation
+
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+
+## Limitations
+
+- The crawler is blocking and single-process: one HTTP client per crawl, no async API.
+- Link parsing is regex based, not a full HTML parser: a `>` inside an attribute value is not handled.
+- DNS is resolved twice (once for the SSRF check, once by the HTTP client), so a record that changes between the two can bypass the check.
+- JavaScript rendering needs a renderer you provide; no browser is bundled.
 
 ## License
 

@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 
 /// One logged activity: who did what to which model, when, with which
 /// properties (usually the changed attributes).
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, laravel::db::FromRow)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, laravel::db::FromRow)]
 pub struct Activity {
     pub id: i64,
     pub log_name: Option<String>,
@@ -17,11 +17,18 @@ pub struct Activity {
     #[db(json)]
     pub properties: Option<Value>,
     pub event: Option<String>,
+    /// Groups entries logged together, e.g. one request that touched
+    /// several models. `None` when the entry was not put in a batch.
+    pub batch_uuid: Option<String>,
     pub created_at: laravel::time::Timestamp,
     pub updated_at: laravel::time::Timestamp,
 }
 
 impl Activity {
+    /// One custom property by key, e.g. `activity.property("ip")`.
+    pub fn property(&self, key: &str) -> Option<&Value> {
+        self.properties.as_ref()?.get(key)
+    }
     /// The `attributes` part of `properties`, if the entry stored one.
     pub fn attributes(&self) -> Option<&Map<String, Value>> {
         self.properties.as_ref()?.get("attributes")?.as_object()

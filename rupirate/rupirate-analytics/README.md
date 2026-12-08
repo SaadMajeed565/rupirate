@@ -1,20 +1,33 @@
 # rupirate-analytics
 
 Google Analytics 4 reporting, for Laravel Rust.
-A port of `spatie/laravel-analytics`.
 
-## Install
+You fetch visitors, page views, top pages, referrers, browsers, countries, operating systems, and user types from the GA4 Data API, plus any custom query you build. It is inspired by Spatie `spatie/laravel-analytics` for Laravel PHP, rebuilt natively in Rust. It is not affiliated with Spatie, Google, or Laravel.
+
+## Features
+
+- Named reports: visitors and page views per day, per day and title, period totals, most visited pages, top referrers, browsers, countries, operating systems, and user types.
+- Custom `get()` queries with metrics, dimensions, limit, offset, ordering, filters, and `keep_empty_rows`, in the shape of upstream's `Analytics::get()`.
+- Realtime reports with `get_realtime()` for the last 0 to 29 minutes.
+- Service-account authentication: a signed JWT is exchanged for a short-lived token, cached until shortly before expiry; a static access token works too.
+- Response caching with a 24-hour default TTL and a 256-entry cap; TTL zero disables it.
+- `AnalyticsPeriod` helpers: `days`, `months`, `years`, `week`, `month`, and validated `create`.
+
+## Installation
 
 ```toml
 [dependencies]
-rupirate-analytics = { path = "../rupirate/rupirate-analytics" }
+rupirate-analytics = "0.1.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-analytics = { path = "../rupirate-analytics" }
+```
+
+Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
@@ -22,32 +35,23 @@ Application::configure().with_providers(|providers| {
 })
 ```
 
-## Usage
+## Quick Start
 
 ```rust
-use laravel::container::Inject;
 use rupirate_analytics::{Analytics, AnalyticsPeriod};
 
 let analytics = app.resolve::<Analytics>().await;
+let period = AnalyticsPeriod::days(7);
 
 let daily = analytics
-    .fetch_visitors_and_page_views(&AnalyticsPeriod::days(7))
+    .fetch_visitors_and_page_views(&period)
     .await?;
-// [DailyVisitors { date: "2026-12-01", visitors: 120, page_views: 340 }, ...]
-
-let (visitors, page_views) = analytics
-    .fetch_total_visitors_and_page_views(&AnalyticsPeriod::month())
-    .await?;
+// [DailyVisitors { date: "2026-12-01", visitors: 120, page_views: 340 }]
 
 let pages = analytics
-    .fetch_most_visited_pages(&AnalyticsPeriod::days(30), 10)
+    .fetch_most_visited_pages(&period, 10)
     .await?;
-// [PageVisit { path: "/pricing", title: "Pricing", views: 512 }, ...]
-
-let referrers = analytics
-    .fetch_top_referrers(&AnalyticsPeriod::days(30), 10)
-    .await?;
-// [Referrer { source: "google", sessions: 900 }, ...]
+// [PageVisit { path: "/pricing", title: "Pricing", views: 512 }]
 ```
 
 ## Configuration
@@ -55,10 +59,24 @@ let referrers = analytics
 | Env | Default | Meaning |
 |---|---|---|
 | `ANALYTICS_PROPERTY_ID` | _(empty)_ | GA4 property id, e.g. `123456789` |
-| `ANALYTICS_ACCESS_TOKEN` | _(empty)_ | GA4 Data API OAuth access token (service account or user OAuth) |
+| `ANALYTICS_ACCESS_TOKEN` | _(empty)_ | Static OAuth access token (used only when no service account is set) |
 | `ANALYTICS_BASE_URL` | `https://analyticsdata.googleapis.com/v1beta` | Data API base URL (override to point at a test double) |
+| `ANALYTICS_SERVICE_ACCOUNT_CREDENTIALS_JSON` | _(empty)_ | Service-account JSON: a file path, or the JSON itself |
+| `ANALYTICS_TOKEN_URL` | _(empty)_ | OAuth token endpoint (Google's default, or `token_uri` from the JSON) |
+| `ANALYTICS_CACHE_TTL_SECONDS` | `86400` | Report cache lifetime in seconds; `0` disables caching |
+| `ANALYTICS_TIMEOUT_SECONDS` | `30` | HTTP deadline for GA4 and token requests, in seconds |
 
-The package calls the GA4 Data API's `runReport` endpoint with the
-access token as a bearer token. It fetches an access token from config
-only — obtaining one from a Google service account (JWT grant) is the
-app's job; see Google's service-account docs.
+## Documentation
+
+Full guide: [DOCUMENTATION.md](DOCUMENTATION.md).
+
+## Limitations
+
+- The package has never run against the live Google API; tests use the framework HTTP fake and a local mock server, so the service-account token exchange is untested against Google.
+- Most visited pages use the `pagePath` dimension (path only); upstream uses `fullPageUrl` (host plus query string).
+- The report cache is in-process memory only; it is not shared between workers or restarts.
+- Realtime reports are never cached.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

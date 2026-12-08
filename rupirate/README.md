@@ -40,19 +40,12 @@ rupirate/
 
 ## Packages
 
-- **rupirate-inspire** — the template. A `Quotes` service, `GET /inspire`
-  route rendering a namespaced view, and an `inspire:list` command.
-  Copy it to start a new package.
-
 Planned (from the most-used-packages shortlist, 2026-12-02 — candidates,
 not started; the user picks the order):
 - **rupirate-excel** — spreadsheet import/export (maatwebsite/excel)
-- **rupirate-socialite** — OAuth login (laravel/socialite)
 - **rupirate-passport** — full OAuth2 server (laravel/passport)
-- **rupirate-scout** — full-text search abstraction (laravel/scout)
 - **rupirate-cashier** — Stripe/Paddle subscriptions (laravel/cashier)
 - **rupirate-image** — image manipulation (intervention/image; Spatie Image already ported — differentiate or contribute there)
-- **rupirate-data** — typed DTOs + validation (spatie/laravel-data)
 - **rupirate-scramble** — auto OpenAPI docs (dedoc/scramble)
 - **rupirate-tenancy** — multi-tenancy (stancl/tenancy)
 - **rupirate-dompdf** — PDF from HTML, no browser (barryvdh/laravel-dompdf)
@@ -69,26 +62,18 @@ Laravel Rust family:
 - **rupirate-analytics** — analytics (Spatie Analytics)
 - **rupirate-backup** — app + DB backup (Spatie Backup)
 - **rupirate-feed** — RSS/Atom/JSON feeds (Spatie Feed)
-- **rupirate-health** — app health checks (Spatie Health)
 - **rupirate-honeypot** — spam protection (Spatie Honeypot)
 - **rupirate-mailcoach-mailer** — transactional mail (Spatie Mailcoach Mailer)
 - **rupirate-mailcoach-sdk** — Mailcoach API client (Spatie Mailcoach SDK)
-- **rupirate-markdown** — Markdown rendering (Spatie Markdown)
-- **rupirate-missing-page-redirector** — redirect missing pages (Spatie Missing Page Redirector)
 - **rupirate-og-image** — Open Graph images (Spatie OG Image)
-- **rupirate-package-tools** — fluent package scaffolding (Spatie Package Tools)
 - **rupirate-pdf** — PDF via Chrome/Browsershot (Spatie PDF)
-- **rupirate-query-builder** — API filtering/sorting (Spatie Query Builder)
 - **rupirate-response-cache** — full-page response cache (Spatie Response Cache)
-- **rupirate-schedule-monitor** — scheduled-task monitoring (Spatie Schedule Monitor)
 - **rupirate-site-search** — site search (Spatie Site Search)
 - **rupirate-sitemap** — XML sitemaps (Spatie Sitemap)
 - **rupirate-suspicious-login** — suspicious-login detection (Spatie Suspicious Login)
-- **rupirate-tags** — tag models (Spatie Tags)
-- **rupirate-translatable** — translatable model fields (Spatie Translatable)
 
 Framework-agnostic Rust crates (plain Rust libraries, not Laravel packages):
-- **rupirate-browsershot**, **rupirate-calendar-links**, **rupirate-crawler**, **rupirate-db-dumper**, **rupirate-holidays**, **rupirate-image-optimizer**, **rupirate-lighthouse**, **rupirate-opening-hours**, **rupirate-pdf-to-text**, **rupirate-period**, **rupirate-ray**, **rupirate-robots-txt**, **rupirate-schema-org**, **rupirate-simple-excel**, **rupirate-spreadsheet-ods**, **rupirate-ssl-certificate**, **rupirate-temporary-directory**, **rupirate-url-signer**
+- **rupirate-browsershot**, **rupirate-crawler**, **rupirate-db-dumper**, **rupirate-holidays**, **rupirate-image-optimizer**, **rupirate-opening-hours**, **rupirate-pdf-to-text**, **rupirate-period**, **rupirate-robots-txt**, **rupirate-simple-excel**, **rupirate-spreadsheet-ods**, **rupirate-ssl-certificate**
 - **rupirate-spatie-image** — image manipulation (Spatie Image; named this way because `rupirate-image` is already the Intervention Image plan above)
 
 ## Rules (from the Laravel Rust docs)
@@ -118,8 +103,7 @@ Framework-agnostic Rust crates (plain Rust libraries, not Laravel packages):
 - **Config is the API surface.** Every knob goes in the Section struct
   with an env default, so the app can tune the package without touching
   its code.
-- **Start flat, grow folders only when it hurts.** Inspire is flat and
-  that's fine. A package earns a `services/` or `http/` folder when it
+- **Start flat, grow folders only when it hurts.** rupirate-period is flat and that's fine. A package earns a `services/` or `http/` folder when it
   has enough in it to need one.
 - **Folders follow requirements.** `commands.rs`, `models.rs`, `http.rs`
   start as files. When a package has enough commands, models, or handlers
@@ -133,14 +117,14 @@ Framework-agnostic Rust crates (plain Rust libraries, not Laravel packages):
 ```bash
 cargo new --lib rupirate-<name>
 # add it to `members` in the workspace Cargo.toml
-# copy src/provider.rs + src/config.rs from rupirate-inspire as a starting point
+# copy src/provider.rs + src/config.rs from rupirate-period as a starting point
 ```
 
 ## Build & test
 
 ```bash
 cargo build            # whole workspace
-cargo test -p rupirate-inspire
+cargo test -p rupirate-period
 cargo test             # everything
 ```
 

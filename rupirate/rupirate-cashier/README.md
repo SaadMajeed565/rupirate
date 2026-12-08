@@ -19,7 +19,7 @@ Inspired by Laravel Cashier, rebuilt natively in Rust. It covers customers, subs
 
 ```toml
 [dependencies]
-rupirate-cashier = "0.2.2"
+rupirate-cashier = "0.3.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:

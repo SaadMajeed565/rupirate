@@ -3,7 +3,7 @@ name = "rupirate-cashier"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.2.2"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
@@ -23,7 +23,7 @@ name = "rupirate_cashier"
 path = "src/lib.rs"
 
 [dependencies]
-laravel-rust = { version = "0.1", default-features = false }
+laravel-rust = { version = "0.2", default-features = false }
 log = "0.4"
 rand = "0.9"
 serde = { version = "1", features = ["derive"] }
@@ -33,6 +33,6 @@ sha2 = "0.11"
 subtle = "2"
 
 [dev-dependencies]
-laravel-rust = { version = "0.1", default-features = false }
+laravel-rust = { version = "0.2", default-features = false }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

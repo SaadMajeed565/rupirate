@@ -1,20 +1,34 @@
 # rupirate-activitylog
 
 Audit log of model changes with diffs, for Laravel Rust.
-A port of `spatie/laravel-activitylog`.
 
-## Install
+You log who did what to which model, with the changed attributes stored as a diff, and read the log back by subject, causer, log name, event, or batch. Models can also log their own creates, updates, and deletes automatically from the framework's model events. It is inspired by Spatie `spatie/laravel-activitylog` for Laravel PHP, rebuilt natively in Rust. It is not affiliated with Spatie or Laravel.
+
+## Features
+
+- Fluent manual logging: subject, causer, properties, event, log name, batch, and custom `created_at`.
+- Change diffs in Spatie's shape: `{"attributes": {...}, "old": {...}}` with only changed keys.
+- Automatic model-event logging with `LogsActivity` and `LogOptions`: log only, log except, log only dirty, per-event control, custom descriptions.
+- Batch UUIDs group the entries of one unit of work, readable back together.
+- Query API for one subject, causer, log name, event, or batch, plus find and delete by id.
+- `activitylog:clean` deletes entries older than the retention, with a `--days` override.
+- `tap()` changes an entry just before it is saved, and `ACTIVITYLOG_ENABLED` switches logging off.
+
+## Installation
 
 ```toml
 [dependencies]
-rupirate-activitylog = { path = "../rupirate/rupirate-activitylog" }
+rupirate-activitylog = "0.1.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-activitylog = { path = "../rupirate-activitylog" }
+```
+
+Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
@@ -24,45 +38,31 @@ Application::configure().with_providers(|providers| {
 
 Run migrations (`laravel migrate`) to create the `activity_log` table.
 
-## Usage
+## Quick Start
 
 ```rust
 use laravel::container::Inject;
 use rupirate_activitylog::{diff, ActivityLogger};
 
-let logger = app.resolve::<ActivityLogger>().await;
+async fn update_post(logger: Inject<ActivityLogger>) -> laravel::Result<()> {
+    let old = serde_json::json!({ "title": "Old" });
+    let new = serde_json::json!({ "title": "New" });
+    let old_map = old.as_object().unwrap().clone();
+    let new_map = new.as_object().unwrap().clone();
 
-// Fluent, in Spatie's shape:
-logger
-    .log("updated post")
-    .performed_on("post", post.id)
-    .caused_by("user", user.id)
-    .with_properties(diff(&old_attributes, &new_attributes))
-    .event("updated")
-    .save()
-    .await?;
+    logger
+        .log("updated post")
+        .performed_on("post", 7)
+        .caused_by("user", 3)
+        .with_properties(diff(&old_map, &new_map))
+        .event("updated")
+        .save()
+        .await?;
 
-// Or attach the changed attributes directly:
-logger
-    .log("created post")
-    .performed_on("post", post.id)
-    .caused_by("user", user.id)
-    .with_changes(&old_map, &new_map)
-    .save()
-    .await?;
-
-// Query it back:
-let for_post = logger.activities_for("post", post.id, 25).await?;
-let by_user = logger.activities_by("user", user.id, 25).await?;
-let latest = logger.all(25).await?;
+    let history = logger.activities_for("post", 7, 25).await?;
+    Ok(())
+}
 ```
-
-`diff(&old, &new)` returns `{"attributes": {...}, "old": {...}}` with
-only the keys that changed, were added, or were removed.
-
-## Commands
-
-- `activitylog:clean` — delete entries older than the retention period.
 
 ## Configuration
 
@@ -70,3 +70,19 @@ only the keys that changed, were added, or were removed.
 |---|---|---|
 | `ACTIVITYLOG_DEFAULT_LOG` | `default` | Log name when an entry doesn't name one |
 | `ACTIVITYLOG_RETENTION_DAYS` | `365` | Entries older than this are removed by `activitylog:clean` |
+| `ACTIVITYLOG_ENABLED` | `true` | Master switch; `false` fails manual saves and skips automatic logging |
+
+## Documentation
+
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+
+## Limitations
+
+- Automatic logging reads JSON columns as `null`: the framework keeps a JSON value encoded and opaque, so override `activity_attributes` or use `log_model_updated_with_maps` for JSON attributes.
+- Subject and causer ids are `i64`; models with non-integer keys cannot be automatic subjects.
+- The logger keeps no request scope: a batch id is caller-managed, so start one with `ActivityLogger::start_batch()` and pass it to every entry yourself.
+- Bulk updates and query deletes never instantiate models, so they dispatch no events and are not logged automatically.
+
+## License
+
+MIT

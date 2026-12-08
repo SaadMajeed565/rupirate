@@ -2,6 +2,9 @@
 
 All notable changes to `rupirate-activitylog` will be documented in this file.
 
-## 0.1.0 — 2026-12-02
+## 0.1.0 — 2026-12-08
 
 - Initial release.
+- Fluent manual logging (subject, causer, properties, event, log name, batch UUID, custom `created_at`, `tap()`), change diffs in Spatie's `{"attributes", "old"}` shape, and a query API by subject, causer, log name, event, batch, and id.
+- Automatic model-event logging: `LogsActivity` trait and `LogOptions` (log only/except/dirty, suppression, per-event control, custom descriptions) wired through the framework's `Created`/`Updated`/`Deleted` listeners.
+- `batch_uuid` column with indexes on subject, causer, log name, event, batch, and `created_at`; `activitylog:clean` with a `--days` override; `ACTIVITYLOG_ENABLED` master switch.

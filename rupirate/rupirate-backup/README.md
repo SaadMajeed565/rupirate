@@ -1,20 +1,34 @@
 # rupirate-backup
 
 App and database backups to local disk, for Laravel Rust.
-A port of `spatie/laravel-backup`.
 
-## Install
+You zip your app's files and a database dump into a timestamped archive, copy it to every destination, prune old archives with Spatie's retention strategy, and check backup health with `backup:monitor`. It is inspired by Spatie `spatie/laravel-backup` for Laravel PHP, rebuilt natively in Rust. It is not affiliated with Spatie or Laravel.
+
+## Features
+
+- Zip archives of your files plus a database dump (SQLite, MySQL, PostgreSQL, MongoDB).
+- Multiple local destinations: the archive is written once, then copied to the rest.
+- Spatie's default cleanup strategy: keep all, then daily, weekly, monthly, yearly, plus a storage cap; the newest backup is never deleted.
+- `backup:monitor` health checks: newest backup age, total size limits, destination reachable.
+- AES-256 archive encryption with `BACKUP_ARCHIVE_PASSWORD`, and optional post-write verification.
+- Events for success, failure, and health, with mail and Slack notifications.
+- `backup:run` flags: `--only-db`, `--only-files`, `--filename`, `--filename-suffix`, `--exclude`, `--destination-path`, `--disable-notifications`.
+
+## Installation
 
 ```toml
 [dependencies]
-rupirate-backup = { path = "../rupirate/rupirate-backup" }
+rupirate-backup = "0.1.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-backup = { path = "../rupirate-backup" }
+```
+
+Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
@@ -22,40 +36,63 @@ Application::configure().with_providers(|providers| {
 })
 ```
 
-## Usage
+## Quick Start
 
 ```rust
 use laravel::container::Inject;
 use rupirate_backup::Backup;
 
-let backup = app.resolve::<Backup>().await;
-
-let result = backup.run()?;
-// BackupResult { path: "storage/app/backups/backup-20261202-110538.zip", size_bytes, files }
-
-let backups = backup.list(); // newest first
-let removed = backup.clean()?; // archives older than the retention
+async fn nightly_backup(backup: Inject<Backup>) -> laravel::Result<()> {
+    let result = backup.run()?;
+    println!("Backup: {} ({} files)", result.path.display(), result.files);
+    Ok(())
+}
 ```
 
-Schedule it in your app (e.g. a daily cron calling `./app backup:run`
-and a weekly `./app backup:clean`).
-
-## Commands
-
-- `backup:run` — create a backup now.
-- `backup:clean` — delete backups older than the retention period.
-- `backup:list` — list existing backups.
+Schedule it in your app (a daily cron calling `./app backup:run`,
+a daily `./app backup:clean`, and a daily `./app backup:monitor`).
 
 ## Configuration
 
 | Env | Default | Meaning |
 |---|---|---|
+| `BACKUP_NAME` | `backup` | Archive filename prefix |
 | `BACKUP_SOURCES` | `storage/app` | Comma-separated paths to include |
-| `BACKUP_DESTINATION` | `storage/app/backups` | Directory archives are written to |
-| `BACKUP_KEEP_DAYS` | `30` | Retention for `backup:clean` |
+| `BACKUP_EXCLUDE` | _(empty)_ | Comma-separated paths inside sources to leave out |
+| `BACKUP_DESTINATION` | `storage/app/backups` | Comma-separated directories archives are written to |
+| `BACKUP_KEEP_DAYS` | `7` | Keep all backups for this many days |
+| `BACKUP_KEEP_DAILY_DAYS` | `16` | Then keep one backup per day for this many days |
+| `BACKUP_KEEP_WEEKLY_WEEKS` | `8` | Then one per week for this many weeks |
+| `BACKUP_KEEP_MONTHLY_MONTHS` | `4` | Then one per month for this many months |
+| `BACKUP_KEEP_YEARLY_YEARS` | `2` | Then one per year for this many years |
+| `BACKUP_MAX_STORAGE_MB` | `5000` | Then delete oldest until under this many MB (`0` disables) |
+| `BACKUP_COMPRESSION_LEVEL` | `9` | Deflate level for the zip archive, 0-9 |
+| `BACKUP_ARCHIVE_PASSWORD` | _(empty)_ | AES archive password (empty disables encryption) |
+| `BACKUP_ENCRYPTION` | `default` | `none`, `default`, `aes128`, `aes192`, `aes256` |
+| `BACKUP_VERIFY` | `false` | Re-open the archive and check every entry after writing |
+| `BACKUP_TEMP_DIR` | _(empty)_ | Directory for temporary dump files |
+| `BACKUP_IGNORE_UNREADABLE_DIRS` | `false` | Skip unreadable files instead of failing |
 | `BACKUP_INCLUDE_DATABASE` | `true` | Include a database dump |
-| `DATABASE_URL` | _(empty)_ | Used to locate the SQLite file for the dump |
+| `BACKUP_EXCLUDE_TABLES` | `sessions` | Tables whose rows are emptied in the archived copy |
+| `DATABASE_URL` | _(empty)_ | Database to dump |
+| `BACKUP_MONITOR_MAX_AGE_DAYS` | `1` | Newest backup older than this is unhealthy |
+| `BACKUP_MONITOR_MAX_STORAGE_MB` | `5000` | Total size above this is unhealthy (`0` disables) |
+| `BACKUP_MONITOR_MIN_STORAGE_MB` | `0` | Total size below this is unhealthy (`0` disables) |
+| `BACKUP_NOTIFICATION_MAIL_TO` | _(empty)_ | Mail address notified about backups |
+| `BACKUP_SLACK_WEBHOOK_URL` | _(empty)_ | Slack incoming-webhook URL notified about backups |
+| `BACKUP_NOTIFY_ON_SUCCESS` | `false` | Also notify about successes and healthy monitor runs |
 
-The database dump currently copies the SQLite file when
-`DATABASE_URL` is a `sqlite:` URL. Other drivers are skipped (the file
-backup still runs) — a `pg_dump`/`mysqldump` driver is future work.
+## Documentation
+
+Full guide: [DOCUMENTATION.md](DOCUMENTATION.md).
+
+## Limitations
+
+- Destinations are local directories only; remote disks (S3 and similar) are not supported yet.
+- MySQL, PostgreSQL, and MongoDB dumps need their native CLI tools (`mysqldump`, `pg_dump`, `mongodump`) installed; a missing binary fails the backup.
+- PostgreSQL excludes listed tables entirely (no data-only exclusion in the dumper); MySQL and SQLite empty only their rows.
+- Encrypted archives hide contents but not entry names, and a lost archive password cannot be recovered.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

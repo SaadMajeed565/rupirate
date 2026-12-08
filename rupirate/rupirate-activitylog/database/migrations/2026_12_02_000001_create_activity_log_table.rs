@@ -14,10 +14,16 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.big_integer("causer_id").nullable();
             table.json("properties").nullable();
             table.string("event").nullable();
+            table.string("batch_uuid").nullable();
             table.timestamps();
             table.index(["subject_type", "subject_id"]);
             table.index(["causer_type", "causer_id"]);
             table.index(["log_name"]);
+            table.index(["event"]);
+            table.index(["batch_uuid"]);
+            // `activitylog:clean` deletes by `created_at`, so the cutoff
+            // lookup does not scan the whole table.
+            table.index(["created_at"]);
         })
         .await
 }

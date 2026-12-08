@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 - 2026-12-07
+
+Laravel Rust 0.2 support: the framework dependency moves from 0.1 to
+0.2. No feature changes. Breaking because the framework dependency
+crossed a minor version.
+
 ## 0.2.2 - 2026-12-05
 
 Docs only, no code changed. README rewritten short to the two-file spec

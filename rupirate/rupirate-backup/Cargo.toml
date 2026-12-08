@@ -23,12 +23,20 @@ name = "rupirate_backup"
 path = "src/lib.rs"
 
 [dependencies]
-laravel-rust = { version = "0.1", default-features = false }
+laravel-rust = { version = "0.2", default-features = false }
+# Database dumps for MySQL, PostgreSQL and MongoDB (0.1.0 is live on
+# crates.io, so this path dependency still publishes — same pattern as
+# rupirate-pdf -> rupirate-browsershot).
+rupirate-db-dumper = { version = "0.1", path = "../rupirate-db-dumper" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = "0.4"
 zip = "9"
+# Slack webhook posts.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+# warn-on-dispatch-failure (events) and warn-on-notification-failure.
+log = "0.4"
 
 [dev-dependencies]
-laravel-rust = { version = "0.1", default-features = false }
+laravel-rust = { version = "0.2", default-features = false }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

@@ -2,38 +2,78 @@
 
 Headless-Chrome screenshots and PDFs via the Chrome CLI.
 
-A framework-agnostic plain Rust library in the
-[rupirate](https://github.com/SaadMajeed565/rupirate) workspace — no Laravel Rust dependency,
-no service provider, no config. Depend on it from any Rust app.
+The library shells out to a headless Chrome binary and captures a page as a PNG screenshot or a PDF. It is inspired by Spatie `spatie/browsershot` for Laravel PHP, rebuilt natively in Rust with no Node and no Puppeteer: it drives Chrome directly through the flags the Chrome CLI understands. It is not affiliated with Spatie or Laravel.
 
-## Install
+## Features
+
+- PNG screenshots and PDFs from any public URL or from raw HTML.
+- JPEG screenshots with a configurable quality, converted from Chrome's PNG.
+- Screenshots and PDFs as files, bytes, or base64 strings.
+- Viewport size, device scale factor, scrollbars, delay, user agent, and proxy.
+- Domain blocking, output confinement, and SSRF guards on navigation targets.
+- Chrome binary resolution from an env var, `PATH`, or well-known install paths.
+- Chrome version probe and wall-clock timeout on every run, so a hung browser is killed instead of hanging the app.
+- Raw Chrome flags through `arg()`, with capture flags protected from override.
+
+## Installation
 
 ```toml
 [dependencies]
-rupirate-browsershot = { path = "../rupirate/rupirate-browsershot" }
+rupirate-browsershot = "0.1.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-browsershot = { path = "../rupirate-browsershot" }
+```
 
-## Usage
+There is no service provider and no migration: the crate is a plain library, so depend on it from any Rust app.
+
+Chrome must be installed where the app runs. The crate never downloads Chrome: install it on the machine first.
+The crate finds it from the `BROWSERSHOT_CHROME_BINARY` variable, from `PATH`, or from a well-known install path; see Choosing the Chrome binary in DOCUMENTATION.md for the full order.
+
+## Quick Start
 
 ```rust
 use rupirate_browsershot::Browsershot;
 
-let shot = Browsershot::url("https://example.com")
-    .window_size(1280, 800)
-    .chrome_binary("google-chrome");
-// let path = shot.screenshot("example.png").unwrap();
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let path = Browsershot::url("https://example.com/monthly-report")
+        .window_size(1280, 800)
+        .hide_scrollbars()
+        .delay_ms(1000)
+        .screenshot("monthly-report.png")?;
+    println!("wrote {}", path.display());
+
+    let pdf = Browsershot::html("<h1>Monthly report</h1><p>Revenue is up.</p>")
+        .pdf("monthly-report.pdf")?;
+    println!("wrote {}", pdf.display());
+    Ok(())
+}
 ```
 
-The capture itself needs a headless Chrome/Chromium binary — the commented-out `screenshot(...)` line is the real call; the builder setup above it runs without Chrome.
+The screenshot call returns the resolved absolute path of the written file, and the PDF call does the same. Both fail with `BinaryNotFound` when no Chrome is installed, so check that first on a new machine.
 
-See the crate documentation (`cargo doc --open -p rupirate-browsershot`) and the
-integration tests under `tests/` for more.
+## Configuration
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `BROWSERSHOT_CHROME_BINARY` | `google-chrome` | Chrome binary to run when `chrome_binary()` is not set |
+
+**Note:** the `BROWSERSHOT_CHROME_BINARY` value is only read when a `Browsershot` is built, so set it before constructing one. Passing `chrome_binary()` on the builder overrides the variable for that capture.
+
+## Documentation
+
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide: every option, the safety guards, and the features that need the DevTools protocol and are not supported.
+
+## Limitations
+
+- Live rendering needs a real headless Chrome binary; the crate was verified against a stub Chrome only, because no runnable Chrome exists on this machine.
+- Full-page capture, element clips, waiting for a selector, clicking, cookies, extra HTTP headers, and PDF paper size and margins need the DevTools protocol and are not supported.
+- Chrome writes PNG screenshots only; JPEG output is a conversion of that PNG.
+- Hostname checks cannot see through DNS: a hostname that resolves to a private IP is not blocked, so only pass URLs you trust or run Chrome behind network egress controls.
 
 ## License
 
