@@ -1,44 +1,79 @@
 # rupirate-period
 
-Date periods and intervals: overlap, contains, boundaries.
+Date periods and intervals: overlap, contains, boundaries, subtraction, and iteration.
 
-A framework-agnostic plain Rust library in the
-[rupirate](https://github.com/SaadMajeed565/rupirate) workspace — no Laravel Rust dependency,
-no service provider, no config. Depend on it from any Rust app.
+You build a period from two instants, choose a precision (year, month, day, hour, minute, or second) and a boundary style (which endpoints are included), then compare periods, cut them apart, merge them, or walk through them one step at a time. `Period::new` builds the usual half-open interval `[start, end)` at second precision, and `Period::make` builds any precision and boundary style.
+It is inspired by Spatie `spatie/period` for Laravel PHP, rebuilt natively in Rust. It is not affiliated with Spatie or Laravel.
+Periods are immutable: every operation returns a new period, so a period you pass into a comparison never changes.
 
-## Install
+## Features
+
+- Periods at year, month, day, hour, minute, or second precision, with four boundary styles.
+- Overlap, touch, contains, equals, and start/end comparisons between periods and instants.
+- Intersection, union, gap, subtraction, symmetric difference, and renewal.
+- `PeriodCollection` with overlap-all, subtract, gaps, union, and outer boundaries.
+- Iteration over every instant in a period at its precision, plus length and calendar duration parts.
+- `starting_at` and `ending_at` constructors, and `with_start` / `with_end` adjustments that keep the period's style.
+- Typed errors for reversed periods and bad input; nothing panics on bad input.
+- Parsing and display as RFC 3339 `START..END`, and text visualization of labeled periods.
+
+## Installation
 
 ```toml
 [dependencies]
-rupirate-period = { path = "../rupirate/rupirate-period" }
+rupirate-period = "0.1.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-period = { path = "../rupirate-period" }
+```
 
-## Usage
+## Quick Start
 
 ```rust
-use chrono::{TimeZone, Utc};
 use rupirate_period::Period;
 
-let jan = Period::new(
-    Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(),
-    Utc.with_ymd_and_hms(2026, 2, 1, 0, 0, 0).unwrap(),
-).unwrap();
-let mid_jan = Period::new(
-    Utc.with_ymd_and_hms(2026, 1, 15, 0, 0, 0).unwrap(),
-    Utc.with_ymd_and_hms(2026, 1, 20, 0, 0, 0).unwrap(),
-).unwrap();
-assert!(jan.contains_period(&mid_jan));
-assert!(jan.overlaps(&mid_jan));
+let january = Period::from_date_strs("2026-01-01", "2026-01-31").unwrap();
+let mid_january = Period::from_date_strs("2026-01-15", "2026-01-20").unwrap();
+
+assert_eq!(january.length(), 31);
+assert!(january.contains_period(&mid_january));
+assert!(january.overlaps(&mid_january));
+
+let free = january.subtract(&[mid_january]);
+assert_eq!(free.len(), 2);
+
+let february = january.renew().unwrap();
+assert_eq!(february.length(), 31);
 ```
 
-See the crate documentation (`cargo doc --open -p rupirate-period`) and the
-integration tests under `tests/` for more.
+## Configuration
+
+This crate has no environment variables, no config file, and no service provider. Behaviour that would be configuration elsewhere is fixed and documented here:
+
+| Setting | Value |
+| --- | --- |
+| Timezone | UTC only; every instant is a `DateTime<Utc>` |
+| Default precision | Second, when you use `Period::new` |
+| Default boundaries | End excluded (`[start, end)`), when you use `Period::new` |
+| Sub-second parts | Truncated when a period is reduced to its effective interval |
+| Invalid periods | Only from `new_unchecked`; every method treats them conservatively |
+| Cross-precision comparisons | Allowed; each period is reduced to its own effective interval first |
+| Parsing | RFC 3339 or `YYYY-MM-DD`; `Display` writes `START..END` |
+
+**Note:** `length()` counts precision units, so a second-precision period reports seconds. Use day precision or `effective_duration()` when you want a calendar length.
+
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+
+## Limitations
+
+- UTC only. There is no timezone-aware period type, and no daylight-saving handling is needed because every instant is UTC.
+- Periods of different precisions compare without a precision-mismatch error, unlike `spatie/period`. Each period is reduced to its own effective interval first.
+- `length()` counts precision units, so the number it returns depends on the period's precision.
+- `Display` writes RFC 3339 timestamps, so a parsed period keeps its instants but not its original precision or boundary style.
 
 ## License
 

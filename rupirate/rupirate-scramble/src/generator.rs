@@ -11,7 +11,7 @@ use laravel::routing::RouteInfo;
 use serde_json::Value;
 
 use crate::config::ScrambleConfig;
-use crate::document::{Info, OpenApi, Operation, Parameter, Server};
+use crate::document::{Info, OpenApi, Operation, Parameter, Server, ServerVariable};
 
 /// Methods `route:any` expands to. `HEAD` is left out: every `GET` route
 /// already answers `HEAD`, and documenting it adds noise.
@@ -32,6 +32,12 @@ pub struct DocumentedRoute {
     pub uri: String,
     /// The handler's path, e.g. `app::http::handlers::users::show`.
     pub handler: String,
+    /// The domain pattern the route is bound to, if any, e.g.
+    /// `{tenant}.example.com`.
+    pub domain: Option<String>,
+    /// The middleware type names on the route, outermost first, e.g.
+    /// `laravel::auth::middleware::Authenticate`.
+    pub middleware: Vec<String>,
 }
 
 impl From<&RouteInfo> for DocumentedRoute {
@@ -40,6 +46,8 @@ impl From<&RouteInfo> for DocumentedRoute {
             methods: route.methods.clone(),
             uri: route.uri.clone(),
             handler: route.handler.clone(),
+            domain: route.domain.clone(),
+            middleware: route.middleware.clone(),
         }
     }
 }
@@ -63,7 +71,10 @@ pub fn generate(
     document.servers = config
         .server_urls()
         .into_iter()
-        .map(|url| Server { url })
+        .map(|url| Server {
+            url,
+            variables: BTreeMap::new(),
+        })
         .collect();
 
     let excludes = config.exclude_patterns();
@@ -77,31 +88,72 @@ pub fn generate(
             for uri in expand_optional_params(&route.uri) {
                 let operation =
                     operation_for(route, &method, &uri, operations, &mut used_operation_ids);
-                document
-                    .paths
-                    .entry(uri)
-                    .or_default()
-                    .set(&method, operation);
+                let item = document.paths.entry(uri).or_default();
+                match item.get_mut(&method) {
+                    // The same path and method on another domain: the
+                    // framework allows it, but OpenAPI has one operation
+                    // slot per path and method. Keep the first operation
+                    // and record the other domain's server on it, so no
+                    // domain is silently lost.
+                    Some(existing) => {
+                        for server in operation.servers {
+                            if !existing.servers.iter().any(|s| s.url == server.url) {
+                                existing.servers.push(server);
+                            }
+                        }
+                    }
+                    None => item.set(&method, operation),
+                }
             }
         }
     }
 
     if config.bearer_auth {
-        let mut components = document.components.take().unwrap_or_default();
-        components.security_schemes.insert(
-            "bearerAuth".to_owned(),
-            serde_json::json!({ "type": "http", "scheme": "bearer", "bearerFormat": "JWT" }),
-        );
-        document.components = Some(components);
         document.security = vec![BTreeMap::from([(
             "bearerAuth".to_owned(),
             Vec::<String>::new(),
         )])];
+        ensure_bearer_scheme(&mut document, true);
+    } else {
+        ensure_bearer_scheme(&mut document, false);
     }
 
     collect_tags(&mut document);
 
     normalize(&mut document)
+}
+
+/// Add the `bearerAuth` scheme to the document's components when anything
+/// in it requires it: a global setting, an operation's own security, or a
+/// route behind the framework's `Authenticate` middleware.
+fn ensure_bearer_scheme(document: &mut OpenApi, force: bool) {
+    let needs_scheme = force
+        || document
+            .paths
+            .values()
+            .flat_map(|item| {
+                [
+                    &item.get,
+                    &item.put,
+                    &item.post,
+                    &item.delete,
+                    &item.options,
+                    &item.patch,
+                ]
+            })
+            .flatten()
+            .flat_map(|operation| operation.security.iter())
+            .any(|requirement| requirement.contains_key("bearerAuth"));
+    if needs_scheme {
+        let mut components = document.components.take().unwrap_or_default();
+        components
+            .security_schemes
+            .entry("bearerAuth".to_owned())
+            .or_insert(
+                serde_json::json!({ "type": "http", "scheme": "bearer", "bearerFormat": "JWT" }),
+            );
+        document.components = Some(components);
+    }
 }
 
 /// The HTTP methods a route documents.
@@ -132,12 +184,12 @@ fn excluded(uri: &str, pattern: &str) -> bool {
 }
 
 fn normalize_path_for_exclude(uri: &str) -> String {
-  let trimmed = uri.trim_end_matches('/');
-  if trimmed.is_empty() {
-    "/".to_owned()
-  } else {
-    trimmed.to_owned()
-  }
+    let trimmed = uri.trim_end_matches('/');
+    if trimmed.is_empty() {
+        "/".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
 }
 
 /// Expand optional path segments (`{id?}`) into one URI per combination:
@@ -156,7 +208,11 @@ fn expand_optional_params(uri: &str) -> Vec<String> {
         }
         uris = expanded;
         if uris.len() > MAX_URI_EXPANSIONS {
-            return vec![uri.to_owned()];
+            // Too many combinations to document: fall back to the form
+            // with every optional segment required, which is always a
+            // valid path. Returning the unexpanded URI would document a
+            // literal `{id?}` parameter, which OpenAPI does not allow.
+            return vec![uri.replace("?}", "}")];
         }
     }
     uris.sort();
@@ -186,19 +242,41 @@ fn operation_for(
     let mut operation = operations.get(&route.handler).cloned().unwrap_or_default();
 
     // Path parameters come from the URI; registered metadata may override
-    // one (for example to give it a description or a non-string schema).
+    // one (for example to give it a description or a non-string schema),
+    // but a path parameter is always required: an override that marks it
+    // optional would make the document invalid.
     for name in path_params(uri) {
-        if !operation
+        match operation
             .parameters
-            .iter()
-            .any(|p| p.name == name && p.location == "path")
+            .iter_mut()
+            .find(|p| p.name == name && p.location == "path")
         {
-            operation.parameters.push(Parameter::path(&name));
+            Some(existing) => existing.required = true,
+            None => operation.parameters.push(Parameter::path(&name)),
         }
     }
     operation.parameters.sort_by(|a, b| {
         (a.location.as_str(), a.name.as_str()).cmp(&(b.location.as_str(), b.name.as_str()))
     });
+
+    // A route bound to a domain documents that domain as the operation's
+    // server, unless the registered metadata already sets servers.
+    if operation.servers.is_empty() {
+        if let Some(domain) = route.domain.as_deref().filter(|domain| !domain.is_empty()) {
+            operation.servers = vec![server_for_domain(domain)];
+        }
+    }
+
+    // A route behind the framework's authentication middleware requires
+    // the bearer scheme, unless the registered metadata already declares
+    // its own security.
+    if operation.security.is_empty() && route.middleware.iter().any(|name| is_auth_middleware(name))
+    {
+        operation.security = vec![BTreeMap::from([(
+            "bearerAuth".to_owned(),
+            Vec::<String>::new(),
+        )])];
+    }
 
     if operation.responses.is_empty() {
         operation.responses.insert(
@@ -213,7 +291,7 @@ fn operation_for(
     if operation.operation_id.is_none() {
         operation.operation_id = Some(default_operation_id(method, uri));
     }
-  disambiguate_operation_id(&mut operation, used_operation_ids);
+    disambiguate_operation_id(&mut operation, used_operation_ids);
 
     operation
 }
@@ -237,7 +315,10 @@ fn default_operation_id(method: &str, uri: &str) -> String {
 
 /// Ensure every operation id in the document is unique (handles duplicates from
 /// custom metadata as well as auto-generated ids).
-fn disambiguate_operation_id(operation: &mut Operation, used_operation_ids: &mut HashMap<String, usize>) {
+fn disambiguate_operation_id(
+    operation: &mut Operation,
+    used_operation_ids: &mut HashMap<String, usize>,
+) {
     let Some(id) = operation.operation_id.as_ref() else {
         return;
     };
@@ -258,6 +339,46 @@ fn path_params(uri: &str) -> Vec<String> {
                 .map(|name| name.trim_end_matches('?').to_owned())
         })
         .collect()
+}
+
+/// The server for a domain-bound route: `https://{tenant}.example.com`,
+/// with every `{parameter}` declared as a server variable whose default
+/// is the parameter's own name.
+fn server_for_domain(domain: &str) -> Server {
+    let mut variables = BTreeMap::new();
+    let mut rest = domain;
+    while let Some(open) = rest.find('{') {
+        let after_open = &rest[open + 1..];
+        let Some(close) = after_open.find('}') else {
+            break;
+        };
+        let name = &after_open[..close];
+        if !name.is_empty() {
+            variables.entry(name.to_owned()).or_insert(ServerVariable {
+                default: name.to_owned(),
+                description: None,
+            });
+        }
+        rest = &after_open[close + 1..];
+    }
+    Server {
+        url: format!("https://{domain}"),
+        variables,
+    }
+}
+
+/// Whether a middleware type name is the framework's authentication
+/// middleware. Names are full type paths such as
+/// `laravel::auth::middleware::Authenticate` (or a generic such as
+/// `AuthenticateVia<G>`); the check looks at the last path segment, so a
+/// guard middleware such as `RedirectIfAuthenticated` does not match.
+fn is_auth_middleware(name: &str) -> bool {
+    let without_generics = name.split('<').next().unwrap_or(name);
+    let last = without_generics
+        .rsplit("::")
+        .next()
+        .unwrap_or(without_generics);
+    last == "Authenticate" || last.starts_with("Authenticate")
 }
 
 /// Collect every tag operations use into the document's `tags` block.
@@ -385,6 +506,8 @@ mod tests {
             methods: methods.iter().map(|m| m.to_string()).collect(),
             uri: uri.to_owned(),
             handler: handler.to_owned(),
+            domain: None,
+            middleware: Vec::new(),
         }
     }
 
@@ -398,6 +521,9 @@ mod tests {
             exclude_paths: "/docs,/docs/*,/up".to_owned(),
             bearer_auth: false,
             ui_title: "Test API".to_owned(),
+            serve_docs: true,
+            docs_json_path: "/docs/api.json".to_owned(),
+            docs_ui_path: "/docs/api".to_owned(),
         }
     }
 
@@ -477,5 +603,114 @@ mod tests {
         let components = document.components.as_ref().unwrap();
         assert!(components.security_schemes.contains_key("bearerAuth"));
         assert_eq!(document.security.len(), 1);
+    }
+
+    #[test]
+    fn domain_route_documents_its_server_with_variables() {
+        let mut routes = [route(&["GET"], "/api/users", "users::index")];
+        routes[0].domain = Some("{tenant}.example.com".to_owned());
+        let document = generate(&routes, &HashMap::new(), &config());
+
+        let operation = document.paths["/api/users"].get.as_ref().unwrap();
+        assert_eq!(operation.servers.len(), 1);
+        assert_eq!(operation.servers[0].url, "https://{tenant}.example.com");
+        assert_eq!(operation.servers[0].variables["tenant"].default, "tenant");
+    }
+
+    #[test]
+    fn auth_middleware_requires_bearer_auth_without_the_global_flag() {
+        let mut routes = [route(&["GET"], "/api/users", "users::index")];
+        routes[0].middleware = vec!["laravel::auth::middleware::Authenticate".to_owned()];
+        let document = generate(&routes, &HashMap::new(), &config());
+
+        let operation = document.paths["/api/users"].get.as_ref().unwrap();
+        assert_eq!(operation.security.len(), 1);
+        assert!(operation.security[0].contains_key("bearerAuth"));
+        assert!(document
+            .components
+            .as_ref()
+            .unwrap()
+            .security_schemes
+            .contains_key("bearerAuth"));
+        assert!(document.security.is_empty());
+    }
+
+    #[test]
+    fn guest_and_unrelated_middleware_do_not_require_auth() {
+        let mut routes = [route(&["GET"], "/api/users", "users::index")];
+        routes[0].middleware = vec![
+            "laravel::http::middleware::TrimStrings".to_owned(),
+            "laravel::auth::middleware::RedirectIfAuthenticated".to_owned(),
+        ];
+        let document = generate(&routes, &HashMap::new(), &config());
+
+        let operation = document.paths["/api/users"].get.as_ref().unwrap();
+        assert!(operation.security.is_empty());
+        assert!(document.components.is_none());
+    }
+
+    #[test]
+    fn too_many_optional_parameters_fall_back_to_a_valid_path() {
+        let routes = [route(
+            &["GET"],
+            "/a/{p1?}/{p2?}/{p3?}/{p4?}/{p5?}/{p6?}/{p7?}",
+            "a::show",
+        )];
+        let document = generate(&routes, &HashMap::new(), &config());
+
+        assert_eq!(document.paths.len(), 1);
+        assert!(document
+            .paths
+            .contains_key("/a/{p1}/{p2}/{p3}/{p4}/{p5}/{p6}/{p7}"));
+        assert!(!document.paths.keys().any(|path| path.contains("?}")));
+    }
+
+    #[test]
+    fn a_path_parameter_override_cannot_make_it_optional() {
+        let routes = [route(&["GET"], "/api/users/{id}", "users::show")];
+        let mut operations = HashMap::new();
+        let mut parameter = Parameter::path("id");
+        parameter.required = false;
+        operations.insert(
+            "users::show".to_owned(),
+            Operation::new().parameter(parameter),
+        );
+        let document = generate(&routes, &operations, &config());
+
+        let operation = document.paths["/api/users/{id}"].get.as_ref().unwrap();
+        assert_eq!(operation.parameters.len(), 1);
+        assert!(operation.parameters[0].required);
+    }
+
+    #[test]
+    fn registered_servers_win_over_the_route_domain() {
+        let mut routes = [route(&["GET"], "/api/users", "users::index")];
+        routes[0].domain = Some("tenant.example.com".to_owned());
+        let mut operations = HashMap::new();
+        let mut operation = Operation::new();
+        operation.servers = vec![crate::document::Server {
+            url: "https://api.example.com".to_owned(),
+            variables: BTreeMap::new(),
+        }];
+        operations.insert("users::index".to_owned(), operation);
+        let document = generate(&routes, &operations, &config());
+
+        let operation = document.paths["/api/users"].get.as_ref().unwrap();
+        assert_eq!(operation.servers.len(), 1);
+        assert_eq!(operation.servers[0].url, "https://api.example.com");
+    }
+
+    #[test]
+    fn the_same_path_on_two_domains_keeps_both_servers() {
+        let mut first = route(&["GET"], "/api/users", "users::index");
+        first.domain = Some("{tenant}.example.com".to_owned());
+        let mut second = route(&["GET"], "/api/users", "users::index");
+        second.domain = Some("api.example.com".to_owned());
+        let document = generate(&[first, second], &HashMap::new(), &config());
+
+        let operation = document.paths["/api/users"].get.as_ref().unwrap();
+        assert_eq!(operation.servers.len(), 2);
+        assert_eq!(operation.servers[0].url, "https://{tenant}.example.com");
+        assert_eq!(operation.servers[1].url, "https://api.example.com");
     }
 }

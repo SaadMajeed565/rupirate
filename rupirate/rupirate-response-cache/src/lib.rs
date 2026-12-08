@@ -17,11 +17,18 @@
 
 pub mod commands;
 pub mod config;
+pub mod events;
 pub mod middleware;
 pub mod provider;
+pub mod replacer;
 pub mod response_cache;
 
 pub use config::ResponseCacheConfig;
-pub use middleware::cache_response;
+pub use events::{
+    CacheMissed, ClearedResponseCache, ClearingResponseCache, ClearingResponseCacheFailed,
+    ResponseCacheHit,
+};
+pub use middleware::{cache_response, do_not_cache_response, CacheResponse, DoNotCache};
 pub use provider::ResponseCacheServiceProvider;
+pub use replacer::{CsrfTokenReplacer, Replacer, CSRF_TOKEN_PLACEHOLDER};
 pub use response_cache::{CachedResponse, ResponseCache};

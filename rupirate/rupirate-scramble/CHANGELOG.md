@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 — 2026-12-02
+## 0.1.0 — 2026-12-08
 
 - Initial release.
 - OpenAPI 3.1 document generation from the application's route table
@@ -11,5 +11,17 @@
   `components.schemas`.
 - `scramble:export` command, with `--output` and `--ui` (Scalar docs page).
 - `Scramble::document(&app)` / `document_from(&RouteTable)` helpers.
-- Known limitation: no live `GET /docs/api.json` route — Laravel Rust
-  0.1.4 does not expose the route table to request handlers.
+- Live docs routes `GET /docs/api.json` and `GET /docs/api` (Scalar UI
+  with the document embedded), served from a snapshot taken with
+  `Scramble::snapshot(&app)` in `main`; 503 until the first snapshot,
+  `SCRAMBLE_SERVE_DOCS=false` to switch them off.
+- Query parameters from a whole struct (`query_params::<T>()`), header
+  and cookie parameters, optional request bodies, and 401/403/404/422
+  response helpers.
+- Bearer auth from config, per-operation security, or routes behind the
+  framework's `Authenticate` middleware; domain-bound routes documented
+  with per-operation servers.
+- Known limitations: no inference of validation rules or handler return
+  types (Rust has no runtime reflection over handlers, and the
+  framework's `Rule` type exposes no public introspection); the live
+  routes serve a snapshot, not a per-request document.

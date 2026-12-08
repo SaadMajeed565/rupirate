@@ -15,13 +15,14 @@ use crate::Scramble;
 /// })
 /// ```
 ///
-/// The provider registers the [`Scramble`] service and the
-/// `scramble:export` command. It deliberately registers no HTTP routes:
-/// Laravel Rust 0.1.4 exposes the route table on `Application` (as
-/// `route:list` uses it) but not to request handlers, so a live
-/// `GET /docs/api.json` endpoint cannot read the routes yet. Export the
-/// document with `scramble:export` and serve the file (or the `--ui` docs
-/// page) as a static asset instead.
+/// The provider registers the [`Scramble`] service, the
+/// `scramble:export` command, and (unless `SCRAMBLE_SERVE_DOCS` is
+/// `false`) the live docs routes `GET /docs/api.json` and `GET /docs/api`.
+/// The live routes serve a snapshot: the application takes one with
+/// `Scramble::snapshot(&app)` in `main`, after `Application::create()`,
+/// and the routes answer 503 until it does. The provider cannot generate
+/// the document at request time: Laravel Rust 0.2 exposes the route table
+/// on `Application` but not to request handlers.
 pub struct ScrambleServiceProvider;
 
 impl ServiceProvider for ScrambleServiceProvider {
@@ -30,6 +31,7 @@ impl ServiceProvider for ScrambleServiceProvider {
     }
 
     fn register(&self, app: &mut Registrar) {
+        let config = app.config().section::<ScrambleConfig>().clone();
         app.singleton(|app| async move {
             Ok(Scramble::new(
                 app.config().section::<ScrambleConfig>().clone(),
@@ -37,5 +39,18 @@ impl ServiceProvider for ScrambleServiceProvider {
         });
 
         app.commands().add::<crate::commands::Export>();
+
+        if config.serve_docs {
+            let json_path = config.docs_json_path.clone();
+            let ui_path = config.docs_ui_path.clone();
+            app.routing().routes(move |route| {
+                if !json_path.is_empty() {
+                    route.get(json_path.as_str(), crate::handlers::api_json);
+                }
+                if !ui_path.is_empty() {
+                    route.get(ui_path.as_str(), crate::handlers::api_docs);
+                }
+            });
+        }
     }
 }

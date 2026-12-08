@@ -18,7 +18,7 @@ Inspired by laravel/passport, rebuilt natively in Rust. Your app is the authoriz
 
 ```toml
 [dependencies]
-rupirate-passport = "0.1.6"
+rupirate-passport = "0.2.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -76,25 +76,15 @@ Create a client first, then send users to the authorize URL. See [DOCUMENTATION.
 | `PASSPORT_SCOPES` | empty | Scopes tokens may carry, comma-separated |
 | `PASSPORT_PKCE_MODE` | `public` | Which clients must use PKCE: `public`, `all`, or `off` |
 | `PASSPORT_REFRESH_REUSE_GRACE_SECONDS` | `10` | Grace window where a rotated refresh token still rotates |
-| `PASSPORT_REFRESH_REUSE_REVOKES_FAMILY` | `true` | Whether replaying a rotated refresh token revokes the whole token family |
-| `PASSPORT_TOKEN_RATE_LIMIT_PER_MINUTE` | `60` | Requests per minute on the token and other machine endpoints; `0` disables it |
+| `PASSPORT_TOKEN_RATE_LIMIT_PER_MINUTE` | `60` | Requests per minute on the token endpoints; `0` disables it |
 | `PASSPORT_ISSUER` | `http://localhost:8000` | Issuer of ID tokens and JWT access tokens |
 | `PASSPORT_JWT_PRIVATE_KEY_PEM` | empty | RSA private key (PKCS#8 or PKCS#1) signing ID tokens and JWTs |
-| `PASSPORT_JWT_PUBLIC_KEY_PEM` | empty | RSA public key to verify tokens; only when the private key lives elsewhere |
-| `PASSPORT_JWT_ADDITIONAL_PUBLIC_KEYS_PEM` | empty | Extra public keys to publish in the JWKS during key rotation |
-| `PASSPORT_SECRET_ENCRYPTION_KEY` | empty | Base64 32-byte key encrypting client secrets so `client_secret_jwt` works |
-| `PASSPORT_DEFAULT_SCOPES` | empty | Scopes granted when a token request asks for none |
 | `PASSPORT_ACCESS_TOKEN_FORMAT` | `opaque` | `opaque` (random strings) or `jwt` (RS256 JWTs) |
 | `PASSPORT_DEVICE_CODE_MINUTES` | `10` | Device authorization lifetime, in minutes |
-| `PASSPORT_DEVICE_VERIFICATION_URI` | `{prefix}/device` | Verification URI shown during the device flow |
 | `PASSPORT_PAR_REQUEST_SECONDS` | `60` | Pushed authorization request lifetime, in seconds |
 | `PASSPORT_SUBJECT_TYPE` | `public` | OIDC subject type: `public` or `pairwise` |
-| `PASSPORT_SCOPE_DESCRIPTIONS` | empty | `scope=description` pairs shown on the consent screen |
-| `PASSPORT_ALLOWED_RESOURCES` | empty | Resource indicators clients may ask for, comma-separated |
 | `PASSPORT_REGISTRATION_REQUIRES_TOKEN` | `false` | Whether dynamic registration needs a bearer token |
-| `PASSPORT_REGISTRATION_TOKEN` | empty | Bearer token gating dynamic registration |
 | `PASSPORT_ADMIN_API` | `false` | Whether the admin API is enabled (also needs `PASSPORT_ADMIN_TOKEN`) |
-| `PASSPORT_ADMIN_TOKEN` | empty | Bearer token gating the admin API |
 
 ## Documentation
 

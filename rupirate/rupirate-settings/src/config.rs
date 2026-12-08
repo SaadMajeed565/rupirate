@@ -16,6 +16,12 @@ pub struct SettingsConfig {
     #[env("SETTINGS_CACHE", default = true)]
     pub cache: bool,
 
+    /// How long the in-memory cache lives, in seconds. `0` (the
+    /// default) never expires: the cache is only refreshed by writes
+    /// on this process or [`Settings::clear_cache`].
+    #[env("SETTINGS_CACHE_TTL", default = 0)]
+    pub cache_ttl: u64,
+
     /// Where settings live: `"database"` (the default, one row per key) or
     /// `"memory"` (an in-memory store — handy for tests, or for apps with
     /// no database; nothing persists across restarts).

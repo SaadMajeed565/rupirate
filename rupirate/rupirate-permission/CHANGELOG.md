@@ -2,7 +2,12 @@
 
 All notable changes to `rupirate-permission` will be documented in this file.
 
-## 0.2.3 - 2026-12-05
+## 0.3.0 - 2026-12-07
+
+Laravel Rust 0.2 support: the framework pin moves from 0.1 to 0.2
+and the `migrations!` macro moves to the module-level declaration
+form. No feature changes. Breaking because the framework dependency
+crossed a minor version.
 
 Docs only, no code changed. The README and DOCUMENTATION.md install
 snippets are updated to 0.2.3: the 0.2.2 bump did not touch them, so

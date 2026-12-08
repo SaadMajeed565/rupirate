@@ -43,7 +43,7 @@ Add the crate to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-rupirate-permission = "0.2.3"
+rupirate-permission = "0.3.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:

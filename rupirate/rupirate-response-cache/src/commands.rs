@@ -11,7 +11,8 @@ pub async fn clear(console: &mut Console, cache: Inject<ResponseCache>) -> larav
     Ok(())
 }
 
-/// Forget the cached response for one URL.
+/// Forget the cached response for one URL (both the GET and HEAD
+/// entries: the two methods are cached under different keys).
 #[laravel::console::command("response-cache:forget")]
 pub async fn forget(
     /// The full URL whose cached response to forget.
@@ -19,9 +20,14 @@ pub async fn forget(
     console: &mut Console,
     cache: Inject<ResponseCache>,
 ) -> laravel::Result<()> {
-    // The key format is prefix:method:url; forget by rebuilding the GET key.
-    let key = cache.key_for_url("GET", &url);
-    if cache.forget(&key).await? {
+    // The key format is prefix:method:path[:query-hash]; forget by
+    // rebuilding the GET and HEAD keys.
+    let mut forgotten = false;
+    for method in ["GET", "HEAD"] {
+        let key = cache.key_for_url(method, &url);
+        forgotten |= cache.forget(&key).await?;
+    }
+    if forgotten {
         console.success(format!("Forgot cached response for {url}"));
     } else {
         console.line(format!("No cached response for {url}"));

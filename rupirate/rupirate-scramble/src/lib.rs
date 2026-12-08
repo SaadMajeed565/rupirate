@@ -18,15 +18,17 @@
 //! ```
 //!
 //! Export the document with `scramble:export` (add `--ui` for a Scalar
-//! docs page), or build it in code with [`Scramble::document`]. There is
-//! no live `GET /docs/api.json` route in this version: Laravel Rust 0.1.4
-//! exposes the route table on `Application` but not to request handlers,
-//! so the package ships the document through the export command instead.
+//! docs page), serve it live at `GET /docs/api.json` and `GET /docs/api`
+//! after taking a snapshot with [`Scramble::snapshot`] in `main`, or
+//! build it in code with [`Scramble::document`]. The live routes serve a
+//! snapshot because Laravel Rust 0.2 exposes the route table on
+//! `Application` but not to request handlers.
 
 pub mod commands;
 pub mod config;
 pub mod document;
 pub mod generator;
+pub mod handlers;
 pub mod provider;
 pub mod schema;
 pub mod service;

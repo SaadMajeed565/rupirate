@@ -1,26 +1,35 @@
 # rupirate-scramble
 
-Auto-generated OpenAPI documentation for Laravel Rust, in the spirit of
-[dedoc/scramble](https://github.com/dedoc/scramble) for Laravel PHP.
+Auto-generated OpenAPI documentation for Laravel Rust, from the application's route table.
 
-Scramble reads the application's route table and turns it into an
-**OpenAPI 3.1** document. Every route appears automatically, with its path
-parameters and a default `operationId` (the handler's path). An app adds
-summaries, request/response schemas, tags, and security by registering
-`Operation` metadata for a handler on the `Scramble` service.
+Scramble reads the routes your application registers and turns them into an **OpenAPI 3.1** document. Every route appears automatically, with its path parameters and a default `operationId`. You add summaries, request and response schemas, tags, and security by registering `Operation` metadata for a handler on the `Scramble` service. It is inspired by [dedoc/scramble](https://github.com/dedoc/scramble) for Laravel PHP, rebuilt natively in Rust. It is not affiliated with Dedoc or Laravel.
 
-## Install
+## Features
+
+- OpenAPI 3.1 document generated from the route table, with path parameters and optional-parameter expansion.
+- Live docs routes `GET /docs/api.json` and `GET /docs/api` (Scalar UI) served from a snapshot.
+- `scramble:export` command that writes the document, with `--ui` for a static Scalar page.
+- Request and response schemas from `schemars` types, with nested types hoisted into `components.schemas`.
+- Query parameters expanded from a struct, plus 401, 403, 404, and 422 response helpers.
+- Bearer auth from config, per-operation security, or routes behind `Authenticate` middleware.
+- Domain-bound routes documented with per-operation servers and variables.
+- Configurable excludes, servers, title, and version.
+
+## Installation
 
 ```toml
 [dependencies]
-rupirate-scramble = { path = "../rupirate/rupirate-scramble" }
+rupirate-scramble = "0.1.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-scramble = { path = "../rupirate-scramble" }
+```
+
+Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
@@ -28,21 +37,12 @@ Application::configure().with_providers(|providers| {
 })
 ```
 
-## Usage
-
-Export the document:
-
-```bash
-laravel scramble:export                 # writes openapi.json
-laravel scramble:export --output docs/api.json
-laravel scramble:export --ui            # also writes docs.html (Scalar UI)
-```
-
-Enrich a handler (in a `booted` callback or anywhere you hold the app):
+## Quick Start
 
 ```rust
 use rupirate_scramble::{Operation, Scramble};
 
+// Register metadata for a handler, in a booted callback or in main.
 app.resolve::<Scramble>().await.operation(
     "app::http::handlers::users::store",
     Operation::new()
@@ -51,58 +51,40 @@ app.resolve::<Scramble>().await.operation(
         .request_body::<CreateUser>()
         .responds::<User>(201, "Created"),
 );
+
+// Take a snapshot so GET /docs/api.json and GET /docs/api serve it.
+app.resolve::<Scramble>().await.snapshot(&app);
 ```
 
-`CreateUser` and `User` are ordinary structs deriving
-`schemars::JsonSchema`; nested types are hoisted into
-`components.schemas` and referenced with `$ref`. The handler path is the
-one `route:list` shows for the route.
-
-Build the document in code (tests, custom exporters):
-
-```rust
-let document = app.resolve::<Scramble>().await.document(&app);
-let json = document.to_json();
-```
+`CreateUser` and `User` are ordinary structs deriving `schemars::JsonSchema`. Visit `/docs/api` for the docs page, or run `laravel scramble:export` to write `openapi.json` instead.
 
 ## Configuration
-
-A `ScrambleConfig` section, overridable in `src/config/` or the
-environment:
 
 | Field | Env | Default |
 |---|---|---|
 | `title` | `SCRAMBLE_TITLE` | `API Documentation` |
 | `version` | `SCRAMBLE_VERSION` | `1.0.0` |
 | `description` | `SCRAMBLE_DESCRIPTION` | _(empty)_ |
-| `servers` | `SCRAMBLE_SERVERS` | _(empty)_ — comma-separated URLs |
+| `servers` | `SCRAMBLE_SERVERS` | _(empty)_: comma-separated URLs |
 | `output_path` | `SCRAMBLE_OUTPUT` | `openapi.json` |
 | `exclude_paths` | `SCRAMBLE_EXCLUDE_PATHS` | `/docs,/docs/*,/up` |
-| `bearer_auth` | `SCRAMBLE_BEARER_AUTH` | `false` — adds a `bearerAuth` scheme + global requirement |
+| `bearer_auth` | `SCRAMBLE_BEARER_AUTH` | `false` |
 | `ui_title` | `SCRAMBLE_UI_TITLE` | `API Documentation` |
+| `serve_docs` | `SCRAMBLE_SERVE_DOCS` | `true` |
+| `docs_json_path` | `SCRAMBLE_DOCS_JSON_PATH` | `/docs/api.json` |
+| `docs_ui_path` | `SCRAMBLE_DOCS_UI_PATH` | `/docs/api` |
 
-Exclude patterns: `prefix/*` excludes a prefix, anything else excludes
-one exact URI. `HEAD` methods are never documented (every `GET` route
-already answers `HEAD`); `route:any` expands to the six standard methods.
-Optional path parameters (`/users/{id?}`) expand into two paths, with
-and without the segment.
+## Documentation
 
-## Why there is no live `GET /docs/api.json` route
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
 
-Laravel Rust 0.1.4 exposes the route table on `Application`
-(`app.routes()`, the same API `route:list` uses) but **not** to request
-handlers: there is no `FromRequestParts` implementation for `Application`,
-the `Context::part` accessor lives on an unexported trait, and the
-`RouteTable` is not in request extensions. A package therefore cannot
-serve a live docs endpoint that reads the routes. The export command is
-the supported flow: run it (e.g. in CI or a deploy step) and serve the
-generated file — or the `--ui` page — as a static asset. If a later
-framework version exposes the route table to handlers, a live endpoint
-can be added without changing the generator.
+## Limitations
 
-## What Scramble PHP does that this port does not (yet)
+- No inference of validation rules or handler return types: Rust has no runtime reflection over handlers, and the framework's `Rule` type exposes no public introspection, so schemas come from the `schemars` types you register.
+- The live routes serve a snapshot taken in `main`, not a document generated per request: the framework exposes the route table on `Application` but not to request handlers.
+- The Scalar docs pages load Scalar from a CDN, so they need network access to render.
+- Tags are names only: tag descriptions are not supported.
 
-- No inference of validation rules or return types from handler
-  signatures: Rust has no runtime reflection over handlers, so schemas
-  come from the `schemars` types the app registers per handler.
-- No live docs UI route (see above).
+## License
+
+MIT. See `LICENSE`.

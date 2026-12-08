@@ -1,14 +1,33 @@
 # Changelog
 
-## 0.1.0 — 2026-12-02
+## 0.1.0 — 2026-12-08
 
 - Initial release.
 - Typed key-value settings (`get` / `get_or` / `set` / `set_many` /
-  `has` / `forget` / `forget_with_prefix` / `all` / `all_with_prefix`)
-  over any serializable type, stored as JSON.
-- Database-backed store with a shipped `settings` migration, plus an
+  `set_raw` / `has` / `forget` / `forget_with_prefix` / `all` /
+  `all_with_prefix`) over any serializable type, stored as JSON.
+- Typed settings groups (`SettingsGroup` trait with `load_group` /
+  `save_group` / `forget_group`): one struct per area, defaults for
+  missing keys, nested structs, leaf-key overlays.
+- Encrypted settings (`set_encrypted` / `get_encrypted` /
+  `is_encrypted`) with the app key, key rotation via
+  `APP_PREVIOUS_KEYS`, ciphertext marker storage, redacted console
+  output.
+- Locking (`lock` / `unlock` / `is_locked` / `locked_keys`) backed by
+  a `locked` column; writes, deletes, and migrator operations refuse
+  locked keys, group saves skip them.
+- Settings migrator (`add` / `add_encrypted` / `rename` / `update` /
+  `update_typed` / `update_encrypted` / `delete` / `encrypt` /
+  `decrypt` / `in_group`) with fail-loud already-exists and
+  not-found errors.
+- Events (`SettingsSaved` / `SettingsDeleted` / `SettingsLoaded`)
+  dispatched inside the application, skipped outside it.
+- In-memory cache, kept fresh by writes, with a `SETTINGS_CACHE_TTL`
+  expiry and `clear_cache`; a write racing a load can no longer leave
+  a stale snapshot cached.
+- Database-backed store with shipped `settings` migrations, plus an
   in-memory store (`SETTINGS_DRIVER=memory`).
-- In-memory cache, kept fresh by writes, clearable with `clear_cache`.
-- Dotted-path key validation.
+- Dotted-path key validation; type-mismatch and group-load errors
+  never echo the stored value.
 - Console commands: `settings:list`, `settings:get`, `settings:set`,
-  `settings:forget`.
+  `settings:forget`, `settings:lock`, `settings:unlock`.

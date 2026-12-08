@@ -1,4 +1,5 @@
-use laravel::testing::MakesConsoleRequests;
+use laravel::http::StatusCode;
+use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
 use laravel::Application;
 use rupirate_scramble::{Operation, Scramble, ScrambleServiceProvider};
 use serde::Serialize;
@@ -111,6 +112,73 @@ async fn export_command_writes_the_document(app: Application) {
     assert!(value["paths"]["/api/users/{id}"].is_object());
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[laravel::test(app = create)]
+async fn live_json_route_answers_503_before_a_snapshot(app: Application) {
+    let response = app.get("/docs/api.json").await;
+    response.assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    assert!(response.text().contains("snapshot"));
+}
+
+#[laravel::test(app = create)]
+async fn live_ui_route_answers_503_before_a_snapshot(app: Application) {
+    let response = app.get("/docs/api").await;
+    response.assert_status(StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[laravel::test(app = create)]
+async fn live_routes_serve_the_snapshot(app: Application) {
+    let scramble = app.resolve::<Scramble>().await;
+    scramble.snapshot(&app);
+
+    let json = app.get("/docs/api.json").await;
+    json.assert_successful();
+    json.assert_header("content-type", "application/json");
+    let value: serde_json::Value = serde_json::from_str(&json.text()).unwrap();
+    assert_eq!(value["openapi"], "3.1.0");
+    assert!(value["paths"]["/api/users"].is_object());
+    assert!(value["paths"]["/api/users/{id}"].is_object());
+
+    let ui = app.get("/docs/api").await;
+    ui.assert_successful();
+    ui.assert_header("content-type", "text/html; charset=utf-8");
+    let page = ui.text();
+    assert!(page.contains("type=\"application/json\""));
+    assert!(page.contains("\"openapi\": \"3.1.0\""));
+    assert!(page.contains("/api/users"));
+}
+
+#[laravel::test(app = create)]
+async fn docs_routes_are_excluded_from_the_document(app: Application) {
+    let scramble = app.resolve::<Scramble>().await;
+    let document = scramble.document(&app);
+
+    assert!(document.paths.contains_key("/api/users"));
+    assert!(!document.paths.keys().any(|path| path.starts_with("/docs")));
+    assert!(app
+        .routes()
+        .iter()
+        .any(|route| route.uri == "/docs/api.json"));
+    assert!(app.routes().iter().any(|route| route.uri == "/docs/api"));
+}
+
+#[laravel::test(app = create)]
+async fn snapshot_refresh_picks_up_later_metadata(app: Application) {
+    let scramble = app.resolve::<Scramble>().await;
+    scramble.snapshot(&app);
+
+    let before = app.get("/docs/api.json").await;
+    assert!(!before.text().contains("Create a user"));
+
+    scramble.operation(
+        "package::store_user",
+        Operation::new().summary("Create a user"),
+    );
+    scramble.snapshot(&app);
+
+    let after = app.get("/docs/api.json").await;
+    assert!(after.text().contains("Create a user"));
 }
 
 #[laravel::test(app = create)]

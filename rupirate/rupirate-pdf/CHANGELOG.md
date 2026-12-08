@@ -1,15 +1,32 @@
 # Changelog
 
-## 0.1.0 — 2026-12-02
+## 0.1.0 — 2026-12-08
 
 - Initial release.
-- `PdfRenderer` service + fluent `Pdf` builder: HTML/URL source, paper size,
-  landscape, margins, header/footer HTML, scale, timeout.
-- CLI renderer over headless Chrome (`--headless --print-to-pdf`) with
-  clear errors when the browser is missing or the render times out.
-- `Pdf::unsupported_options()` lists the options the Chrome CLI cannot
-  express (paper size, margins, landscape, header/footer, scale).
-- `pdf:make` console command.
-- Note: no usable headless browser was present in the build environment
-  (the only Chrome is a policy-locked managed build), so live rendering
-  is untested there; all non-browser behavior is covered by tests.
+- `PdfRenderer` service + fluent `Pdf` builder: HTML, view, and URL
+  sources; named formats (A0-A6, Letter, Legal, Tabloid, Ledger) and
+  custom paper sizes; landscape; margins; header/footer HTML and views;
+  scale; page ranges, tagged PDF, and document outline (recorded, the
+  Chrome CLI cannot apply them); metadata; conditional formatting.
+- Rendering delegates to `rupirate-browsershot` 0.1.0: SSRF guards on
+  navigation targets and embedded links, pipe draining while Chrome
+  runs, Chrome binary auto-resolution, and output verification.
+- Paper size, orientation, margins, and header/footer are applied to
+  HTML and view sources with injected print CSS (`@page` plus repeating
+  fixed-position divs). URL sources cannot be rewritten, so those
+  options stay unsupported there and `unsupported_options()` says so
+  per source.
+- Outputs: `bytes()`, `save()` to a file or a storage disk,
+  `download()`, `inline()`, and `base64()`. `pdf:make` console command
+  with `--html`, `--view`, `--data`, `--format`, `--disk`, and
+  `--allow-private-network`.
+- Options are validated before Chrome starts (scale 0.1-2.0, margins,
+  page ranges, download names). Views render inside the application
+  only and fail cleanly outside it.
+- Note: no runnable headless browser exists on the build machine (the
+  only Chrome is a policy-locked managed build, and the sandboxed
+  Chromium wrapper speaks CDP over a pipe, not the print-to-pdf CLI),
+  so live rendering is untested there. The render path, the CSS
+  injection, the guards, and the metadata patcher are proven with unit
+  tests, a fake-Chrome end-to-end suite, and `pdfinfo` verification of
+  patched PDFs.

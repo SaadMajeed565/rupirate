@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
-description = "Parse and generate robots.txt files."
+description = "Parse robots.txt, robots meta tags and X-Robots-Tag headers."
 # What ships in the published crate. `tests/` is not shipped: consumers
 # do not run this crate's tests.
 include = [
@@ -22,6 +22,11 @@ name = "rupirate_robots_txt"
 
 [dependencies]
 thiserror = "2"
+# Blocking HTTP for `RobotsTxt::read_from` and the `Robots` page checker.
+# Same client the workspace sibling rupirate-crawler uses.
+reqwest = { version = "0.12", features = ["blocking", "rustls-tls"] }
+# Origin parsing for robots.txt discovery in `Robots::may_index`.
+url = "2"
 
 [dev-dependencies]
 proptest = "1"

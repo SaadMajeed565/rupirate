@@ -2,45 +2,80 @@
 
 Business opening-hours logic: is it open now, when does it open next.
 
-A framework-agnostic plain Rust library in the
-[rupirate](https://github.com/SaadMajeed565/rupirate) workspace — no Laravel Rust dependency,
-no service provider, no config. Depend on it from any Rust app.
+You describe a weekly schedule with one or more time ranges per day, add exceptions for holidays and special hours, and ask whether the business is open at a time, when it next opens or closes, or how much open time falls between two dates. Ranges may cross midnight, times may use IANA timezones, and schedules import and export schema.org structured data.
+It is inspired by Spatie `spatie/opening-hours` for Laravel PHP and its Rust port, rebuilt natively in Rust. It is not affiliated with Spatie or Laravel.
 
-## Install
+## Features
+
+- Weekly schedules with split days, overnight ranges, and `24:00` end-of-day times.
+- Exceptions for single dates, recurring month/day dates, and date ranges, with filters that decide any date's hours.
+- Next and previous open/close searches, the current open range, and open/closed time differences.
+- IANA timezone support for inputs and outputs, with daylight-saving gaps and fall-back hours handled.
+- JSON definitions (`OpeningHours::create`) and schema.org `OpeningHoursSpecification` import and export.
+- JSON metadata on days and ranges, overlap validation, and optional merging of overlapping ranges.
+- Optional `holidays` feature that closes on public holidays from `rupirate-holidays`.
+- Typed errors for bad ranges, dates, timezones, and definitions: nothing panics on bad input.
+
+## Installation
 
 ```toml
 [dependencies]
-rupirate-opening-hours = { path = "../rupirate/rupirate-opening-hours" }
+rupirate-opening-hours = "0.1.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-opening-hours = { path = "../rupirate-opening-hours" }
+```
 
-## Usage
+## Quick Start
 
 ```rust
 use chrono::{NaiveDate, NaiveTime};
 use rupirate_opening_hours::OpeningHours;
 
 let hours = OpeningHours::builder()
-    .monday("09:00-12:00").unwrap()
-    .tuesday("09:00-17:00").unwrap()
+    .monday("07:00-12:00").unwrap()
+    .tuesday("07:00-12:00").unwrap()
+    .saturday("08:00-14:00").unwrap()
+    .close_on(NaiveDate::from_ymd_opt(2026, 12, 25).unwrap()).unwrap()
     .build();
 
 let monday_10am = NaiveDate::from_ymd_opt(2026, 12, 7).unwrap()
     .and_time(NaiveTime::from_hms_opt(10, 0, 0).unwrap());
 assert!(hours.is_open_at(monday_10am));
-
-let monday_noon = NaiveDate::from_ymd_opt(2026, 12, 7).unwrap()
-    .and_time(NaiveTime::from_hms_opt(12, 30, 0).unwrap());
-assert!(!hours.is_open_at(monday_noon));
+assert_eq!(
+    hours.next_close_at(monday_10am),
+    Some(NaiveDate::from_ymd_opt(2026, 12, 7).unwrap()
+        .and_time(NaiveTime::from_hms_opt(12, 0, 0).unwrap()))
+);
 ```
 
-See the crate documentation (`cargo doc --open -p rupirate-opening-hours`) and the
-integration tests under `tests/` for more.
+## Configuration
+
+This crate has no environment variables, no config file, and no service provider. Behaviour that would be configuration elsewhere is fixed and documented here:
+
+| Setting | Value |
+| --- | --- |
+| Range ends | Exclusive; range starts are inclusive |
+| Overnight spill | Off by default; enable with `.overflow(true)` |
+| Search horizon | 8 days, or 366 days when any exception is present; change with `.day_limit(n)` |
+| Timezone | None by default; naive times are wall times in the business timezone |
+| Overlapping ranges | An error, unless merging is enabled |
+| Exception ranges | At most 366 days; reversed ranges are an error |
+
+**Note:** `next_open_at` skips the range you are inside, so when the business is open it returns the start of the next range, not the time you asked about.
+
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+
+## Limitations
+
+- Fixed numeric offsets such as `-05:00` are not supported as a business timezone; use IANA names such as `Europe/Brussels`.
+- Recurring exceptions and filters are not included in schema.org export, and filters are not included in JSON definitions.
+- The `diff_*` methods walk one day at a time, so a span of years costs one iteration per day.
+- A closing time that falls in a daylight-saving gap has no local form, so the `*_tz` close queries return `None` instead of guessing.
 
 ## License
 

@@ -1,9 +1,13 @@
 //! Console commands: `settings:list`, `settings:get`, `settings:set`,
-//! `settings:forget`.
+//! `settings:forget`, `settings:lock`, `settings:unlock`.
+//!
+//! Encrypted values are never printed: `settings:list` and
+//! `settings:get` show `[encrypted]` for them instead of the value.
 
 use laravel::console::{clap, command, Console};
 use laravel::container::Inject;
 
+use crate::encrypted;
 use crate::settings::Settings;
 
 /// List every setting as `key = value`.
@@ -26,7 +30,12 @@ impl ListSettings {
         let mut keys: Vec<_> = all.keys().collect();
         keys.sort();
         for key in keys {
-            console.line(format!("{key} = {}", all[key]));
+            let value = &all[key];
+            if encrypted::is_encrypted_value(value) {
+                console.line(format!("{key} = [encrypted]"));
+            } else {
+                console.line(format!("{key} = {value}"));
+            }
         }
         Ok(())
     }
@@ -48,6 +57,9 @@ impl GetSetting {
         settings: Inject<Settings>,
     ) -> laravel::Result<()> {
         match settings.get_raw(&self.key).await? {
+            Some(value) if encrypted::is_encrypted_value(&value) => {
+                console.info(format!("Setting `{}` is encrypted.", self.key))
+            }
             Some(value) => console.line(value.to_string()),
             None => console.info(format!("Setting `{}` is not set.", self.key)),
         }
@@ -101,6 +113,54 @@ impl ForgetSetting {
             console.info(format!("Setting `{}` deleted.", self.key));
         } else {
             console.info(format!("Setting `{}` was not set.", self.key));
+        }
+        Ok(())
+    }
+}
+
+/// Lock a setting so it can't be written or deleted until unlocked.
+#[derive(clap::Parser)]
+#[command(name = "settings:lock", about = "Lock a setting against writes")]
+pub struct LockSetting {
+    /// The setting's key, such as `site.name`.
+    key: String,
+}
+
+#[command]
+impl LockSetting {
+    async fn handle(
+        self,
+        console: &mut Console,
+        settings: Inject<Settings>,
+    ) -> laravel::Result<()> {
+        if settings.lock(&self.key).await? {
+            console.info(format!("Setting `{}` locked.", self.key));
+        } else {
+            console.info(format!("Setting `{}` is not set.", self.key));
+        }
+        Ok(())
+    }
+}
+
+/// Unlock a setting locked with `settings:lock`.
+#[derive(clap::Parser)]
+#[command(name = "settings:unlock", about = "Unlock a setting")]
+pub struct UnlockSetting {
+    /// The setting's key, such as `site.name`.
+    key: String,
+}
+
+#[command]
+impl UnlockSetting {
+    async fn handle(
+        self,
+        console: &mut Console,
+        settings: Inject<Settings>,
+    ) -> laravel::Result<()> {
+        if settings.unlock(&self.key).await? {
+            console.info(format!("Setting `{}` unlocked.", self.key));
+        } else {
+            console.info(format!("Setting `{}` is not set.", self.key));
         }
         Ok(())
     }

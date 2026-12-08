@@ -40,7 +40,7 @@
 
 `rupirate-sanctum` gives your Laravel Rust app personal access tokens. A user creates a token, usually from a settings page, and then calls your API with that token instead of signing in each time. The token is a long random string. It is shown once, when it is created. After that, only its hash is stored, so a leaked database never reveals a usable token.
 
-This package is the same idea as Laravel Sanctum for PHP, built for Laravel Rust. Laravel Rust 0.1.4 has session auth and the `RequestGuard` pattern, but it has no personal access token model and no first-party SPA mode. Sanctum adds both. It is not affiliated with Laravel or Spatie.
+This package is the same idea as Laravel Sanctum for PHP, built for Laravel Rust. Laravel Rust 0.2.0 has session auth and the `RequestGuard` pattern, but it has no personal access token model and no first-party SPA mode. Sanctum adds both. It is not affiliated with Laravel or Spatie.
 
 The package has three parts:
 
@@ -56,7 +56,7 @@ Add the crate to your `Cargo.toml`. From crates.io:
 
 ```toml
 [dependencies]
-rupirate-sanctum = "0.2.2"
+rupirate-sanctum = "0.3.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:

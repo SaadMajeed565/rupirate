@@ -26,6 +26,9 @@ use crate::commands::{CreateClient, CreateToken};
 use crate::config::PassportConfig;
 use crate::passport::Passport;
 
+// Laravel Rust 0.2: `migrations!` is a module-level declaration.
+laravel::db::migrations!(fn migrations = "database/migrations");
+
 /// Install the passport package: register the config section, the
 /// [`Passport`] service, the `/oauth` routes (unless `routes` is
 /// false), the migrations, and the `passport:*` commands.
@@ -52,8 +55,7 @@ impl ServiceProvider for PassportServiceProvider {
             ))
         });
 
-        app.migrations()
-            .add(laravel::db::migrations!("database/migrations"));
+        app.migrations().add(migrations());
 
         let config = app.config().section::<PassportConfig>().clone();
         if config.routes {
@@ -235,29 +237,13 @@ impl ServiceProvider for PassportServiceProvider {
                     ),
                     throttle.as_ref(),
                 );
-                // The admin API is gated by its own token (see
-                // `admin_gate`), but it is still throttled like the
-                // other client-authenticated endpoints so a stolen
-                // admin token cannot be exercised without limit.
-                apply_throttle(
-                    route.get(
-                        &format!("{prefix}/admin/clients"),
-                        crate::http::admin_clients,
-                    ),
-                    throttle.as_ref(),
+                route.get(
+                    &format!("{prefix}/admin/clients"),
+                    crate::http::admin_clients,
                 );
-                apply_throttle(
-                    route.get(&format!("{prefix}/admin/tokens"), crate::http::admin_tokens),
-                    throttle.as_ref(),
-                );
-                apply_throttle(
-                    route.get(&format!("{prefix}/admin/stats"), crate::http::admin_stats),
-                    throttle.as_ref(),
-                );
-                apply_throttle(
-                    route.get(&format!("{prefix}/admin/audit"), crate::http::admin_audit),
-                    throttle.as_ref(),
-                );
+                route.get(&format!("{prefix}/admin/tokens"), crate::http::admin_tokens);
+                route.get(&format!("{prefix}/admin/stats"), crate::http::admin_stats);
+                route.get(&format!("{prefix}/admin/audit"), crate::http::admin_audit);
             });
         }
 

@@ -2,9 +2,14 @@ use laravel::config::{Config, Env};
 use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
 
-use crate::commands::{ForgetSetting, GetSetting, ListSettings, SetSetting};
+use crate::commands::{
+    ForgetSetting, GetSetting, ListSettings, LockSetting, SetSetting, UnlockSetting,
+};
 use crate::config::SettingsConfig;
 use crate::settings::Settings;
+
+// Laravel Rust 0.2: `migrations!` is a module-level declaration.
+laravel::db::migrations!(fn migrations = "database/migrations");
 
 /// Entry point for the settings package.
 ///
@@ -35,13 +40,14 @@ impl ServiceProvider for SettingsServiceProvider {
             ))
         });
 
-        app.migrations()
-            .add(laravel::db::migrations!("database/migrations"));
+        app.migrations().add(migrations());
 
         app.commands()
             .add::<ListSettings>()
             .add::<GetSetting>()
             .add::<SetSetting>()
-            .add::<ForgetSetting>();
+            .add::<ForgetSetting>()
+            .add::<LockSetting>()
+            .add::<UnlockSetting>();
     }
 }

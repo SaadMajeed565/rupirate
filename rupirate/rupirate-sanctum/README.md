@@ -18,7 +18,7 @@ Sanctum gives your Laravel Rust app personal access tokens with abilities and ex
 
 ```toml
 [dependencies]
-rupirate-sanctum = "0.2.2"
+rupirate-sanctum = "0.3.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:

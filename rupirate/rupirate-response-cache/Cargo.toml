@@ -14,6 +14,7 @@ keywords = ["laravel", "laravel-rust", "response-cache", "cache", "http"]
 include = [
     "src/**/*",
     "README.md",
+    "DOCUMENTATION.md",
     "CHANGELOG.md",
     "LICENSE",
 ]
@@ -24,9 +25,12 @@ path = "src/lib.rs"
 
 [dependencies]
 axum = "0.8"
+bytes = "1"
+futures-util = "0.3"
 http = "1"
-laravel-rust = { version = "0.1", default-features = false }
+laravel-rust = { version = "0.2", default-features = false }
 serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
 
 [dev-dependencies]
-laravel-rust = { version = "0.1", default-features = false }
+laravel-rust = { version = "0.2", default-features = false }

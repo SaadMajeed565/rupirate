@@ -35,9 +35,9 @@ impl Export {
             .output
             .unwrap_or_else(|| scramble.config().output_path.clone());
         let document = scramble.document(app);
-        let json = document
-            .to_json()
-            .map_err(|error| laravel::Error::msg(format!("failed to serialize OpenAPI document: {error}")))?;
+        let json = document.to_json().map_err(|error| {
+            laravel::Error::msg(format!("failed to serialize OpenAPI document: {error}"))
+        })?;
 
         let path = PathBuf::from(&output);
         if let Some(parent) = path.parent() {

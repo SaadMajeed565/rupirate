@@ -1,10 +1,23 @@
 //! Extract plain text from PDF files.
 //!
+//! This crate is a pure-Rust port of the idea behind Spatie
+//! `spatie/pdf-to-text` for Laravel PHP: one small job, extract the text
+//! layer of a PDF, done well. Where the PHP package shells out to the
+//! `pdftotext` binary, this crate parses the PDF itself with lopdf, so
+//! there is no external binary to install, no shell, and no way for a file
+//! name or an option to become a command injection.
+//!
 //! [`Pdf::from_path`] loads a PDF and [`Pdf::text`] returns the text of
-//! every page, in reading order, using lopdf's content-stream text
-//! extraction. Encrypted PDFs and PDFs whose text is stored as images
-//! (scanned pages) cannot be read — those return an error or empty text,
-//! never garbage.
+//! every page, in page order, using lopdf's content-stream text
+//! extraction. [`Pdf::text_layout`] does the same but re-assembles lines
+//! from the text positions, so tables and multi-column pages keep their
+//! shape. [`Pdf::words`] returns every word with an approximate bounding
+//! box, for search indexing and highlighting.
+//!
+//! Encrypted PDFs and PDFs whose text is stored as images (scanned pages)
+//! cannot be read: an encrypted PDF without a password returns
+//! [`PdfToTextError::Encrypted`], never an empty string, and a scanned
+//! page contributes no text.
 //!
 //! ```rust
 //! use rupirate_pdf_to_text::Pdf;
@@ -13,7 +26,12 @@
 //! // println!("{}", pdf.text().unwrap());
 //! ```
 
+mod layout;
+
+use std::collections::HashSet;
 use std::path::Path;
+
+use lopdf::{Dictionary, Object};
 use thiserror::Error;
 
 /// Errors that can occur while reading a PDF.
@@ -31,6 +49,104 @@ pub enum PdfToTextError {
     /// The file is not a valid PDF, or lopdf could not parse it.
     #[error("could not parse PDF: {0}")]
     InvalidPdf(#[from] lopdf::Error),
+    /// The PDF is encrypted and no password was given. Load it with
+    /// [`Pdf::from_path_with_password`] or [`Pdf::from_bytes_with_password`].
+    #[error("PDF is encrypted; provide the password with from_path_with_password or from_bytes_with_password")]
+    Encrypted,
+    /// The password given for an encrypted PDF is wrong.
+    #[error("wrong password for encrypted PDF")]
+    WrongPassword,
+    /// The PDF is larger than the limit passed to a `*_limited` loader.
+    #[error("PDF is {size} bytes, over the {limit} byte limit")]
+    TooLarge {
+        /// The size that was found, in bytes.
+        size: u64,
+        /// The limit that was passed, in bytes.
+        limit: u64,
+    },
+}
+
+/// Map a lopdf error to this crate's error type. A wrong password and an
+/// encrypted document that needs one become their own variants so callers
+/// can tell them apart from a corrupt file.
+pub(crate) fn map_error(err: lopdf::Error) -> PdfToTextError {
+    match err {
+        lopdf::Error::InvalidPassword => PdfToTextError::WrongPassword,
+        // lopdf reports a password-less metadata load of an encrypted PDF
+        // as Unimplemented with this message. The message is matched
+        // deliberately and is pinned by a test; other Unimplemented errors
+        // (unsupported filters, inline images) stay InvalidPdf.
+        lopdf::Error::Unimplemented(message) if message.contains("PDF is encrypted") => {
+            PdfToTextError::Encrypted
+        }
+        other => PdfToTextError::InvalidPdf(other),
+    }
+}
+
+/// Document metadata from the PDF's Info dictionary, plus the page count
+/// and the PDF version. All Info fields are optional: a PDF that carries
+/// no Info dictionary yields `None` for every field.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Metadata {
+    /// Document title from the Info dictionary.
+    pub title: Option<String>,
+    /// Document author from the Info dictionary.
+    pub author: Option<String>,
+    /// Document subject from the Info dictionary.
+    pub subject: Option<String>,
+    /// Document keywords from the Info dictionary.
+    pub keywords: Option<String>,
+    /// Application that created the document.
+    pub creator: Option<String>,
+    /// Application that produced the document.
+    pub producer: Option<String>,
+    /// Document creation date, in PDF date format
+    /// (`D:YYYYMMDDHHmmSSOHH'mm'`), when present.
+    pub creation_date: Option<String>,
+    /// Document modification date, in PDF date format, when present.
+    pub modification_date: Option<String>,
+    /// Number of pages in the document.
+    pub page_count: u32,
+    /// PDF version string, for example `"1.4"`.
+    pub version: String,
+}
+
+impl From<lopdf::PdfMetadata> for Metadata {
+    fn from(meta: lopdf::PdfMetadata) -> Self {
+        Self {
+            title: meta.title,
+            author: meta.author,
+            subject: meta.subject,
+            keywords: meta.keywords,
+            creator: meta.creator,
+            producer: meta.producer,
+            creation_date: meta.creation_date,
+            modification_date: meta.modification_date,
+            page_count: meta.page_count,
+            version: meta.version,
+        }
+    }
+}
+
+/// One word of extracted text with an approximate bounding box, in PDF
+/// points with the origin at the bottom-left of the page. The box is
+/// derived from the text baseline and the font size, not from glyph
+/// outlines, so it is an estimate: good enough to highlight a hit, not
+/// exact enough to crop a glyph.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Word {
+    /// The 1-based page the word is on.
+    pub page: u32,
+    /// The word itself.
+    pub text: String,
+    /// Left edge of the box.
+    pub x0: f32,
+    /// Bottom edge of the box.
+    pub y0: f32,
+    /// Right edge of the box.
+    pub x1: f32,
+    /// Top edge of the box.
+    pub y1: f32,
 }
 
 /// A loaded PDF document.
@@ -41,6 +157,10 @@ pub struct Pdf {
 
 impl Pdf {
     /// Load a PDF from a file.
+    ///
+    /// An encrypted PDF returns [`PdfToTextError::Encrypted`]; lopdf loads
+    /// such a file without complaining and yields zero pages, so this
+    /// crate refuses it here rather than handing back an empty document.
     pub fn from_path(path: impl AsRef<Path>) -> Result<Self, PdfToTextError> {
         let path = path.as_ref();
         let document = lopdf::Document::load(path).map_err(|e| match e {
@@ -48,14 +168,95 @@ impl Pdf {
                 path: path.display().to_string(),
                 source: io_err,
             },
-            other => PdfToTextError::InvalidPdf(other),
+            other => map_error(other),
         })?;
-        Ok(Self { document })
+        Self::from_document(document)
+    }
+
+    /// Load a PDF from a file, with the password for an encrypted PDF.
+    /// The password is ignored when the PDF is not encrypted. A wrong
+    /// password returns [`PdfToTextError::WrongPassword`].
+    pub fn from_path_with_password(
+        path: impl AsRef<Path>,
+        password: &str,
+    ) -> Result<Self, PdfToTextError> {
+        let path = path.as_ref();
+        let document =
+            lopdf::Document::load_with_options(path, lopdf::LoadOptions::with_password(password))
+                .map_err(|e| match e {
+                lopdf::Error::IO(io_err) => PdfToTextError::Unreadable {
+                    path: path.display().to_string(),
+                    source: io_err,
+                },
+                other => map_error(other),
+            })?;
+        Self::from_document(document)
+    }
+
+    /// Load a PDF from a file, refusing files larger than `max_bytes`.
+    /// The size is checked from the file metadata before parsing, so a
+    /// huge untrusted file never reaches the parser. A file that cannot
+    /// be statted is loaded normally, and its read error is reported as
+    /// [`PdfToTextError::Unreadable`].
+    pub fn from_path_limited(
+        path: impl AsRef<Path>,
+        max_bytes: u64,
+    ) -> Result<Self, PdfToTextError> {
+        let path = path.as_ref();
+        if let Ok(metadata) = std::fs::metadata(path) {
+            if metadata.len() > max_bytes {
+                return Err(PdfToTextError::TooLarge {
+                    size: metadata.len(),
+                    limit: max_bytes,
+                });
+            }
+        }
+        Self::from_path(path)
     }
 
     /// Load a PDF from bytes in memory.
+    ///
+    /// An encrypted PDF returns [`PdfToTextError::Encrypted`]; see
+    /// [`Pdf::from_path`].
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, PdfToTextError> {
-        let document = lopdf::Document::load_mem(bytes)?;
+        let document = lopdf::Document::load_mem(bytes).map_err(map_error)?;
+        Self::from_document(document)
+    }
+
+    /// Load a PDF from bytes in memory, with the password for an encrypted
+    /// PDF. The password is ignored when the PDF is not encrypted. A wrong
+    /// password returns [`PdfToTextError::WrongPassword`].
+    pub fn from_bytes_with_password(bytes: &[u8], password: &str) -> Result<Self, PdfToTextError> {
+        let document = lopdf::Document::load_mem_with_options(
+            bytes,
+            lopdf::LoadOptions::with_password(password),
+        )
+        .map_err(map_error)?;
+        Self::from_document(document)
+    }
+
+    /// Load a PDF from bytes in memory, refusing inputs larger than
+    /// `max_bytes`. Use this for bytes from an untrusted source so a huge
+    /// upload cannot exhaust memory in the parser.
+    pub fn from_bytes_limited(bytes: &[u8], max_bytes: u64) -> Result<Self, PdfToTextError> {
+        if bytes.len() as u64 > max_bytes {
+            return Err(PdfToTextError::TooLarge {
+                size: bytes.len() as u64,
+                limit: max_bytes,
+            });
+        }
+        Self::from_bytes(bytes)
+    }
+
+    /// Reject a document lopdf loaded while still encrypted, and keep the
+    /// rest. lopdf's load returns `Ok` for an encrypted PDF opened without
+    /// a password and yields an empty page list; that silent empty result
+    /// is worse than an error, so it becomes
+    /// [`PdfToTextError::Encrypted`] here.
+    fn from_document(document: lopdf::Document) -> Result<Self, PdfToTextError> {
+        if document.is_encrypted() {
+            return Err(PdfToTextError::Encrypted);
+        }
         Ok(Self { document })
     }
 
@@ -65,7 +266,7 @@ impl Pdf {
     }
 
     /// The text of every page, joined with newlines, in page order.
-    /// Pages with no extractable text contribute an empty line.
+    /// Pages with no extractable text contribute nothing.
     pub fn text(&self) -> Result<String, PdfToTextError> {
         let pages: Vec<u32> = self.document.get_pages().keys().copied().collect();
         self.text_of_pages(&pages)
@@ -74,26 +275,234 @@ impl Pdf {
     /// The text of the given pages (1-based page numbers), in the order
     /// given. Unknown page numbers are skipped.
     pub fn text_of_pages(&self, pages: &[u32]) -> Result<String, PdfToTextError> {
-        let known: std::collections::HashSet<u32> =
-            self.document.get_pages().keys().copied().collect();
+        let known: HashSet<u32> = self.document.get_pages().keys().copied().collect();
         let wanted: Vec<u32> = pages
             .iter()
             .copied()
             .filter(|p| known.contains(p))
             .collect();
-        let text = self.document.extract_text(&wanted)?;
+        let text = self.document.extract_text(&wanted).map_err(map_error)?;
         Ok(text)
     }
 
-    /// The text of a single page (1-based).
+    /// The text of a single page (1-based). An unknown page number yields
+    /// an empty string.
     pub fn text_of_page(&self, page: u32) -> Result<String, PdfToTextError> {
         self.text_of_pages(&[page])
+    }
+
+    /// The text of an inclusive page range (1-based), for example
+    /// `text_of_page_range(2, 5)`. Pages outside the document are skipped,
+    /// and an empty or reversed range yields an empty string. This is the
+    /// `pdftotext -f first -l last` equivalent.
+    pub fn text_of_page_range(&self, first: u32, last: u32) -> Result<String, PdfToTextError> {
+        if first > last {
+            return Ok(String::new());
+        }
+        let pages: Vec<u32> = self
+            .document
+            .get_pages()
+            .keys()
+            .copied()
+            .filter(|p| *p >= first && *p <= last)
+            .collect();
+        self.text_of_pages(&pages)
+    }
+
+    /// The text of every page, one entry per page, in page order. Pages
+    /// with no extractable text contribute an empty string.
+    pub fn text_per_page(&self) -> Result<Vec<String>, PdfToTextError> {
+        let pages: Vec<u32> = self.document.get_pages().keys().copied().collect();
+        let mut out = Vec::with_capacity(pages.len());
+        for page in pages {
+            out.push(self.text_of_page(page)?);
+        }
+        Ok(out)
+    }
+
+    /// The text of every page with the layout preserved: lines are
+    /// re-assembled from the text positions, top to bottom and left to
+    /// right, so tables and multi-column pages keep their shape. This is
+    /// the `pdftotext -layout` equivalent. See `src/layout.rs` for the
+    /// approximations involved.
+    pub fn text_layout(&self) -> Result<String, PdfToTextError> {
+        let pages: Vec<u32> = self.document.get_pages().keys().copied().collect();
+        self.text_layout_of_pages(&pages)
+    }
+
+    /// The layout-preserved text of the given pages (1-based page numbers),
+    /// in the order given. Unknown page numbers are skipped.
+    pub fn text_layout_of_pages(&self, pages: &[u32]) -> Result<String, PdfToTextError> {
+        layout::extract_layout(&self.document, pages)
+    }
+
+    /// The layout-preserved text of a single page (1-based). An unknown
+    /// page number yields an empty string.
+    pub fn text_layout_of_page(&self, page: u32) -> Result<String, PdfToTextError> {
+        self.text_layout_of_pages(&[page])
+    }
+
+    /// The layout-preserved text of an inclusive page range (1-based).
+    /// Pages outside the document are skipped, and an empty or reversed
+    /// range yields an empty string.
+    pub fn text_layout_of_page_range(
+        &self,
+        first: u32,
+        last: u32,
+    ) -> Result<String, PdfToTextError> {
+        if first > last {
+            return Ok(String::new());
+        }
+        let pages: Vec<u32> = self
+            .document
+            .get_pages()
+            .keys()
+            .copied()
+            .filter(|p| *p >= first && *p <= last)
+            .collect();
+        self.text_layout_of_pages(&pages)
+    }
+
+    /// Every word in the document, in page order, with an approximate
+    /// bounding box. Useful for search indexing and for highlighting hits.
+    pub fn words(&self) -> Result<Vec<Word>, PdfToTextError> {
+        let pages: Vec<u32> = self.document.get_pages().keys().copied().collect();
+        self.words_of_pages(&pages)
+    }
+
+    /// Every word on the given pages (1-based page numbers), in the order
+    /// given. Unknown page numbers are skipped.
+    pub fn words_of_pages(&self, pages: &[u32]) -> Result<Vec<Word>, PdfToTextError> {
+        layout::extract_words(&self.document, pages)
+    }
+
+    /// Every word on a single page (1-based). An unknown page number
+    /// yields an empty list.
+    pub fn words_of_page(&self, page: u32) -> Result<Vec<Word>, PdfToTextError> {
+        self.words_of_pages(&[page])
+    }
+
+    /// The metadata of this loaded document, read from its Info
+    /// dictionary. This re-reads nothing: it uses the document already in
+    /// memory.
+    pub fn metadata(&self) -> Metadata {
+        let mut meta = Metadata {
+            page_count: self.page_count() as u32,
+            version: self.document.version.clone(),
+            ..Default::default()
+        };
+        if let Some(info) = self.info_dict() {
+            let fields: [(&[u8], &mut Option<String>); 8] = [
+                (b"Title", &mut meta.title),
+                (b"Author", &mut meta.author),
+                (b"Subject", &mut meta.subject),
+                (b"Keywords", &mut meta.keywords),
+                (b"Creator", &mut meta.creator),
+                (b"Producer", &mut meta.producer),
+                (b"CreationDate", &mut meta.creation_date),
+                (b"ModDate", &mut meta.modification_date),
+            ];
+            for (key, field) in fields {
+                if let Ok(value) = info.get(key).and_then(|obj| self.decode_info_string(obj)) {
+                    *field = Some(value);
+                }
+            }
+        }
+        meta
+    }
+
+    /// Read the metadata of a PDF file without loading the whole document.
+    /// This is the fast path when only the title, author, and page count
+    /// are needed for a large PDF.
+    pub fn metadata_from_path(path: impl AsRef<Path>) -> Result<Metadata, PdfToTextError> {
+        let path = path.as_ref();
+        let meta = lopdf::Document::load_metadata(path).map_err(|e| match e {
+            lopdf::Error::IO(io_err) => PdfToTextError::Unreadable {
+                path: path.display().to_string(),
+                source: io_err,
+            },
+            other => map_error(other),
+        })?;
+        Ok(Metadata::from(meta))
+    }
+
+    /// Read the metadata of a PDF file without loading the whole document,
+    /// with the password for an encrypted PDF. A wrong password returns
+    /// [`PdfToTextError::WrongPassword`].
+    pub fn metadata_from_path_with_password(
+        path: impl AsRef<Path>,
+        password: &str,
+    ) -> Result<Metadata, PdfToTextError> {
+        let path = path.as_ref();
+        let meta =
+            lopdf::Document::load_metadata_with_password(path, password).map_err(|e| match e {
+                lopdf::Error::IO(io_err) => PdfToTextError::Unreadable {
+                    path: path.display().to_string(),
+                    source: io_err,
+                },
+                other => map_error(other),
+            })?;
+        Ok(Metadata::from(meta))
+    }
+
+    /// Read the metadata of a PDF in memory without loading the whole
+    /// document.
+    pub fn metadata_from_bytes(bytes: &[u8]) -> Result<Metadata, PdfToTextError> {
+        let meta =
+            lopdf::Document::load_metadata_from(std::io::Cursor::new(bytes)).map_err(map_error)?;
+        Ok(Metadata::from(meta))
+    }
+
+    /// Read the metadata of a PDF in memory without loading the whole
+    /// document, with the password for an encrypted PDF. A wrong password
+    /// returns [`PdfToTextError::WrongPassword`].
+    pub fn metadata_from_bytes_with_password(
+        bytes: &[u8],
+        password: &str,
+    ) -> Result<Metadata, PdfToTextError> {
+        let meta = lopdf::Document::load_metadata_from_with_password(
+            std::io::Cursor::new(bytes),
+            password,
+        )
+        .map_err(map_error)?;
+        Ok(Metadata::from(meta))
+    }
+
+    /// The document's Info dictionary, when the trailer points at one.
+    fn info_dict(&self) -> Option<&Dictionary> {
+        let info = self.document.trailer.get(b"Info").ok()?;
+        match info.as_reference() {
+            Ok(id) => self.document.get_object(id).ok()?.as_dict().ok(),
+            Err(_) => info.as_dict().ok(),
+        }
+    }
+
+    /// Decode one Info value, resolving a single indirect reference first.
+    /// lopdf's `decode_text_string` handles the UTF-16BE BOM that PDF
+    /// producers write for non-ASCII titles.
+    fn decode_info_string(&self, obj: &Object) -> Result<String, lopdf::Error> {
+        match obj {
+            Object::Reference(id) => {
+                let resolved = self.document.get_object(*id)?;
+                lopdf::decode_text_string(resolved)
+            }
+            other => lopdf::decode_text_string(other),
+        }
     }
 }
 
 /// Convenience: extract the text of a PDF file in one call.
 pub fn extract_text(path: impl AsRef<Path>) -> Result<String, PdfToTextError> {
     Pdf::from_path(path)?.text()
+}
+
+/// Convenience: extract the text of a PDF file in one call, with the
+/// password for an encrypted PDF.
+pub fn extract_text_with_password(
+    path: impl AsRef<Path>,
+    password: &str,
+) -> Result<String, PdfToTextError> {
+    Pdf::from_path_with_password(path, password)?.text()
 }
 
 #[cfg(test)]

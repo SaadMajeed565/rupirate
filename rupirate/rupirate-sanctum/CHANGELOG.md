@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 - 2026-12-07
+
+Laravel Rust 0.2 support: the framework pin moves 0.1 to 0.2 and the
+provider uses the module-level `laravel::db::migrations!` declaration.
+No feature changes. Breaking because the framework dependency crossed
+a minor.
+
 ## 0.2.2 - 2026-12-05
 
 Docs only, no code changed. README rewritten short to the two-file spec

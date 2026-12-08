@@ -21,3 +21,60 @@ pub fn schema_for<T: schemars::JsonSchema>() -> Value {
     }
     value
 }
+
+/// A copy of a `schemars` schema with every `#/$defs/Name` reference
+/// replaced by the referenced definition, inlined. The `$defs` object
+/// itself is dropped. Use it where a schema is embedded somewhere the
+/// generator's `$defs` hoisting cannot reach, such as one query parameter
+/// taken out of a struct schema.
+///
+/// A definition that references itself (a recursive type) inlines to an
+/// empty schema `{}` at the point of the cycle, instead of recursing
+/// forever: a query parameter cannot describe an infinitely nested value.
+pub fn inline_schema_refs(schema: &Value) -> Value {
+    let defs = schema
+        .get("$defs")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut expanding: Vec<String> = Vec::new();
+    inline_value(schema, &defs, &mut expanding)
+}
+
+fn inline_value(
+    value: &Value,
+    defs: &serde_json::Map<String, Value>,
+    expanding: &mut Vec<String>,
+) -> Value {
+    match value {
+        Value::Object(map) => {
+            if let Some(Value::String(reference)) = map.get("$ref") {
+                if let Some(name) = reference.strip_prefix("#/$defs/") {
+                    if expanding.iter().any(|open| open == name) {
+                        return serde_json::json!({});
+                    }
+                    if let Some(definition) = defs.get(name) {
+                        expanding.push(name.to_owned());
+                        let inlined = inline_value(definition, defs, expanding);
+                        expanding.pop();
+                        return inlined;
+                    }
+                }
+            }
+            let mut inlined = serde_json::Map::with_capacity(map.len());
+            for (key, child) in map {
+                if key != "$defs" {
+                    inlined.insert(key.clone(), inline_value(child, defs, expanding));
+                }
+            }
+            Value::Object(inlined)
+        }
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|child| inline_value(child, defs, expanding))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}

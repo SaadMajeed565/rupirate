@@ -5,6 +5,9 @@ use laravel::foundation::ServiceProvider;
 use crate::config::PermissionConfig;
 use crate::permissions::Permissions;
 
+// Laravel Rust 0.2: `migrations!` is a module-level declaration.
+laravel::db::migrations!(fn migrations = "database/migrations");
+
 /// Entry point for the permission package.
 ///
 /// Install it in an application with:
@@ -31,8 +34,7 @@ impl ServiceProvider for PermissionServiceProvider {
             ))
         });
 
-        app.migrations()
-            .add(laravel::db::migrations!("database/migrations"));
+        app.migrations().add(migrations());
 
         // Command structs are not auto-discovered (only
         // `#[command]` functions are), so the create commands are

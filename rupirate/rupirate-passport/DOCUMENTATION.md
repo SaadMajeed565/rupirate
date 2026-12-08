@@ -96,7 +96,7 @@ Add the crate to your app's `Cargo.toml` from crates.io:
 
 ```toml
 [dependencies]
-rupirate-passport = "0.1.6"
+rupirate-passport = "0.2.0"
 ```
 
 Or, from a local checkout of <https://github.com/SaadMajeed565/rupirate>, use the path dependency:
@@ -1494,7 +1494,7 @@ Token responses carry `Cache-Control: no-store`, so browsers and proxies do not 
 
 Secrets and tokens are compared in constant time, so an attacker cannot tell them apart by timing the comparison. The authorize page escapes every value it prints, so a crafted client name cannot inject HTML.
 
-Rate limiting is keyed by the client IP address. No client id is in the key, so different clients behind one IP share a bucket, and one client from different IPs gets separate buckets. The token, revoke, introspect, device-code, PAR, register, CIBA, and admin routes are throttled at `token_rate_limit_per_minute` (60 by default), and they share one counter. A stolen client id or admin token cannot be brute-forced without limit. Over the limit, the server answers 429 with a `Retry-After` header.
+Rate limiting is keyed by the client IP address. No client id is in the key, so different clients behind one IP share a bucket, and one client from different IPs gets separate buckets. The token, revoke, introspect, device-code, PAR, register, and CIBA routes are throttled at `token_rate_limit_per_minute` (60 by default), and they share one counter. A stolen client id cannot be brute-forced without limit. Over the limit, the server answers 429 with a `Retry-After` header.
 
 Refresh-token reuse revokes the family. If a refresh token shows up twice, every token from that login is revoked. That is by design, see [Refresh Tokens](#refresh-tokens). Replaying an authorization code does the same to the pair the code issued.
 
@@ -1575,10 +1575,10 @@ The routes are registered in `src/provider.rs`. All routes live under the prefix
 | GET | `/oauth/register/{client_id}` | Registration token (checked in the handler) |
 | PUT | `/oauth/register/{client_id}` | Registration token (checked in the handler) |
 | DELETE | `/oauth/register/{client_id}` | Registration token (checked in the handler) |
-| GET | `/oauth/admin/clients` | Admin token, throttled |
-| GET | `/oauth/admin/tokens` | Admin token, throttled |
-| GET | `/oauth/admin/stats` | Admin token, throttled |
-| GET | `/oauth/admin/audit` | Admin token, throttled |
+| GET | `/oauth/admin/clients` | Admin token (checked in the handler) |
+| GET | `/oauth/admin/tokens` | Admin token (checked in the handler) |
+| GET | `/oauth/admin/stats` | Admin token (checked in the handler) |
+| GET | `/oauth/admin/audit` | Admin token (checked in the handler) |
 
 ### Token endpoint grants
 

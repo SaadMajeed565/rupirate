@@ -41,6 +41,23 @@ pub struct ScrambleConfig {
     /// The title of the HTML documentation page `scramble:export --ui` writes.
     #[env("SCRAMBLE_UI_TITLE", default = "API Documentation")]
     pub ui_title: String,
+
+    /// Serve the live documentation routes (`/docs/api.json` and
+    /// `/docs/api`, or the paths below). The JSON route serves a document
+    /// snapshot: the application takes one with `Scramble::snapshot`
+    /// before serving, and the routes answer 503 until it does.
+    #[env("SCRAMBLE_SERVE_DOCS", default = true)]
+    pub serve_docs: bool,
+
+    /// The path of the live JSON route, when `serve_docs` is on. Empty
+    /// means no JSON route.
+    #[env("SCRAMBLE_DOCS_JSON_PATH", default = "/docs/api.json")]
+    pub docs_json_path: String,
+
+    /// The path of the live docs UI route, when `serve_docs` is on. Empty
+    /// means no UI route.
+    #[env("SCRAMBLE_DOCS_UI_PATH", default = "/docs/api")]
+    pub docs_ui_path: String,
 }
 
 impl ScrambleConfig {

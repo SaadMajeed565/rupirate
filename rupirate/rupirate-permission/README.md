@@ -17,7 +17,7 @@ Inspired by spatie/laravel-permission, rebuilt natively in Rust. A role groups p
 
 ```toml
 [dependencies]
-rupirate-permission = "0.2.3"
+rupirate-permission = "0.3.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:

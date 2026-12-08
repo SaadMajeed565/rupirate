@@ -1,25 +1,34 @@
 # rupirate-response-cache
 
-Full-page response caching for Laravel Rust — Spatie
-`spatie/laravel-responsecache` style. GET/HEAD responses are stored in
-the application cache and served on repeat requests.
+Full-page response caching for Laravel Rust: cache GET and HEAD responses in the application cache and serve repeats without running the handler.
 
-## Install
+The middleware stores successful public responses and serves them again with an `X-Cache: HIT` header, for up to a week by default. It is inspired by Spatie `spatie/laravel-responsecache` for Laravel PHP, rebuilt natively in Rust. It is not affiliated with Spatie or Laravel.
+
+## Features
+
+- Caches GET and HEAD `200` responses; repeat requests get `X-Cache: HIT`.
+- Query strings are hashed into the key, with tracking parameters ignored, so secrets never land in the key.
+- Authenticated, cookie, AJAX, and bypass-header requests never read or write the cache.
+- Responses that set a cookie, or say `private`, `no-store`, or `no-cache`, are never stored or served.
+- `Vary` aware: `Vary: *` is never cached, and other variants are checked on every hit.
+- Per-route lifetimes, a `DoNotCacheResponse` opt-out, minimum requests, debug headers, and events.
+- `response-cache:clear` and `response-cache:forget` commands, plus a direct `ResponseCache` service.
+
+## Installation
 
 ```toml
 [dependencies]
-rupirate-response-cache = { path = "../rupirate/rupirate-response-cache" }
+rupirate-response-cache = "0.1.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-response-cache = { path = "../rupirate-response-cache" }
+```
 
-Register the provider in `src/app.rs`, then add the middleware — providers
-cannot register middleware themselves, so this step is explicit, exactly
-like adding middleware to the kernel in PHP Laravel:
+Register the provider in `src/app.rs`:
 
 ```rust
 Application::configure()
@@ -30,44 +39,60 @@ Application::configure()
         middleware.web(|web| {
             web.append(rupirate_response_cache::cache_response);
         });
-    })
+    });
 ```
 
-## Behavior
+**Note:** providers cannot register middleware themselves, so the middleware step is explicit, exactly like adding middleware to the kernel in PHP Laravel. Apply it to public, anonymous route groups, not to a whole `web` group that serves signed-in pages.
 
-- Only GET and HEAD requests, only `200` responses.
-- Cache key is method + full URL, so different query strings are different
-  entries.
-- Repeat requests get the stored response with `X-Cache: HIT`
-  (first request: `X-Cache: MISS`).
-- Responses with `Cache-Control: no-store`/`no-cache` are never stored or
-  served; `set-cookie` headers are never cached.
-- A cache failure never fails the request — the handler just runs again.
-
-## Commands
-
-```bash
-laravel response-cache:clear            # flush the whole response cache
-laravel response-cache:forget https://example.com/pricing
-```
-
-## Direct use
+## Quick Start
 
 ```rust
 use laravel::container::Inject;
 use rupirate_response_cache::ResponseCache;
 
-async fn warm(cache: Inject<ResponseCache>) -> laravel::Result<()> {
-    cache.flush().await?;
+// In src/app.rs, add the provider and the middleware (see Installation).
+// A public page then caches itself on first request:
+async fn pricing() -> &'static str {
+    "Pricing page, rendered once and served from cache for a week."
+}
+
+// Forget one page from a handler or a job when its content changes:
+async fn refresh_pricing(cache: Inject<ResponseCache>) -> laravel::Result<()> {
+    cache
+        .forget(&cache.key_for_url("GET", "https://example.com/pricing"))
+        .await?;
     Ok(())
 }
 ```
 
-## Config
+## Configuration
 
 | Setting | Env | Default |
 |---|---|---|
 | `enabled` | `RESPONSE_CACHE_ENABLED` | `true` |
-| `ttl_secs` | `RESPONSE_CACHE_TTL_SECS` | `3600` |
+| `ttl_secs` | `RESPONSE_CACHE_LIFETIME` | `604800` |
 | `prefix` | `RESPONSE_CACHE_PREFIX` | `response-cache` |
 | `add_cache_header` | `RESPONSE_CACHE_HEADER` | `true` |
+| `max_body_bytes` | `RESPONSE_CACHE_MAX_BODY_BYTES` | `16777216` |
+| `store` | `RESPONSE_CACHE_DRIVER` | default store |
+| `debug_headers` | `RESPONSE_CACHE_DEBUG_HEADERS` | `false` |
+| `bypass_header_name` | `CACHE_BYPASS_HEADER_NAME` | unset |
+| `bypass_header_value` | `CACHE_BYPASS_HEADER_VALUE` | unset |
+| `excluded_request_headers` | `RESPONSE_CACHE_EXCLUDED_REQUEST_HEADERS` | `X-Livewire`, `X-Livewire-Navigate`, `X-Inertia` |
+| `ignored_query_parameters` | `RESPONSE_CACHE_IGNORED_QUERY_PARAMETERS` | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `gclid`, `fbclid` |
+| `minimum_requests` | `RESPONSE_CACHE_MINIMUM_REQUESTS` | `1` |
+
+## Documentation
+
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide: cache keys, `Vary`, per-route lifetimes, opt-outs, replacers, events, and invalidation.
+
+## Limitations
+
+- Authenticated requests bypass the cache entirely: the crate cannot resolve your application's user type, so there is no per-user cache.
+- `response-cache:clear` flushes the configured store; without a dedicated store it flushes the whole default cache store.
+- Flexible (stale-while-revalidate) caching is not supported: the framework gives the middleware no way to re-run a handler in the background.
+- Two variants of one URL overwrite each other in the single key slot, so heavy `Vary` use can thrash the entry.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

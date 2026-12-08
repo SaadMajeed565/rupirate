@@ -32,11 +32,18 @@
 
 pub mod commands;
 pub mod config;
+pub mod encrypted;
+pub mod events;
+pub mod groups;
+pub mod migrator;
 pub mod provider;
 pub mod settings;
 pub mod stores;
 
 pub use config::SettingsConfig;
+pub use events::{SettingsDeleted, SettingsLoaded, SettingsSaved};
+pub use groups::SettingsGroup;
+pub use migrator::{GroupMigrator, SettingsMigrator};
 pub use provider::SettingsServiceProvider;
 pub use settings::{validate_key, Settings, SettingsError};
 pub use stores::{DatabaseStore, MemoryStore, SettingsStore};

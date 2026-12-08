@@ -1,28 +1,39 @@
 # rupirate-settings
 
-Typed, cached key-value settings for Laravel Rust — the
-[spatie/laravel-settings](https://github.com/spatie/laravel-settings) idea,
-in Rust.
+Typed, cached key-value settings for Laravel Rust, with settings
+groups, encryption, locking, and migrations.
 
-Settings live in a database table as JSON, are read through a typed API,
-and are cached in memory so a hot setting costs no query.
+Settings live in a database table as JSON and are read through a typed
+API. You group one area's settings into a struct, or use single keys
+for one-off values. It is inspired by
+[spatie/laravel-settings](https://github.com/spatie/laravel-settings)
+for Laravel PHP, rebuilt natively in Rust. It is not affiliated with
+Spatie or Laravel.
 
-**Important:** that cache is process-local. A write on one app instance
-does not clear another instance's cache — call `clear_cache()` (or set
-`SETTINGS_CACHE=false`) when multiple workers share the same table.
+## Features
 
-## Install
+- Typed settings groups: a struct per area, loaded and saved as one unit, with defaults for missing keys.
+- Typed key-value API over any serializable type, stored as JSON.
+- Encrypted settings with the app key, readable after key rotation.
+- Locking: lock a key against writes and deletes until you unlock it.
+- Settings migrator: add, rename, update, delete, and encrypt values, scoped to a group.
+- In-memory cache with a TTL, kept fresh by writes, plus events on save, delete, and load.
+- Database store with shipped migrations, plus an in-memory store for tests.
+- Console commands: `settings:list`, `settings:get`, `settings:set`, `settings:forget`, `settings:lock`, `settings:unlock`.
+
+## Installation
 
 ```toml
 [dependencies]
-rupirate-settings = { path = "../rupirate/rupirate-settings" }
+rupirate-settings = "0.1.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-settings = { path = "../rupirate-settings" }
+```
 
 Register the provider in `src/app.rs`:
 
@@ -32,74 +43,60 @@ Application::configure().with_providers(|providers| {
 })
 ```
 
-Then run `migrate` once — the package ships a migration that creates the
-`settings` table (`id`, `key` unique, `value` as JSON text).
+Then run `laravel migrate` once. The package ships migrations that
+create the `settings` table (`id`, `key` unique, `value` as JSON text,
+`locked` as a boolean).
 
-## Usage
+## Quick Start
 
 ```rust
 use laravel::container::Inject;
-use rupirate_settings::Settings;
+use rupirate_settings::{Settings, SettingsGroup};
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize, Default)]
+pub struct GeneralSettings {
+    pub site_name: String,
+    pub site_active: bool,
+}
+
+impl SettingsGroup for GeneralSettings {
+    fn group() -> &'static str { "general" }
+}
 
 pub async fn show(settings: Inject<Settings>) -> laravel::Result<String> {
-    settings.set("site.name", "Acme").await?;
-    settings.set("site.users", 42).await?;
-    settings.set("mail.from", MailFrom { name: "Acme".into(), address: "hi@acme.test".into() }).await?;
-
-    let name: String = settings.get_or("site.name", "Untitled".into()).await?;
-    Ok(name)
+    let mut general = settings.load_group::<GeneralSettings>().await?;
+    general.site_name = "Acme".into();
+    settings.save_group(&general).await?;
+    settings.set_encrypted("api.key", "sk-live-123").await?;
+    Ok(general.site_name)
 }
 ```
 
-Values are any serializable type — strings, numbers, booleans, lists,
-structs — stored as JSON and decoded back into the type you ask for.
-Asking for the wrong type is an error, not a silent default.
-
-```rust
-// Read
-let name: Option<String> = settings.get("site.name").await?;
-let users: i64 = settings.get_or("site.users", 0).await?;
-let has: bool = settings.has("site.name").await?;
-let all: HashMap<String, serde_json::Value> = settings.all().await?;
-let mail: HashMap<String, serde_json::Value> = settings.all_with_prefix("mail.").await?;
-
-// Write
-settings.set("site.name", "Acme").await?;
-settings.set_many([("a", 1), ("b", 2)]).await?;
-
-// Delete
-settings.forget("site.name").await?;          // true when something was there
-settings.forget_with_prefix("mail.").await?;  // count removed
-
-// Cache
-settings.clear_cache(); // next read loads the table again
-```
-
-Keys are dotted paths (`site.name`, `mail.from.address`); each segment is
-letters, digits, `_` or `-`. Anything else is rejected.
-
-## Console
-
-```bash
-laravel settings:list
-laravel settings:get site.name
-laravel settings:set site.name Acme        # JSON when it parses, else a string
-laravel settings:set site.users 42
-laravel settings:forget site.name
-```
-
-## Config
+## Configuration
 
 | Setting | Env | Default |
 |---|---|---|
 | `table` | `SETTINGS_TABLE` | `settings` |
 | `cache` | `SETTINGS_CACHE` | `true` |
+| `cache_ttl` | `SETTINGS_CACHE_TTL` | `0` (never expires) |
 | `driver` | `SETTINGS_DRIVER` | `database` |
 
-`driver` is `database` by default. Set it to `memory` for an in-memory
-store — handy for tests, or for apps with no database (nothing persists
-across restarts). With caching on, the first read loads the whole table;
-writes update the cache, so it never goes stale.
+`driver` is `database` by default. Set it to `memory` for an
+in-memory store: handy for tests, or for apps with no database
+(nothing persists across restarts).
 
-Override in `src/config/` like any other section, or build a service
-directly: `Settings::on_table("settings")`, `Settings::in_memory()`.
+## Documentation
+
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+
+## Limitations
+
+- The cache is process-local. A write on one app instance does not clear another instance's cache: call `clear_cache()` or set `SETTINGS_CACHE=false` when workers share the table.
+- No Redis repository. The framework ships Redis behind a feature this crate does not enable, and there is no live Redis to verify a store against.
+- Encrypted values cannot live in groups: loading a group with an encrypted field fails. Keep secrets on `set_encrypted` / `get_encrypted`.
+- The shipped migrations always create a table named `settings`. A custom `SETTINGS_TABLE` needs its own migration.
+
+## License
+
+MIT

@@ -13,6 +13,7 @@ description = "Extract plain text from PDF files."
 include = [
     "src/**/*",
     "README.md",
+    "DOCUMENTATION.md",
     "CHANGELOG.md",
     "LICENSE",
 ]
@@ -23,3 +24,8 @@ name = "rupirate_pdf_to_text"
 [dependencies]
 lopdf = "0.42"
 thiserror = "2"
+
+[dev-dependencies]
+# Test-only: builds encrypted-PDF fixtures with lopdf itself, so the
+# password tests do not need an external fixture file.
+lopdf = "0.42"

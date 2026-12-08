@@ -57,6 +57,17 @@ pub struct Info {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Server {
     pub url: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub variables: BTreeMap<String, ServerVariable>,
+}
+
+/// One templated variable of a server URL, such as `{tenant}` in
+/// `https://{tenant}.example.com`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServerVariable {
+    pub default: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 /// One entry of the document's `tags` block.
@@ -96,6 +107,19 @@ impl PathItem {
             "options" => self.options = Some(operation),
             "patch" => self.patch = Some(operation),
             _ => {}
+        }
+    }
+
+    /// The operation for `method`, if one is set.
+    pub fn get_mut(&mut self, method: &str) -> Option<&mut Operation> {
+        match method {
+            "get" => self.get.as_mut(),
+            "put" => self.put.as_mut(),
+            "post" => self.post.as_mut(),
+            "delete" => self.delete.as_mut(),
+            "options" => self.options.as_mut(),
+            "patch" => self.patch.as_mut(),
+            _ => None,
         }
     }
 }
@@ -138,6 +162,10 @@ pub struct Operation {
     pub deprecated: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub security: Vec<BTreeMap<String, Vec<String>>>,
+    /// Servers for this operation only, used for routes bound to a domain
+    /// (for example `https://{tenant}.example.com`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub servers: Vec<Server>,
 }
 
 impl Operation {
@@ -191,10 +219,20 @@ impl Operation {
     }
 
     /// The request body, as JSON described by a `schemars` type.
-    pub fn request_body<T: schemars::JsonSchema>(mut self) -> Self {
+    pub fn request_body<T: schemars::JsonSchema>(self) -> Self {
+        self.request_body_with::<T>(true)
+    }
+
+    /// The request body, as JSON described by a `schemars` type, but
+    /// optional: the client may send no body at all.
+    pub fn request_body_optional<T: schemars::JsonSchema>(self) -> Self {
+        self.request_body_with::<T>(false)
+    }
+
+    fn request_body_with<T: schemars::JsonSchema>(mut self, required: bool) -> Self {
         self.request_body = Some(RequestBody {
             description: None,
-            required: true,
+            required,
             content: BTreeMap::from([(
                 "application/json".to_owned(),
                 MediaType {
@@ -214,6 +252,67 @@ impl Operation {
                 content: None,
             },
         );
+        self
+    }
+
+    /// The 422 response Laravel sends when request validation fails:
+    /// `{"message": ..., "errors": {"field": ["..."]}}`. Only added when
+    /// the operation does not already document a 422 response.
+    pub fn validation_error_response(mut self) -> Self {
+        self.responses.entry("422".to_owned()).or_insert(Response {
+            description: "Validation failed".to_owned(),
+            content: Some(BTreeMap::from([(
+                "application/json".to_owned(),
+                MediaType {
+                    schema: serde_json::json!({
+                        "type": "object",
+                        "properties": {
+                            "message": { "type": "string" },
+                            "errors": {
+                                "type": "object",
+                                "additionalProperties": {
+                                    "type": "array",
+                                    "items": { "type": "string" }
+                                }
+                            }
+                        },
+                        "required": ["message", "errors"]
+                    }),
+                },
+            )])),
+        });
+        self
+    }
+
+    /// A 401 response, for an operation that needs authentication. Only
+    /// added when the operation does not already document a 401 response.
+    pub fn unauthorized_response(mut self) -> Self {
+        self.responses.entry("401".to_owned()).or_insert(Response {
+            description: "Unauthenticated".to_owned(),
+            content: None,
+        });
+        self
+    }
+
+    /// A 403 response, for an operation the caller may not be allowed to
+    /// perform. Only added when the operation does not already document a
+    /// 403 response.
+    pub fn forbidden_response(mut self) -> Self {
+        self.responses.entry("403".to_owned()).or_insert(Response {
+            description: "Forbidden".to_owned(),
+            content: None,
+        });
+        self
+    }
+
+    /// A 404 response, for an operation that looks a resource up by id.
+    /// Only added when the operation does not already document a 404
+    /// response.
+    pub fn not_found_response(mut self) -> Self {
+        self.responses.entry("404".to_owned()).or_insert(Response {
+            description: "Not found".to_owned(),
+            content: None,
+        });
         self
     }
 
@@ -239,11 +338,54 @@ impl Operation {
     }
 
     /// Require the `bearerAuth` security scheme for this operation.
-    pub fn requires_bearer_auth(mut self) -> Self {
-        self.security = vec![BTreeMap::from([(
-            "bearerAuth".to_owned(),
-            Vec::<String>::new(),
-        )])];
+    pub fn requires_bearer_auth(self) -> Self {
+        self.requires_security_scheme("bearerAuth")
+    }
+
+    /// Require the named security scheme for this operation, with no
+    /// scopes. The scheme itself must exist in the document's components:
+    /// `bearerAuth` is added by the `SCRAMBLE_BEARER_AUTH` setting or by
+    /// a route behind the framework's `Authenticate` middleware.
+    pub fn requires_security_scheme(mut self, scheme: &str) -> Self {
+        self.security = vec![BTreeMap::from([(scheme.to_owned(), Vec::<String>::new())])];
+        self
+    }
+
+    /// One query parameter per field of a `schemars` struct: each property
+    /// of the struct becomes a query parameter, required when the struct
+    /// lists it as required, with the property's description and schema.
+    /// A type that is not a struct with properties adds nothing.
+    pub fn query_params<T: schemars::JsonSchema>(mut self) -> Self {
+        let schema = crate::schema::inline_schema_refs(&crate::schema::schema_for::<T>());
+        let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
+            return self;
+        };
+        let required: Vec<&str> = schema
+            .get("required")
+            .and_then(Value::as_array)
+            .map(|items| items.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        for (name, property) in properties {
+            let parameter = Parameter {
+                name: name.clone(),
+                location: "query".to_owned(),
+                required: required.iter().any(|field| field == name),
+                description: property
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                schema: property.clone(),
+            };
+            if let Some(existing) = self
+                .parameters
+                .iter_mut()
+                .find(|p| p.name == parameter.name && p.location == parameter.location)
+            {
+                *existing = parameter;
+            } else {
+                self.parameters.push(parameter);
+            }
+        }
         self
     }
 }
@@ -284,6 +426,28 @@ impl Parameter {
         }
     }
 
+    /// A header parameter, of type string, not required.
+    pub fn header(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            location: "header".to_owned(),
+            required: false,
+            description: None,
+            schema: serde_json::json!({ "type": "string" }),
+        }
+    }
+
+    /// A cookie parameter, of type string, not required.
+    pub fn cookie(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            location: "cookie".to_owned(),
+            required: false,
+            description: None,
+            schema: serde_json::json!({ "type": "string" }),
+        }
+    }
+
     pub fn description(mut self, description: impl Into<String>) -> Self {
         self.description = Some(description.into());
         self
@@ -317,4 +481,135 @@ pub struct Response {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaType {
     pub schema: Value,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use schemars::JsonSchema;
+    use serde::Serialize;
+
+    #[derive(Serialize, JsonSchema)]
+    struct Filters {
+        /// The page number.
+        page: u32,
+        query: Option<String>,
+    }
+
+    #[derive(Serialize, JsonSchema)]
+    struct Inner {
+        value: String,
+    }
+
+    #[derive(Serialize, JsonSchema)]
+    struct Outer {
+        inner: Inner,
+        count: i64,
+    }
+
+    #[derive(Serialize, JsonSchema)]
+    struct Recursive {
+        next: Option<Box<Recursive>>,
+    }
+
+    #[test]
+    fn query_params_expand_a_struct_into_parameters() {
+        let operation = Operation::new().query_params::<Filters>();
+
+        assert_eq!(operation.parameters.len(), 2);
+        let page = operation
+            .parameters
+            .iter()
+            .find(|p| p.name == "page")
+            .unwrap();
+        assert_eq!(page.location, "query");
+        assert!(page.required);
+        assert_eq!(page.description.as_deref(), Some("The page number."));
+        assert_eq!(page.schema["type"], "integer");
+        let query = operation
+            .parameters
+            .iter()
+            .find(|p| p.name == "query")
+            .unwrap();
+        assert!(!query.required);
+    }
+
+    #[test]
+    fn query_params_inline_nested_types_without_leaving_refs() {
+        let operation = Operation::new().query_params::<Outer>();
+        let json = serde_json::to_value(&operation).unwrap();
+
+        assert!(!json.to_string().contains("#/$defs/"));
+        let inner = operation
+            .parameters
+            .iter()
+            .find(|p| p.name == "inner")
+            .unwrap();
+        assert_eq!(inner.schema["type"], "object");
+        assert_eq!(inner.schema["properties"]["value"]["type"], "string");
+    }
+
+    #[test]
+    fn query_params_terminate_on_a_recursive_type() {
+        let operation = Operation::new().query_params::<Recursive>();
+        let json = serde_json::to_value(&operation).unwrap();
+
+        assert!(!json.to_string().contains("#/$defs/"));
+        assert_eq!(operation.parameters.len(), 1);
+    }
+
+    #[test]
+    fn query_params_ignore_a_non_struct_type() {
+        let operation = Operation::new().query_params::<String>();
+        assert!(operation.parameters.is_empty());
+    }
+
+    #[test]
+    fn optional_request_body_is_not_required() {
+        let operation = Operation::new().request_body_optional::<Filters>();
+        assert!(!operation.request_body.as_ref().unwrap().required);
+        let operation = Operation::new().request_body::<Filters>();
+        assert!(operation.request_body.as_ref().unwrap().required);
+    }
+
+    #[test]
+    fn error_response_helpers_do_not_overwrite_explicit_ones() {
+        let operation = Operation::new()
+            .response(422, "Custom validation failure")
+            .validation_error_response()
+            .unauthorized_response()
+            .forbidden_response()
+            .not_found_response();
+
+        assert_eq!(
+            operation.responses["422"].description,
+            "Custom validation failure"
+        );
+        assert!(operation.responses["422"].content.is_none());
+        assert_eq!(operation.responses["401"].description, "Unauthenticated");
+        assert_eq!(operation.responses["403"].description, "Forbidden");
+        assert_eq!(operation.responses["404"].description, "Not found");
+    }
+
+    #[test]
+    fn validation_error_response_documents_the_laravel_shape() {
+        let operation = Operation::new().validation_error_response();
+        let schema =
+            &operation.responses["422"].content.as_ref().unwrap()["application/json"].schema;
+
+        assert_eq!(schema["properties"]["message"]["type"], "string");
+        assert_eq!(schema["properties"]["errors"]["type"], "object");
+        assert_eq!(
+            schema["properties"]["errors"]["additionalProperties"]["items"]["type"],
+            "string"
+        );
+    }
+
+    #[test]
+    fn header_and_cookie_parameters_are_not_required() {
+        assert_eq!(Parameter::header("X-Trace").location, "header");
+        assert!(!Parameter::header("X-Trace").required);
+        assert_eq!(Parameter::cookie("session").location, "cookie");
+        assert!(!Parameter::cookie("session").required);
+    }
 }

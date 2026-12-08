@@ -7,13 +7,14 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
-description = "PDF from HTML or URL via a headless browser, Browsershot-style, for Laravel Rust (Spatie PDF style API)."
+description = "PDF from HTML, a view, or a URL via headless Chrome, Browsershot-style, for Laravel Rust (Spatie PDF style API)."
 keywords = ["laravel", "laravel-rust", "pdf", "browsershot", "chrome"]
 # What ships in the published crate. `tests/` is not shipped: consumers
 # do not run this crate's tests.
 include = [
     "src/**/*",
     "README.md",
+    "DOCUMENTATION.md",
     "CHANGELOG.md",
     "LICENSE",
 ]
@@ -23,10 +24,16 @@ name = "rupirate_pdf"
 path = "src/lib.rs"
 
 [dependencies]
-laravel-rust = { version = "0.1", default-features = false }
+laravel-rust = { version = "0.2", default-features = false }
+rupirate-browsershot = { version = "0.1", path = "../rupirate-browsershot" }
+base64 = "0.22"
+serde = "1"
+serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["process", "time", "fs", "io-util"] }
+tokio = { version = "1", features = ["rt", "fs"] }
 
 [dev-dependencies]
-laravel-rust = { version = "0.1", default-features = false }
+base64 = "0.22"
+laravel-rust = { version = "0.2", default-features = false, features = ["minijinja"] }
+serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt"] }

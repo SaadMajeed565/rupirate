@@ -6,6 +6,9 @@ use laravel::http::{Json, Request, Response, StatusCode};
 use crate::config::SanctumConfig;
 use crate::Sanctum;
 
+// Laravel Rust 0.2: `migrations!` is a module-level declaration.
+laravel::db::migrations!(fn migrations = "database/migrations");
+
 /// Entry point for the sanctum package.
 ///
 /// Install it in an application with:
@@ -46,8 +49,7 @@ impl ServiceProvider for SanctumServiceProvider {
         // Discovers the `#[command]` functions in this crate.
         app.discover(env!("CARGO_CRATE_NAME"));
 
-        app.migrations()
-            .add(laravel::db::migrations!("database/migrations"));
+        app.migrations().add(migrations());
 
         let config = app.config().section::<SanctumConfig>().clone();
         if config.routes {

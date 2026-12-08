@@ -1,69 +1,242 @@
-use axum::body::Body;
-use laravel::container::Inject;
-use laravel::http::{middleware, Next, Request, Response};
+use std::future::Future;
+use std::time::Duration;
 
-use crate::response_cache::{CachedResponse, ResponseCache};
+use axum::body::Body;
+use bytes::Bytes;
+use futures_util::{stream, StreamExt};
+use laravel::container::Inject;
+use laravel::http::{middleware, Middleware, Next, Request, Response};
+
+use crate::response_cache::{dispatch_hit, dispatch_missed, CachedResponse, ResponseCache};
+
+/// Marker inserted by [`do_not_cache_response`], on the request when it
+/// runs before [`cache_response`], and on the response when it runs
+/// inside it.
+#[derive(Clone, Copy, Debug)]
+pub struct DoNotCache;
 
 /// Cache full GET/HEAD responses in the application cache.
 ///
-/// The cache key is method + URL (without the query string) only, so
-/// this middleware must never cache a request that carries credentials
-/// (`Authorization` or `Cookie` headers), and must never store or serve
-/// a response that sets a cookie or is marked `Cache-Control: private`
-/// — otherwise a signed-in user's page would be served to the next
-/// guest asking for the same URL. Prefer it on public, anonymous route
-/// groups; do not append it to a whole `web` group that serves
-/// signed-in pages. Note that two URLs differing only in their query
-/// string share one cache entry, by design: query strings can carry
-/// secrets (password-reset links, signed URLs) that must never persist
-/// in the cache table via the cache key.
+/// The cache key is method + URL path + a hash of the query string
+/// (tracking parameters removed), so this middleware must never cache a
+/// request that carries credentials (`Authorization` or `Cookie`
+/// headers), and must never store or serve a response that sets a cookie
+/// or is marked `Cache-Control: private` — otherwise a signed-in user's
+/// page would be served to the next guest asking for the same URL.
+/// Prefer it on public, anonymous route groups; do not append it to a
+/// whole `web` group that serves signed-in pages.
+///
+/// A cache failure never fails the request: a missed lookup runs the
+/// handler, and a failed store is ignored.
 #[middleware]
 pub async fn cache_response(
     cache: Inject<ResponseCache>,
     request: Request,
     next: Next,
 ) -> laravel::Result<Response> {
-    let cache = &*cache;
+    run(&cache, request, next, None).await
+}
+
+/// Cache responses with a per-route lifetime, upstream's
+/// `CacheResponse::for(...)`: the given lifetime caps the configured
+/// TTL for the routes this middleware is applied to, and a response's
+/// own `s-maxage` / `max-age` can cap it further.
+///
+/// ```ignore
+/// use std::time::Duration;
+/// use rupirate_response_cache::CacheResponse;
+///
+/// Application::configure().with_middleware(|middleware, _| {
+///     middleware.web(|web| {
+///         web.append(CacheResponse::for_lifetime(Duration::from_secs(600)));
+///     });
+/// })
+/// ```
+#[derive(Clone, Debug)]
+pub struct CacheResponse {
+    lifetime: Duration,
+}
+
+impl CacheResponse {
+    /// Cache with this lifetime instead of the configured one.
+    pub fn for_lifetime(lifetime: Duration) -> Self {
+        Self { lifetime }
+    }
+
+    /// The lifetime this middleware stores entries for.
+    pub fn lifetime(&self) -> Duration {
+        self.lifetime
+    }
+}
+
+impl Middleware for CacheResponse {
+    fn handle(
+        &self,
+        request: Request,
+        next: Next,
+    ) -> impl Future<Output = laravel::Result<Response>> + Send {
+        let lifetime = self.lifetime;
+        async move {
+            let cache = laravel::container::resolve::<ResponseCache>().await?;
+            run(&cache, request, next, Some(lifetime)).await
+        }
+    }
+}
+
+/// Opt a route out of the response cache, upstream's
+/// `DoNotCacheResponse`.
+///
+/// Ordered before [`cache_response`] it disables reads and writes for
+/// the route. Nested inside it (ordered after `cache_response`) it
+/// vetoes writes only, because a hit skips inner middleware entirely.
+///
+/// ```ignore
+/// use rupirate_response_cache::{cache_response, do_not_cache_response};
+///
+/// Application::configure().with_middleware(|middleware, _| {
+///     middleware.web(|web| {
+///         web.append(do_not_cache_response);
+///         web.append(cache_response);
+///     });
+/// })
+/// ```
+#[middleware]
+pub async fn do_not_cache_response(mut request: Request, next: Next) -> laravel::Result<Response> {
+    request.extensions_mut().insert(DoNotCache);
+    let response = next.run(request).await;
+    // Mark the response too, so an outer `cache_response` sees the veto
+    // when this middleware runs inside it.
+    let mut http_response = response.into_http();
+    http_response.extensions_mut().insert(DoNotCache);
+    Ok(Response::from_http(http_response))
+}
+
+/// A buffered response body: within the cap, or over it with the full
+/// body reassembled so it can still be sent uncached.
+enum BufferedBody {
+    WithinLimit(Bytes),
+    OverLimit(Body),
+}
+
+/// Read a response body up to `limit` bytes. Past the limit the
+/// buffered prefix is chained back onto the unread remainder, so the
+/// caller can still send the whole body uncached instead of failing
+/// the request.
+async fn buffer_body(body: Body, limit: usize) -> laravel::Result<BufferedBody> {
+    let mut stream = body.into_data_stream();
+    let mut buffered: Vec<u8> = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|error| {
+            laravel::Error::msg(format!("failed to read response body: {error}"))
+        })?;
+        if buffered.len() + chunk.len() > limit {
+            buffered.extend_from_slice(&chunk);
+            let prefix =
+                stream::once(async move { Ok::<Bytes, axum::Error>(Bytes::from(buffered)) });
+            return Ok(BufferedBody::OverLimit(Body::from_stream(
+                prefix.chain(stream),
+            )));
+        }
+        buffered.extend_from_slice(&chunk);
+    }
+    Ok(BufferedBody::WithinLimit(Bytes::from(buffered)))
+}
+
+#[allow(clippy::too_many_lines)]
+async fn run(
+    cache: &ResponseCache,
+    request: Request,
+    next: Next,
+    lifetime: Option<Duration>,
+) -> laravel::Result<Response> {
     if !cache.is_enabled()
+        || request.extension::<DoNotCache>().is_some()
         || !ResponseCache::is_cacheable_method(&request)
         || !ResponseCache::is_cacheable_request(
             request.header("authorization"),
             request.header("cookie"),
         )
+        || cache.is_bypassed(&request)
     {
         return Ok(next.run(request).await);
     }
 
     let key = cache.key_for(&request);
+    let url = request.full_url();
+    let request_headers = request.headers().clone();
     if let Ok(Some(cached)) = cache.get(&key).await {
-        if !cached.is_no_store() && !cached.is_private() {
-            return Ok(restore(cached, cache));
+        if cached.vary_matches(&request_headers) {
+            let age = cached.age_secs();
+            let mut served = cached.clone();
+            cache.apply_replace(&mut served);
+            if let Some(response) = restore(served, cache, &key) {
+                dispatch_hit(&key, &url, age).await;
+                return Ok(response);
+            }
+            // A stored entry that cannot be rebuilt is treated as a miss.
         }
     }
 
+    dispatch_missed(&key, &url).await;
     let response = next.run(request).await;
     let status = response.status().as_u16();
     let http_response = response.into_http();
     let (mut parts, body) = http_response.into_parts();
-    // Cap buffered body size so a huge public page cannot OOM the worker.
-    let bytes = axum::body::to_bytes(body, cache.max_body_bytes())
-        .await
-        .map_err(|e| laravel::Error::msg(format!("response body exceeds cache limit: {e}")))?;
+    // A veto from an inner `do_not_cache_response` travels on the response.
+    let vetoed = parts.extensions.get::<DoNotCache>().is_some();
 
-    if ResponseCache::is_cacheable_status(status) {
-        let cached = CachedResponse {
+    let buffered = buffer_body(body, cache.max_body_bytes()).await?;
+    let bytes = match buffered {
+        BufferedBody::OverLimit(body) => {
+            // Too big to cache: send it whole, uncached, with a MISS.
+            if cache.adds_cache_header() {
+                parts
+                    .headers
+                    .insert("x-cache", http::header::HeaderValue::from_static("MISS"));
+            }
+            return Ok(Response::from_http(http::Response::from_parts(parts, body)));
+        }
+        BufferedBody::WithinLimit(bytes) => bytes,
+    };
+
+    if !vetoed && ResponseCache::is_cacheable_status(status) {
+        let mut cached = CachedResponse::new(
             status,
-            headers: parts
+            parts
                 .headers
                 .iter()
-                .filter(|(name, _)| name.as_str() != "set-cookie")
-                .map(|(name, value)| (name.to_string(), value.to_str().unwrap_or("").to_string()))
+                .map(|(name, value)| {
+                    (
+                        name.to_string(),
+                        String::from_utf8_lossy(value.as_bytes()).into_owned(),
+                    )
+                })
                 .collect(),
-            body: bytes.to_vec(),
-        };
-        if !cached.is_no_store() && !cached.is_private() {
+            bytes.to_vec(),
+        );
+        // Judge the response on its RAW headers: a response that sets a
+        // cookie is never stored, upstream's rule, even though the cookie
+        // itself is stripped from the stored copy below.
+        if !cached.is_no_store() && !cached.is_private() && !cached.is_vary_star() {
+            cached
+                .headers
+                .retain(|(name, _)| !name.eq_ignore_ascii_case("set-cookie"));
+            let (vary, vary_values) =
+                CachedResponse::capture_vary(&request_headers, &cached.headers);
+            cached.vary = vary;
+            cached.vary_values = vary_values;
+            cache.apply_prepare(&mut cached);
             // A cache failure must not fail the request.
-            let _ = cache.put(&key, &cached).await;
+            if matches!(cache.admit(&key).await, Ok(true)) {
+                match lifetime {
+                    Some(lifetime) => {
+                        let _ = cache.put_with_ttl(&key, &cached, lifetime).await;
+                    }
+                    None => {
+                        let _ = cache.put(&key, &cached).await;
+                    }
+                }
+            }
         }
     }
 
@@ -78,9 +251,29 @@ pub async fn cache_response(
     )))
 }
 
-fn restore(cached: CachedResponse, cache: &ResponseCache) -> Response {
-    let mut builder = http::Response::builder().status(cached.status);
+/// Rebuild a stored response for serving. `None` when the stored entry
+/// is malformed (a status or header a real response could never have
+/// produced, or one a hostile caller stored directly): the caller
+/// treats that as a miss instead of panicking.
+fn restore(cached: CachedResponse, cache: &ResponseCache, key: &str) -> Option<Response> {
+    let status = http::StatusCode::from_u16(cached.status).ok()?;
+    let mut builder = http::Response::builder().status(status);
     for (name, value) in &cached.headers {
+        // A stored X-Cache header from the origin must not survive next
+        // to the one this cache adds: the served response carries exactly
+        // one of each cache header.
+        let lower = name.to_ascii_lowercase();
+        if cache.adds_cache_header() && lower == "x-cache" {
+            continue;
+        }
+        if cache.debug_headers()
+            && matches!(
+                lower.as_str(),
+                "x-cache-time" | "x-cache-age" | "x-cache-key"
+            )
+        {
+            continue;
+        }
         if let (Ok(name), Ok(value)) = (
             http::header::HeaderName::from_bytes(name.as_bytes()),
             http::header::HeaderValue::from_str(value),
@@ -91,9 +284,15 @@ fn restore(cached: CachedResponse, cache: &ResponseCache) -> Response {
     if cache.adds_cache_header() {
         builder = builder.header("x-cache", "HIT");
     }
-    Response::from_http(
-        builder
-            .body(Body::from(cached.body))
-            .expect("cached response builds"),
-    )
+    if cache.debug_headers() {
+        builder = builder.header("x-cache-time", cached.cached_at.to_string());
+        builder = builder.header("x-cache-age", cached.age_secs().to_string());
+        // A non-ASCII URL cannot be a header value: skip the key
+        // header rather than turning a hit into a miss.
+        if let Ok(key_value) = http::header::HeaderValue::from_str(key) {
+            builder = builder.header("x-cache-key", key_value);
+        }
+    }
+    let response = builder.body(Body::from(cached.body)).ok()?;
+    Some(Response::from_http(response))
 }

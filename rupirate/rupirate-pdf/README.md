@@ -1,20 +1,33 @@
 # rupirate-pdf
 
-PDF from HTML or a URL via a headless browser, for Laravel Rust —
-Browsershot-style fluent API, Spatie `spatie/laravel-pdf` style.
+PDF from HTML, a MiniJinja view, or a URL via headless Chrome, for Laravel Rust.
 
-## Install
+The crate renders a PDF with a headless Chromium or Chrome binary and gives you a fluent builder for the result. It is inspired by Spatie `spatie/laravel-pdf` for Laravel PHP and its Rust port, rebuilt natively in Rust on top of `rupirate-browsershot`. It is not affiliated with Spatie or Laravel.
+
+## Features
+
+- PDFs from raw HTML, a MiniJinja view, or a public URL.
+- Paper formats A0 to A6, Letter, Legal, Tabloid, and Ledger, plus custom sizes.
+- Landscape orientation, margins, and page scale.
+- Headers and footers from HTML or views, repeated on every page.
+- PDF metadata (title, author, subject, keywords, creator, creation date).
+- Save to a file or a storage disk, download, inline display, or base64.
+- SSRF guards on URLs and embedded links, with opt-in overrides.
+- `pdf:make` console command.
+
+## Installation
 
 ```toml
 [dependencies]
-rupirate-pdf = { path = "../rupirate/rupirate-pdf" }
+rupirate-pdf = "0.1.0"
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
+Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
+```toml
+[dependencies]
+rupirate-pdf = { path = "../rupirate-pdf" }
+```
 
 Register the provider in `src/app.rs`:
 
@@ -24,10 +37,9 @@ Application::configure().with_providers(|providers| {
 })
 ```
 
-You also need a headless Chromium/Chrome binary. Set its path with
-`PDF_CHROME_PATH` (default `chromium`, i.e. whatever is on `PATH`).
+You also need a headless Chromium or Chrome binary where the app runs. The crate never downloads one. Set its path with `PDF_CHROME_PATH`, or leave it empty and let the crate resolve it from `BROWSERSHOT_CHROME_BINARY`, `PATH`, or a well-known install path.
 
-## Usage
+## Quick Start
 
 ```rust
 use laravel::container::Inject;
@@ -35,64 +47,60 @@ use rupirate_pdf::PdfRenderer;
 
 async fn invoice(renderer: Inject<PdfRenderer>) -> laravel::Result<Vec<u8>> {
     let bytes = renderer
-        .html("<h1>Invoice #42</h1>")
+        .html("<h1>Invoice #42</h1><p>For Acme Corp</p>")
         .paper_size("A4")
+        .margins(rupirate_pdf::Margins::all(15.0))
         .bytes()
         .await?;
     Ok(bytes)
 }
-
-// From a URL, straight to disk:
-renderer
-    .url("https://example.com/report")
-    .save("storage/app/report.pdf")
-    .await?;
 ```
 
-Without the framework:
+From a view, straight to a download:
 
 ```rust
-use rupirate_pdf::Pdf;
+use serde_json::json;
 
-let bytes = Pdf::from_html("<h1>Hello</h1>").bytes().await?;
-Pdf::from_url("https://example.com").save("out.pdf").await?;
+async fn download_invoice(renderer: Inject<PdfRenderer>) -> laravel::Result<laravel::http::Download> {
+    let response = renderer
+        .view("pdf.invoice", json!({"number": 42, "customer": "Acme"}))
+        .format(rupirate_pdf::Format::A4)
+        .name("invoice-42.pdf")
+        .download()
+        .await?;
+    Ok(response)
+}
 ```
 
 From the console:
 
 ```bash
-laravel pdf:make https://example.com --output report.pdf
-laravel pdf:make "<h1>Hello</h1>" --html --output hello.pdf --paper-size Letter --landscape
+laravel pdf:make https://example.com/report --output report.pdf
+laravel pdf:make pdf.invoice --view --data '{"number": 42}' --output invoice.pdf
 ```
 
-## Builder API
-
-| Method | Notes |
-|---|---|
-| `html(..)` / `url(..)` | Source to render |
-| `paper_size("A4")` | A3, A4, A5, Legal, Letter, Tabloid |
-| `landscape(true)` | Landscape orientation |
-| `margins(Margins::all(10.0))` | Millimetres |
-| `header_html(..)` / `footer_html(..)` | Repeated on every page |
-| `scale(0.9)` | Page scale |
-| `timeout_secs(60)` | Kill the render after N seconds |
-| `chrome_path(..)` | Browser binary override |
-
-## CLI limitation (honest note)
-
-Rendering shells out to `chrome --headless --print-to-pdf`. The plain
-Chrome CLI cannot express paper size, margins, landscape, or custom
-header/footer HTML — it uses Chrome's own defaults for those. The builder
-records them anyway, and `Pdf::unsupported_options()` lists exactly which
-options a render would drop, so nothing is silently ignored. A future
-CDP-based renderer can apply them.
-
-## Config
+## Configuration
 
 | Setting | Env | Default |
 |---|---|---|
-| `chrome_path` | `PDF_CHROME_PATH` | `chromium` |
+| `chrome_path` | `PDF_CHROME_PATH` | empty (auto-resolve) |
 | `paper_size` | `PDF_PAPER_SIZE` | `A4` |
 | `landscape` | `PDF_LANDSCAPE` | `false` |
 | `timeout_secs` | `PDF_TIMEOUT_SECS` | `30` |
 | `virtual_time_budget_ms` | `PDF_VIRTUAL_TIME_BUDGET_MS` | `5000` |
+| `no_sandbox` | `PDF_NO_SANDBOX` | `true` |
+
+## Documentation
+
+See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide: views, headers and footers, metadata, disks, browser options, testing, and limitations.
+
+## Limitations
+
+- No runnable Chrome means no PDF. Live rendering is untested on this machine; the suite proves the render path against a fake Chrome instead.
+- Paper size, orientation, margins, and header/footer apply to HTML and view sources only. For URL sources the crate cannot rewrite the remote page, so those options are recorded but not applied.
+- Page ranges, tagged PDFs, and document outlines are recorded but not applied: the Chrome CLI has no flags for them.
+- `PAGE_NUMBER` and `TOTAL_PAGES` in headers and footers are not substituted by the CLI driver and appear literally.
+
+## License
+
+MIT

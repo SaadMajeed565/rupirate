@@ -1,11 +1,27 @@
 # Changelog
 
-## 0.1.0 — 2026-12-02
+## 0.1.0 — 2026-12-08
 
 - Initial release.
 - `cache_response` middleware: caches GET/HEAD 200 responses in the app
-  cache, serves repeats with `X-Cache: HIT`, skips `no-store` responses
-  and `set-cookie` headers.
-- `ResponseCache` service: `key_for`, `get`, `put`, `forget`,
-  `forget_request`, `flush`.
+  cache, serves repeats with `X-Cache: HIT`, never caches authenticated,
+  cookie, AJAX, or bypassed requests, never stores responses that set a
+  cookie or say `private`, `no-store`, or `no-cache`, and passes
+  oversized bodies through whole and uncached.
+- `CacheResponse::for_lifetime` struct middleware for per-route TTLs,
+  and `do_not_cache_response` to opt a route out.
+- Cache keys hash the canonical query string (tracking parameters
+  ignored), so distinct queries are distinct entries and secrets never
+  appear in the key. `Vary` is honoured: `Vary: *` is never cached and
+  other variants are checked on every hit.
+- Response `s-maxage` / `max-age` caps the TTL (default one week);
+  `max-age=0` is never stored. Minimum requests, bypass header,
+  excluded request headers, debug headers (`X-Cache-Time`, `X-Cache-Age`,
+  `X-Cache-Key`), named cache store, and events (`ResponseCacheHit`,
+  `CacheMissed`, `ClearingResponseCache`, `ClearedResponseCache`,
+  `ClearingResponseCacheFailed`).
+- `Replacer` trait with a built-in `CsrfTokenReplacer`.
+- `ResponseCache` service: `key_for`, `key_for_url`, `get`, `put`,
+  `put_with_ttl`, `has`, `forget`, `forget_request`, `flush`, `clear`,
+  runtime `enable` / `disable`.
 - `response-cache:clear` and `response-cache:forget` commands.
