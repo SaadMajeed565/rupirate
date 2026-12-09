@@ -14,13 +14,9 @@
 //! });
 //! ```
 //!
-//! Then run `migrate` once — the package ships 18 migrations for 13
-//! tables (`oauth_clients`, `oauth_access_tokens`,
-//! `oauth_refresh_tokens`, `oauth_auth_codes`, `oauth_device_codes`,
-//! `oauth_par_requests`, `oauth_dpop_jtis`, `oauth_dpop_nonces`,
-//! `oauth_client_assertion_jtis`, `oauth_consents`,
-//! `oauth_registration_tokens`, `oauth_ciba_requests`,
-//! `oauth_audit_log`) — and create a client:
+//! Then run `migrate` once — the package ships migrations for the
+//! `oauth_clients`, `oauth_access_tokens`, `oauth_refresh_tokens`, and
+//! `oauth_auth_codes` tables — and create a client:
 //!
 //! ```bash
 //! laravel passport:client --name="My App" --redirect=https://example.com/callback

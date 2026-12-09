@@ -49,7 +49,7 @@ The running example is Harbor Diner, a diner with split weekday hours, late nigh
 
 ```rust
 use chrono::Weekday;
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 
 let hours = OpeningHours::builder()
     .weekdays(
@@ -74,8 +74,21 @@ The diner opens at 07:00 on weekdays, closes for lunch from 12:00 to 13:00, and 
 Add the crate to your `Cargo.toml`:
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["opening_hours"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features opening_hours
+```
+
+Examples use the facade paths (`rupirate::opening_hours::`). If you installed the crate directly, use `rupirate_opening_hours::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-opening-hours = "0.1.0"
+rupirate-opening-hours = "0.1.3"
 ```
 
 Or depend on a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -89,11 +102,13 @@ The crate needs no service provider, no config file, and no database. It depends
 
 ## Getting Started
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 You build a schedule with `OpeningHours::builder()`, then query it with naive local datetimes.
 
 ```rust
 use chrono::{NaiveDate, NaiveTime};
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 
 let hours = OpeningHours::builder()
     .monday("09:00-12:00").unwrap()
@@ -114,7 +129,7 @@ The builder lives in `src/lib.rs` as `OpeningHoursBuilder`. You start it with `O
 ### Weekday methods
 
 ```rust
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 
 let hours = OpeningHours::builder()
     .monday("09:00-12:00").unwrap()
@@ -133,7 +148,7 @@ Each weekday method takes one range string. The methods return `Result`, so you 
 
 ```rust
 use chrono::Weekday;
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 
 let hours = OpeningHours::builder()
     .day(Weekday::Mon, &["07:00-12:00", "13:00-21:00"])
@@ -145,7 +160,7 @@ You pass several ranges to `day()` for a split day. The diner is closed from 12:
 
 ```rust
 use chrono::Weekday;
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 
 let hours = OpeningHours::builder()
     .weekdays(
@@ -161,7 +176,7 @@ The five weekdays share `09:00-17:00`. `day()` also accepts typed ranges through
 ### Replacing a day
 
 ```rust
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 
 let hours = OpeningHours::builder()
     .monday("09:00-12:00").unwrap()
@@ -180,7 +195,7 @@ Calling a weekday method twice replaces the first ranges. The final Monday is `1
 ### The Time type
 
 ```rust
-use rupirate_opening_hours::Time;
+use rupirate::opening_hours::Time;
 
 let nine = Time::parse("09:00").unwrap();
 assert_eq!(nine.hours(), 9);
@@ -194,7 +209,7 @@ assert_eq!(Time::END_OF_DAY.to_string(), "24:00");
 ### TimeRange
 
 ```rust
-use rupirate_opening_hours::TimeRange;
+use rupirate::opening_hours::TimeRange;
 
 let range = TimeRange::parse("09:00-17:00").unwrap();
 assert_eq!(range.duration_minutes(), 480);
@@ -211,7 +226,7 @@ A range start is inclusive and its end is exclusive. A range whose end is not af
 
 ```rust
 use chrono::Weekday;
-use rupirate_opening_hours::{OpeningHours, OpeningHoursError};
+use rupirate::opening_hours::{OpeningHours, OpeningHoursError};
 
 let err = OpeningHours::builder()
     .day(Weekday::Mon, &["09:00-12:00", "11:00-13:00"])
@@ -227,7 +242,7 @@ The query methods live on `OpeningHours` in `src/lib.rs`. They take naive dateti
 
 ```rust
 use chrono::{NaiveDate, NaiveTime};
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 
 let hours = OpeningHours::builder()
     .monday("09:00-12:00").unwrap()
@@ -248,7 +263,7 @@ assert!(hours.is_closed_at(at(8, 0)));
 You check whole days with `is_open_on`, which takes a weekday name, a full date, or a recurring month/day date.
 
 ```rust
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 
 let hours = OpeningHours::builder()
     .monday("09:00-12:00").unwrap()
@@ -265,7 +280,7 @@ A weekday name checks the regular schedule. A full date checks exceptions too. A
 
 ```rust
 use chrono::{NaiveDate, NaiveTime};
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 
 let hours = OpeningHours::builder()
     .overflow(true)
@@ -287,7 +302,7 @@ Exceptions live in `src/lib.rs` on the builder and on `OpeningHours`. An excepti
 
 ```rust
 use chrono::NaiveDate;
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 
 let hours = OpeningHours::builder()
     .monday("09:00-17:00").unwrap()
@@ -305,7 +320,7 @@ Christmas Day 2026 is closed, and Christmas Eve has morning hours only. `excepti
 ### Recurring dates
 
 ```rust
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 
 let hours = OpeningHours::builder()
     .monday("09:00-17:00").unwrap()
@@ -320,7 +335,7 @@ New Year's Day is closed every year, and Christmas has special hours every year.
 
 ```rust
 use chrono::NaiveDate;
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 
 let hours = OpeningHours::builder()
     .monday("09:00-17:00").unwrap()
@@ -341,7 +356,7 @@ The diner closes from Christmas Eve through Boxing Day in 2026, and every Christ
 
 ```rust
 use chrono::NaiveDate;
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 
 let hours = OpeningHours::builder()
     .monday("09:00-17:00").unwrap()
@@ -360,7 +375,7 @@ A full-date exception beats a recurring exception, which beats the weekly schedu
 
 ```rust
 use chrono::NaiveDate;
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 
 let hours = OpeningHours::builder()
     .close_on(NaiveDate::from_ymd_opt(2026, 12, 25).unwrap()).unwrap()
@@ -382,7 +397,7 @@ Filters live in `src/lib.rs` on `OpeningHours` and its builder. A filter is a cl
 
 ```rust
 use chrono::NaiveDate;
-use rupirate_opening_hours::{OpeningHours, OpeningHoursForDay};
+use rupirate::opening_hours::{OpeningHours, OpeningHoursForDay};
 
 let hours = OpeningHours::builder()
     .monday("09:00-17:00").unwrap()
@@ -406,7 +421,7 @@ Overnight ranges live in `src/lib.rs` on `TimeRange` and `OpeningHours`. A range
 
 ```rust
 use chrono::Weekday;
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 
 let hours = OpeningHours::builder()
     .overflow(true)
@@ -426,7 +441,7 @@ The search methods live on `OpeningHours` in `src/lib.rs`. They return `Option<N
 
 ```rust
 use chrono::{NaiveDate, NaiveTime};
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 
 let hours = OpeningHours::builder()
     .monday("09:00-12:00").unwrap()
@@ -451,7 +466,7 @@ assert_eq!(
 
 ```rust
 use chrono::{NaiveDate, NaiveTime};
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 
 let hours = OpeningHours::builder()
     .monday("09:00-12:00").unwrap()
@@ -478,7 +493,7 @@ assert_eq!(
 
 ```rust
 use chrono::{NaiveDate, NaiveTime};
-use rupirate_opening_hours::{OpeningHours, SearchOptions};
+use rupirate::opening_hours::{OpeningHours, SearchOptions};
 
 let hours = OpeningHours::builder()
     .monday("09:00-12:00").unwrap()
@@ -515,7 +530,7 @@ The default horizon is 8 days, or 366 days when any exception is present. You ch
 
 ```rust
 use chrono::{NaiveDate, NaiveTime};
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 
 let hours = OpeningHours::builder()
     .overflow(true)
@@ -545,7 +560,7 @@ The `diff_*` methods live on `OpeningHours` in `src/lib.rs`. They return signed 
 
 ```rust
 use chrono::{NaiveDate, NaiveTime};
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 
 let hours = OpeningHours::builder()
     .monday("09:00-12:00").unwrap()
@@ -568,7 +583,7 @@ The view methods live on `OpeningHours` in `src/lib.rs`. They return the schedul
 
 ```rust
 use chrono::Weekday;
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 
 let hours = OpeningHours::builder()
     .weekdays(
@@ -594,7 +609,7 @@ Timezone support lives on `OpeningHours` in `src/lib.rs` and uses `chrono-tz`. Y
 ```rust
 use chrono::TimeZone;
 use chrono_tz::Tz;
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 
 let mut hours = OpeningHours::builder()
     .monday("09:00-17:00").unwrap()
@@ -613,7 +628,7 @@ assert!(hours.is_open_at_tz(utc_14));
 ```rust
 use chrono::TimeZone;
 use chrono_tz::Tz;
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 
 let mut hours = OpeningHours::builder()
     .monday("09:00-17:00").unwrap()
@@ -637,7 +652,7 @@ Daylight-saving transitions need care, and the `*_tz` methods handle them withou
 ```rust
 use chrono::TimeZone;
 use chrono_tz::Tz;
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 
 let mut hours = OpeningHours::builder()
     .sunday("02:30-04:00").unwrap()
@@ -665,7 +680,7 @@ The 02:30 opening on March 8 falls in the gap, so the next opening is Sunday Mar
 The JSON factory lives on `OpeningHours` in `src/lib.rs`. You build a schedule from a `serde_json::Value`, usually written with `json!`. This is the portable form: the same shape also comes back from `to_definition()`.
 
 ```rust
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 use serde_json::json;
 
 let hours = OpeningHours::create(json!({
@@ -682,7 +697,7 @@ assert!(hours.is_open_on("monday").unwrap());
 Exceptions with a full date take precedence over recurring month/day exceptions, and filters take precedence over both (filters are closures, so they are not part of a JSON definition). Day keys accept ranges: `"monday to friday"` and `"monday - wednesday"` set several weekdays at once. Duplicate definitions, including overlapping day ranges, are errors. Exception keys accept ranges too: `"12-24 to 12-26"`, `"2024-06-25 to 2024-07-01"`, and the compact form `"11-30-12-01"`. Reversed ranges are errors, and full-date ranges span at most 366 days.
 
 ```rust
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 use serde_json::json;
 
 let hours = OpeningHours::create(json!({
@@ -698,7 +713,7 @@ assert!(hours.overflow());
 ### Merging overlapping ranges
 
 ```rust
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 use serde_json::json;
 
 let hours = OpeningHours::create_and_merge_overlapping_ranges(
@@ -717,7 +732,7 @@ Structured-data import and export live on `OpeningHours` in `src/lib.rs`. They r
 ### Import
 
 ```rust
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 use serde_json::json;
 
 let hours = OpeningHours::create_from_structured_data(json!([
@@ -739,7 +754,7 @@ let hours = OpeningHours::create_from_structured_data(json!([
 ### Export
 
 ```rust
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 use serde_json::json;
 
 let hours = OpeningHours::create_from_structured_data(json!([
@@ -760,7 +775,7 @@ Metadata lives on `TimeRange` and `OpeningHoursForDay` in `src/lib.rs`. You atta
 
 ```rust
 use chrono::Weekday;
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 use serde_json::json;
 
 let hours = OpeningHours::builder()
@@ -781,15 +796,15 @@ The holidays integration needs the `holidays` feature, which adds a dependency o
 
 ```toml
 [dependencies]
-rupirate-opening-hours = { version = "0.1.0", features = ["holidays"] }
+rupirate-opening-hours = { version = "0.1.3", features = ["holidays"] }
 ```
 
 Then you close on every public holiday in a calendar with `close_on_holidays()`:
 
 ```rust
 use chrono::Weekday;
-use rupirate_holidays::Holidays;
-use rupirate_opening_hours::OpeningHours;
+use rupirate::holidays::Holidays;
+use rupirate::opening_hours::OpeningHours;
 
 let calendar = Holidays::for_country("US", 2026).unwrap();
 let hours = OpeningHours::builder()
@@ -810,7 +825,7 @@ Christmas Day 2026 is a US federal holiday, so the diner is closed that Friday. 
 
 ```rust
 use chrono::Weekday;
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 
 let hours = OpeningHours::builder()
     .weekdays(

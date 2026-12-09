@@ -16,8 +16,21 @@ You send your application's mail through Mailcoach's transactional mail API, on 
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["mailcoach_mailer"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features mailcoach_mailer
+```
+
+Examples use the facade paths (`rupirate::mailcoach_mailer::`). If you installed the crate directly, use `rupirate_mailcoach_mailer::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-mailcoach-mailer = "0.1.0"
+rupirate-mailcoach-mailer = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -31,15 +44,17 @@ Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_mailcoach_mailer::MailcoachMailerServiceProvider);
+    providers.add(rupirate::mailcoach_mailer::MailcoachMailerServiceProvider);
 })
 ```
 
 ## Quick Start
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 ```rust
 use laravel::mail::{self, Mailable, Message};
-use rupirate_mailcoach_mailer::MailcoachOptions;
+use rupirate::mailcoach_mailer::MailcoachOptions;
 
 struct OrderShipped { order_id: u64 }
 

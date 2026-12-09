@@ -19,8 +19,21 @@ It is inspired by Spatie `spatie/opening-hours` for Laravel PHP and its Rust por
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["opening_hours"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features opening_hours
+```
+
+Examples use the facade paths (`rupirate::opening_hours::`). If you installed the crate directly, use `rupirate_opening_hours::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-opening-hours = "0.1.0"
+rupirate-opening-hours = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -32,9 +45,11 @@ rupirate-opening-hours = { path = "../rupirate-opening-hours" }
 
 ## Quick Start
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 ```rust
 use chrono::{NaiveDate, NaiveTime};
-use rupirate_opening_hours::OpeningHours;
+use rupirate::opening_hours::OpeningHours;
 
 let hours = OpeningHours::builder()
     .monday("07:00-12:00").unwrap()

@@ -17,8 +17,21 @@ You use it to resize, crop, watermark, and re-encode images in a Laravel Rust ap
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["image"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features image
+```
+
+Examples use the facade paths (`rupirate::image::`). If you installed the crate directly, use `rupirate_image::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-image = "0.1.0"
+rupirate-image = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -30,7 +43,7 @@ rupirate-image = { path = "../rupirate-image" }
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_image::ImageServiceProvider);
+    providers.add(rupirate::image::ImageServiceProvider);
 })
 ```
 
@@ -38,8 +51,10 @@ The provider registers an `ImageManager` singleton. You can also use `Image` dir
 
 ## Quick Start
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 ```rust
-use rupirate_image::{Format, Image};
+use rupirate::image::{Format, Image};
 
 // Fluent, by value: every operation returns the image.
 let bytes = Image::open("photo.jpg")?
@@ -52,7 +67,7 @@ Or through the manager, which applies the app's configured defaults:
 
 ```rust
 use laravel::container::Inject;
-use rupirate_image::ImageManager;
+use rupirate::image::ImageManager;
 
 let manager: Inject<ImageManager> = ...;
 let thumbnail = manager.read(bytes)?.thumbnail(400, 400);

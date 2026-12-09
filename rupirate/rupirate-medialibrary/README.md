@@ -16,8 +16,21 @@ The library stores one `media` row per attached file, generates image conversion
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["medialibrary"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features medialibrary
+```
+
+Examples use the facade paths (`rupirate::medialibrary::`). If you installed the crate directly, use `rupirate_medialibrary::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-medialibrary = "0.2.0"
+rupirate-medialibrary = "0.2.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -31,7 +44,7 @@ Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_medialibrary::MediaLibraryServiceProvider);
+    providers.add(rupirate::medialibrary::MediaLibraryServiceProvider);
 });
 ```
 
@@ -43,8 +56,10 @@ laravel migrate
 
 ## Quick Start
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 ```rust
-use rupirate_medialibrary::MediaLibrary;
+use rupirate::medialibrary::MediaLibrary;
 
 let library = app.resolve::<MediaLibrary>().await;
 

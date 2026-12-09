@@ -55,11 +55,22 @@ A thinner framework-free sibling, `rupirate-spatie-image`, covers the same groun
 
 ## Installation
 
-You add the crate to `Cargo.toml`:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["image"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features image
+```
+
+Examples use the facade paths (`rupirate::image::`). If you installed the crate directly, use `rupirate_image::` instead.
 
 ```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-image = "0.1.0"
+rupirate-image = "0.1.3"
 ```
 
 Or you use a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -73,7 +84,7 @@ You register the provider when you want the manager in your app:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_image::ImageServiceProvider);
+    providers.add(rupirate::image::ImageServiceProvider);
 })
 ```
 
@@ -81,10 +92,12 @@ The provider registers an `ImageManager` singleton. You can also use `Image` dir
 
 ## Getting Started
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 You read the product photo, cover it to a square, and encode it as JPEG:
 
 ```rust
-use rupirate_image::{Format, Image};
+use rupirate::image::{Format, Image};
 
 let bytes = Image::open("photo.jpg")?
     .cover(800, 800)
@@ -98,7 +111,7 @@ The chain reads left to right: open the file, cover it to 800x800, encode it. Ea
 You find the read methods on `Image` in `src/image.rs`.
 
 ```rust
-use rupirate_image::Image;
+use rupirate::image::Image;
 
 let from_bytes = Image::read(&bytes)?;
 let from_file = Image::open("photo.jpg")?;
@@ -122,7 +135,7 @@ Only the first frame of an animated GIF or WebP is decoded. The later frames are
 You find the constructors on `Image` in `src/image.rs`.
 
 ```rust
-use rupirate_image::Image;
+use rupirate::image::Image;
 
 let blank = Image::new(800, 600);
 let red = Image::solid(800, 600, [255, 0, 0]);
@@ -133,7 +146,7 @@ let red = Image::solid(800, 600, [255, 0, 0]);
 You can also wrap an image you already decoded with the `image` crate:
 
 ```rust
-use rupirate_image::Image;
+use rupirate::image::Image;
 
 let image = Image::from_dynamic(dynamic);
 ```
@@ -306,7 +319,7 @@ let retro = Image::open("photo.jpg")?.pixelate(8);
 You find the watermark methods on `Image` in `src/image.rs`.
 
 ```rust
-use rupirate_image::{Image, Position};
+use rupirate::image::{Image, Position};
 
 let logo = Image::open("logo.png")?;
 let stamped = Image::open("photo.jpg")?
@@ -331,7 +344,7 @@ let placed = Image::open("photo.jpg")?
 You find the encoding methods on `Image` in `src/image.rs` and the format type in `src/format.rs`.
 
 ```rust
-use rupirate_image::Format;
+use rupirate::image::Format;
 
 let png = image.encode(Format::Png)?;
 let jpeg = image.encode(Format::Jpeg { quality: 85 })?;
@@ -375,7 +388,7 @@ image.save("output.png")?;
 You find the manager in `src/manager.rs` and its provider in `src/provider.rs`.
 
 ```rust
-use rupirate_image::ImageManager;
+use rupirate::image::ImageManager;
 
 let manager = ImageManager::new(Default::default());
 let thumbnail = manager.solid(800, 600, [200, 100, 50]).thumbnail(400, 400);
@@ -401,7 +414,7 @@ You find the limits in `src/limits.rs`.
 Images from users are untrusted input. A tiny compressed file can claim huge dimensions: a 64 KB PNG can decode to 512 MB of pixels. The `image` crate on its own only caps total allocations at 512 MiB and sets no width, height, or pixel limit, so this crate adds its own:
 
 ```rust
-use rupirate_image::{Limits, MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS};
+use rupirate::image::{Limits, MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS};
 
 let limits = Limits::default();
 assert_eq!(limits.max_width, MAX_IMAGE_DIMENSION);

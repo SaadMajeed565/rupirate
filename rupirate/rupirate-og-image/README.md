@@ -21,8 +21,21 @@ for Laravel PHP, rebuilt natively in Rust. It is not affiliated with Spatie.
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["og_image"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features og_image
+```
+
+Examples use the facade paths (`rupirate::og_image::`). If you installed the crate directly, use `rupirate_og_image::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-og-image = "0.1.0"
+rupirate-og-image = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -36,14 +49,16 @@ Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_og_image::OgImageServiceProvider);
+    providers.add(rupirate::og_image::OgImageServiceProvider);
 })
 ```
 
 ## Quick Start
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 ```rust
-use rupirate_og_image::OgImage;
+use rupirate::og_image::OgImage;
 
 // Render a PNG and cache it under its content-hash filename.
 let og = OgImage::new()
@@ -59,7 +74,7 @@ From a handler, inject the configured service:
 
 ```rust
 use laravel::container::Inject;
-use rupirate_og_image::OgImage;
+use rupirate::og_image::OgImage;
 
 async fn og(og: Inject<OgImage>) -> laravel::http::Response {
     let png = (*og).clone().title("My Post").render_png().unwrap();

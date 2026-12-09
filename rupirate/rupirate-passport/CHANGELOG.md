@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.3 — 2026-12-08
+
+Docs only, no code changed. README.md and DOCUMENTATION.md examples now use
+the facade import paths (`rupirate::passport::`), with the import-path note
+flipped and the facade recommendation line added. The direct install snippets
+now say 0.2.3.
+
+## 0.2.2 — 2026-12-08
+
+Docs only, no code changed. DOCUMENTATION.md now shows the facade-first install
+instructions (facade recommended, direct install kept as the alternative) with
+the import-path note. The direct install snippets now say 0.2.2.
+
+## 0.2.1 — 2026-12-08
+
+Docs only, no code changed. README now shows the facade install
+instructions (`cargo add rupirate --features passport`). The direct install
+snippets now say 0.2.1.
+
 ## 0.2.0 — 2026-12-07
 
 Laravel Rust 0.2 support: the framework pin moves from 0.1 to 0.2 and the

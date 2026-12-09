@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.3 — 2026-12-08
+
+- Docs only: code examples now use the facade paths (`rupirate::og_image::`) and the docs recommend the facade. No code changes.
+
+## 0.1.2 — 2026-12-08
+
+- Docs only: DOCUMENTATION.md now shows the facade-first install (facade recommended, direct install kept as the alternative) with the import-path note. The direct install snippets now say 0.1.2. No code changes.
+
+## 0.1.1 — 2026-12-08
+
+- Docs only: README now shows the facade install instructions (`cargo add rupirate --features og-image`). No code changes.
+
 ## 0.1.0 — 2026-12-08
 
 - Initial release.

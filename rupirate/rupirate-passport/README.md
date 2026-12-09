@@ -17,8 +17,21 @@ Inspired by laravel/passport, rebuilt natively in Rust. Your app is the authoriz
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["passport"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features passport
+```
+
+Examples use the facade paths (`rupirate::passport::`). If you installed the crate directly, use `rupirate_passport::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-passport = "0.2.0"
+rupirate-passport = "0.2.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -32,7 +45,7 @@ Register the provider:
 
 ```rust
 use laravel::Application;
-use rupirate_passport::PassportServiceProvider;
+use rupirate::passport::PassportServiceProvider;
 
 Application::configure().with_providers(|providers| {
     providers.add(PassportServiceProvider);
@@ -42,10 +55,11 @@ Application::configure().with_providers(|providers| {
 Then run `migrate` once. The package ships 18 migration files for 13 tables.
 
 ## Quick Start
+The examples below use the rupirate facade, the recommended way to use this package.
 
 ```rust
 use laravel::http::Request;
-use rupirate_passport::{authenticate_with_passport, AccessToken};
+use rupirate::passport::{authenticate_with_passport, AccessToken};
 
 route
     .get("/api/notes", list_notes)

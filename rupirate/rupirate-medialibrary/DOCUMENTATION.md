@@ -54,11 +54,22 @@ The running example in this guide is a `Post` model. The post has id `42`, its i
 
 ## Installation
 
-Install the crate from crates.io:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["medialibrary"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features medialibrary
+```
+
+Examples use the facade paths (`rupirate::medialibrary::`). If you installed the crate directly, use `rupirate_medialibrary::` instead.
 
 ```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-medialibrary = "0.2.0"
+rupirate-medialibrary = "0.2.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -72,7 +83,7 @@ Register the provider, `MediaLibraryServiceProvider` from `src/provider.rs`:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_medialibrary::MediaLibraryServiceProvider);
+    providers.add(rupirate::medialibrary::MediaLibraryServiceProvider);
 });
 ```
 
@@ -93,10 +104,12 @@ The second migration is forward-only and it leaves existing rows untouched. Rows
 
 ## Getting Started
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 Resolve the library from the container and attach the post's hero image. The code in this section lives in `src/library.rs`.
 
 ```rust
-use rupirate_medialibrary::MediaLibrary;
+use rupirate::medialibrary::MediaLibrary;
 
 let library = app.resolve::<MediaLibrary>().await;
 let post_id = 42;
@@ -177,7 +190,7 @@ A conversion is a manipulation chain applied to an image, defined by the `Conver
 The default conversions are `thumb` at 150x150 and `preview` at 800x800. Replace them with `with_conversions` on a library built directly from a config:
 
 ```rust
-use rupirate_medialibrary::{Conversion, MediaLibrary, MediaLibraryConfig};
+use rupirate::medialibrary::{Conversion, MediaLibrary, MediaLibraryConfig};
 
 let config = MediaLibraryConfig {
     disk_root: "storage/app/media".to_string(),
@@ -201,7 +214,7 @@ Duplicate conversion names are dropped, with the first one winning, and empty na
 
 ```rust
 use image::ImageFormat;
-use rupirate_medialibrary::{Conversion, Watermark, WatermarkPosition};
+use rupirate::medialibrary::{Conversion, Watermark, WatermarkPosition};
 
 let mut watermark = Watermark::new(std::fs::read("logo.png")?);
 watermark.position = WatermarkPosition::TopRight;
@@ -299,7 +312,7 @@ The job carries the conversion definitions, not just their names. Its payload ty
 You can dispatch the job yourself:
 
 ```rust
-use rupirate_medialibrary::{GenerateMediaConversions, QueuedConversion};
+use rupirate::medialibrary::{GenerateMediaConversions, QueuedConversion};
 
 let job = GenerateMediaConversions {
     media_id: media.id,
@@ -373,7 +386,7 @@ The `disk` column on the row records where the file lives. It holds the configur
 A collection carries rules for one named group of a model's media. The rules live in `src/collections.rs` and they are enforced in `add_media`.
 
 ```rust
-use rupirate_medialibrary::Collection;
+use rupirate::medialibrary::Collection;
 
 let library = MediaLibrary::new(&config).with_collections(vec![
     Collection::new("images")
@@ -532,7 +545,7 @@ Listen with a plain async function and register it with `with_events`:
 
 ```rust
 use laravel::event::Event;
-use rupirate_medialibrary::{MediaAdded, MediaDeleted};
+use rupirate::medialibrary::{MediaAdded, MediaDeleted};
 
 async fn on_media_added(event: Event<MediaAdded>) {
     // e.g. index the new media for search, or warm a CDN cache.
@@ -575,7 +588,7 @@ The crate ships a `Default*` implementation of each trait, and the defaults repr
 Implement `url` to build the public URL of a media file or one of its conversions. The `file_name` argument is the already-resolved stored file name, so a conversion's extension matches its bytes, and `conversion` is the conversion name when the URL is for a conversion, else `None`.
 
 ```rust
-use rupirate_medialibrary::{Media, UrlGenerator};
+use rupirate::medialibrary::{Media, UrlGenerator};
 
 struct CdnUrlGenerator;
 
@@ -595,7 +608,7 @@ The URL generator does not percent-encode the file name itself. The default gene
 Implement `media_dir` and `conversions_dir` to lay media files out under a disk root. Both methods receive the root and the media id, and they return the directory for that media.
 
 ```rust
-use rupirate_medialibrary::PathGenerator;
+use rupirate::medialibrary::PathGenerator;
 use std::path::{Path, PathBuf};
 
 struct NestedPathGenerator;
@@ -620,7 +633,7 @@ Custom paths must stay under their disk root. The library refuses a media direct
 Implement `file_name` for the stored original and `conversion_file_name` for conversions. The conversion method receives the conversion, the original file name, and the original MIME type, so it can build an extension that matches the output bytes.
 
 ```rust
-use rupirate_medialibrary::{Conversion, FileNameGenerator, Media};
+use rupirate::medialibrary::{Conversion, FileNameGenerator, Media};
 
 struct PrefixedFileNameGenerator;
 
@@ -684,7 +697,7 @@ let library = MediaLibrary::new(&config).with_image_optimizer(|bytes| bytes.to_v
 The hook is a plain closure, and the crate takes no dependency on any optimizer package. Wire the workspace's `rupirate-image-optimizer` crate into it from your application. That crate's `OptimizerChain::optimize` works on a file path, not on bytes, so the closure must round-trip through a temp file. It also picks its tool by file extension, while the hook receives bytes only, so the closure must detect the format itself first:
 
 ```rust
-use rupirate_image_optimizer::OptimizerChain;
+use rupirate::image_optimizer::OptimizerChain;
 
 fn extension_for(bytes: &[u8]) -> &'static str {
     if bytes.starts_with(&[0xFF, 0xD8]) {

@@ -92,11 +92,24 @@ The service lives in `src/passport.rs`. The `Passport` struct is what your code 
 
 ### Add the dependency
 
-Add the crate to your app's `Cargo.toml` from crates.io:
+Add the crate to your app's `Cargo.toml` through the rupirate facade (recommended - one dependency, enable only what you need):
+
+```toml
+rupirate = { version = "0.2", features = ["passport"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features passport
+```
+
+Examples use the facade paths (`rupirate::passport::`). If you installed the crate directly, use `rupirate_passport::` instead.
+
+Or install the crate directly from crates.io:
 
 ```toml
 [dependencies]
-rupirate-passport = "0.2.0"
+rupirate-passport = "0.2.3"
 ```
 
 Or, from a local checkout of <https://github.com/SaadMajeed565/rupirate>, use the path dependency:
@@ -114,7 +127,7 @@ The provider lives in `src/provider.rs`. Register it in your app:
 
 ```rust
 use laravel::Application;
-use rupirate_passport::PassportServiceProvider;
+use rupirate::passport::PassportServiceProvider;
 
 Application::configure().with_providers(|providers| {
     providers.add(PassportServiceProvider);
@@ -162,6 +175,7 @@ PASSPORT_ISSUER=https://auth.example.com
 The default is `http://localhost:8000`. That works on your machine, but a token stamped with `http://localhost:8000` gets turned away anywhere else.
 
 ## Getting Started
+The examples below use the rupirate facade, the recommended way to use this package.
 
 ### Create your first client
 
@@ -183,7 +197,7 @@ The middleware lives in `src/middleware.rs`. Put `authenticate_with_passport` on
 
 ```rust
 use laravel::http::Request;
-use rupirate_passport::{authenticate_with_passport, AccessToken};
+use rupirate::passport::{authenticate_with_passport, AccessToken};
 
 route
     .get("/api/notes", list_notes)
@@ -206,7 +220,7 @@ For a script or a test, issue a personal access token from code. The method live
 
 ```rust
 use laravel::container::Inject;
-use rupirate_passport::Passport;
+use rupirate::passport::Passport;
 
 pub async fn issue(passport: Inject<Passport>) -> laravel::Result<String> {
     let pair = passport
@@ -805,7 +819,7 @@ $ curl -X POST https://auth.example.com/oauth/bc-authorize \
 A row appears in `oauth_ciba_requests` with the auth request id. Your app authenticates the user out of band. Register the hook that answers whether the user approved:
 
 ```rust
-use rupirate_passport::CibaDecision;
+use rupirate::passport::CibaDecision;
 
 let passport = passport.with_ciba_authenticator(|request| async move {
     // STUB: look the user up by the login hint (for example, an email) and
@@ -899,7 +913,7 @@ The authorize parameters `prompt`, `max_age`, and `acr_values` are listed in [Se
 The middleware lives in `src/middleware.rs`. Put `authenticate_with_passport` on the routes that need a token:
 
 ```rust
-use rupirate_passport::{authenticate_with_passport, AccessToken};
+use rupirate::passport::{authenticate_with_passport, AccessToken};
 use laravel::http::Request;
 
 route
@@ -915,7 +929,7 @@ The middleware puts the checked `AccessToken` in the request extensions. The str
 
 ```rust
 use laravel::http::{Request, Response};
-use rupirate_passport::AccessToken;
+use rupirate::passport::AccessToken;
 
 pub async fn list_notes(request: Request) -> laravel::Result<Response> {
     let token = request
@@ -947,7 +961,7 @@ pub async fn list_notes(request: Request) -> laravel::Result<Response> {
 `require_passport_scope` takes a `String` and runs after `authenticate_with_passport`:
 
 ```rust
-use rupirate_passport::require_passport_scope;
+use rupirate::passport::require_passport_scope;
 
 route
     .post("/api/notes", create_note)
@@ -1039,7 +1053,7 @@ let client = passport
 For per-client settings, use `create_client_with_options` (or `create_public_client_with_options`):
 
 ```rust
-use rupirate_passport::ClientOptions;
+use rupirate::passport::ClientOptions;
 
 let (client, secret) = passport
     .create_client_with_options(
@@ -1071,7 +1085,7 @@ passport.update_client(1, Some("Web App".into()), None).await?;
 `list_clients` reads the client's rows out of `oauth_clients`. `update_client` changes the name and redirect URIs on the row. To change per-client settings, token lifetimes or allowed scopes, use `update_client_options`:
 
 ```rust
-use rupirate_passport::ClientOptions;
+use rupirate::passport::ClientOptions;
 
 passport
     .update_client_options(
@@ -1250,7 +1264,7 @@ Each one reads out of the database, clients from `oauth_clients`, tokens from `o
 The audit methods live in `src/passport.rs` (`record_audit`, `list_audit_events`). Every important event goes into `oauth_audit_log`: client created, token issued, token revoked, consent given, consent revoked, family revoked on reuse, client revoked, token family revoked, and all of a user's tokens revoked. Read it from code:
 
 ```rust
-use rupirate_passport::AuditFilter;
+use rupirate::passport::AuditFilter;
 
 let events = passport
     .list_audit_events(
@@ -1293,11 +1307,11 @@ A resource server that only validates tokens, with no database and no server cod
 
 ```toml
 [dependencies]
-rupirate-passport = { version = "0.1", default-features = false, features = ["verify-only"] }
+rupirate-passport = { version = "0.2", default-features = false, features = ["verify-only"] }
 ```
 
 ```rust
-use rupirate_passport::verify::JwtVerifier;
+use rupirate::passport::verify::JwtVerifier;
 
 let verifier = JwtVerifier::from_jwks_url("https://auth.example.com/.well-known/jwks.json")
     .unwrap()
@@ -1309,7 +1323,7 @@ assert_eq!(claims.client_id, "42");
 Or introspect an opaque token at the server with `verify::IntrospectionClient`:
 
 ```rust
-use rupirate_passport::verify::IntrospectionClient;
+use rupirate::passport::verify::IntrospectionClient;
 
 let client = IntrospectionClient::new(
     "https://auth.example.com/oauth/introspect",
@@ -1387,7 +1401,7 @@ Hooks live on the `Passport` service in `src/passport.rs`. They are how your app
 
 ```rust
 use laravel::Application;
-use rupirate_passport::Passport;
+use rupirate::passport::Passport;
 use serde_json::json;
 
 Application::configure()
@@ -1447,7 +1461,7 @@ The token is a real row in `oauth_access_tokens`, so your route sees a real toke
 You can also test with a real flow. Create a client and a user, then call the service directly:
 
 ```rust
-use rupirate_passport::{Passport, PassportConfig};
+use rupirate::passport::{Passport, PassportConfig};
 
 let passport = Passport::new(PassportConfig::default());
 let (client, _secret) = passport

@@ -34,11 +34,22 @@ Your running example through this guide is an online store called Acme. You send
 
 ## Installation
 
-Add the crate to your `Cargo.toml`:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["mailcoach_mailer"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features mailcoach_mailer
+```
+
+Examples use the facade paths (`rupirate::mailcoach_mailer::`). If you installed the crate directly, use `rupirate_mailcoach_mailer::` instead.
 
 ```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-mailcoach-mailer = "0.1.0"
+rupirate-mailcoach-mailer = "0.1.3"
 ```
 
 Or use a local checkout:
@@ -52,13 +63,15 @@ Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_mailcoach_mailer::MailcoachMailerServiceProvider);
+    providers.add(rupirate::mailcoach_mailer::MailcoachMailerServiceProvider);
 })
 ```
 
 The provider registers a `mailcoach` mailer backed by `MailcoachTransport`. It reads `MAILCOACH_DOMAIN`, `MAILCOACH_API_TOKEN`, and `MAILCOACH_API_BASE_URL` from the environment. A missing domain or token fails the first send, not boot, because the transport is built lazily when the mailer is first used.
 
 ## Getting Started
+
+The examples below use the rupirate facade, the recommended way to use this package.
 
 Send your first mail with an ordinary mailable:
 
@@ -132,7 +145,7 @@ The framework validates addresses and renders views before the transport sees th
 
 ```rust
 use laravel::mail::{Mailable, Message};
-use rupirate_mailcoach_mailer::MailcoachOptions;
+use rupirate::mailcoach_mailer::MailcoachOptions;
 
 impl Mailable for OrderShipped {
     fn build(&self) -> laravel::Result<Message> {
@@ -151,7 +164,7 @@ Create the saved mail first in the Mailcoach interface under Transactional, Emai
 You fill a template's placeholders with `replacement`. Keys are literal placeholder names, such as `first_name` for `::first_name::` in the template, and values are any JSON value, including objects and arrays.
 
 ```rust
-use rupirate_mailcoach_mailer::MailcoachOptions;
+use rupirate::mailcoach_mailer::MailcoachOptions;
 
 let options = MailcoachOptions::new("order-shipped")
     .replacement("first_name", "Jane")
@@ -310,7 +323,7 @@ A domain with a scheme prefix, such as `https://my-app.mailcoach.app`, still wor
 You can build the transport directly when you need a custom timeout:
 
 ```rust
-use rupirate_mailcoach_mailer::MailcoachTransport;
+use rupirate::mailcoach_mailer::MailcoachTransport;
 use std::time::Duration;
 
 let transport = MailcoachTransport::new("my-app.mailcoach.app", "token", "")

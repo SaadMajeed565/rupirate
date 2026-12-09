@@ -2,7 +2,18 @@
 
 All notable changes to `rupirate-medialibrary` will be documented in this file.
 
-## Unreleased
+## 0.2.3 — 2026-12-08
+
+- Docs only: code examples now use the facade paths (`rupirate::medialibrary::`) and the docs recommend the facade. No code changes.
+
+## 0.2.2 — 2026-12-08
+
+- Docs only: DOCUMENTATION.md now shows the facade-first install (facade recommended, direct install kept as the alternative) with the import-path note. The direct install snippets now say 0.2.2. No code changes.
+
+## 0.2.1 — 2026-12-08
+
+- Docs only: README now shows the facade install instructions (`cargo add rupirate --features medialibrary`). No code changes.
+
 
 ## 0.2.0 — 2026-12-06
 

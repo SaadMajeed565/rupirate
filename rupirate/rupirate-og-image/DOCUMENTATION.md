@@ -42,8 +42,21 @@ The running example in this guide is a blog post. The post is titled "How Counti
 You add the crate to your `Cargo.toml` and register the provider.
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["og_image"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features og_image
+```
+
+Examples use the facade paths (`rupirate::og_image::`). If you installed the crate directly, use `rupirate_og_image::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-og-image = "0.1.0"
+rupirate-og-image = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -55,7 +68,7 @@ rupirate-og-image = { path = "../rupirate-og-image" }
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_og_image::OgImageServiceProvider);
+    providers.add(rupirate::og_image::OgImageServiceProvider);
 })
 ```
 
@@ -63,10 +76,12 @@ The provider registers the configured `OgImage` service, the `OgImageConfig` sec
 
 ## Getting Started
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 You build an image, cache it, and put its meta tags in the page head.
 
 ```rust
-use rupirate_og_image::OgImage;
+use rupirate::og_image::OgImage;
 
 let og = OgImage::new()
     .title("How Counting Started")
@@ -84,7 +99,7 @@ The builder in `src/og_image.rs` renders in memory. You pick the format per call
 ### PNG, JPEG, and WebP
 
 ```rust
-use rupirate_og_image::OgImage;
+use rupirate::og_image::OgImage;
 
 let og = OgImage::new().title("How Counting Started");
 let png = og.render_png()?;
@@ -165,7 +180,7 @@ You read the current settings back with `get_title`, `get_subtitle`, `get_width`
 The output format is `OutputFormat` in `src/og_image.rs`: `Png`, `Jpeg`, `WebP`, or `Svg`. You parse a name with `OutputFormat::from_name`, which accepts `png`, `jpg` and `jpeg`, `webp`, and `svg`, case-insensitively.
 
 ```rust
-use rupirate_og_image::OutputFormat;
+use rupirate::og_image::OutputFormat;
 
 assert_eq!(OutputFormat::from_name("JPG"), Some(OutputFormat::Jpeg));
 assert_eq!(OutputFormat::Jpeg.extension(), "jpg");
@@ -351,7 +366,7 @@ You use the configured values by injecting the service, which is built from the 
 
 ```rust
 use laravel::container::Inject;
-use rupirate_og_image::OgImage;
+use rupirate::og_image::OgImage;
 
 async fn og(og: Inject<OgImage>) -> laravel::http::Response {
     let png = (*og).clone().title("My Post").render_png().unwrap();

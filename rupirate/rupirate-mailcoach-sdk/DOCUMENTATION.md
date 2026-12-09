@@ -39,11 +39,22 @@ Your running example through this guide is a newsletter. You have a list called 
 
 ## Installation
 
-Add the crate to your `Cargo.toml`:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["mailcoach_sdk"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features mailcoach_sdk
+```
+
+Examples use the facade paths (`rupirate::mailcoach_sdk::`). If you installed the crate directly, use `rupirate_mailcoach_sdk::` instead.
 
 ```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-mailcoach-sdk = "0.1.0"
+rupirate-mailcoach-sdk = "0.1.3"
 ```
 
 Or use a local checkout:
@@ -57,7 +68,7 @@ Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_mailcoach_sdk::MailcoachSdkServiceProvider);
+    providers.add(rupirate::mailcoach_sdk::MailcoachSdkServiceProvider);
 })
 ```
 
@@ -65,10 +76,12 @@ Then inject `Mailcoach` wherever you need it. The provider builds the client fro
 
 ## Getting Started
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 Build a client directly when you are outside an app, for example in a test or a script:
 
 ```rust
-use rupirate_mailcoach_sdk::Mailcoach;
+use rupirate::mailcoach_sdk::Mailcoach;
 
 let mailcoach = Mailcoach::new("api-token", "https://my-app.mailcoach.app/api");
 ```
@@ -78,7 +91,7 @@ The base URL may omit the `/api` suffix; the client appends it when missing. You
 List your email lists:
 
 ```rust
-use rupirate_mailcoach_sdk::ListOptions;
+use rupirate::mailcoach_sdk::ListOptions;
 
 let lists = mailcoach.email_lists(&ListOptions::default()).await?;
 for list in &lists.data {
@@ -141,7 +154,7 @@ A `Tag` carries its UUID, name, list UUID, and timestamps.
 The methods in this section live in `src/client.rs`; the resource lives in `src/resources.rs`.
 
 ```rust
-use rupirate_mailcoach_sdk::CreateSubscriber;
+use rupirate::mailcoach_sdk::CreateSubscriber;
 
 let subscribers = mailcoach
     .subscribers("list-uuid", &ListOptions::default())
@@ -196,7 +209,7 @@ Adding tags keeps the tags the subscriber already has. Removing tags touches onl
 The methods in this section live in `src/client.rs`; the resource lives in `src/resources.rs`.
 
 ```rust
-use rupirate_mailcoach_sdk::CreateCampaign;
+use rupirate::mailcoach_sdk::CreateCampaign;
 
 let campaigns = mailcoach.campaigns(&ListOptions::default()).await?;
 let campaign = mailcoach.campaign("campaign-uuid").await?;
@@ -331,7 +344,7 @@ The options type lives in `src/options.rs`; pagination lives in `src/client.rs` 
 ### List options
 
 ```rust
-use rupirate_mailcoach_sdk::ListOptions;
+use rupirate::mailcoach_sdk::ListOptions;
 
 let options = ListOptions::default()
     .page(2)
@@ -393,7 +406,7 @@ URIs are relative to the API base, or absolute URLs inside the API origin and pa
 The error types live in `src/error.rs`. Every fallible client method returns `Result<T, Error>`. `Error` converts into `laravel::Error` with `?`, so handlers keep working unchanged.
 
 ```rust
-use rupirate_mailcoach_sdk::{ApiErrorKind, Error};
+use rupirate::mailcoach_sdk::{ApiErrorKind, Error};
 
 match mailcoach.campaign("campaign-uuid").await {
     Ok(campaign) => println!("{}", campaign.name),

@@ -16,8 +16,21 @@ You manage email lists, subscribers, campaigns, templates, automation mails, and
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["mailcoach_sdk"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features mailcoach_sdk
+```
+
+Examples use the facade paths (`rupirate::mailcoach_sdk::`). If you installed the crate directly, use `rupirate_mailcoach_sdk::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-mailcoach-sdk = "0.1.0"
+rupirate-mailcoach-sdk = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -31,14 +44,16 @@ Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_mailcoach_sdk::MailcoachSdkServiceProvider);
+    providers.add(rupirate::mailcoach_sdk::MailcoachSdkServiceProvider);
 })
 ```
 
 ## Quick Start
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 ```rust
-use rupirate_mailcoach_sdk::{CreateSubscriber, ListOptions, Mailcoach};
+use rupirate::mailcoach_sdk::{CreateSubscriber, ListOptions, Mailcoach};
 
 let mailcoach = app.resolve::<Mailcoach>().await;
 
