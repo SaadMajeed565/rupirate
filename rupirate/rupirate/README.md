@@ -8,7 +8,7 @@ rupirate is the front door to the rupirate packages. It re-exports every package
 
 ## Features
 
-- One dependency for all 37 rupirate packages, each behind its own feature.
+- One dependency for all 38 rupirate packages, each behind its own feature.
 - `rupirate::sanctum`, `rupirate::passport`, and the rest resolve to the real crates.
 - Nothing enabled by default, so a bare dependency costs nothing.
 - No `all` feature, so nothing can pull in the whole ecosystem by accident.
@@ -23,7 +23,7 @@ Add the crate from crates.io, with the features you need:
 
 ```toml
 [dependencies]
-rupirate = { version = "0.2", features = ["sanctum", "medialibrary"] }
+rupirate = { version = "0.2.1", features = ["sanctum", "medialibrary"] }
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -37,7 +37,7 @@ rupirate = { path = "../rupirate", features = ["sanctum"] }
 
 ```toml
 [dependencies]
-rupirate = { version = "0.2", features = ["sanctum"] }
+rupirate = { version = "0.2.1", features = ["sanctum"] }
 ```
 
 ```rust
@@ -69,10 +69,10 @@ The guide lists every module, its feature, its crate, and its version.
 
 ## Limitations
 
-- No feature is enabled by default: a bare `rupirate = "0.2"` dependency gives you no package at all.
+- No feature is enabled by default: a bare `rupirate = "0.2.1"` dependency gives you no package at all.
 - There is no `all` feature: you enable each package by name.
-- `rupirate-socialite` is not included: it was removed from the workspace because core OAuth login is framework-provided.
-- The facade version (0.2.0) is not the version of the packages inside it: sanctum is 0.3.0, tenancy is 0.4.0, most others are 0.1.0.
+- The `socialite` feature resolves from crates.io (`rupirate-socialite` 0.2.2), not from the workspace checkout, so a path checkout of the repo still fetches it from the registry.
+- The facade version (0.2.1) is not the version of the packages inside it: sanctum is 0.3.0, tenancy is 0.4.0, most others are 0.1.0.
 - Enabling a feature pulls in that package's own dependencies: enabling `sanctum` also brings in the database backend it stores tokens in.
 - Docs.rs builds this crate with all features on, so its docs list every module.
 

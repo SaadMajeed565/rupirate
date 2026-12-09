@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.3 — 2026-12-08
+
+- Docs only: all code examples now use the facade paths (`rupirate::tenancy::`); the import-path note now says direct installs use `rupirate_tenancy::`.
+
+## 0.4.2 — 2026-12-08
+
+- Docs only: DOCUMENTATION.md now shows the facade install instructions first, with the direct install as the alternative.
+
+## 0.4.1 — 2026-12-08
+
+- Docs only: README now shows the facade install instructions.
+
 ## 0.4.0 — 2026-12-07
 
 - Laravel Rust 0.2 support: the framework dependency moves from 0.1 to

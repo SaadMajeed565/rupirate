@@ -13,7 +13,6 @@
 - [Using a Module](#using-a-module)
 - [Using Individual Crates Instead](#using-individual-crates-instead)
 - [Versioning](#versioning)
-- [What Is Not Included](#what-is-not-included)
 - [Configuration](#configuration)
 - [Limitations](#limitations)
 - [License](#license)
@@ -36,7 +35,7 @@ Install the crate from crates.io, with the features you need:
 
 ```toml
 [dependencies]
-rupirate = { version = "0.2", features = ["sanctum", "medialibrary"] }
+rupirate = { version = "0.2.1", features = ["sanctum", "medialibrary"] }
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -65,7 +64,7 @@ Each feature enables exactly one module. The table in [The Modules](#the-modules
 
 ```toml
 [dependencies]
-rupirate = { version = "0.2", features = ["sanctum"] }
+rupirate = { version = "0.2.1", features = ["sanctum"] }
 ```
 
 ```rust
@@ -80,14 +79,14 @@ The default feature set is empty. A bare dependency enables no package at all:
 
 ```toml
 [dependencies]
-rupirate = "0.2"
+rupirate = "0.2.1"
 ```
 
 This compiles, and the crate contains no modules. Any `use rupirate::sanctum` in your code then fails to compile, which tells you the feature is missing. You add the feature and the module appears.
 
 ### No All Feature
 
-There is deliberately no `all` feature. You cannot pull in the whole ecosystem with one word. This is a design choice, not an omission: the ecosystem is 37 packages, and a single switch for all of them would let one line download Stripe, image libraries, Excel, PDF tools, and everything else for an app that only wanted tokens.
+There is deliberately no `all` feature. You cannot pull in the whole ecosystem with one word. This is a design choice, not an omission: the ecosystem is 38 packages, and a single switch for all of them would let one line download Stripe, image libraries, Excel, PDF tools, and everything else for an app that only wanted tokens.
 
 Feature unification still applies the way Cargo always applies it. If one crate in your dependency tree enables `sanctum` and another enables `passport`, your build gets both. Unification only combines features somebody already requested. It never switches on a feature nobody asked for.
 
@@ -129,6 +128,7 @@ Every module, its feature, its crate, and its current version:
 | `simple_excel` | `simple_excel` | `rupirate-simple-excel` | 0.1.0 | Simple spreadsheet read/write: CSV, XLSX, XLS, and ODS |
 | `site_search` | `site_search` | `rupirate-site-search` | 0.1.0 | Site search: index pages and models in an in-memory inverted index |
 | `sitemap` | `sitemap` | `rupirate-sitemap` | 0.1.0 | XML sitemaps: urlsets and sitemap indexes by hand or by crawling |
+| `socialite` | `socialite` | `rupirate-socialite` | 0.2.2 | OAuth login: Google, GitHub, Microsoft and Facebook drivers, redirect and callback routes |
 | `spatie_image` | `spatie_image` | `rupirate-spatie-image` | 0.1.0 | Image manipulation with a Spatie-style fluent API |
 | `spreadsheet_ods` | `spreadsheet_ods` | `rupirate-spreadsheet-ods` | 0.1.0 | ODS spreadsheet read/write |
 | `ssl_certificate` | `ssl_certificate` | `rupirate-ssl-certificate` | 0.1.0 | Fetch and validate SSL certificates for a host |
@@ -174,13 +174,9 @@ The result is the same code, reached by the direct path. Use the facade when you
 
 ## Versioning
 
-The facade version is not the version of the packages inside it. The facade is 0.2.0. Inside it, sanctum is 0.3.0, tenancy is 0.4.0, passport and medialibrary are 0.2.0, and the rest are 0.1.0. The table in [The Modules](#the-modules) lists the current version of each one.
+The facade version is not the version of the packages inside it. The facade is 0.2.1. Inside it, sanctum is 0.3.0, tenancy is 0.4.0, passport and medialibrary are 0.2.0, socialite is 0.2.2, and the rest are 0.1.0. The table in [The Modules](#the-modules) lists the current version of each one.
 
 The facade depends on each package with a version range, not a pin. A patch release of a package (0.3.0 to 0.3.1) flows in without a new facade release, because the range accepts it. A minor bump (0.3.0 to 0.4.0) needs a new facade release, because the range no longer matches. When the facade ships a new version, its changelog lists which package versions it picks up.
-
-## What Is Not Included
-
-`rupirate-socialite` is not a module here. It was removed from the workspace because core OAuth login for Google, GitHub, and Microsoft is framework-provided, and the crate is not part of the kept set. It stays published as 0.2.2 on crates.io for existing users, but the facade does not re-export it. If you need it, depend on `rupirate-socialite` directly.
 
 ## Configuration
 
@@ -188,7 +184,7 @@ This crate has no configuration of its own and reads no env vars. Each package k
 
 ## Limitations
 
-- No feature is enabled by default. A bare `rupirate = "0.2"` dependency gives you no package at all, and any `use rupirate::sanctum` fails to compile until you add the feature.
+- No feature is enabled by default. A bare `rupirate = "0.2.1"` dependency gives you no package at all, and any `use rupirate::sanctum` fails to compile until you add the feature.
 - There is no `all` feature. You enable each package by name.
 - The facade adds no API of its own. Anything you cannot do through a package's own API, you cannot do through the facade either.
 - Enabling a feature pulls in that package's own dependencies. Enabling `sanctum` also brings in the database backend it stores tokens in, and enabling `cashier` brings in the Stripe client.

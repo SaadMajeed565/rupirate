@@ -6,7 +6,7 @@
 //! whole ecosystem:
 //!
 //! ```toml
-//! rupirate = { version = "0.2", features = ["sanctum", "passport"] }
+//! rupirate = { version = "0.2.1", features = ["sanctum", "passport"] }
 //! ```
 //!
 //! ```ignore
@@ -15,7 +15,7 @@
 //!
 //! Nothing is enabled by default. Each package sits behind its own
 //! feature, named after the package, so you only download and compile
-//! what you ask for. A bare `rupirate = "0.2"` dependency enables no
+//! what you ask for. A bare `rupirate = "0.2.1"` dependency enables no
 //! package at all. There is deliberately no `all` feature.
 //!
 //! Every package still works on its own as its own crate
@@ -139,6 +139,22 @@ pub use rupirate_site_search as site_search;
 
 #[cfg(feature = "sitemap")]
 pub use rupirate_sitemap as sitemap;
+
+/// OAuth login, in the Socialite style. Google, GitHub, Microsoft and
+/// Facebook drivers, with redirect and callback routes.
+///
+/// ```
+/// use rupirate::socialite::{Socialite, SocialiteConfig};
+///
+/// let config = SocialiteConfig {
+///     routes: true,
+///     prefix: "/auth".to_owned(),
+/// };
+/// let socialite = Socialite::new(config);
+/// assert!(socialite.routes_enabled());
+/// ```
+#[cfg(feature = "socialite")]
+pub use rupirate_socialite as socialite;
 
 #[cfg(feature = "spatie_image")]
 pub use rupirate_spatie_image as spatie_image;

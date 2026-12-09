@@ -3,7 +3,7 @@ name = "rupirate"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
@@ -56,6 +56,7 @@ rupirate-settings = { version = "0.1", path = "../rupirate-settings", optional =
 rupirate-simple-excel = { version = "0.1", path = "../rupirate-simple-excel", optional = true }
 rupirate-site-search = { version = "0.1", path = "../rupirate-site-search", optional = true }
 rupirate-sitemap = { version = "0.1", path = "../rupirate-sitemap", optional = true }
+rupirate-socialite = { version = "0.2.2", optional = true }
 rupirate-spatie-image = { version = "0.1", path = "../rupirate-spatie-image", optional = true }
 rupirate-spreadsheet-ods = { version = "0.1", path = "../rupirate-spreadsheet-ods", optional = true }
 rupirate-ssl-certificate = { version = "0.1", path = "../rupirate-ssl-certificate", optional = true }
@@ -63,7 +64,7 @@ rupirate-suspicious-login = { version = "0.1", path = "../rupirate-suspicious-lo
 rupirate-tenancy = { version = "0.4", path = "../rupirate-tenancy", optional = true }
 
 # Nothing is enabled by default. Enable only the features you need:
-# `rupirate = { version = "0.2", features = ["sanctum"] }`.
+# `rupirate = { version = "0.2.1", features = ["sanctum"] }`.
 # There is deliberately no `all` feature.
 [features]
 default = []
@@ -99,6 +100,7 @@ settings = ["dep:rupirate-settings"]
 simple_excel = ["dep:rupirate-simple-excel"]
 site_search = ["dep:rupirate-site-search"]
 sitemap = ["dep:rupirate-sitemap"]
+socialite = ["dep:rupirate-socialite"]
 spatie_image = ["dep:rupirate-spatie-image"]
 spreadsheet_ods = ["dep:rupirate-spreadsheet-ods"]
 ssl_certificate = ["dep:rupirate-ssl-certificate"]

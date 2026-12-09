@@ -56,11 +56,24 @@ This guide uses one example throughout: tenant `acme`, with domain `acme.example
 
 ## Installation
 
-The provider lives in `src/provider.rs`. Add the crate to your `Cargo.toml`:
+The provider lives in `src/provider.rs`.
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["tenancy"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features tenancy
+```
+
+Examples use the facade paths (`rupirate::tenancy::`). If you installed the crate directly, use `rupirate_tenancy::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-tenancy = "0.4.0"
+rupirate-tenancy = "0.4.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -74,7 +87,7 @@ Register the provider in your application:
 
 ```rust
 use laravel::Application;
-use rupirate_tenancy::TenancyServiceProvider;
+use rupirate::tenancy::TenancyServiceProvider;
 
 Application::configure().with_providers(|providers| {
     providers.add(TenancyServiceProvider);
@@ -95,12 +108,13 @@ The package ships 2 migration files:
 Run `migrate` once. The migrations run on the central database.
 
 ## Getting Started
+The examples below use the rupirate facade, the recommended way to use this package.
 
 The service lives in `src/tenancy.rs`. Resolve it from the container, create the tenant, and attach the middleware to the routes that serve tenants:
 
 ```rust
 use laravel::resolve;
-use rupirate_tenancy::{IdentifyTenant, Tenancy};
+use rupirate::tenancy::{IdentifyTenant, Tenancy};
 
 let tenancy = resolve::<Tenancy>().await?;
 
@@ -136,7 +150,7 @@ The row lands on the central connection even when the ambient default connection
 The validation lives in `src/tenancy.rs` (`validate_tenant_id`). An id must be a lowercase slug: `[a-z0-9][a-z0-9_-]*`, at most 64 characters. The first character must be a lowercase letter or digit.
 
 ```rust
-use rupirate_tenancy::validate_tenant_id;
+use rupirate::tenancy::validate_tenant_id;
 
 validate_tenant_id("acme-1_x")?;
 ```
@@ -148,7 +162,7 @@ The call returns an error for an empty id, `.`, `..`, `/`, `\`, `:`, whitespace,
 The URL rules live in `src/tenancy.rs` (`validate_tenant_database_url`). A SQLite file URL must resolve under the configured database directory (`TENANCY_DATABASE_DIRECTORY`, default `storage/app/tenants`), and it must never name another tenant's database file.
 
 ```rust
-use rupirate_tenancy::CreateOptions;
+use rupirate::tenancy::CreateOptions;
 
 let tenant = tenancy
     .create_with_options(
@@ -209,7 +223,7 @@ The slug validation applies to every id, however produced, and a generated id is
 The middleware lives in `src/middleware.rs`. `IdentifyTenant` reads the strategy from `TENANCY_IDENTIFICATION` (default `domain`) and resolves the request's tenant before the handler runs:
 
 ```rust
-use rupirate_tenancy::IdentifyTenant;
+use rupirate::tenancy::IdentifyTenant;
 
 route.middleware(IdentifyTenant).group(|route| {
     route.get("/dashboard", dashboard::show);
@@ -303,7 +317,7 @@ Hosts listed in `TENANCY_CENTRAL_DOMAINS` or `TENANCY_EXEMPT_DOMAINS` still run 
 The helper lives in `src/middleware.rs` (`tenant_group`, `RequireTenant`). `tenant_group` attaches `IdentifyTenant` followed by `RequireTenant` in one call, so the group's routes serve only when a tenant is identified:
 
 ```rust
-use rupirate_tenancy::tenant_group;
+use rupirate::tenancy::tenant_group;
 
 tenant_group(route, |route| {
     route.get("/dashboard", dashboard::show);
@@ -313,7 +327,7 @@ tenant_group(route, |route| {
 A request with no tenant identified aborts with a 404 instead of running as central. That is the per-route opt-in for fail-closed behaviour: it aborts an unidentified request even when the global `TENANCY_FAIL_CLOSED` flag is off, so central routes that share the same `IdentifyTenant` middleware keep working while tenant-only groups stay closed. `RequireTenant` reads the current tenant from the request context, so it only sees a tenant when `IdentifyTenant` ran first and identified one. Attach it after `IdentifyTenant` when you write the two middleware calls by hand:
 
 ```rust
-use rupirate_tenancy::{IdentifyTenant, RequireTenant};
+use rupirate::tenancy::{IdentifyTenant, RequireTenant};
 
 route
     .middleware(IdentifyTenant)
@@ -438,7 +452,7 @@ While tenant `acme` is current, the path `invoices/1.pdf` is stored as `tenants/
 The store lives in `src/store.rs` (`TenantStore`). It is a string key-value store on a lazily created `tenant_data` table (`key TEXT PRIMARY KEY, value TEXT`) in the current tenant's database, created with `CREATE TABLE IF NOT EXISTS` on first use. Each tenant's table lives in its own database file, so tenants can never read each other's values, and deleting a tenant's database deletes its stored data with it.
 
 ```rust
-use rupirate_tenancy::TenantStore;
+use rupirate::tenancy::TenantStore;
 
 let store = TenantStore::new(&tenancy);
 store.put("onboarding_step", "2").await?;
@@ -462,7 +476,7 @@ The wrapper lives in `src/session.rs` (`TenantSession`). It wraps the framework'
 
 ```rust
 use laravel::session::Session;
-use rupirate_tenancy::TenantSession;
+use rupirate::tenancy::TenantSession;
 
 async fn store(session: Session) -> Redirect {
     let session = TenantSession::from_session(session);
@@ -548,7 +562,7 @@ A listener takes the event struct. Register it in your application with the fram
 
 ```rust
 use laravel::event::Event;
-use rupirate_tenancy::events::TenantCreated;
+use rupirate::tenancy::events::TenantCreated;
 
 #[laravel::event::listener]
 async fn on_tenant_created(event: Event<TenantCreated>) {

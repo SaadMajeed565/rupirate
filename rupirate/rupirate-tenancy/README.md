@@ -18,8 +18,21 @@ Inspired by stancl/tenancy for Laravel PHP, rebuilt natively in Rust. Tenants li
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["tenancy"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features tenancy
+```
+
+Examples use the facade paths (`rupirate::tenancy::`). If you installed the crate directly, use `rupirate_tenancy::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-tenancy = "0.4.0"
+rupirate-tenancy = "0.4.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -33,7 +46,7 @@ Register the provider:
 
 ```rust
 use laravel::Application;
-use rupirate_tenancy::TenancyServiceProvider;
+use rupirate::tenancy::TenancyServiceProvider;
 
 Application::configure().with_providers(|providers| {
     providers.add(TenancyServiceProvider);
@@ -43,10 +56,11 @@ Application::configure().with_providers(|providers| {
 Then run `migrate` once. The provider registers the `tenants` and `tenant_domains` table migrations, so they run on the central database.
 
 ## Quick Start
+The examples below use the rupirate facade, the recommended way to use this package.
 
 ```rust
 use laravel::resolve;
-use rupirate_tenancy::Tenancy;
+use rupirate::tenancy::Tenancy;
 
 let tenancy = resolve::<Tenancy>().await?;
 
