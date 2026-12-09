@@ -1,0 +1,1726 @@
+warning: variable does not need to be mutable
+  --> rupirate-spreadsheet-ods/src/lib.rs:94:13
+   |
+94 |         let mut content = archive
+   |             ----^^^^^^^
+   |             |
+   |             help: remove this `mut`
+   |
+   = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `in_table` is never read
+   --> rupirate-spreadsheet-ods/src/lib.rs:350:25
+    |
+350 |                         in_table = false;
+    |                         ^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: `rupirate-spreadsheet-ods` (lib) generated 2 warnings (run `cargo fix --lib -p rupirate-spreadsheet-ods` to apply 1 suggestion)
+   Compiling rupirate-crawler v0.1.0 (/home/hatch/workspace/rupirate/rupirate-crawler)
+warning: use of deprecated method `hmac::digest::generic_array::GenericArray::<T, N>::as_slice`: please upgrade to generic-array 1.x
+   --> rupirate-honeypot/src/honeypot.rs:140:38
+    |
+140 |         if constant_time_eq(expected.as_slice(), given.as_slice()) {
+    |                                      ^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+
+warning: `rupirate-honeypot` (lib) generated 1 warning
+warning: unused import: `std::path::Path`
+ --> rupirate-image-optimizer/tests/optimize.rs:2:5
+  |
+2 | use std::path::Path;
+  |     ^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `rupirate-image-optimizer` (test "optimize") generated 1 warning (run `cargo fix --test "optimize" -p rupirate-image-optimizer` to apply 1 suggestion)
+warning: unused variable: `app`
+  --> rupirate-mailcoach-mailer/tests/package.rs:33:37
+   |
+33 | async fn send_goes_to_mailcoach_api(app: Application) {
+   |                                     ^^^ help: if this is intentional, prefix it with an underscore: `_app`
+   |
+   = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `app`
+  --> rupirate-mailcoach-mailer/tests/package.rs:59:46
+   |
+59 | async fn failed_connection_surfaces_as_error(app: Application) {
+   |                                              ^^^ help: if this is intentional, prefix it with an underscore: `_app`
+
+warning: `rupirate-mailcoach-mailer` (test "package") generated 2 warnings (run `cargo fix --test "package" -p rupirate-mailcoach-mailer` to apply 2 suggestions)
+warning: unused import: `laravel::container::Inject`
+ --> rupirate-mailcoach-sdk/tests/package.rs:1:5
+  |
+1 | use laravel::container::Inject;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `rupirate-mailcoach-sdk` (test "package") generated 1 warning (run `cargo fix --test "package" -p rupirate-mailcoach-sdk` to apply 1 suggestion)
+warning: unused import: `laravel::testing::MakesHttpRequests`
+ --> rupirate-analytics/tests/package.rs:2:5
+  |
+2 | use laravel::testing::MakesHttpRequests;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `app`
+  --> rupirate-analytics/tests/package.rs:68:40
+   |
+68 | async fn unconfigured_analytics_errors(app: Application) {
+   |                                        ^^^ help: if this is intentional, prefix it with an underscore: `_app`
+   |
+   = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `rupirate-analytics` (test "package") generated 2 warnings (run `cargo fix --test "package" -p rupirate-analytics` to apply 2 suggestions)
+warning: `rupirate-spreadsheet-ods` (lib test) generated 2 warnings (2 duplicates)
+warning: `rupirate-honeypot` (lib test) generated 1 warning (1 duplicate)
+warning: variable does not need to be mutable
+   --> rupirate-crawler/src/lib.rs:311:13
+    |
+311 |         let mut response = client.get(url.clone()).send().map_err(|e| {
+    |             ----^^^^^^^^
+    |             |
+    |             help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `rupirate-crawler` (lib) generated 1 warning (run `cargo fix --lib -p rupirate-crawler` to apply 1 suggestion)
+warning: `rupirate-crawler` (lib test) generated 1 warning (1 duplicate)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.97s
+     Running unittests src/lib.rs (target/debug/build/rupirate-activitylog/3098b3d51e61c811/out/rupirate_activitylog-3098b3d51e61c811)
+
+running 2 tests
+test activity::tests::diff_of_identical_maps_is_empty ... ok
+test activity::tests::diff_reports_only_changed_keys ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/package.rs (target/debug/build/rupirate-activitylog/f9a72f0764015ce3/out/package-f9a72f0764015ce3)
+
+running 3 tests
+test log_with_changes_diff ... ok
+test log_and_query_activities ... ok
+test clean_command_removes_old_entries ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-analytics/7286f215336b572c/out/rupirate_analytics-7286f215336b572c)
+
+running 4 tests
+test period::tests::days_builds_a_range_ending_today ... ok
+test analytics::tests::empty_report_parses_to_no_rows ... ok
+test analytics::tests::parses_page_visits_and_referrers ... ok
+test analytics::tests::parses_daily_visitors_and_reformats_dates ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/package.rs (target/debug/build/rupirate-analytics/2fa88f0a5af05c13/out/package-2fa88f0a5af05c13)
+
+running 3 tests
+test unconfigured_analytics_errors ... ok
+test fetch_pages_and_referrers_via_fake ... ok
+test fetch_visitors_and_page_views_via_fake ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-backup/3c294d298d39bb0f/out/rupirate_backup-3c294d298d39bb0f)
+
+running 4 tests
+test backup::tests::backup_filename_format ... ok
+test backup::tests::sqlite_path_parsing ... ok
+test backup::tests::backup_archive_is_owner_only ... ok
+test backup::tests::zip_round_trip ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/package.rs (target/debug/build/rupirate-backup/61cec67631307108/out/package-61cec67631307108)
+
+running 3 tests
+test clean_removes_only_old_backups ... ok
+test backup_run_creates_a_zip ... ok
+test backup_commands ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-browsershot/f5fab2c664fcc002/out/rupirate_browsershot-f5fab2c664fcc002)
+
+running 5 tests
+test tests::extra_args_and_options_are_included ... ok
+test tests::html_source_becomes_a_data_url ... ok
+test tests::pdf_args_use_print_to_pdf ... ok
+test tests::screenshot_args_include_window_and_output ... ok
+test tests::missing_binary_reports_binary_not_found ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/cli.rs (target/debug/build/rupirate-browsershot/5beb26b4ca6d8318/out/cli-5beb26b4ca6d8318)
+
+running 2 tests
+test public_api_builds_expected_chrome_args ... ok
+test missing_chrome_binary_is_reported ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-calendar-links/c09725e7deaf92f8/out/rupirate_calendar_links-c09725e7deaf92f8)
+
+running 8 tests
+test tests::all_day_uses_date_only_format ... ok
+test tests::ics_all_day_uses_value_date ... ok
+test tests::end_before_start_is_an_error ... ok
+test tests::google_link_contains_title_and_dates ... ok
+test tests::missing_dates_are_errors ... ok
+test tests::ics_body_is_well_formed ... ok
+test tests::yahoo_link_contains_dates ... ok
+test tests::outlook_link_contains_iso_dates ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-cashier/ec30e5ecf10681e9/out/rupirate_cashier-ec30e5ecf10681e9)
+
+running 7 tests
+test webhook::tests::a_signature_stripe_would_send_verifies ... ok
+test webhook::tests::a_wrong_secret_or_stale_timestamp_fails ... ok
+test webhook::tests::events_parse_into_typed_variants ... ok
+test models::tests::invoice_status_helpers ... ok
+test models::tests::status_helpers ... ok
+test webhook::tests::hex_decode_round_trips ... ok
+test models::tests::expanded_ids_deserialize_to_strings ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/package.rs (target/debug/build/rupirate-cashier/3a94285dab011aa1/out/package-3a94285dab011aa1)
+
+running 9 tests
+test cashier_service_is_registered ... ok
+test checkout_and_portal_sessions ... ok
+test create_customer_and_subscribe ... ok
+test stripe_client_debug_redacts_secret_key ... ok
+test cancel_resume_and_swap ... ok
+test cashier_info_command ... ok
+test invoices_list_for_a_customer ... ok
+test stripe_errors_surface_their_message ... ok
+test webhook_route_verifies_dispatches_and_rejects ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-crawler/4187bfc93ce4de98/out/rupirate_crawler-4187bfc93ce4de98)
+
+running 7 tests
+test tests::invalid_start_url_is_an_error ... ok
+test tests::extract_links_resolves_relative_urls ... ok
+test tests::private_hosts_are_blocked_by_default ... ok
+test tests::unreachable_host_reports_errors_through_observer ... ok
+test tests::max_pages_limits_the_crawl ... ok
+test tests::private_host_opt_in_allows_local_test_servers ... ok
+test tests::crawl_follows_links_and_reports_statuses ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.59s
+
+     Running tests/crawl.rs (target/debug/build/rupirate-crawler/d1b25e93a37891c3/out/crawl-d1b25e93a37891c3)
+
+running 2 tests
+test invalid_start_url_errors ... ok
+test public_link_extraction ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-data/53591e19b9c1bfcd/out/rupirate_data-53591e19b9c1bfcd)
+
+running 9 tests
+test transform::tests::non_objects_pass_through ... ok
+test transform::tests::only_except_rename_compose ... ok
+test validation::tests::dot_paths_reach_nested_fields ... ok
+test validation::tests::errors_read_back_as_messages ... ok
+test validation::tests::email_url_and_in ... ok
+test validation::tests::nullable_skips_the_rest ... ok
+test validation::tests::required_fails_on_missing_and_empty ... ok
+test validation::tests::string_length_and_number_bounds ... ok
+test validation::tests::regex_and_custom_rules ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/package.rs (target/debug/build/rupirate-data/6d2f3ced05c55c72/out/package-6d2f3ced05c55c72)
+
+running 7 tests
+test dto_round_trips_through_json ... ok
+test dto_validation_reports_every_bad_field ... ok
+test strict_service_rejects_invalid_objects ... ok
+test transform_hides_internal_fields ... ok
+test collection_validates_with_indexed_errors ... ok
+test service_decodes_and_validates ... ok
+test service_is_registered ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-db-dumper/29654bf43410a1d8/out/rupirate_db_dumper-29654bf43410a1d8)
+
+running 5 tests
+test tests::mysql_command_line_includes_options ... ok
+test tests::postgres_command_line_includes_options ... ok
+test tests::sqlite_command_line_is_dump_command ... ok
+test tests::missing_binary_reports_binary_not_found ... ok
+test tests::sqlite_dump_of_a_real_database ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/dump.rs (target/debug/build/rupirate-db-dumper/04afb0584ab8be27/out/dump-04afb0584ab8be27)
+
+running 5 tests
+test debug_output_redacts_passwords ... ok
+test command_lines_do_not_leak_passwords ... ok
+test postgres_command_line ... ok
+test sqlite_command_line ... ok
+test missing_binaries_are_reported ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-dompdf/bb27fa2c091c7c4e/out/rupirate_dompdf-bb27fa2c091c7c4e)
+
+running 6 tests
+test paper::tests::landscape_swaps_dimensions ... ok
+test paper::tests::paper_dimensions_are_standard ... ok
+test paper::tests::paper_names_parse_case_insensitively ... ok
+test dompdf::tests::empty_default_font_leaves_html_alone ... ok
+test dompdf::tests::default_font_is_prepended_without_head ... ok
+test dompdf::tests::default_font_is_injected_after_head ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/package.rs (target/debug/build/rupirate-dompdf/eddd7c4b4b45d8a5/out/package-eddd7c4b4b45d8a5)
+
+running 8 tests
+test config_defaults ... ok
+test landscape_swaps_dimensions ... ok
+test long_document_renders_multiple_pages ... ok
+test renders_html_to_pdf ... ok
+test download_and_stream_set_headers ... ok
+test paper_sizes_change_page_dimensions ... ok
+test renders_view_to_pdf ... ok
+test save_writes_pdf_file ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.56s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-excel/f27f111ebcaa95fc/out/rupirate_excel-f27f111ebcaa95fc)
+
+running 9 tests
+test excel::tests::typed_rows_round_trip ... ok
+test excel::tests::unknown_extension_is_an_error ... ok
+test spreadsheet::tests::cells_convert ... ok
+test spreadsheet::tests::csv_escapes_formula_injection ... ok
+test spreadsheet::tests::headings_and_data_rows ... ok
+test excel::tests::chunked_csv_import_streams ... ok
+test spreadsheet::tests::csv_round_trip ... ok
+test spreadsheet::tests::xlsx_round_trip ... ok
+test excel::tests::chunked_xlsx_import_counts_rows ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/package.rs (target/debug/build/rupirate-excel/71e23bd7fe6dfe15/out/package-71e23bd7fe6dfe15)
+
+running 4 tests
+test excel_service_resolves_with_defaults ... ok
+test excel_csv_round_trip_and_typed_export ... ok
+test excel_downloads_have_the_right_content_type ... ok
+test excel_xlsx_round_trip_through_the_service ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-feed/f63a7294274665a4/out/rupirate_feed-f63a7294274665a4)
+
+running 4 tests
+test feed::tests::atom_renders_entries ... ok
+test feed::tests::rss_escapes_and_dates ... ok
+test feed::tests::format_names ... ok
+test feed::tests::json_feed_parses_back ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/package.rs (target/debug/build/rupirate-feed/1cf5659d7c27fc51/out/package-1cf5659d7c27fc51)
+
+running 3 tests
+test feed_route_serves_rss_by_default ... ok
+test feed_route_serves_atom_and_json ... ok
+test unknown_feed_is_404 ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-health/67d786c1f85152ac/out/rupirate_health-67d786c1f85152ac)
+
+running 3 tests
+test checks::tests::worst_status ... ok
+test checks::tests::environment_check_reads_vars ... ok
+test checks::tests::writable_directory_check_passes_and_fails ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/package.rs (target/debug/build/rupirate-health/91f9e920ed72a062/out/package-91f9e920ed72a062)
+
+running 3 tests
+test health_command_passes ... ok
+test failing_check_makes_report_failed ... ok
+test health_route_reports_ok ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-holidays/068b15c3d6403907/out/rupirate_holidays-068b15c3d6403907)
+
+running 8 tests
+test tests::country_code_is_case_insensitive ... ok
+test tests::gb_bank_holidays ... ok
+test tests::easter_dates_are_correct ... ok
+test tests::de_and_fr_easter_dependents ... ok
+test tests::holidays_are_sorted_by_date ... ok
+test tests::is_holiday_and_on ... ok
+test tests::unknown_country_returns_empty ... ok
+test tests::us_fixed_and_moveable_holidays ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-honeypot/f44bcff0467e9f65/out/rupirate_honeypot-f44bcff0467e9f65)
+
+running 8 tests
+test honeypot::tests::disabled_honeypot_accepts_everything ... ok
+test honeypot::tests::filled_honeypot_field_is_spam ... ok
+test honeypot::tests::render_contains_both_fields ... ok
+test honeypot::tests::expired_form_is_spam ... ok
+test honeypot::tests::missing_or_tampered_token_is_spam ... ok
+test honeypot::tests::human_submission_passes ... ok
+test honeypot::tests::token_comparison_is_constant_time_and_full_length ... ok
+test honeypot::tests::too_fast_submission_is_spam ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/package.rs (target/debug/build/rupirate-honeypot/ad238e51f9a21261/out/package-ad238e51f9a21261)
+
+running 3 tests
+test human_submission_passes ... ok
+test form_renders_honeypot_fields ... ok
+test bot_submission_is_rejected ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-image/174712fc6d0e066a/out/rupirate_image-174712fc6d0e066a)
+
+running 11 tests
+test image::tests::grayscale_makes_equal_channels ... ok
+test image::tests::invert_flips_colours ... ok
+test image::tests::crop_clamps_to_the_image ... ok
+test image::tests::reading_garbage_fails ... ok
+test image::tests::png_round_trips ... ok
+test image::tests::jpeg_round_trips_within_tolerance ... ok
+test image::tests::rotations_swap_dimensions ... ok
+test image::tests::watermark_paints_over_the_corner ... ok
+test image::tests::cover_fills_without_letterbox ... ok
+test image::tests::resize_keeps_aspect_ratio ... ok
+test image::tests::resize_exact_stretches ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/package.rs (target/debug/build/rupirate-image/51dfecc83d4e4111/out/package-51dfecc83d4e4111)
+
+running 6 tests
+test config_reads_env ... ok
+test manager_reads_and_encodes ... ok
+test manager_is_registered_with_defaults ... ok
+test save_and_open_round_trip ... ok
+test cover_and_watermark_compose ... ok
+test fluent_chain_produces_a_thumbnail ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.64s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-image-optimizer/2ecf27eb27383055/out/rupirate_image_optimizer-2ecf27eb27383055)
+
+running 5 tests
+test tests::missing_file_is_an_error ... ok
+test tests::custom_binary_paths_are_used ... ok
+test tests::optimizers_for_picks_the_right_tool_per_extension ... ok
+test tests::missing_tools_are_skipped_not_failed ... ok
+test tests::a_real_optimizer_actually_runs_when_present ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/optimize.rs (target/debug/build/rupirate-image-optimizer/eab696cfd359e019/out/optimize-eab696cfd359e019)
+
+running 2 tests
+test unsupported_type_is_an_error ... ok
+test missing_pngquant_is_skipped ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-inspire/086144a9738bd11f/out/rupirate_inspire-086144a9738bd11f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/package.rs (target/debug/build/rupirate-inspire/8e1a0e32eefb907d/out/package-8e1a0e32eefb907d)
+
+running 2 tests
+test quotes_service_is_registered ... ok
+test inspire_route_renders_a_quote ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-lighthouse/e40f80f8434c8ea9/out/rupirate_lighthouse-e40f80f8434c8ea9)
+
+running 7 tests
+test tests::command_args_include_json_output_and_url ... ok
+test tests::invalid_json_is_an_error ... ok
+test tests::missing_categories_become_none ... ok
+test tests::passes_uses_a_threshold ... ok
+test tests::report_parses_all_category_scores ... ok
+test tests::scores_percent_scales_to_100 ... ok
+test tests::missing_binary_reports_binary_not_found ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/report.rs (target/debug/build/rupirate-lighthouse/9461ffb33c5c8c7e/out/report-9461ffb33c5c8c7e)
+
+running 2 tests
+test parse_a_saved_report ... ok
+test missing_lighthouse_binary_is_reported ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-mailcoach-mailer/c4e90c0ec152f3b4/out/rupirate_mailcoach_mailer-c4e90c0ec152f3b4)
+
+running 4 tests
+test transport::tests::format_address_with_and_without_name ... ok
+test transport::tests::endpoint_prefers_base_url ... ok
+test transport::tests::payload_with_template_options ... ok
+test transport::tests::payload_includes_addresses_and_bodies ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/package.rs (target/debug/build/rupirate-mailcoach-mailer/588c93402e337bb7/out/package-588c93402e337bb7)
+
+running 2 tests
+test send_goes_to_mailcoach_api ... ok
+test failed_connection_surfaces_as_error ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-mailcoach-sdk/577ff1a0c1a93afc/out/rupirate_mailcoach_sdk-577ff1a0c1a93afc)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/package.rs (target/debug/build/rupirate-mailcoach-sdk/70157e12ade279fe/out/package-70157e12ade279fe)
+
+running 4 tests
+test pagination_next_url_is_none_without_link ... ok
+test email_lists_are_paginated ... ok
+test create_and_fetch_subscriber ... ok
+test campaign_lifecycle ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-markdown/8c321f3d1fc1a135/out/rupirate_markdown-8c321f3d1fc1a135)
+
+running 8 tests
+test markdown::tests::empty_input_renders_empty ... ok
+test markdown::tests::raw_html_is_stripped_not_executed ... ok
+test markdown::tests::renders_headings_paragraphs_and_emphasis ... ok
+test markdown::tests::renders_tables_and_task_lists ... ok
+test markdown::tests::strikethrough_and_footnotes_follow_config ... ok
+test markdown::tests::renders_links_and_code ... ok
+test markdown::tests::dangerous_link_schemes_are_neutralized ... ok
+test markdown::tests::fuzz_output_never_contains_active_content ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/package.rs (target/debug/build/rupirate-markdown/2647472ee8213c50/out/package-2647472ee8213c50)
+
+running 2 tests
+test config_disables_strikethrough ... ok
+test resolves_markdown_from_the_container ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-medialibrary/7f28dcf8ec765cad/out/rupirate_medialibrary-7f28dcf8ec765cad)
+
+running 5 tests
+test media::tests::conversion_rejects_non_images ... ok
+test media::tests::image_mime_detection ... ok
+test library::tests::file_names_are_sanitized_to_one_segment ... ok
+test media::tests::conversion_file_name_prefixes_the_name ... ok
+test media::tests::conversion_resizes_inside_the_box ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/package.rs (target/debug/build/rupirate-medialibrary/e0a2d04ef7290d82/out/package-e0a2d04ef7290d82)
+
+running 5 tests
+test image_conversions_are_generated_on_disk ... ok
+test add_and_list_media ... ok
+test clear_command_removes_everything ... ok
+test delete_media_removes_row_and_files ... ok
+test regenerate_command_rebuilds_conversions ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-missing-page-redirector/6427f1e613f47871/out/rupirate_missing_page_redirector-6427f1e613f47871)
+
+running 6 tests
+test redirector::tests::exact_match ... ok
+test redirector::tests::first_match_wins ... ok
+test redirector::tests::poisoned_lock_recovers_instead_of_panicking ... ok
+test redirector::tests::from_json_parses_rules ... ok
+test redirector::tests::wildcard_captures_the_middle ... ok
+test redirector::tests::wildcard_with_suffix ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/package.rs (target/debug/build/rupirate-missing-page-redirector/fb8426252e508f0d/out/package-fb8426252e508f0d)
+
+running 4 tests
+test exact_rule_redirects_301 ... ok
+test unmatched_404_stays_404 ... ok
+test non_404_passes_through ... ok
+test wildcard_rule_redirects_302 ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-og-image/5d3811bf4b9bd62d/out/rupirate_og_image-5d3811bf4b9bd62d)
+
+running 6 tests
+test og_image::tests::escapes_xml ... ok
+test og_image::tests::parses_hex_colors ... ok
+test og_image::tests::char_wrap_breaks_long_titles ... ok
+test og_image::tests::svg_contains_title_and_is_well_formed_enough ... ok
+test og_image::tests::missing_font_reports_a_clear_error ... ok
+test og_image::tests::png_render_uses_a_system_font_when_available ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+     Running tests/package.rs (target/debug/build/rupirate-og-image/3bd6b8cfba912e57/out/package-3bd6b8cfba912e57)
+
+running 5 tests
+test config_defaults_come_from_the_section ... ok
+test og_image_service_is_registered ... ok
+test generate_command_writes_svg_without_a_font ... ok
+test svg_rendering_needs_no_font ... ok
+test generate_command_writes_a_png ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-opening-hours/be9a0a5f507ca976/out/rupirate_opening_hours-be9a0a5f507ca976)
+
+running 9 tests
+test tests::empty_schedule_is_never_open ... ok
+test tests::invalid_range_is_an_error ... ok
+test tests::next_close_at_finds_closing_time ... ok
+test tests::next_open_at_finds_later_today_and_next_days ... ok
+test tests::overnight_range_spills_past_midnight ... ok
+test tests::overnight_close_is_the_next_day ... ok
+test tests::open_during_hours_closed_outside ... ok
+test tests::split_day_with_two_ranges ... ok
+test tests::fuzz_time_range_parse_never_panics ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-package-tools/5b551aed7d6496ff/out/rupirate_package_tools-5b551aed7d6496ff)
+
+running 4 tests
+test package::tests::invalid_names_are_rejected ... ok
+test package::tests::names_derive_from_the_crate_name ... ok
+test package::tests::scaffold_writes_the_basics ... ok
+test package::tests::scaffold_includes_opted_in_parts_only ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/package.rs (target/debug/build/rupirate-package-tools/60e6693a7a566e4e/out/package-60e6693a7a566e4e)
+
+running 4 tests
+test config_defaults_come_from_the_section ... ok
+test package_tools_service_is_registered ... ok
+test make_command_scaffolds_a_package ... ok
+test make_command_rejects_a_bad_name ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-passport/f6920e74ae5038ac/out/rupirate_passport-f6920e74ae5038ac)
+
+running 5 tests
+test passport::tests::scopes_split_on_spaces_and_commas ... ok
+test passport::tests::secret_comparison_is_constant_time_and_full_length ... ok
+test passport::tests::scope_validation ... ok
+test passport::tests::pkce_s256_matches_rfc7636 ... ok
+test passport::tests::token_hashes_are_stable ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/package.rs (target/debug/build/rupirate-passport/7b9fc3279a3e65ea/out/package-7b9fc3279a3e65ea)
+
+running 12 tests
+test client_credentials_grant_issues_a_token ... ok
+test client_credentials_with_unknown_scope_is_rejected ... ok
+test authorization_denied_redirects_with_access_denied ... ok
+test authorization_code_flow_with_pkce ... ok
+test configured_scopes_are_granted ... ok
+test client_credentials_with_wrong_secret_is_unauthorized ... ok
+test guest_is_sent_to_login ... ok
+test passport_client_command_creates_a_client ... ok
+test passport_purge_command_runs ... ok
+test protected_route_needs_a_token ... ok
+test refresh_token_grant_rotates_tokens ... ok
+test revoke_and_introspect ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-pdf/e92f627697f4bef0/out/rupirate_pdf-e92f627697f4bef0)
+
+running 5 tests
+test pdf::tests::command_args_include_the_cli_flags ... ok
+test pdf::tests::paper_sizes_validate ... ok
+test pdf::tests::unsupported_options_lists_cli_gaps ... ok
+test pdf::tests::invalid_paper_size_fails_before_spawning ... ok
+test pdf::tests::missing_browser_reports_a_clear_error ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/package.rs (target/debug/build/rupirate-pdf/a5292b2553f1f4a0/out/package-a5292b2553f1f4a0)
+
+running 4 tests
+test pdf_renderer_is_registered ... ok
+test config_defaults_come_from_the_section ... ok
+test pdf_builder_keeps_renderer_defaults ... ok
+test make_command_fails_clearly_without_a_browser ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-pdf-to-text/6a3e3fdfac2eae09/out/rupirate_pdf_to_text-6a3e3fdfac2eae09)
+
+running 5 tests
+test tests::missing_file_is_an_error ... ok
+test tests::invalid_bytes_are_an_error ... ok
+test tests::single_page_extraction ... ok
+test tests::extract_text_convenience_reads_a_file ... ok
+test tests::extracts_text_from_a_minimal_pdf ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/extract.rs (target/debug/build/rupirate-pdf-to-text/09bbfcc51ea89ce3/out/extract-09bbfcc51ea89ce3)
+
+running 2 tests
+test missing_file_is_rejected ... ok
+test non_pdf_bytes_are_rejected ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-period/fabd502b7c07be8b/out/rupirate_period-fabd502b7c07be8b)
+
+running 8 tests
+test tests::back_to_back_periods_do_not_overlap ... ok
+test tests::contains_is_half_open ... ok
+test tests::duration_and_starting_at ... ok
+test tests::empty_period_is_allowed_and_contains_nothing ... ok
+test tests::end_before_start_is_an_error ... ok
+test tests::gap_between_disjoint_periods ... ok
+test tests::intersect_and_union ... ok
+test tests::overlap_and_containment ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-permission/7b8c7be100b1a891/out/rupirate_permission-7b8c7be100b1a891)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/package.rs (target/debug/build/rupirate-permission/5466f64269326d0b/out/package-5466f64269326d0b)
+
+running 10 tests
+test can_is_false_without_the_permission ... ok
+test cache_reset_clears_stale_permissions ... ok
+test created_timestamps_are_real_times_not_defaults ... ok
+test commands_create_and_reset ... ok
+test has_any_permission_is_false_without_matching_permissions ... ok
+test has_any_role_is_false_without_matching_roles ... ok
+test give_and_check_roles ... ok
+test revoke_permission_removes_direct_permission ... ok
+test permissions_direct_and_via_roles ... ok
+test roles_and_permissions_round_trip ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-query-builder/dc9eaf902449bcdd/out/rupirate_query_builder-dc9eaf902449bcdd)
+
+running 13 tests
+test params::tests::empty_query_gives_defaults ... ok
+test params::tests::parses_includes_fields_and_comma_lists ... ok
+test params::tests::parses_filters_sorts_and_pagination ... ok
+test params::tests::percent_decoding_works ... ok
+test query_builder::tests::exact_filter_matches ... ok
+test query_builder::tests::only_allowed_includes_are_reported ... ok
+test query_builder::tests::operator_filter_applies_ranges ... ok
+test query_builder::tests::page_size_is_clamped_to_the_max ... ok
+test query_builder::tests::pagination_slices_and_reports_meta ... ok
+test query_builder::tests::partial_filter_matches_substrings ... ok
+test query_builder::tests::sorts_apply_in_order_with_first_winning ... ok
+test query_builder::tests::unknown_filters_and_sorts_are_ignored ... ok
+test params::tests::fuzz_query_string_parse_never_panics ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/package.rs (target/debug/build/rupirate-query-builder/b663ff1a94339cf0/out/package-b663ff1a94339cf0)
+
+running 4 tests
+test config_defaults_come_from_the_section ... ok
+test query_builder_service_is_registered ... ok
+test posts_route_exact_filter ... ok
+test posts_route_filters_sorts_and_paginates ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-ray/d8049ea8c08513fc/out/rupirate_ray-d8049ea8c08513fc)
+
+running 8 tests
+test tests::disabled_client_returns_disabled_error ... ok
+test tests::payload_shape_matches_ray_format ... ok
+test tests::payload_serializes_numbers_and_objects ... ok
+test tests::endpoint_url_is_correct ... ok
+test tests::labeled_send_includes_the_label ... ok
+test tests::send_ignores_errors_when_ray_is_not_running ... ok
+test tests::unreachable_host_reports_unreachable ... ok
+test tests::send_posts_json_to_the_endpoint ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.48s
+
+     Running tests/client.rs (target/debug/build/rupirate-ray/bc42a8e66b7b009c/out/client-bc42a8e66b7b009c)
+
+running 3 tests
+test disabled_client_does_not_send ... ok
+test payload_shape ... ok
+test unreachable_host_is_reported ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-response-cache/06e2146d420c4082/out/rupirate_response_cache-06e2146d420c4082)
+
+running 5 tests
+test response_cache::tests::cacheable_status_is_200_only ... ok
+test response_cache::tests::authenticated_requests_are_never_cacheable ... ok
+test response_cache::tests::ttl_and_flags_come_from_config ... ok
+test response_cache::tests::private_or_cookie_setting_responses_are_never_stored_or_served ... ok
+test response_cache::tests::no_store_responses_are_detected ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/package.rs (target/debug/build/rupirate-response-cache/00830381becc0152/out/package-00830381becc0152)
+
+running 5 tests
+test response_cache_service_is_registered ... ok
+test config_defaults_come_from_the_section ... ok
+test second_request_is_served_from_cache ... ok
+test query_strings_are_separate_entries ... ok
+test clear_command_empties_the_cache ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-robots-txt/d3116c949f30007f/out/rupirate_robots_txt-d3116c949f30007f)
+
+running 8 tests
+test tests::empty_disallow_means_allow_everything ... ok
+test tests::builder_round_trips_through_parser ... ok
+test tests::allow_beats_disallow_when_more_specific ... ok
+test tests::crawl_delay_and_sitemaps_are_read ... ok
+test tests::specific_agent_group_applies_to_that_agent_only ... ok
+test tests::wildcard_and_end_anchor_patterns_match ... ok
+test tests::wildcard_disallow_blocks_private_paths ... ok
+test tests::fuzz_parse_never_panics_and_round_trips ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-sanctum/35e6b2fd64ee156c/out/rupirate_sanctum-35e6b2fd64ee156c)
+
+running 3 tests
+test sanctum::tests::secret_is_40_alphanumeric_chars ... ok
+test sanctum::tests::id_string_round_trip ... ok
+test sanctum::tests::hash_and_verify_round_trip ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/package.rs (target/debug/build/rupirate-sanctum/579dcbd14540e23e/out/package-579dcbd14540e23e)
+
+running 9 tests
+test config_defaults ... ok
+test expired_token_is_rejected ... ok
+test prune_expired_deletes_only_expired ... ok
+test abilities_middleware_allows_and_denies ... ok
+test guard_authenticates_bearer_token ... ok
+test revoke_and_revoke_all ... ok
+test stored_token_is_a_hash_not_the_plaintext ... ok
+test wrong_secret_unknown_id_and_garbage_are_rejected ... ok
+test token_create_and_find ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-schedule-monitor/18f3a61c7727e760/out/rupirate_schedule_monitor-18f3a61c7727e760)
+
+running 4 tests
+test monitor::tests::retention_caps_stored_runs ... ok
+test monitor::tests::failed_run_is_reported ... ok
+test monitor::tests::successful_run_is_not_an_issue ... ok
+test monitor::tests::overdue_run_is_reported ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/package.rs (target/debug/build/rupirate-schedule-monitor/786971449bab6b25/out/package-786971449bab6b25)
+
+running 7 tests
+test config_defaults_come_from_the_section ... ok
+test list_command_shows_tasks ... ok
+test check_command_succeeds_when_healthy ... ok
+test monitor_service_is_registered ... ok
+test started_runs_are_recorded ... ok
+test check_command_fails_when_a_task_is_overdue ... ok
+test status_route_reports_recorded_runs ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-schema-org/a2717c40921b110f/out/rupirate_schema_org-a2717c40921b110f)
+
+running 8 tests
+test tests::article_json_ld_has_context_type_and_fields ... ok
+test tests::generic_thing_sets_arbitrary_properties ... ok
+test tests::organization_same_as_accumulates ... ok
+test tests::product_offer_is_nested ... ok
+test tests::script_tag_cannot_be_broken_out_of ... ok
+test tests::script_tag_wraps_json_ld ... ok
+test tests::event_and_person_build ... ok
+test tests::breadcrumb_list_positions_items ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-scout/e66f9fe48a7d2eb3/out/rupirate_scout-e66f9fe48a7d2eb3)
+
+running 14 tests
+test algolia::tests::null_filter_values_fail_clearly ... ok
+test algolia::tests::sort_reads_a_replica_and_two_sorts_fail ... ok
+test algolia::tests::filter_expression_renders_operators ... ok
+test engine::tests::document_to_json_stores_key_under_the_named_field ... ok
+test collection::tests::search_scores_term_frequency ... ok
+test collection::tests::blank_terms_match_everything_and_filters_apply ... ok
+test collection::tests::delete_and_flush_remove_documents ... ok
+test engine::tests::filters_match_values ... ok
+test engine::tests::tokenize_splits_and_lowercases ... ok
+test http::tests::segment_encodes_special_characters ... ok
+test meilisearch::tests::filter_expression_renders_operators ... ok
+test searchable::tests::index_name_defaults_to_snake_case_plural ... ok
+test searchable::tests::snake_case_conversion ... ok
+test typesense::tests::filter_by_renders_operators ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/package.rs (target/debug/build/rupirate-scout/eb4ae0498ea76a74/out/package-eb4ae0498ea76a74)
+
+running 9 tests
+test algolia_settings_debug_redacts_api_key ... ok
+test engine_debug_redacts_api_keys ... ok
+test meilisearch_driver_sends_scout_requests ... ok
+test scout_commands_report_and_flush ... ok
+test scout_indexes_and_searches_searchable_records ... ok
+test scout_service_is_registered_on_the_configured_engine ... ok
+test typesense_driver_indexes_and_searches ... ok
+test algolia_framework_engine_searches_models ... ok
+test algolia_framework_engine_syncs_a_created_model ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-scramble/1cfbdacbe1dca59f/out/rupirate_scramble-1cfbdacbe1dca59f)
+
+running 5 tests
+test generator::tests::get_route_becomes_a_path_with_a_path_parameter ... ok
+test generator::tests::excluded_paths_are_skipped ... ok
+test generator::tests::bearer_auth_adds_the_scheme_and_a_global_requirement ... ok
+test generator::tests::optional_path_parameters_expand_into_two_paths ... ok
+test generator::tests::registered_metadata_merges_over_route_defaults ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/package.rs (target/debug/build/rupirate-scramble/dd514f51cdae568e/out/package-dd514f51cdae568e)
+
+running 4 tests
+test document_lists_every_route ... ok
+test registered_metadata_enriches_the_document ... ok
+test export_command_writes_the_document ... ok
+test export_ui_writes_a_docs_page ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-settings/b5a3f1f150ea8750/out/rupirate_settings-b5a3f1f150ea8750)
+
+running 6 tests
+test settings::tests::keys_are_validated ... ok
+test settings::tests::invalid_keys_are_rejected ... ok
+test settings::tests::cache_is_kept_fresh_by_writes ... ok
+test settings::tests::memory_store_forget_and_prefix ... ok
+test settings::tests::memory_store_wrong_type_is_an_error ... ok
+test settings::tests::memory_store_round_trips_typed_values ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/package.rs (target/debug/build/rupirate-settings/05196a8de5c2f566/out/package-05196a8de5c2f566)
+
+running 5 tests
+test settings_cache_stays_fresh ... ok
+test settings_forget_and_prefix ... ok
+test settings_round_trip_typed_values ... ok
+test settings_wrong_type_and_bad_key_are_errors ... ok
+test settings_commands_work ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-simple-excel/80dd2531174d7f4f/out/rupirate_simple_excel-80dd2531174d7f4f)
+
+running 10 tests
+test tests::csv_escapes_formula_injection ... ok
+test tests::csv_round_trip ... ok
+test tests::column_letters_are_correct ... ok
+test tests::csv_handles_commas_and_quotes ... ok
+test tests::missing_file_is_an_error ... ok
+test tests::rows_as_maps_uses_the_first_row_as_headers ... ok
+test tests::unsupported_format_is_an_error ... ok
+test tests::xlsx_round_trip ... ok
+test tests::xlsx_round_trip_with_special_characters ... ok
+test tests::dispatch_reads_and_writes_by_extension ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/io.rs (target/debug/build/rupirate-simple-excel/bfe92754d1c5d045/out/io-bfe92754d1c5d045)
+
+running 2 tests
+test csv_round_trip_through_public_api ... ok
+test xlsx_round_trip_through_public_api ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-site-search/e076d383b802c9c6/out/rupirate_site_search-e076d383b802c9c6)
+
+running 5 tests
+test search::tests::terms_are_anded ... ok
+test search::tests::title_matches_rank_above_content_matches ... ok
+test search::tests::remove_and_reindex_work ... ok
+test search::tests::tokenize_drops_stopwords_and_short_terms ... ok
+test search::tests::save_and_load_round_trip ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/package.rs (target/debug/build/rupirate-site-search/8c1ee9d34a322465/out/package-8c1ee9d34a322465)
+
+running 5 tests
+test site_search_service_is_registered ... ok
+test config_defaults_come_from_the_section ... ok
+test search_route_returns_nothing_for_unknown_terms ... ok
+test search_route_returns_ranked_results ... ok
+test stats_and_clear_commands_work ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-sitemap/a9001a721a1ecb3f/out/rupirate_sitemap-a9001a721a1ecb3f)
+
+running 8 tests
+test crawler::tests::extracts_quoted_and_unquoted_hrefs ... ok
+test sitemap::tests::changefreq_parses ... ok
+test sitemap::tests::priority_is_clamped ... ok
+test sitemap::tests::duplicate_urls_are_ignored ... ok
+test crawler::tests::resolve_handles_relative_and_absolute_links ... ok
+test sitemap::tests::escapes_ampersands_in_urls ... ok
+test sitemap::tests::renders_a_urlset ... ok
+test sitemap::tests::renders_a_sitemap_index ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/package.rs (target/debug/build/rupirate-sitemap/a1fdf7d61cf9dd24/out/package-a1fdf7d61cf9dd24)
+
+running 4 tests
+test sitemap_service_is_registered ... ok
+test config_defaults_come_from_the_section ... ok
+test generate_command_writes_the_file ... ok
+test sitemap_route_serves_xml ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-socialite/4b1e21b178116c90/out/rupirate_socialite-4b1e21b178116c90)
+
+running 1 test
+test drivers::facebook::tests::facebook_endpoints ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/package.rs (target/debug/build/rupirate-socialite/1df188e16841a7d4/out/package-1df188e16841a7d4)
+
+running 6 tests
+test socialite_redirect_goes_to_the_provider ... ok
+test socialite_facebook_driver_is_registered ... ok
+test socialite_callback_returns_the_profile_as_json ... ok
+test socialite_service_resolves_with_defaults ... ok
+test socialite_callback_when_denied_is_forbidden ... ok
+test socialite_unknown_provider_is_not_found ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-spatie-image/cce3aead96ccf706/out/rupirate_spatie_image-cce3aead96ccf706)
+
+running 13 tests
+test tests::flip_horizontal_swaps_halves ... ok
+test tests::crop_and_invalid_crop ... ok
+test tests::grayscale_makes_channels_equal ... ok
+test tests::fit_never_enlarges ... ok
+test tests::height_to_keeps_aspect_ratio ... ok
+test tests::resize_changes_dimensions ... ok
+test tests::rotate_swaps_dimensions ... ok
+test tests::missing_input_file_is_an_error ... ok
+test tests::unsupported_output_format_is_an_error ... ok
+test tests::width_to_keeps_aspect_ratio ... ok
+test tests::watermark_overlays_another_image ... ok
+test tests::jpeg_save_respects_extension_and_quality ... ok
+test tests::chained_operations_and_png_round_trip ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/manipulate.rs (target/debug/build/rupirate-spatie-image/2e56adf1775fefec/out/manipulate-2e56adf1775fefec)
+
+running 2 tests
+test missing_file_is_an_error ... ok
+test load_from_bytes_and_save_png ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-spreadsheet-ods/36148b9c9ca5ea53/out/rupirate_spreadsheet_ods-36148b9c9ca5ea53)
+
+running 7 tests
+test tests::missing_file_is_an_error ... ok
+test tests::invalid_bytes_are_an_error ... ok
+test tests::ods_round_trip_in_memory ... ok
+test tests::ods_handles_special_characters_and_numbers ... ok
+test tests::repeated_columns_expand ... ok
+test tests::ods_round_trip ... ok
+test tests::oversized_content_xml_is_rejected_not_decompressed ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.10s
+
+     Running tests/io.rs (target/debug/build/rupirate-spreadsheet-ods/77e9f9e254185633/out/io-77e9f9e254185633)
+
+running 2 tests
+test invalid_bytes_are_rejected ... ok
+test ods_round_trip_through_public_api ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-ssl-certificate/74c62a4b894d3f3c/out/rupirate_ssl_certificate-74c62a4b894d3f3c)
+
+running 7 tests
+test tests::invalid_der_is_an_error ... ok
+test tests::invalid_host_is_an_error ... ok
+test tests::live_fetch_of_example_com ... ignored
+test tests::unreachable_host_reports_connection_failed ... ok
+test tests::domain_matching_with_wildcards ... ok
+test tests::parses_a_self_signed_certificate ... ok
+test tests::expired_certificate_reports_expired ... ok
+
+test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.89s
+
+     Running tests/cert.rs (target/debug/build/rupirate-ssl-certificate/38dbefa6aa990559/out/cert-38dbefa6aa990559)
+
+running 2 tests
+test invalid_der_is_rejected ... ok
+test unreachable_host_is_reported ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-suspicious-login/4383d2cb16090aad/out/rupirate_suspicious_login-4383d2cb16090aad)
+
+running 7 tests
+test suspicious_login::tests::first_login_is_the_baseline ... ok
+test suspicious_login::tests::networks_group_by_24 ... ok
+test suspicious_login::tests::device_parsing_covers_common_browsers ... ok
+test suspicious_login::tests::same_device_and_network_is_known ... ok
+test suspicious_login::tests::new_device_is_flagged ... ok
+test suspicious_login::tests::new_network_is_flagged ... ok
+test suspicious_login::tests::new_device_and_network_is_flagged ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/package.rs (target/debug/build/rupirate-suspicious-login/6af051de36897e32/out/package-6af051de36897e32)
+
+running 5 tests
+test config_defaults_come_from_the_section ... ok
+test suspicious_login_dispatches_an_event ... ok
+test new_device_is_suspicious_through_the_service ... ok
+test suspicious_login_service_is_registered ... ok
+test list_and_forget_commands_work ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-tags/717c893a1d913605/out/rupirate_tags-717c893a1d913605)
+
+running 6 tests
+test tags::tests::slugify_normalizes_names ... ok
+test tags::tests::tags_are_scoped_by_type ... ok
+test tags::tests::attach_is_idempotent ... ok
+test tags::tests::attach_and_list_tags ... ok
+test tags::tests::sync_reports_changes ... ok
+test tags::tests::with_any_and_all_tags ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/database.rs (target/debug/build/rupirate-tags/9d07bc62a48ed09d/out/database-9d07bc62a48ed09d)
+
+running 1 test
+test db_store_attach_sync_and_scopes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/package.rs (target/debug/build/rupirate-tags/d57b8264620e0ec7/out/package-d57b8264620e0ec7)
+
+running 4 tests
+test tag_service_is_registered ... ok
+test has_tags_trait_works_on_a_model ... ok
+test config_defaults_come_from_the_section ... ok
+test tag_commands_create_list_and_delete ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-temporary-directory/759cdea7a8c9d44d/out/rupirate_temporary_directory-759cdea7a8c9d44d)
+
+running 6 tests
+test tests::keep_prevents_deletion ... ok
+test tests::directory_is_created_and_auto_deleted ... ok
+test tests::explicit_delete_removes_the_directory ... ok
+test tests::in_dir_places_it_under_the_parent ... ok
+test tests::two_directories_do_not_collide ... ok
+test tests::with_prefix_uses_the_prefix ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/lifecycle.rs (target/debug/build/rupirate-temporary-directory/4b602653e6ff00fa/out/lifecycle-4b602653e6ff00fa)
+
+running 2 tests
+test keep_preserves_the_directory ... ok
+test lifecycle_create_use_delete ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-tenancy/198dfd405b1c7216/out/rupirate_tenancy-198dfd405b1c7216)
+
+running 2 tests
+test commands::tests::list_redacts_passwords_in_database_urls ... ok
+test storage::tests::tenant_paths_cannot_escape_with_dotdot ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/package.rs (target/debug/build/rupirate-tenancy/e97fca06a162a006/out/package-e97fca06a162a006)
+
+running 7 tests
+test database_url_template_builds_url_from_name ... ok
+test cache_keys_are_scoped_per_tenant ... ok
+test middleware_identifies_tenant_by_header ... ok
+test commands_create_list_and_dry_run_migrate ... ok
+test storage_paths_are_scoped_per_tenant ... ok
+test tenant_create_and_lookup ... ok
+test run_as_isolates_tenant_databases ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-translatable/c9474007cb0957f7/out/rupirate_translatable-c9474007cb0957f7)
+
+running 5 tests
+test translatable::tests::fallback_chain_locale_then_fallback_then_first ... ok
+test translatable::tests::service_uses_configured_locales ... ok
+test translatable::tests::serde_round_trip ... ok
+test translatable::tests::fields_hold_several_translatable_fields ... ok
+test translatable::tests::set_forget_and_locales ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/package.rs (target/debug/build/rupirate-translatable/e86bdbe403180942/out/package-e86bdbe403180942)
+
+running 5 tests
+test translatable_service_is_registered ... ok
+test config_defaults_come_from_the_section ... ok
+test has_translations_trait_on_a_model ... ok
+test locales_command_shows_configured_locales ... ok
+test translations_usable_as_a_json_column_type ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src/lib.rs (target/debug/build/rupirate-url-signer/c48c2db900a3aa6e/out/rupirate_url_signer-c48c2db900a3aa6e)
+
+running 10 tests
+test tests::expired_url_is_rejected ... ok
+test tests::custom_param_names_work ... ok
+test tests::existing_query_params_are_preserved ... ok
+test tests::is_valid_matches_verify ... ok
+test tests::missing_params_are_errors ... ok
+test tests::sign_and_verify_round_trip ... ok
+test tests::tampered_expiry_fails_verification ... ok
+test tests::tampered_path_fails_verification ... ok
+test tests::tampering_with_any_part_fails ... ok
+test tests::wrong_secret_fails_verification ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/debug_redaction.rs (target/debug/build/rupirate-url-signer/62456523dc1da6f1/out/debug_redaction-62456523dc1da6f1)
+
+running 1 test
+test debug_output_redacts_signing_secret ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_activitylog
+
+running 2 tests
+test rupirate-activitylog/src/logger.rs - logger::ActivityLogger (line 12) ... ignored
+test rupirate-activitylog/src/provider.rs - provider::ActivityLogServiceProvider (line 12) ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+   Doc-tests rupirate_analytics
+
+running 1 test
+test rupirate-analytics/src/provider.rs - provider::AnalyticsServiceProvider (line 12) ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_backup
+
+running 1 test
+test rupirate-backup/src/provider.rs - provider::BackupServiceProvider (line 12) ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_browsershot
+
+running 1 test
+test rupirate-browsershot/src/lib.rs - (line 9) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+
+   Doc-tests rupirate_calendar_links
+
+running 1 test
+test rupirate-calendar-links/src/lib.rs - (line 5) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+   Doc-tests rupirate_cashier
+
+running 2 tests
+test rupirate-cashier/src/provider.rs - provider::CashierServiceProvider (line 12) ... ignored
+test rupirate-cashier/src/webhook.rs - webhook (line 12) ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_crawler
+
+running 1 test
+test rupirate-crawler/src/lib.rs - (line 8) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.72s
+
+   Doc-tests rupirate_data
+
+running 5 tests
+test rupirate-data/src/provider.rs - provider::DataServiceProvider (line 11) ... ignored
+test rupirate-data/src/transform.rs - transform::Transform (line 9) ... ok
+test rupirate-data/src/lib.rs - (line 5) ... ok
+test rupirate-data/src/data.rs - data::Data (line 11) ... ok
+test rupirate-data/src/collection.rs - collection::DataCollection (line 10) ... ok
+
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 12.31s
+
+   Doc-tests rupirate_db_dumper
+
+running 1 test
+test rupirate-db-dumper/src/lib.rs - (line 9) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+   Doc-tests rupirate_dompdf
+
+running 4 tests
+test rupirate-dompdf/src/dompdf.rs - dompdf (line 12) ... ignored
+test rupirate-dompdf/src/lib.rs - (line 16) ... ignored
+test rupirate-dompdf/src/lib.rs - (line 8) ... ignored
+test rupirate-dompdf/src/provider.rs - provider::DompdfServiceProvider (line 12) ... ignored
+
+test result: ok. 0 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_excel
+
+running 5 tests
+test rupirate-excel/src/excel.rs - excel::Excel (line 70) ... ignored
+test rupirate-excel/src/lib.rs - (line 13) ... ignored
+test rupirate-excel/src/lib.rs - (line 6) ... ignored
+test rupirate-excel/src/provider.rs - provider::ExcelServiceProvider (line 12) ... ignored
+test rupirate-excel/src/excel.rs - excel::FromExcelRow (line 12) ... ok
+
+test result: ok. 1 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 3.09s
+
+   Doc-tests rupirate_feed
+
+running 2 tests
+test rupirate-feed/src/provider.rs - provider::FeedServiceProvider (line 11) ... ignored
+test rupirate-feed/src/provider.rs - provider::FeedServiceProvider (line 20) ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_health
+
+running 1 test
+test rupirate-health/src/provider.rs - provider::HealthServiceProvider (line 13) ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_holidays
+
+running 1 test
+test rupirate-holidays/src/lib.rs - (line 12) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+   Doc-tests rupirate_honeypot
+
+running 2 tests
+test rupirate-honeypot/src/middleware.rs - middleware::validate_honeypot (line 15) ... ignored
+test rupirate-honeypot/src/provider.rs - provider::HoneypotServiceProvider (line 12) ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_image
+
+running 4 tests
+test rupirate-image/src/provider.rs - provider::ImageServiceProvider (line 11) ... ignored
+test rupirate-image/src/manager.rs - manager::ImageManager (line 8) ... ok
+test rupirate-image/src/image.rs - image::Image (line 18) ... ok
+test rupirate-image/src/lib.rs - (line 4) ... ok
+
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 10.22s
+
+   Doc-tests rupirate_image_optimizer
+
+running 1 test
+test rupirate-image-optimizer/src/lib.rs - (line 9) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+   Doc-tests rupirate_inspire
+
+running 1 test
+test rupirate-inspire/src/provider.rs - provider::InspireServiceProvider (line 12) ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_lighthouse
+
+running 1 test
+test rupirate-lighthouse/src/lib.rs - (line 8) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+   Doc-tests rupirate_mailcoach_mailer
+
+running 2 tests
+test rupirate-mailcoach-mailer/src/provider.rs - provider::MailcoachMailerServiceProvider (line 13) ... ignored
+test rupirate-mailcoach-mailer/src/transport.rs - transport::MailcoachOptions (line 11) ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_mailcoach_sdk
+
+running 2 tests
+test rupirate-mailcoach-sdk/src/client.rs - client::Mailcoach (line 14) ... ignored
+test rupirate-mailcoach-sdk/src/provider.rs - provider::MailcoachSdkServiceProvider (line 12) ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_markdown
+
+running 2 tests
+test rupirate-markdown/src/provider.rs - provider::MarkdownServiceProvider (line 12) ... ignored
+test rupirate-markdown/src/markdown.rs - markdown::Markdown (line 69) ... ok
+
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.47s
+
+   Doc-tests rupirate_medialibrary
+
+running 1 test
+test rupirate-medialibrary/src/provider.rs - provider::MediaLibraryServiceProvider (line 12) ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_missing_page_redirector
+
+running 1 test
+test rupirate-missing-page-redirector/src/provider.rs - provider::MissingPageRedirectorServiceProvider (line 12) ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_og_image
+
+running 3 tests
+test rupirate-og-image/src/lib.rs - (line 7) ... ignored
+test rupirate-og-image/src/og_image.rs - og_image::OgImage (line 29) ... ignored
+test rupirate-og-image/src/provider.rs - provider::OgImageServiceProvider (line 12) ... ignored
+
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_opening_hours
+
+running 1 test
+test rupirate-opening-hours/src/lib.rs - (line 9) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+   Doc-tests rupirate_package_tools
+
+running 3 tests
+test rupirate-package-tools/src/lib.rs - (line 7) ... ignored
+test rupirate-package-tools/src/package.rs - package::Package (line 19) ... ignored
+test rupirate-package-tools/src/provider.rs - provider::PackageToolsServiceProvider (line 12) ... ignored
+
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_passport
+
+running 6 tests
+test rupirate-passport/src/lib.rs - (line 35) ... ignored
+test rupirate-passport/src/lib.rs - (line 7) ... ignored
+test rupirate-passport/src/middleware.rs - middleware::authenticate_with_passport (line 14) ... ignored
+test rupirate-passport/src/middleware.rs - middleware::require_passport_scope (line 38) ... ignored
+test rupirate-passport/src/passport.rs - passport::Passport (line 132) ... ignored
+test rupirate-passport/src/provider.rs - provider (line 5) ... ignored
+
+test result: ok. 0 passed; 0 failed; 6 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_pdf
+
+running 3 tests
+test rupirate-pdf/src/lib.rs - (line 5) ... ignored
+test rupirate-pdf/src/pdf.rs - pdf::PdfRenderer (line 61) ... ignored
+test rupirate-pdf/src/provider.rs - provider::PdfServiceProvider (line 12) ... ignored
+
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_pdf_to_text
+
+running 1 test
+test rupirate-pdf-to-text/src/lib.rs - (line 9) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+   Doc-tests rupirate_period
+
+running 1 test
+test rupirate-period/src/lib.rs - (line 8) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+   Doc-tests rupirate_permission
+
+running 1 test
+test rupirate-permission/src/provider.rs - provider::PermissionServiceProvider (line 12) ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_query_builder
+
+running 2 tests
+test rupirate-query-builder/src/lib.rs - (line 5) ... ignored
+test rupirate-query-builder/src/provider.rs - provider::QueryBuilderServiceProvider (line 12) ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_ray
+
+running 1 test
+test rupirate-ray/src/lib.rs - (line 8) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.84s
+
+   Doc-tests rupirate_response_cache
+
+running 3 tests
+test rupirate-response-cache/src/lib.rs - (line 6) ... ignored
+test rupirate-response-cache/src/provider.rs - provider::ResponseCacheServiceProvider (line 12) ... ignored
+test rupirate-response-cache/src/provider.rs - provider::ResponseCacheServiceProvider (line 21) ... ignored
+
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_robots_txt
+
+running 1 test
+test rupirate-robots-txt/src/lib.rs - (line 9) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+   Doc-tests rupirate_sanctum
+
+running 5 tests
+test rupirate-sanctum/src/guard.rs - guard::SanctumGuard (line 22) ... ignored
+test rupirate-sanctum/src/lib.rs - (line 11) ... ignored
+test rupirate-sanctum/src/lib.rs - (line 22) ... ignored
+test rupirate-sanctum/src/middleware.rs - middleware::CheckAbilities (line 12) ... ignored
+test rupirate-sanctum/src/provider.rs - provider::SanctumServiceProvider (line 12) ... ignored
+
+test result: ok. 0 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_schedule_monitor
+
+running 2 tests
+test rupirate-schedule-monitor/src/lib.rs - (line 8) ... ignored
+test rupirate-schedule-monitor/src/provider.rs - provider::ScheduleMonitorServiceProvider (line 12) ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_schema_org
+
+running 1 test
+test rupirate-schema-org/src/lib.rs - (line 8) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+   Doc-tests rupirate_scout
+
+running 2 tests
+test rupirate-scout/src/framework.rs - framework (line 12) ... ignored
+test rupirate-scout/src/provider.rs - provider::ScoutServiceProvider (line 13) ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_scramble
+
+running 3 tests
+test rupirate-scramble/src/lib.rs - (line 10) ... ignored
+test rupirate-scramble/src/provider.rs - provider::ScrambleServiceProvider (line 12) ... ignored
+test rupirate-scramble/src/service.rs - service::Scramble (line 21) ... ignored
+
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_settings
+
+running 5 tests
+test rupirate-settings/src/lib.rs - (line 14) ... ignored
+test rupirate-settings/src/lib.rs - (line 7) ... ignored
+test rupirate-settings/src/provider.rs - provider::SettingsServiceProvider (line 13) ... ignored
+test rupirate-settings/src/settings.rs - settings::Settings (line 28) ... ignored
+test rupirate-settings/src/settings.rs - settings::validate_key (line 262) ... ok
+
+test result: ok. 1 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 2.53s
+
+   Doc-tests rupirate_simple_excel
+
+running 1 test
+test rupirate-simple-excel/src/lib.rs - (line 9) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s
+
+   Doc-tests rupirate_site_search
+
+running 2 tests
+test rupirate-site-search/src/lib.rs - (line 6) ... ignored
+test rupirate-site-search/src/provider.rs - provider::SiteSearchServiceProvider (line 12) ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_sitemap
+
+running 2 tests
+test rupirate-sitemap/src/lib.rs - (line 6) ... ignored
+test rupirate-sitemap/src/provider.rs - provider::SitemapServiceProvider (line 12) ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_socialite
+
+running 5 tests
+test rupirate-socialite/src/lib.rs - (line 23) ... ignored
+test rupirate-socialite/src/lib.rs - (line 9) ... ignored
+test rupirate-socialite/src/provider.rs - provider::SocialiteServiceProvider (line 13) ... ignored
+test rupirate-socialite/src/socialite.rs - socialite::Socialite (line 12) ... ignored
+test rupirate-socialite/src/socialite.rs - socialite::Socialite::driver (line 56) ... ignored
+
+test result: ok. 0 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_spatie_image
+
+running 1 test
+test rupirate-spatie-image/src/lib.rs - (line 9) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+   Doc-tests rupirate_spreadsheet_ods
+
+running 1 test
+test rupirate-spreadsheet-ods/src/lib.rs - (line 9) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+
+   Doc-tests rupirate_ssl_certificate
+
+running 1 test
+test rupirate-ssl-certificate/src/lib.rs - (line 9) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+   Doc-tests rupirate_suspicious_login
+
+running 2 tests
+test rupirate-suspicious-login/src/lib.rs - (line 6) ... ignored
+test rupirate-suspicious-login/src/provider.rs - provider::SuspiciousLoginServiceProvider (line 12) ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_tags
+
+running 3 tests
+test rupirate-tags/src/lib.rs - (line 7) ... ignored
+test rupirate-tags/src/provider.rs - provider::TagsServiceProvider (line 12) ... ignored
+test rupirate-tags/src/tags.rs - tags::HasTags (line 324) ... ignored
+
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_temporary_directory
+
+running 1 test
+test rupirate-temporary-directory/src/lib.rs - (line 8) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+   Doc-tests rupirate_tenancy
+
+running 6 tests
+test rupirate-tenancy/src/cache.rs - cache (line 9) ... ignored
+test rupirate-tenancy/src/lib.rs - (line 13) ... ignored
+test rupirate-tenancy/src/lib.rs - (line 19) ... ignored
+test rupirate-tenancy/src/middleware.rs - middleware::IdentifyTenant (line 24) ... ignored
+test rupirate-tenancy/src/provider.rs - provider::TenancyServiceProvider (line 12) ... ignored
+test rupirate-tenancy/src/storage.rs - storage (line 8) ... ignored
+
+test result: ok. 0 passed; 0 failed; 6 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_translatable
+
+running 3 tests
+test rupirate-translatable/src/lib.rs - (line 8) ... ignored
+test rupirate-translatable/src/provider.rs - provider::TranslatableServiceProvider (line 12) ... ignored
+test rupirate-translatable/src/translatable.rs - translatable::HasTranslations (line 124) ... ignored
+
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_url_signer
+
+running 1 test
+test rupirate-url-signer/src/lib.rs - (line 8) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+

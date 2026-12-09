@@ -1,0 +1,1134 @@
+    Checking laravel-rust-events v0.1.4
+    Checking laravel-rust-notifications v0.1.4
+    Checking laravel-rust-workflow v0.1.4
+    Checking laravel-rust-feature v0.1.4
+   Compiling rupirate-tags v0.1.0 (/home/hatch/workspace/rupirate/rupirate-tags)
+    Checking laravel-rust-search v0.1.4
+    Checking laravel-rust-schedule v0.1.4
+   Compiling rupirate-medialibrary v0.1.0 (/home/hatch/workspace/rupirate/rupirate-medialibrary)
+   Compiling rupirate-permission v0.1.0 (/home/hatch/workspace/rupirate/rupirate-permission)
+   Compiling rupirate-tenancy v0.1.0 (/home/hatch/workspace/rupirate/rupirate-tenancy)
+   Compiling rupirate-passport v0.1.0 (/home/hatch/workspace/rupirate/rupirate-passport)
+   Compiling rupirate-settings v0.1.0 (/home/hatch/workspace/rupirate/rupirate-settings)
+   Compiling rupirate-missing-page-redirector v0.1.0 (/home/hatch/workspace/rupirate/rupirate-missing-page-redirector)
+   Compiling rupirate-activitylog v0.1.0 (/home/hatch/workspace/rupirate/rupirate-activitylog)
+   Compiling rupirate-sanctum v0.1.0 (/home/hatch/workspace/rupirate/rupirate-sanctum)
+    Checking laravel-rust v0.1.4
+    Checking rupirate-spreadsheet-ods v0.1.0 (/home/hatch/workspace/rupirate/rupirate-spreadsheet-ods)
+    Checking rupirate-simple-excel v0.1.0 (/home/hatch/workspace/rupirate/rupirate-simple-excel)
+    Checking rupirate-ssl-certificate v0.1.0 (/home/hatch/workspace/rupirate/rupirate-ssl-certificate)
+warning: value assigned to `in_table` is never read
+   --> rupirate-spreadsheet-ods/src/lib.rs:334:25
+    |
+334 |                         in_table = false;
+    |                         ^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: this `map_or` can be simplified
+   --> rupirate-spreadsheet-ods/src/lib.rs:348:11
+    |
+348 |     while rows.last().map_or(false, |r| r.iter().all(|c| c.is_empty())) {
+    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#unnecessary_map_or
+    = note: `#[warn(clippy::unnecessary_map_or)]` on by default
+help: use `is_some_and` instead
+    |
+348 -     while rows.last().map_or(false, |r| r.iter().all(|c| c.is_empty())) {
+348 +     while rows.last().is_some_and(|r| r.iter().all(|c| c.is_empty())) {
+    |
+
+warning: `rupirate-spreadsheet-ods` (lib) generated 2 warnings (run `cargo clippy --fix --lib -p rupirate-spreadsheet-ods -- ` to apply 1 suggestion)
+    Checking rupirate-ray v0.1.0 (/home/hatch/workspace/rupirate/rupirate-ray)
+warning: this let-binding has unit value
+   --> rupirate-ssl-certificate/src/lib.rs:217:9
+    |
+217 |         let _ = conn.send_close_notify();
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#let_unit_value
+    = note: `#[warn(clippy::let_unit_value)]` on by default
+help: omit the `let` binding
+    |
+217 -         let _ = conn.send_close_notify();
+217 +         conn.send_close_notify();
+    |
+
+    Checking rupirate-crawler v0.1.0 (/home/hatch/workspace/rupirate/rupirate-crawler)
+warning: `rupirate-ssl-certificate` (lib) generated 1 warning (run `cargo clippy --fix --lib -p rupirate-ssl-certificate -- ` to apply 1 suggestion)
+    Checking rupirate-pdf-to-text v0.1.0 (/home/hatch/workspace/rupirate/rupirate-pdf-to-text)
+    Checking rupirate-spatie-image v0.1.0 (/home/hatch/workspace/rupirate/rupirate-spatie-image)
+    Checking rupirate-lighthouse v0.1.0 (/home/hatch/workspace/rupirate/rupirate-lighthouse)
+    Checking rupirate-browsershot v0.1.0 (/home/hatch/workspace/rupirate/rupirate-browsershot)
+    Checking rupirate-image-optimizer v0.1.0 (/home/hatch/workspace/rupirate/rupirate-image-optimizer)
+    Checking rupirate-temporary-directory v0.1.0 (/home/hatch/workspace/rupirate/rupirate-temporary-directory)
+    Checking rupirate-db-dumper v0.1.0 (/home/hatch/workspace/rupirate/rupirate-db-dumper)
+warning: this `map_or` can be simplified
+   --> rupirate-image-optimizer/src/lib.rs:121:9
+    |
+121 | /         std::env::var_os("PATH").map_or(false, |paths| {
+122 | |             std::env::split_paths(&paths).any(|dir| {
+123 | |                 let candidate = dir.join(binary);
+124 | |                 candidate.is_file()
+125 | |             })
+126 | |         })
+    | |__________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#unnecessary_map_or
+    = note: `#[warn(clippy::unnecessary_map_or)]` on by default
+help: use `is_some_and` instead
+    |
+121 -         std::env::var_os("PATH").map_or(false, |paths| {
+121 +         std::env::var_os("PATH").is_some_and(|paths| {
+    |
+
+warning: `rupirate-image-optimizer` (lib) generated 1 warning (run `cargo clippy --fix --lib -p rupirate-image-optimizer -- ` to apply 1 suggestion)
+warning: unused import: `std::path::Path`
+ --> rupirate-image-optimizer/tests/optimize.rs:2:5
+  |
+2 | use std::path::Path;
+  |     ^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `rupirate-image-optimizer` (test "optimize") generated 1 warning (run `cargo clippy --fix --test "optimize" -p rupirate-image-optimizer -- ` to apply 1 suggestion)
+    Checking rupirate-calendar-links v0.1.0 (/home/hatch/workspace/rupirate/rupirate-calendar-links)
+warning: `rupirate-spreadsheet-ods` (lib test) generated 2 warnings (2 duplicates)
+warning: `rupirate-ssl-certificate` (lib test) generated 1 warning (1 duplicate)
+    Checking rupirate-url-signer v0.1.0 (/home/hatch/workspace/rupirate/rupirate-url-signer)
+warning: unnecessary `if let` since only the `Ok` variant of the iterator element is used
+   --> rupirate-crawler/src/lib.rs:319:13
+    |
+319 | /             for stream in listener.incoming().take(3) {
+320 | |                 if let Ok(mut stream) = stream {
+321 | |                     let mut buf = [0u8; 4096];
+322 | |                     let n = stream.read(&mut buf).unwrap_or(0);
+...   |
+342 | |             }
+    | |_____________^
+    |
+help: try `.flatten()` and remove the `if let` statement in the for loop
+   --> rupirate-crawler/src/lib.rs:320:17
+    |
+320 | /                 if let Ok(mut stream) = stream {
+321 | |                     let mut buf = [0u8; 4096];
+322 | |                     let n = stream.read(&mut buf).unwrap_or(0);
+323 | |                     let request = String::from_utf8_lossy(&buf[..n]);
+...   |
+340 | |                     let _ = stream.write_all(response.as_bytes());
+341 | |                 }
+    | |_________________^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#manual_flatten
+    = note: `#[warn(clippy::manual_flatten)]` on by default
+help: try
+    |
+319 ~             for mut stream in listener.incoming().take(3).flatten() {
+320 +                 let mut buf = [0u8; 4096];
+321 +                 let n = stream.read(&mut buf).unwrap_or(0);
+322 +                 let request = String::from_utf8_lossy(&buf[..n]);
+323 +                 let path = request
+324 +                     .split_whitespace()
+325 +                     .nth(1)
+326 +                     .unwrap_or("/")
+327 +                     .split('?')
+328 +                     .next()
+329 +                     .unwrap_or("/")
+330 +                     .to_string();
+331 +                 let (status, body) = match pages.get(&path) {
+332 +                     Some(body) => ("200 OK", body.clone()),
+333 +                     None => ("404 Not Found", "not found".to_string()),
+334 +                 };
+335 +                 let response = format!(
+336 +                     "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+337 +                     body.len()
+338 +                 );
+339 +                 let _ = stream.write_all(response.as_bytes());
+340 +             }
+    |
+
+warning: useless use of `format!`
+   --> rupirate-pdf-to-text/src/lib.rs:138:31
+    |
+138 |         pdf.extend_from_slice(format!("xref\n0 6\n0000000000 65535 f \n").as_bytes());
+    |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: consider using `.to_string()`: `"xref\n0 6\n0000000000 65535 f \n".to_string()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#useless_format
+    = note: `#[warn(clippy::useless_format)]` on by default
+
+warning: `rupirate-crawler` (lib test) generated 1 warning (run `cargo clippy --fix --lib -p rupirate-crawler --tests -- ` to apply 1 suggestion)
+warning: `rupirate-pdf-to-text` (lib test) generated 1 warning (run `cargo clippy --fix --lib -p rupirate-pdf-to-text --tests -- ` to apply 1 suggestion)
+    Checking rupirate-holidays v0.1.0 (/home/hatch/workspace/rupirate/rupirate-holidays)
+    Checking rupirate-opening-hours v0.1.0 (/home/hatch/workspace/rupirate/rupirate-opening-hours)
+    Checking rupirate-period v0.1.0 (/home/hatch/workspace/rupirate/rupirate-period)
+warning: this `if` guard returns a bool literal and is followed by another
+   --> rupirate-opening-hours/src/lib.rs:125:9
+    |
+125 | /         if self
+126 | |             .ranges_for(yesterday.weekday())
+127 | |             .iter()
+128 | |             .any(|r| r.covers_after_midnight(time))
+...   |
+132 | |         false
+    | |_____________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_bool
+    = note: `#[warn(clippy::needless_bool)]` on by default
+help: you can reduce it to
+    |
+125 ~         self
+126 +             .ranges_for(yesterday.weekday())
+127 +             .iter()
+128 +             .any(|r| r.covers_after_midnight(time))
+    |
+
+warning: `rupirate-opening-hours` (lib) generated 1 warning (run `cargo clippy --fix --lib -p rupirate-opening-hours -- ` to apply 1 suggestion)
+warning: `rupirate-opening-hours` (lib test) generated 1 warning (1 duplicate)
+    Checking rupirate-schema-org v0.1.0 (/home/hatch/workspace/rupirate/rupirate-schema-org)
+    Checking rupirate-robots-txt v0.1.0 (/home/hatch/workspace/rupirate/rupirate-robots-txt)
+warning: `rupirate-image-optimizer` (lib test) generated 1 warning (1 duplicate)
+    Checking rupirate-package-tools v0.1.0 (/home/hatch/workspace/rupirate/rupirate-package-tools)
+warning: the borrowed expression implements the required traits
+  --> rupirate-package-tools/src/commands.rs:63:21
+   |
+63 |       console.success(&format!(
+   |  _____________________^
+64 | |         "Package {} scaffolded in {} ({} files)",
+65 | |         package.name(),
+66 | |         dir.display(),
+67 | |         files.len()
+68 | |     ));
+   | |_____^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+   = note: `#[warn(clippy::needless_borrows_for_generic_args)]` on by default
+help: change this to
+   |
+63 ~     console.success(format!(
+64 +         "Package {} scaffolded in {} ({} files)",
+65 +         package.name(),
+66 +         dir.display(),
+67 +         files.len()
+68 ~     ));
+   |
+
+warning: the borrowed expression implements the required traits
+  --> rupirate-package-tools/src/commands.rs:70:22
+   |
+70 |         console.line(&format!("  {}", file.display()));
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `format!("  {}", file.display())`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+
+warning: useless use of `format!`
+   --> rupirate-package-tools/src/package.rs:309:13
+    |
+309 | /             format!(
+310 | |                 "    fn config(&self, config: &mut Config, env: &Env) {{\n        config.discover(env!(\"CARGO_CRATE_NAME\"), env...
+311 | |             )
+    | |_____________^ help: consider using `.to_string()`: `"    fn config(&self, config: &mut Config, env: &Env) {\n        config.discover(env!(\"CARGO_CRATE_NAME\"), env);\n    }\n\n".to_string()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#useless_format
+    = note: `#[warn(clippy::useless_format)]` on by default
+
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+  --> rupirate-package-tools/src/provider.rs:27:17
+   |
+27 |                 &app.config().section::<PackageToolsConfig>(),
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `app.config().section::<PackageToolsConfig>()`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrow
+   = note: `#[warn(clippy::needless_borrow)]` on by default
+
+warning: `rupirate-package-tools` (lib) generated 4 warnings (run `cargo clippy --fix --lib -p rupirate-package-tools -- ` to apply 4 suggestions)
+    Checking rupirate-site-search v0.1.0 (/home/hatch/workspace/rupirate/rupirate-site-search)
+warning: the borrowed expression implements the required traits
+  --> rupirate-permission/src/commands.rs:14:18
+   |
+14 |     console.line(&format!("Created role '{}' (id {}).", role.name, role.id));
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `format!("Created role '{}' (id {}).", role.name, role.id)`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+   = note: `#[warn(clippy::needless_borrows_for_generic_args)]` on by default
+
+warning: the borrowed expression implements the required traits
+  --> rupirate-permission/src/commands.rs:26:18
+   |
+26 |     console.line(&format!("Created permission '{}' (id {}).", permission.name, permission.id));
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `format!("Created permission '{}' (id {}).", permission.name, permission.id)`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+
+warning: the borrowed expression implements the required traits
+  --> rupirate-medialibrary/src/commands.rs:10:18
+   |
+10 |     console.line(&format!("Regenerated {count} conversions."));
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `format!("Regenerated {count} conversions.")`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+   = note: `#[warn(clippy::needless_borrows_for_generic_args)]` on by default
+
+warning: the borrowed expression implements the required traits
+  --> rupirate-medialibrary/src/commands.rs:18:18
+   |
+18 |     console.line(&format!("Deleted {count} media files."));
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `format!("Deleted {count} media files.")`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+
+warning: this function has too many arguments (8/7)
+  --> rupirate-medialibrary/src/library.rs:56:5
+   |
+56 | /     pub async fn add_media(
+57 | |         &self,
+58 | |         model_type: &str,
+59 | |         model_id: i64,
+...  |
+64 | |         mime_type: Option<&str>,
+65 | |     ) -> laravel::Result<Media> {
+   | |_______________________________^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#too_many_arguments
+   = note: `#[warn(clippy::too_many_arguments)]` on by default
+
+warning: `rupirate-permission` (lib) generated 2 warnings (run `cargo clippy --fix --lib -p rupirate-permission -- ` to apply 2 suggestions)
+    Checking rupirate-analytics v0.1.0 (/home/hatch/workspace/rupirate/rupirate-analytics)
+warning: `rupirate-medialibrary` (lib) generated 3 warnings (run `cargo clippy --fix --lib -p rupirate-medialibrary -- ` to apply 2 suggestions)
+    Checking rupirate-markdown v0.1.0 (/home/hatch/workspace/rupirate/rupirate-markdown)
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+  --> rupirate-markdown/src/provider.rs:29:38
+   |
+29 |             Ok(Markdown::from_config(&config))
+   |                                      ^^^^^^^ help: change this to: `config`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrow
+   = note: `#[warn(clippy::needless_borrow)]` on by default
+
+    Checking rupirate-feed v0.1.0 (/home/hatch/workspace/rupirate/rupirate-feed)
+warning: `rupirate-markdown` (lib) generated 1 warning (run `cargo clippy --fix --lib -p rupirate-markdown -- ` to apply 1 suggestion)
+warning: the borrowed expression implements the required traits
+  --> rupirate-site-search/src/commands.rs:12:18
+   |
+12 |     console.line(&format!("{} document(s) indexed.", search.len()));
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `format!("{} document(s) indexed.", search.len())`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+   = note: `#[warn(clippy::needless_borrows_for_generic_args)]` on by default
+
+warning: the borrowed expression implements the required traits
+  --> rupirate-site-search/src/commands.rs:37:21
+   |
+37 |     console.success(&format!("Index saved to {path}"));
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `format!("Index saved to {path}")`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+
+warning: the borrowed expression implements the required traits
+  --> rupirate-site-search/src/commands.rs:51:21
+   |
+51 |     console.success(&format!("Index loaded from {path} ({} documents)", search.len()));
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `format!("Index loaded from {path} ({} documents)", search.len())`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+  --> rupirate-site-search/src/provider.rs:30:17
+   |
+30 |                 &app.config().section::<SiteSearchConfig>(),
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `app.config().section::<SiteSearchConfig>()`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrow
+   = note: `#[warn(clippy::needless_borrow)]` on by default
+
+warning: this can be `std::io::Error::other(_)`
+   --> rupirate-site-search/src/search.rs:276:26
+    |
+276 |             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+    |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#io_other_error
+    = note: `#[warn(clippy::io_other_error)]` on by default
+help: use `std::io::Error::other`
+    |
+276 -             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+276 +             .map_err(|e| std::io::Error::other(e))?;
+    |
+
+warning: this can be `std::io::Error::other(_)`
+   --> rupirate-site-search/src/search.rs:290:26
+    |
+290 |             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+    |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#io_other_error
+help: use `std::io::Error::other`
+    |
+290 -             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+290 +             .map_err(|e| std::io::Error::other(e))?;
+    |
+
+warning: `rupirate-site-search` (lib) generated 6 warnings (run `cargo clippy --fix --lib -p rupirate-site-search -- ` to apply 6 suggestions)
+    Checking rupirate-og-image v0.1.0 (/home/hatch/workspace/rupirate/rupirate-og-image)
+warning: the borrowed expression implements the required traits
+  --> rupirate-tags/src/commands.rs:52:21
+   |
+52 |     console.success(&format!("Tag created: {} ({})", tag.name, tag.slug));
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `format!("Tag created: {} ({})", tag.name, tag.slug)`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+   = note: `#[warn(clippy::needless_borrows_for_generic_args)]` on by default
+
+warning: the borrowed expression implements the required traits
+  --> rupirate-tags/src/commands.rs:73:21
+   |
+73 |     console.success(&format!("Tag deleted: {slug}"));
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `format!("Tag deleted: {slug}")`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+  --> rupirate-tags/src/provider.rs:30:17
+   |
+30 |                 &app.config().section::<TagsConfig>(),
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `app.config().section::<TagsConfig>()`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrow
+   = note: `#[warn(clippy::needless_borrow)]` on by default
+
+warning: `rupirate-tags` (lib) generated 3 warnings (run `cargo clippy --fix --lib -p rupirate-tags -- ` to apply 3 suggestions)
+    Checking rupirate-pdf v0.1.0 (/home/hatch/workspace/rupirate/rupirate-pdf)
+    Checking rupirate-excel v0.1.0 (/home/hatch/workspace/rupirate/rupirate-excel)
+warning: the borrowed expression implements the required traits
+  --> rupirate-og-image/src/commands.rs:44:29
+   |
+44 |             console.success(&format!("OG image written to {}", written.display()));
+   |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `format!("OG image written to {}", written.display())`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+   = note: `#[warn(clippy::needless_borrows_for_generic_args)]` on by default
+
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+  --> rupirate-og-image/src/provider.rs:27:17
+   |
+27 |                 &app.config().section::<OgImageConfig>(),
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `app.config().section::<OgImageConfig>()`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrow
+   = note: `#[warn(clippy::needless_borrow)]` on by default
+
+warning: `rupirate-og-image` (lib) generated 2 warnings (run `cargo clippy --fix --lib -p rupirate-og-image -- ` to apply 2 suggestions)
+    Checking rupirate-health v0.1.0 (/home/hatch/workspace/rupirate/rupirate-health)
+warning: the borrowed expression implements the required traits
+  --> rupirate-pdf/src/commands.rs:40:22
+   |
+40 |           console.warn(&format!(
+   |  ______________________^
+41 | |             "Note: the Chrome CLI cannot apply: {}. Rendering with Chrome defaults for those.",
+42 | |             unsupported.join(", ")
+43 | |         ));
+   | |_________^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+   = note: `#[warn(clippy::needless_borrows_for_generic_args)]` on by default
+help: change this to
+   |
+40 ~         console.warn(format!(
+41 +             "Note: the Chrome CLI cannot apply: {}. Rendering with Chrome defaults for those.",
+42 +             unsupported.join(", ")
+43 ~         ));
+   |
+
+warning: the borrowed expression implements the required traits
+  --> rupirate-pdf/src/commands.rs:49:29
+   |
+49 |             console.success(&format!("PDF written to {}", written.display()));
+   |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `format!("PDF written to {}", written.display())`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+
+warning: you should consider adding a `Default` implementation for `Spreadsheet`
+   --> rupirate-excel/src/spreadsheet.rs:306:5
+    |
+306 | /     pub fn new() -> Self {
+307 | |         Self { sheets: Vec::new() }
+308 | |     }
+    | |_____^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#new_without_default
+    = note: `#[warn(clippy::new_without_default)]` on by default
+help: try adding this
+    |
+434 ~ }
+435 + 
+436 + impl Default for Spreadsheet {
+437 +     fn default() -> Self {
+438 +         Self::new()
+439 +     }
+440 + }
+    |
+
+warning: enclosing `Ok` and `?` operator are unneeded
+   --> rupirate-excel/src/spreadsheet.rs:425:9
+    |
+425 |         Ok(writer.into_inner().map_err(|error| ExcelError::Io(error.into_error()))?)
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_question_mark
+    = note: `#[warn(clippy::needless_question_mark)]` on by default
+help: remove the enclosing `Ok` and `?` operator
+    |
+425 -         Ok(writer.into_inner().map_err(|error| ExcelError::Io(error.into_error()))?)
+425 +         writer.into_inner().map_err(|error| ExcelError::Io(error.into_error()))
+    |
+
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+  --> rupirate-pdf/src/provider.rs:26:33
+   |
+26 |             Ok(PdfRenderer::new(&app.config().section::<PdfConfig>()))
+   |                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `app.config().section::<PdfConfig>()`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrow
+   = note: `#[warn(clippy::needless_borrow)]` on by default
+
+warning: `rupirate-excel` (lib) generated 2 warnings (run `cargo clippy --fix --lib -p rupirate-excel -- ` to apply 1 suggestion)
+    Checking rupirate-honeypot v0.1.0 (/home/hatch/workspace/rupirate/rupirate-honeypot)
+warning: `rupirate-pdf` (lib) generated 3 warnings (run `cargo clippy --fix --lib -p rupirate-pdf -- ` to apply 3 suggestions)
+    Checking rupirate-suspicious-login v0.1.0 (/home/hatch/workspace/rupirate/rupirate-suspicious-login)
+warning: use of deprecated method `hmac::digest::generic_array::GenericArray::<T, N>::as_slice`: please upgrade to generic-array 1.x
+   --> rupirate-honeypot/src/honeypot.rs:140:21
+    |
+140 |         if expected.as_slice() == given.as_slice() {
+    |                     ^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+
+warning: the borrowed expression implements the required traits
+  --> rupirate-health/src/commands.rs:17:22
+   |
+17 |         console.line(&format!("{}: {} — {}", result.name, status, result.message));
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `format!("{}: {} — {}", result.name, status, result.message)`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+   = note: `#[warn(clippy::needless_borrows_for_generic_args)]` on by default
+
+warning: `rupirate-health` (lib) generated 1 warning (run `cargo clippy --fix --lib -p rupirate-health -- ` to apply 1 suggestion)
+    Checking rupirate-scramble v0.1.0 (/home/hatch/workspace/rupirate/rupirate-scramble)
+warning: `rupirate-honeypot` (lib) generated 1 warning
+    Checking rupirate-schedule-monitor v0.1.0 (/home/hatch/workspace/rupirate/rupirate-schedule-monitor)
+warning: the borrowed expression implements the required traits
+  --> rupirate-suspicious-login/src/commands.rs:16:22
+   |
+16 |         console.line(&format!("No known logins for {user_id}."));
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `format!("No known logins for {user_id}.")`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+   = note: `#[warn(clippy::needless_borrows_for_generic_args)]` on by default
+
+warning: the borrowed expression implements the required traits
+  --> rupirate-suspicious-login/src/commands.rs:43:21
+   |
+43 |     console.success(&format!("Forgot known logins for {user_id}."));
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `format!("Forgot known logins for {user_id}.")`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+  --> rupirate-suspicious-login/src/provider.rs:30:17
+   |
+30 |                 &app.config().section::<SuspiciousLoginConfig>(),
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `app.config().section::<SuspiciousLoginConfig>()`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrow
+   = note: `#[warn(clippy::needless_borrow)]` on by default
+
+warning: this `if` has identical blocks
+  --> rupirate-suspicious-login/src/suspicious_login.rs:84:65
+   |
+84 |       } else if ua.contains("safari/") && ua.contains("version/") {
+   |  _________________________________________________________________^
+85 | |         "Safari"
+86 | |     } else if ua.contains("safari/") {
+   | |_____^
+   |
+note: same as this
+  --> rupirate-suspicious-login/src/suspicious_login.rs:86:38
+   |
+86 |       } else if ua.contains("safari/") {
+   |  ______________________________________^
+87 | |         "Safari"
+88 | |     } else {
+   | |_____^
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#if_same_then_else
+   = note: `#[warn(clippy::if_same_then_else)]` on by default
+
+warning: `rupirate-suspicious-login` (lib) generated 4 warnings (run `cargo clippy --fix --lib -p rupirate-suspicious-login -- ` to apply 3 suggestions)
+    Checking rupirate-socialite v0.1.0 (/home/hatch/workspace/rupirate/rupirate-socialite)
+warning: enclosing `Ok` and `?` operator are unneeded
+  --> rupirate-sanctum/src/guard.rs:79:9
+   |
+79 |         Ok(laravel::model::__query::<U>().find(id).await?)
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_question_mark
+   = note: `#[warn(clippy::needless_question_mark)]` on by default
+help: remove the enclosing `Ok` and `?` operator
+   |
+79 -         Ok(laravel::model::__query::<U>().find(id).await?)
+79 +         laravel::model::__query::<U>().find(id).await
+   |
+
+warning: enclosing `Ok` and `?` operator are unneeded
+   --> rupirate-sanctum/src/sanctum.rs:133:9
+    |
+133 | /         Ok(PersonalAccessToken::query()
+134 | |             .filter(
+135 | |                 PersonalAccessToken::tokenable_type
+136 | |                     .eq(std::any::type_name::<U>().to_owned())
+...   |
+139 | |             .delete()
+140 | |             .await?)
+    | |____________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_question_mark
+help: remove the enclosing `Ok` and `?` operator
+    |
+133 ~         PersonalAccessToken::query()
+134 |             .filter(
+...
+139 |             .delete()
+140 ~             .await
+    |
+
+warning: enclosing `Ok` and `?` operator are unneeded
+   --> rupirate-sanctum/src/sanctum.rs:145:9
+    |
+145 | /         Ok(PersonalAccessToken::query()
+146 | |             .filter(PersonalAccessToken::expires_at.lt(Timestamp::now()))
+147 | |             .delete()
+148 | |             .await?)
+    | |____________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_question_mark
+help: remove the enclosing `Ok` and `?` operator
+    |
+145 ~         PersonalAccessToken::query()
+146 |             .filter(PersonalAccessToken::expires_at.lt(Timestamp::now()))
+147 |             .delete()
+148 ~             .await
+    |
+
+warning: `rupirate-sanctum` (lib) generated 3 warnings (run `cargo clippy --fix --lib -p rupirate-sanctum -- ` to apply 3 suggestions)
+    Checking rupirate-inspire v0.1.0 (/home/hatch/workspace/rupirate/rupirate-inspire)
+warning: you are using an explicit closure for cloning elements
+  --> rupirate-schedule-monitor/src/commands.rs:36:9
+   |
+36 |         rows.iter().map(|row| row.clone()),
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: consider calling the dedicated `cloned` method: `rows.iter().cloned()`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#map_clone
+   = note: `#[warn(clippy::map_clone)]` on by default
+
+warning: the borrowed expression implements the required traits
+  --> rupirate-schedule-monitor/src/commands.rs:53:27
+   |
+53 |             console.error(&issue.describe());
+   |                           ^^^^^^^^^^^^^^^^^ help: change this to: `issue.describe()`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+   = note: `#[warn(clippy::needless_borrows_for_generic_args)]` on by default
+
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+  --> rupirate-schedule-monitor/src/provider.rs:30:17
+   |
+30 |                 &app.config().section::<ScheduleMonitorConfig>(),
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `app.config().section::<ScheduleMonitorConfig>()`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrow
+   = note: `#[warn(clippy::needless_borrow)]` on by default
+
+warning: `rupirate-schedule-monitor` (lib) generated 3 warnings (run `cargo clippy --fix --lib -p rupirate-schedule-monitor -- ` to apply 3 suggestions)
+    Checking rupirate-scout v0.1.0 (/home/hatch/workspace/rupirate/rupirate-scout)
+    Checking rupirate-mailcoach-sdk v0.1.0 (/home/hatch/workspace/rupirate/rupirate-mailcoach-sdk)
+    Checking rupirate-mailcoach-mailer v0.1.0 (/home/hatch/workspace/rupirate/rupirate-mailcoach-mailer)
+warning: the borrowed expression implements the required traits
+  --> rupirate-mailcoach-mailer/src/commands.rs:19:18
+   |
+19 |     console.line(&format!("Test mail sent to {to} through Mailcoach."));
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `format!("Test mail sent to {to} through Mailcoach.")`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+   = note: `#[warn(clippy::needless_borrows_for_generic_args)]` on by default
+
+warning: this function has too many arguments (9/7)
+  --> rupirate-mailcoach-mailer/src/transport.rs:79:1
+   |
+79 | / pub fn build_payload(
+80 | |     from: &str,
+81 | |     to: &[String],
+82 | |     cc: &[String],
+...  |
+88 | |     options: &MailcoachOptions,
+89 | | ) -> Value {
+   | |__________^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#too_many_arguments
+   = note: `#[warn(clippy::too_many_arguments)]` on by default
+
+warning: `rupirate-mailcoach-mailer` (lib) generated 2 warnings (run `cargo clippy --fix --lib -p rupirate-mailcoach-mailer -- ` to apply 1 suggestion)
+    Checking rupirate-image v0.1.0 (/home/hatch/workspace/rupirate/rupirate-image)
+warning: this `impl` can be derived
+  --> rupirate-image/src/format.rs:78:1
+   |
+78 | / impl Default for Format {
+79 | |     fn default() -> Self {
+80 | |         Format::Png
+81 | |     }
+82 | | }
+   | |_^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#derivable_impls
+   = note: `#[warn(clippy::derivable_impls)]` on by default
+help: replace the manual implementation with a derive attribute and mark the default variant
+   |
+ 5 + #[derive(Default)]
+ 6 | pub enum Format {
+ 7 ~     #[default]
+ 8 ~     Png,
+   |
+
+    Checking rupirate-response-cache v0.1.0 (/home/hatch/workspace/rupirate/rupirate-response-cache)
+warning: `rupirate-image` (lib) generated 1 warning (run `cargo clippy --fix --lib -p rupirate-image -- ` to apply 1 suggestion)
+    Checking rupirate-query-builder v0.1.0 (/home/hatch/workspace/rupirate/rupirate-query-builder)
+warning: the borrowed expression implements the required traits
+  --> rupirate-activitylog/src/commands.rs:10:18
+   |
+10 |       console.line(&format!(
+   |  __________________^
+11 | |         "Deleted {deleted} activity entries older than {} days.",
+12 | |         logger.retention_days()
+13 | |     ));
+   | |_____^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+   = note: `#[warn(clippy::needless_borrows_for_generic_args)]` on by default
+help: change this to
+   |
+10 ~     console.line(format!(
+11 +         "Deleted {deleted} activity entries older than {} days.",
+12 +         logger.retention_days()
+13 ~     ));
+   |
+
+warning: `rupirate-activitylog` (lib) generated 1 warning (run `cargo clippy --fix --lib -p rupirate-activitylog -- ` to apply 1 suggestion)
+    Checking rupirate-sitemap v0.1.0 (/home/hatch/workspace/rupirate/rupirate-sitemap)
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+  --> rupirate-query-builder/src/provider.rs:27:17
+   |
+27 |                 &app.config().section::<QueryBuilderConfig>(),
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `app.config().section::<QueryBuilderConfig>()`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrow
+   = note: `#[warn(clippy::needless_borrow)]` on by default
+
+warning: very complex type used. Consider factoring parts into `type` definitions
+  --> rupirate-query-builder/src/query_builder.rs:15:16
+   |
+15 |     predicate: Box<dyn Fn(&T, &FilterValue) -> bool + Send + Sync>,
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#type_complexity
+   = note: `#[warn(clippy::type_complexity)]` on by default
+
+warning: very complex type used. Consider factoring parts into `type` definitions
+  --> rupirate-query-builder/src/query_builder.rs:72:14
+   |
+72 |     compare: Box<dyn Fn(&T, &T) -> Ordering + Send + Sync>,
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#type_complexity
+
+warning: manually reimplementing `div_ceil`
+   --> rupirate-query-builder/src/query_builder.rs:209:25
+    |
+209 |         let last_page = ((total as u32 + per_page - 1) / per_page).max(1);
+    |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: consider using `.div_ceil()`: `(total as u32).div_ceil(per_page)`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#manual_div_ceil
+    = note: `#[warn(clippy::manual_div_ceil)]` on by default
+
+warning: this manual char comparison can be written more succinctly
+  --> rupirate-passport/src/passport.rs:36:31
+   |
+36 |     for scope in scopes.split(|c| c == ' ' || c == ',') {
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^ help: consider using an array of `char`: `[' ', ',']`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#manual_pattern_char_comparison
+   = note: `#[warn(clippy::manual_pattern_char_comparison)]` on by default
+
+warning: enclosing `Ok` and `?` operator are unneeded
+   --> rupirate-passport/src/passport.rs:261:9
+    |
+261 | /         Ok(db::table("oauth_clients")
+262 | |             .filter(db::col("id").eq(id))
+263 | |             .first::<ClientRow>()
+264 | |             .await?)
+    | |____________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_question_mark
+    = note: `#[warn(clippy::needless_question_mark)]` on by default
+help: remove the enclosing `Ok` and `?` operator
+    |
+261 ~         db::table("oauth_clients")
+262 |             .filter(db::col("id").eq(id))
+263 |             .first::<ClientRow>()
+264 ~             .await
+    |
+
+warning: `rupirate-query-builder` (lib) generated 4 warnings (run `cargo clippy --fix --lib -p rupirate-query-builder -- ` to apply 2 suggestions)
+    Checking rupirate-translatable v0.1.0 (/home/hatch/workspace/rupirate/rupirate-translatable)
+warning: `rupirate-passport` (lib) generated 2 warnings (run `cargo clippy --fix --lib -p rupirate-passport -- ` to apply 2 suggestions)
+    Checking rupirate-dompdf v0.1.0 (/home/hatch/workspace/rupirate/rupirate-dompdf)
+warning: the borrowed expression implements the required traits
+  --> rupirate-response-cache/src/commands.rs:28:25
+   |
+28 |         console.success(&format!("Forgot cached response for {url}"));
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `format!("Forgot cached response for {url}")`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+   = note: `#[warn(clippy::needless_borrows_for_generic_args)]` on by default
+
+warning: the borrowed expression implements the required traits
+  --> rupirate-response-cache/src/commands.rs:30:22
+   |
+30 |         console.line(&format!("No cached response for {url}"));
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `format!("No cached response for {url}")`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+  --> rupirate-response-cache/src/provider.rs:38:17
+   |
+38 |                 &app.config().section::<ResponseCacheConfig>(),
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `app.config().section::<ResponseCacheConfig>()`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrow
+   = note: `#[warn(clippy::needless_borrow)]` on by default
+
+warning: `rupirate-response-cache` (lib) generated 3 warnings (run `cargo clippy --fix --lib -p rupirate-response-cache -- ` to apply 3 suggestions)
+    Checking rupirate-cashier v0.1.0 (/home/hatch/workspace/rupirate/rupirate-cashier)
+warning: the borrowed expression implements the required traits
+  --> rupirate-sitemap/src/commands.rs:23:22
+   |
+23 |           console.line(&format!(
+   |  ______________________^
+24 | |             "Crawled {} page(s), found {} URL(s).",
+25 | |             report.visited, report.found
+26 | |         ));
+   | |_________^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+   = note: `#[warn(clippy::needless_borrows_for_generic_args)]` on by default
+help: change this to
+   |
+23 ~         console.line(format!(
+24 +             "Crawled {} page(s), found {} URL(s).",
+25 +             report.visited, report.found
+26 ~         ));
+   |
+
+warning: the borrowed expression implements the required traits
+  --> rupirate-sitemap/src/commands.rs:31:21
+   |
+31 |       console.success(&format!(
+   |  _____________________^
+32 | |         "Sitemap written to {} ({} URL(s))",
+33 | |         path.display(),
+34 | |         sitemap.len()
+35 | |     ));
+   | |_____^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+help: change this to
+   |
+31 ~     console.success(format!(
+32 +         "Sitemap written to {} ({} URL(s))",
+33 +         path.display(),
+34 +         sitemap.len()
+35 ~     ));
+   |
+
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+  --> rupirate-sitemap/src/provider.rs:30:17
+   |
+30 |                 &app.config().section::<SitemapConfig>(),
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `app.config().section::<SitemapConfig>()`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrow
+   = note: `#[warn(clippy::needless_borrow)]` on by default
+
+warning: method `add` can be confused for the standard trait method `std::ops::Add::add`
+   --> rupirate-sitemap/src/sitemap.rs:170:5
+    |
+170 | /     pub fn add(self, url: Url) -> Self {
+171 | |         self.add_mut(url);
+172 | |         self
+173 | |     }
+    | |_____^
+    |
+    = help: consider implementing the trait `std::ops::Add` or choosing a less ambiguous method name
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#should_implement_trait
+    = note: `#[warn(clippy::should_implement_trait)]` on by default
+
+warning: the borrowed expression implements the required traits
+  --> rupirate-translatable/src/commands.rs:12:18
+   |
+12 |     console.line(&format!("Default locale: {}", service.default_locale()));
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `format!("Default locale: {}", service.default_locale())`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+   = note: `#[warn(clippy::needless_borrows_for_generic_args)]` on by default
+
+warning: the borrowed expression implements the required traits
+  --> rupirate-translatable/src/commands.rs:13:18
+   |
+13 |     console.line(&format!("Fallback locale: {}", service.fallback_locale()));
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `format!("Fallback locale: {}", service.fallback_locale())`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+
+warning: `rupirate-sitemap` (lib) generated 4 warnings (run `cargo clippy --fix --lib -p rupirate-sitemap -- ` to apply 3 suggestions)
+    Checking rupirate-backup v0.1.0 (/home/hatch/workspace/rupirate/rupirate-backup)
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+  --> rupirate-translatable/src/provider.rs:27:17
+   |
+27 |                 &app.config().section::<TranslatableConfig>(),
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `app.config().section::<TranslatableConfig>()`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrow
+   = note: `#[warn(clippy::needless_borrow)]` on by default
+
+warning: `rupirate-translatable` (lib) generated 3 warnings (run `cargo clippy --fix --lib -p rupirate-translatable -- ` to apply 3 suggestions)
+    Checking rupirate-data v0.1.0 (/home/hatch/workspace/rupirate/rupirate-data)
+warning: very complex type used. Consider factoring parts into `type` definitions
+  --> rupirate-data/src/validation.rs:37:20
+   |
+37 |     Custom(String, Arc<dyn Fn(&Value) -> Option<String> + Send + Sync>),
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#type_complexity
+   = note: `#[warn(clippy::type_complexity)]` on by default
+
+warning: `rupirate-data` (lib) generated 1 warning
+warning: the borrowed expression implements the required traits
+  --> rupirate-backup/src/commands.rs:10:18
+   |
+10 |       console.line(&format!(
+   |  __________________^
+11 | |         "Backup complete: {} ({} files, {} bytes).",
+12 | |         result.path.display(),
+13 | |         result.files,
+14 | |         result.size_bytes
+15 | |     ));
+   | |_____^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+   = note: `#[warn(clippy::needless_borrows_for_generic_args)]` on by default
+help: change this to
+   |
+10 ~     console.line(format!(
+11 +         "Backup complete: {} ({} files, {} bytes).",
+12 +         result.path.display(),
+13 +         result.files,
+14 +         result.size_bytes
+15 ~     ));
+   |
+
+warning: the borrowed expression implements the required traits
+  --> rupirate-backup/src/commands.rs:23:18
+   |
+23 |     console.line(&format!("Deleted {removed} old backups (older than {} days).", backup.keep_days()));
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `format!("Deleted {removed} old backups (older than {} days).", backup.keep_days())`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+
+warning: the borrowed expression implements the required traits
+  --> rupirate-backup/src/commands.rs:35:22
+   |
+35 |         console.line(&format!("{} ({} bytes)", b.path.display(), b.size_bytes));
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: change this to: `format!("{} ({} bytes)", b.path.display(), b.size_bytes)`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_borrows_for_generic_args
+
+warning: `rupirate-backup` (lib) generated 3 warnings (run `cargo clippy --fix --lib -p rupirate-backup -- ` to apply 3 suggestions)
+warning: manual implementation of `.is_multiple_of()`
+   --> rupirate-cashier/src/webhook.rs:206:8
+    |
+206 |     if hex.len() % 2 != 0 {
+    |        ^^^^^^^^^^^^^^^^^^ help: replace with: `!hex.len().is_multiple_of(2)`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#manual_is_multiple_of
+    = note: `#[warn(clippy::manual_is_multiple_of)]` on by default
+
+warning: using `chunks_exact` with a constant chunk size
+   --> rupirate-cashier/src/webhook.rs:217:23
+    |
+217 |     for pair in bytes.chunks_exact(2) {
+    |                       ^^^^^^^^^^^^^^^ help: consider using `as_chunks` instead: `as_chunks::<2>().0`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+    = note: `#[warn(clippy::chunks_exact_to_as_chunks)]` on by default
+
+warning: `rupirate-cashier` (lib) generated 2 warnings (run `cargo clippy --fix --lib -p rupirate-cashier -- ` to apply 2 suggestions)
+warning: enclosing `Ok` and `?` operator are unneeded
+   --> rupirate-tenancy/src/tenancy.rs:102:9
+    |
+102 | /         Ok(Tenant::query()
+103 | |             .connection(central)
+104 | |             .filter(Tenant::id.eq(id.to_owned()))
+105 | |             .first()
+106 | |             .await?)
+    | |____________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_question_mark
+    = note: `#[warn(clippy::needless_question_mark)]` on by default
+help: remove the enclosing `Ok` and `?` operator
+    |
+102 ~         Tenant::query()
+103 |             .connection(central)
+104 |             .filter(Tenant::id.eq(id.to_owned()))
+105 |             .first()
+106 ~             .await
+    |
+
+warning: enclosing `Ok` and `?` operator are unneeded
+   --> rupirate-tenancy/src/tenancy.rs:112:9
+    |
+112 | /         Ok(Tenant::query()
+113 | |             .connection(central)
+114 | |             .filter(Tenant::domain.eq(domain.to_owned()))
+115 | |             .first()
+116 | |             .await?)
+    | |____________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_question_mark
+help: remove the enclosing `Ok` and `?` operator
+    |
+112 ~         Tenant::query()
+113 |             .connection(central)
+114 |             .filter(Tenant::domain.eq(domain.to_owned()))
+115 |             .first()
+116 ~             .await
+    |
+
+warning: enclosing `Ok` and `?` operator are unneeded
+   --> rupirate-tenancy/src/tenancy.rs:122:9
+    |
+122 | /         Ok(Tenant::query()
+123 | |             .connection(central)
+124 | |             .order_by(Tenant::id.asc())
+125 | |             .get()
+126 | |             .await?)
+    | |____________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_question_mark
+help: remove the enclosing `Ok` and `?` operator
+    |
+122 ~         Tenant::query()
+123 |             .connection(central)
+124 |             .order_by(Tenant::id.asc())
+125 |             .get()
+126 ~             .await
+    |
+
+warning: enclosing `Ok` and `?` operator are unneeded
+   --> rupirate-tenancy/src/tenancy.rs:131:9
+    |
+131 | /         Ok(create!(Tenant {
+132 | |             id: id.to_owned(),
+133 | |             domain: domain.to_owned(),
+134 | |             database: database.to_owned(),
+135 | |         })
+136 | |         .await?)
+    | |________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_question_mark
+help: remove the enclosing `Ok` and `?` operator
+    |
+131 ~         create!(Tenant {
+132 |             id: id.to_owned(),
+...
+135 |         })
+136 ~         .await
+    |
+
+warning: `rupirate-tenancy` (lib) generated 4 warnings (run `cargo clippy --fix --lib -p rupirate-tenancy -- ` to apply 4 suggestions)
+warning: unused import: `laravel::container::Inject`
+ --> rupirate-mailcoach-sdk/tests/package.rs:1:5
+  |
+1 | use laravel::container::Inject;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `app`
+  --> rupirate-mailcoach-mailer/tests/package.rs:33:37
+   |
+33 | async fn send_goes_to_mailcoach_api(app: Application) {
+   |                                     ^^^ help: if this is intentional, prefix it with an underscore: `_app`
+   |
+   = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `app`
+  --> rupirate-mailcoach-mailer/tests/package.rs:59:46
+   |
+59 | async fn failed_connection_surfaces_as_error(app: Application) {
+   |                                              ^^^ help: if this is intentional, prefix it with an underscore: `_app`
+
+warning: `rupirate-mailcoach-mailer` (test "package") generated 2 warnings (run `cargo clippy --fix --test "package" -p rupirate-mailcoach-mailer -- ` to apply 2 suggestions)
+warning: `rupirate-mailcoach-sdk` (test "package") generated 1 warning (run `cargo clippy --fix --test "package" -p rupirate-mailcoach-sdk -- ` to apply 1 suggestion)
+warning: unused import: `laravel::testing::MakesHttpRequests`
+ --> rupirate-analytics/tests/package.rs:2:5
+  |
+2 | use laravel::testing::MakesHttpRequests;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `app`
+  --> rupirate-analytics/tests/package.rs:68:40
+   |
+68 | async fn unconfigured_analytics_errors(app: Application) {
+   |                                        ^^^ help: if this is intentional, prefix it with an underscore: `_app`
+   |
+   = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `rupirate-analytics` (test "package") generated 2 warnings (run `cargo clippy --fix --test "package" -p rupirate-analytics -- ` to apply 2 suggestions)
+warning: `rupirate-medialibrary` (lib test) generated 3 warnings (3 duplicates)
+warning: `rupirate-permission` (lib test) generated 2 warnings (2 duplicates)
+warning: `rupirate-image` (lib test) generated 1 warning (1 duplicate)
+warning: `rupirate-honeypot` (lib test) generated 1 warning (1 duplicate)
+warning: `rupirate-passport` (lib test) generated 2 warnings (2 duplicates)
+warning: `rupirate-sitemap` (lib test) generated 4 warnings (4 duplicates)
+warning: `rupirate-excel` (lib test) generated 2 warnings (2 duplicates)
+warning: `rupirate-translatable` (lib test) generated 3 warnings (3 duplicates)
+warning: `rupirate-query-builder` (lib test) generated 4 warnings (4 duplicates)
+warning: `rupirate-mailcoach-mailer` (lib test) generated 2 warnings (2 duplicates)
+warning: `rupirate-suspicious-login` (lib test) generated 4 warnings (4 duplicates)
+warning: `rupirate-response-cache` (lib test) generated 3 warnings (3 duplicates)
+warning: `rupirate-package-tools` (lib test) generated 4 warnings (4 duplicates)
+warning: `rupirate-data` (lib test) generated 1 warning (1 duplicate)
+warning: `rupirate-sanctum` (lib test) generated 3 warnings (3 duplicates)
+warning: `rupirate-site-search` (lib test) generated 6 warnings (6 duplicates)
+warning: `rupirate-backup` (lib test) generated 3 warnings (3 duplicates)
+warning: `rupirate-tags` (lib test) generated 3 warnings (3 duplicates)
+warning: `rupirate-markdown` (lib test) generated 1 warning (1 duplicate)
+warning: `rupirate-cashier` (lib test) generated 2 warnings (2 duplicates)
+warning: `rupirate-activitylog` (lib test) generated 1 warning (1 duplicate)
+warning: `rupirate-pdf` (lib test) generated 3 warnings (3 duplicates)
+warning: `rupirate-schedule-monitor` (lib test) generated 3 warnings (3 duplicates)
+warning: `rupirate-og-image` (lib test) generated 2 warnings (2 duplicates)
+warning: `rupirate-health` (lib test) generated 1 warning (1 duplicate)
+warning: `rupirate-tenancy` (lib test) generated 4 warnings (4 duplicates)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 23s
+EXIT=0
