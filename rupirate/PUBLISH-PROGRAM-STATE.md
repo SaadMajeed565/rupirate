@@ -44,6 +44,19 @@
 - scramble 0.1.0 (commits 16dc764 + 72aa3b1) — published 2026-12-08 ~13:11 UTC, 41 tests (20 unit + 2 no-docs + 9 integration + 10 red-team, 5 ignored doctests), README 90 lines, DOCUMENTATION.md 412 lines. https://crates.io/crates/rupirate-scramble
 - og-image 0.1.0 (commits 541aec8 + e768150) — published 2026-12-08 ~13:27 UTC, 43 tests (34 unit + 9 integration, 3 ignored doctests), README 105 lines, DOCUMENTATION.md 377 lines. https://crates.io/crates/rupirate-og-image
 
+## Final GitHub snapshot push — DONE 2026-12-08 ~13:52 UTC
+- Live head BEFORE push verified to match sync record: 2c8a445b7d578cda62263555a116c6ae81cdbbbc (medialibrary). Diff base: local commit 0defdde ("all crates standalone"); coverage verified — no Phase 2 commits in the gap window (Dec 4 18:10 UTC → 0defdde), Phase 1 changes covered by entries 18–27 + tenancy snapshot 8791bc10 + 0f5184a2 Cargo.tomls; image commit 647e7e9 touched only root IMAGE-COMPLETION-REPORT.md (included).
+- Pushed 465 files (4.54 MiB UTF-8, all verified UTF-8, no symlinks) in 4 batches of ~1.19 MiB (135/119/115/96 files), all approvals granted, no timeouts:
+  - Batch 1: decf285d27e674735f8615ff19e0ff8d9276fea5 (135 files)
+  - Batch 2: 312fe364edbcbdd9c1f37ac882dc0ea7ab2b2bbe (119 files)
+  - Batch 3: 6f96bdd58fc22fcdb83808e97bbd969fe8fd449a (115 files)
+  - Batch 4: 570bd91ab229c1daf44008d1b8eb614162114ac4 (96 files)
+- New GitHub head: 570bd91ab229c1daf44008d1b8eb614162114ac4. Sync record now 34 entries (4 appended).
+- VERIFIED at the new head via get_file_contents: passport 0.2.0, sanctum 0.3.0, cashier 0.3.0, permission 0.3.0, tenancy 0.4.0; all 31 Phase 2 crates 0.1.0; info crate `rupirate` 0.1.0; medialibrary still 0.2.0; root Cargo.toml members = current 38-member workspace. All 38 published crates now on GitHub.
+- INCLUDED: the rupirate info crate 0.1.0 (5 files) — state file had it as "separate decision, not part of this program", but the final-push brief said include if unsure, since it is a published workspace member.
+- NOT LANDED (11 binary test fixtures, snapshot-push cannot carry non-UTF-8 content — connector limitation, needs a different push method if wanted): dompdf tests/fixtures/logo.png; excel tests/fixtures/big.xlsx, users.ods, users.xls, users.xlsx, xxe.xlsx, zip-slip.xlsx; simple-excel tests/fixtures/multi.ods, multi.xls, people.ods, people.xls. None were on GitHub before either. Everything else pushed.
+- NOT pushed (by design): socialite (removed locally, excluded), the 18 removed crates (snapshot pushes cannot delete files — their old files remain on GitHub), Cargo.lock (deliberately uncommitted), target/ build outputs.
+
 ## Already on GitHub (do NOT re-push unless changed)
 - medialibrary 0.2.0 — published and pushed, GitHub head 2c8a445b ("Snapshot: rupirate-medialibrary 0.2.0…"), sync record 30 entries.
 - rupirate info crate 0.1.0 — published, never pushed (separate decision, not part of this program).
