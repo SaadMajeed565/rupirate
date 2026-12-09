@@ -17,8 +17,21 @@ The middleware stores successful public responses and serves them again with an 
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["response_cache"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features response_cache
+```
+
+Examples use the facade paths (`rupirate::response_cache::`). If you installed the crate directly, use `rupirate_response_cache::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-response-cache = "0.1.0"
+rupirate-response-cache = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -33,11 +46,11 @@ Register the provider in `src/app.rs`:
 ```rust
 Application::configure()
     .with_providers(|providers| {
-        providers.add(rupirate_response_cache::ResponseCacheServiceProvider);
+        providers.add(rupirate::response_cache::ResponseCacheServiceProvider);
     })
     .with_middleware(|middleware, _| {
         middleware.web(|web| {
-            web.append(rupirate_response_cache::cache_response);
+            web.append(rupirate::response_cache::cache_response);
         });
     });
 ```
@@ -45,10 +58,11 @@ Application::configure()
 **Note:** providers cannot register middleware themselves, so the middleware step is explicit, exactly like adding middleware to the kernel in PHP Laravel. Apply it to public, anonymous route groups, not to a whole `web` group that serves signed-in pages.
 
 ## Quick Start
+The examples below use the rupirate facade, the recommended way to use this package.
 
 ```rust
 use laravel::container::Inject;
-use rupirate_response_cache::ResponseCache;
+use rupirate::response_cache::ResponseCache;
 
 // In src/app.rs, add the provider and the middleware (see Installation).
 // A public page then caches itself on first request:

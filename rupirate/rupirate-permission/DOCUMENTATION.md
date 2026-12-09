@@ -39,11 +39,22 @@ This guide uses one example throughout: a blog app. It has two roles, `admin` an
 
 ## Installation
 
-Add the crate to your `Cargo.toml`:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["permission"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features permission
+```
+
+Examples use the facade paths (`rupirate::permission::`). If you installed the crate directly, use `rupirate_permission::` instead.
 
 ```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-permission = "0.3.0"
+rupirate-permission = "0.3.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -57,7 +68,7 @@ Register the provider in your application. The provider lives in `src/provider.r
 
 ```rust
 use laravel::Application;
-use rupirate_permission::PermissionServiceProvider;
+use rupirate::permission::PermissionServiceProvider;
 
 Application::configure().with_providers(|providers| {
     providers.add(PermissionServiceProvider);
@@ -81,12 +92,13 @@ The package ships 3 migration files:
 The two later migrations are backward compatible. Existing rows get `NULL` in the new columns, which means the global scope.
 
 ## Getting Started
+The examples below use the rupirate facade, the recommended way to use this package.
 
 You resolve the `Permissions` service and use it to create, assign, and check. The service lives in `src/permissions.rs`. Here is the whole flow for the blog app:
 
 ```rust
 use laravel::resolve;
-use rupirate_permission::Permissions;
+use rupirate::permission::Permissions;
 
 let permissions = resolve::<Permissions>().await?;
 
@@ -275,7 +287,7 @@ You guard routes with `RequireRole`, `RequirePermission`, or `RequireRoleOrPermi
 
 ```rust
 use laravel::auth::Authenticate;
-use rupirate_permission::{RequirePermission, RequireRole};
+use rupirate::permission::{RequirePermission, RequireRole};
 
 web.middleware(Authenticate::new())
     .middleware(RequireRole::<User>::new(["admin"]))
@@ -305,7 +317,7 @@ A user without the role or permission gets a `403`. A database error fails close
 `RequireRoleOrPermission` passes when the user holds any listed name as a role or as a permission. It is upstream Spatie's `role_or_permission` middleware, with the same `.all()`, `.model_type()`, and `.guard()` API:
 
 ```rust
-use rupirate_permission::RequireRoleOrPermission;
+use rupirate::permission::RequireRoleOrPermission;
 
 web.middleware(Authenticate::new())
     .middleware(RequireRoleOrPermission::<User>::new(["admin", "edit posts"]))
@@ -351,7 +363,7 @@ Set `PERMISSION_ENABLE_TEAMS=true` to scope roles and permissions per team, in t
 The active team lives in the per-request context. You set it with the `SetTeam` middleware, attached before the role or permission middleware, or you set it in code:
 
 ```rust
-use rupirate_permission::{RequireRole, SetTeam};
+use rupirate::permission::{RequireRole, SetTeam};
 
 // From a request header (for example `X-Team-Id: 1`):
 web.middleware(SetTeam::from_header("X-Team-Id"))
@@ -452,7 +464,7 @@ The config struct lives in `src/config.rs`. Every setting is an env var.
 You can also build the service in code instead of from config:
 
 ```rust
-use rupirate_permission::Permissions;
+use rupirate::permission::Permissions;
 
 let permissions = Permissions::new("web")
     .with_wildcard(true)

@@ -46,8 +46,21 @@ This crate parses PDFs in-process with lopdf. It never shells out to `pdftotext`
 Add the crate to your `Cargo.toml`:
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["pdf_to_text"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features pdf_to_text
+```
+
+Examples use the facade paths (`rupirate::pdf_to_text::`). If you installed the crate directly, use `rupirate_pdf_to_text::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-pdf-to-text = "0.1.0"
+rupirate-pdf-to-text = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -60,9 +73,10 @@ rupirate-pdf-to-text = { path = "../rupirate-pdf-to-text" }
 The crate needs no system packages, no config file, and no service provider.
 
 ## Getting Started
+The examples below use the rupirate facade, the recommended way to use this package.
 
 ```rust
-use rupirate_pdf_to_text::Pdf;
+use rupirate::pdf_to_text::Pdf;
 
 let pdf = Pdf::from_path("invoice.pdf").unwrap();
 println!("{} pages", pdf.page_count());
@@ -78,7 +92,7 @@ You load the file with `Pdf::from_path` and read its text with `text`. The text 
 ### The whole document
 
 ```rust
-use rupirate_pdf_to_text::Pdf;
+use rupirate::pdf_to_text::Pdf;
 
 let pdf = Pdf::from_path("invoice.pdf").unwrap();
 let text = pdf.text().unwrap();
@@ -90,7 +104,7 @@ println!("{text}");
 ### Single pages and page ranges
 
 ```rust
-use rupirate_pdf_to_text::Pdf;
+use rupirate::pdf_to_text::Pdf;
 
 let pdf = Pdf::from_path("invoice.pdf").unwrap();
 let first = pdf.text_of_page(1).unwrap();
@@ -103,7 +117,7 @@ Page numbers are 1-based. `text_of_page` reads one page, and an unknown page num
 ### One string per page
 
 ```rust
-use rupirate_pdf_to_text::Pdf;
+use rupirate::pdf_to_text::Pdf;
 
 let pdf = Pdf::from_path("invoice.pdf").unwrap();
 let pages = pdf.text_per_page().unwrap();
@@ -118,7 +132,7 @@ println!("{}", pages[0]);
 `text_layout` in `src/lib.rs`, backed by the walker in `src/layout.rs`, re-assembles lines from the text positions instead of the content-stream order. Use it for the invoice table: the plain `text` call may return the cells column by column, while `text_layout` returns them row by row.
 
 ```rust
-use rupirate_pdf_to_text::Pdf;
+use rupirate::pdf_to_text::Pdf;
 
 let pdf = Pdf::from_path("invoice.pdf").unwrap();
 let table = pdf.text_layout().unwrap();
@@ -136,7 +150,7 @@ Blank lines are not preserved: a line only appears when it holds text. Pages are
 ### Column gaps
 
 ```rust
-use rupirate_pdf_to_text::Pdf;
+use rupirate::pdf_to_text::Pdf;
 
 let pdf = Pdf::from_path("invoice.pdf").unwrap();
 let lines: Vec<&str> = pdf.text_layout().unwrap().lines().collect();
@@ -149,7 +163,7 @@ A gap between two runs on one line becomes spaces. The count grows with the gap 
 ## Words with boxes
 
 ```rust
-use rupirate_pdf_to_text::Pdf;
+use rupirate::pdf_to_text::Pdf;
 
 let pdf = Pdf::from_path("invoice.pdf").unwrap();
 let words = pdf.words().unwrap();
@@ -167,7 +181,7 @@ for word in &words {
 ### Opening with a password
 
 ```rust
-use rupirate_pdf_to_text::Pdf;
+use rupirate::pdf_to_text::Pdf;
 
 let pdf = Pdf::from_path_with_password("invoice.pdf", "secret").unwrap();
 println!("{}", pdf.text().unwrap());
@@ -178,7 +192,7 @@ println!("{}", pdf.text().unwrap());
 ### What happens without one
 
 ```rust
-use rupirate_pdf_to_text::{Pdf, PdfToTextError};
+use rupirate::pdf_to_text::{Pdf, PdfToTextError};
 
 let err = Pdf::from_path("invoice.pdf").unwrap_err();
 assert!(matches!(err, PdfToTextError::Encrypted));
@@ -192,7 +206,7 @@ An encrypted PDF opened without a password returns `PdfToTextError::Encrypted`. 
 ## Size limits
 
 ```rust
-use rupirate_pdf_to_text::Pdf;
+use rupirate::pdf_to_text::Pdf;
 
 let bytes = std::fs::read("upload.pdf").unwrap();
 let pdf = Pdf::from_bytes_limited(&bytes, 10_000_000).unwrap();
@@ -206,7 +220,7 @@ println!("{} pages", pdf.page_count());
 ### The fast path
 
 ```rust
-use rupirate_pdf_to_text::Pdf;
+use rupirate::pdf_to_text::Pdf;
 
 let meta = Pdf::metadata_from_path("invoice.pdf").unwrap();
 println!("{:?} ({} pages)", meta.title, meta.page_count);
@@ -234,7 +248,7 @@ Every Info field is optional: a PDF with no Info dictionary yields `None` for ea
 ### Metadata from a loaded document
 
 ```rust
-use rupirate_pdf_to_text::Pdf;
+use rupirate::pdf_to_text::Pdf;
 
 let pdf = Pdf::from_path("invoice.pdf").unwrap();
 let meta = pdf.metadata();

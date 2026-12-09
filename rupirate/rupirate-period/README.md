@@ -20,8 +20,21 @@ Periods are immutable: every operation returns a new period, so a period you pas
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["period"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features period
+```
+
+Examples use the facade paths (`rupirate::period::`). If you installed the crate directly, use `rupirate_period::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-period = "0.1.0"
+rupirate-period = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -32,9 +45,10 @@ rupirate-period = { path = "../rupirate-period" }
 ```
 
 ## Quick Start
+The examples below use the rupirate facade, the recommended way to use this package.
 
 ```rust
-use rupirate_period::Period;
+use rupirate::period::Period;
 
 let january = Period::from_date_strs("2026-01-01", "2026-01-31").unwrap();
 let mid_january = Period::from_date_strs("2026-01-15", "2026-01-20").unwrap();

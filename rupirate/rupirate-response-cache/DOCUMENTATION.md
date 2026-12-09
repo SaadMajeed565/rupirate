@@ -34,11 +34,22 @@ The running example in this guide is your public pricing page at `https://exampl
 
 ## Installation
 
-Add the crate to `Cargo.toml`:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["response_cache"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features response_cache
+```
+
+Examples use the facade paths (`rupirate::response_cache::`). If you installed the crate directly, use `rupirate_response_cache::` instead.
 
 ```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-response-cache = "0.1.0"
+rupirate-response-cache = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -53,13 +64,14 @@ Register the provider in `src/app.rs` (`src/provider.rs`):
 ```rust
 Application::configure()
     .with_providers(|providers| {
-        providers.add(rupirate_response_cache::ResponseCacheServiceProvider);
+        providers.add(rupirate::response_cache::ResponseCacheServiceProvider);
     });
 ```
 
 No migration is needed. The package stores entries in the application cache, not in the database.
 
 ## Getting Started
+The examples below use the rupirate facade, the recommended way to use this package.
 
 Add the middleware to the route group that serves your public pages (`src/middleware.rs`):
 
@@ -67,7 +79,7 @@ Add the middleware to the route group that serves your public pages (`src/middle
 Application::configure()
     .with_middleware(|middleware, _| {
         middleware.web(|web| {
-            web.append(rupirate_response_cache::cache_response);
+            web.append(rupirate::response_cache::cache_response);
         });
     });
 ```
@@ -96,7 +108,7 @@ A cache failure never fails the request. A lookup that errors is a miss, and a s
 
 ```rust
 use laravel::container::Inject;
-use rupirate_response_cache::ResponseCache;
+use rupirate::response_cache::ResponseCache;
 
 async fn key(cache: Inject<ResponseCache>) -> String {
     // "response-cache:GET:https://example.com/pricing"
@@ -160,7 +172,7 @@ A mismatch is a miss, and the new variant overwrites the stored one. Two variant
 
 ```rust
 use std::time::Duration;
-use rupirate_response_cache::CacheResponse;
+use rupirate::response_cache::CacheResponse;
 
 Application::configure()
     .with_middleware(|middleware, _| {
@@ -177,7 +189,7 @@ The given lifetime caps the configured TTL for those routes, and a response's ow
 `src/middleware.rs` ships `do_not_cache_response`, upstream's `DoNotCacheResponse`. Put it on a route that must never be cached:
 
 ```rust
-use rupirate_response_cache::{cache_response, do_not_cache_response};
+use rupirate::response_cache::{cache_response, do_not_cache_response};
 
 Application::configure()
     .with_middleware(|middleware, _| {
@@ -253,7 +265,7 @@ GET /pricing -> 200, X-Cache: HIT
 
 ```rust
 use laravel::event::Event;
-use rupirate_response_cache::{CacheMissed, ResponseCacheHit};
+use rupirate::response_cache::{CacheMissed, ResponseCacheHit};
 
 async fn on_hit(event: Event<ResponseCacheHit>) {
     // event.key, event.url, event.age_secs
@@ -283,7 +295,7 @@ The miss event fires for every cacheable request that runs its handler. The hit 
 The built-in replacer handles CSRF tokens:
 
 ```rust
-use rupirate_response_cache::{CsrfTokenReplacer, ResponseCache, ResponseCacheConfig};
+use rupirate::response_cache::{CsrfTokenReplacer, ResponseCache, ResponseCacheConfig};
 
 let cache = ResponseCache::new(app.config().section::<ResponseCacheConfig>())
     .with_replacer(CsrfTokenReplacer);
@@ -295,7 +307,7 @@ app.instance(cache);
 Write your own replacer by implementing the trait:
 
 ```rust
-use rupirate_response_cache::{CachedResponse, Replacer};
+use rupirate::response_cache::{CachedResponse, Replacer};
 
 #[derive(Debug)]
 struct VersionReplacer;
@@ -319,7 +331,7 @@ Replacers read per-request values from the current context, for example `laravel
 
 ```rust
 use laravel::container::Inject;
-use rupirate_response_cache::ResponseCache;
+use rupirate::response_cache::ResponseCache;
 
 async fn warm(cache: Inject<ResponseCache>) -> laravel::Result<()> {
     let key = cache.key_for_url("GET", "https://example.com/pricing");

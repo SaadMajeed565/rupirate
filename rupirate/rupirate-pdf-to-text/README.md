@@ -18,8 +18,21 @@ You point it at a PDF and get the text back: whole documents, single pages, page
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["pdf_to_text"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features pdf_to_text
+```
+
+Examples use the facade paths (`rupirate::pdf_to_text::`). If you installed the crate directly, use `rupirate_pdf_to_text::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-pdf-to-text = "0.1.0"
+rupirate-pdf-to-text = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -30,9 +43,10 @@ rupirate-pdf-to-text = { path = "../rupirate-pdf-to-text" }
 ```
 
 ## Quick Start
+The examples below use the rupirate facade, the recommended way to use this package.
 
 ```rust
-use rupirate_pdf_to_text::Pdf;
+use rupirate::pdf_to_text::Pdf;
 
 let pdf = Pdf::from_path("invoice.pdf").unwrap();
 println!("{} pages", pdf.page_count());

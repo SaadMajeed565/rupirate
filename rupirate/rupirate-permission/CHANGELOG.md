@@ -1,6 +1,23 @@
 # Changelog
 
+## 0.3.3 — 2026-12-08
+
+Docs only, no code changed. README.md and DOCUMENTATION.md examples now use
+the facade import paths (`rupirate::permission::`), with the import-path note
+flipped and the facade recommendation line added. The direct install snippets
+now say 0.3.3.
+
 All notable changes to `rupirate-permission` will be documented in this file.
+
+## 0.3.2 - 2026-12-08
+
+Docs only, no code changed. DOCUMENTATION.md now shows the facade install instructions first (`cargo add rupirate --features permission`), matching the README. The direct install snippets now say 0.3.2.
+
+## 0.3.1 - 2026-12-08
+
+Docs only, no code changed. README now shows the facade install
+instructions (`cargo add rupirate --features permission`). The direct
+install snippets now say 0.3.1.
 
 ## 0.3.0 - 2026-12-07
 

@@ -16,8 +16,21 @@ Inspired by spatie/laravel-permission, rebuilt natively in Rust. A role groups p
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["permission"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features permission
+```
+
+Examples use the facade paths (`rupirate::permission::`). If you installed the crate directly, use `rupirate_permission::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-permission = "0.3.0"
+rupirate-permission = "0.3.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -31,7 +44,7 @@ Register the provider:
 
 ```rust
 use laravel::Application;
-use rupirate_permission::PermissionServiceProvider;
+use rupirate::permission::PermissionServiceProvider;
 
 Application::configure().with_providers(|providers| {
     providers.add(PermissionServiceProvider);
@@ -41,10 +54,11 @@ Application::configure().with_providers(|providers| {
 Then run `migrate` once. The package ships 3 migration files.
 
 ## Quick Start
+The examples below use the rupirate facade, the recommended way to use this package.
 
 ```rust
 use laravel::resolve;
-use rupirate_permission::Permissions;
+use rupirate::permission::Permissions;
 
 let permissions = resolve::<Permissions>().await?;
 

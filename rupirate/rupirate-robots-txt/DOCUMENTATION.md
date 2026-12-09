@@ -46,11 +46,22 @@ The wildcard group blocks the admin area and search pages (except the about page
 
 ## Installation
 
-Add the crate to `Cargo.toml`:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["robots_txt"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features robots_txt
+```
+
+Examples use the facade paths (`rupirate::robots_txt::`). If you installed the crate directly, use `rupirate_robots_txt::` instead.
 
 ```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-robots-txt = "0.1.0"
+rupirate-robots-txt = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -63,11 +74,12 @@ rupirate-robots-txt = { path = "../rupirate-robots-txt" }
 There is no service provider to register and no migration to run. The crate is a plain library, so you use it from any Rust code.
 
 ## Getting Started
+The examples below use the rupirate facade, the recommended way to use this package.
 
 Parse the running example and ask whether a URL may be fetched:
 
 ```rust
-use rupirate_robots_txt::RobotsTxt;
+use rupirate::robots_txt::RobotsTxt;
 
 let text = r#"User-agent: *
 Disallow: /admin
@@ -96,7 +108,7 @@ You get a `RobotsTxt` back. Query it with a user-agent name and a path or a full
 In `src/txt.rs`, `RobotsTxt::parse` takes the document text and returns a `RobotsTxt`. `RobotsTxt::new` and `RobotsTxt::create` are aliases for it. `content()` returns the source text exactly as parsed.
 
 ```rust
-use rupirate_robots_txt::RobotsTxt;
+use rupirate::robots_txt::RobotsTxt;
 
 let robots = RobotsTxt::parse("User-agent: *\nDisallow: /admin\n");
 assert_eq!(robots.content(), "User-agent: *\nDisallow: /admin\n");
@@ -109,7 +121,7 @@ Comments start at `#` and run to the end of the line, so `Disallow: /admin # kee
 A group starts with one or more consecutive `User-agent:` lines, followed by the rules for those agents. A rule line (Allow or Disallow) ends the user-agent list, so the next `User-agent:` line starts a new group. A `Crawl-delay:` line does not end the list, so a `User-agent:` line after only a crawl delay extends the same group. This matches upstream PHP and Rust behaviour.
 
 ```rust
-use rupirate_robots_txt::RobotsTxt;
+use rupirate::robots_txt::RobotsTxt;
 
 // The Disallow lands in both groups: the Crawl-delay did not end the list.
 let robots = RobotsTxt::parse("User-agent: *\nCrawl-delay: 10\nUser-agent: Googlebot\nDisallow: /b\n");
@@ -120,7 +132,7 @@ assert!(!robots.is_allowed("Googlebot", "/b/page"));
 A repeated group for the same agent replaces that agent's earlier rules. Its crawl delay is kept unless the new group sets one.
 
 ```rust
-use rupirate_robots_txt::RobotsTxt;
+use rupirate::robots_txt::RobotsTxt;
 
 let robots = RobotsTxt::parse("User-agent: *\nDisallow: /a\nCrawl-delay: 5\n\nUser-agent: *\nDisallow: /b\n");
 assert!(robots.is_allowed("*", "/a/page"));
@@ -135,7 +147,7 @@ An empty `Disallow:` means allow everything, so it adds no rule. An empty `User-
 In `src/txt.rs`, `allows` checks the wildcard agent and `allows_for` checks a named agent. Both take a path or a full URL. `is_allowed` is the same check with the arguments the other way round.
 
 ```rust
-use rupirate_robots_txt::RobotsTxt;
+use rupirate::robots_txt::RobotsTxt;
 
 let robots = RobotsTxt::parse("User-agent: *\nDisallow: /private/\n");
 assert!(!robots.allows("https://example.com/private/f"));
@@ -149,7 +161,7 @@ assert!(!robots.is_allowed("*", "/private/f"));
 The query string is part of the match, including an empty `?`. The fragment is ignored. A URL without a path is checked as `/`, as an HTTP request target requires.
 
 ```rust
-use rupirate_robots_txt::RobotsTxt;
+use rupirate::robots_txt::RobotsTxt;
 
 let robots = RobotsTxt::parse("User-agent: *\nDisallow: /search?$\nDisallow: /*?sort=\n");
 assert!(!robots.allows("/search?"));
@@ -169,7 +181,7 @@ Percent escapes are kept as written, so `/caf%C3%A9` only matches that exact spe
 A rule is a prefix match. `*` matches any run of characters except a newline, and a trailing `$` anchors the pattern to the end of the path.
 
 ```rust
-use rupirate_robots_txt::RobotsTxt;
+use rupirate::robots_txt::RobotsTxt;
 
 let robots = RobotsTxt::parse("User-agent: *\nDisallow: /*.pdf$\nDisallow: /tmp/*\n");
 assert!(!robots.is_allowed("*", "/files/doc.pdf"));
@@ -184,7 +196,7 @@ The longest matching rule wins, and Allow wins a tie. Rule weights count bytes, 
 Group selection is independent for Allow and Disallow rules. An exact group without Allow entries still falls back to the wildcard group's Allows, while an exact group without Disallow entries does not fall back to the wildcard group's Disallows.
 
 ```rust
-use rupirate_robots_txt::RobotsTxt;
+use rupirate::robots_txt::RobotsTxt;
 
 let robots = RobotsTxt::parse(
     "User-agent: Googlebot\nDisallow: /admin\n\nUser-agent: *\nAllow: /admin/public\nDisallow: /private\n",
@@ -204,7 +216,7 @@ Agent names match exactly after trimming and lowercasing, so `Googlebot` and `go
 In `src/txt.rs`, `why_disallows` returns `None` for an allowed URL, otherwise the disallow rules behind the decision, specific group first. Each reason is a `Disallow` with the `user_agent` and the `base_path` that matched by literal prefix.
 
 ```rust
-use rupirate_robots_txt::RobotsTxt;
+use rupirate::robots_txt::RobotsTxt;
 
 let robots = RobotsTxt::parse("User-agent: Googlebot\nDisallow: /admin\n\nUser-agent: *\nDisallow: /admin/page\n");
 let reasons = robots.why_disallows("/admin/page", "Googlebot").unwrap();
@@ -221,7 +233,7 @@ Reasons use literal prefix checks and do not expand wildcard patterns, so a deni
 In `src/txt.rs`, `crawl_delay` returns the wildcard group's delay and `crawl_delay_for` returns an agent's delay, both as the string exactly as written. The delay is never rounded: `1.5` stays `"1.5"`.
 
 ```rust
-use rupirate_robots_txt::RobotsTxt;
+use rupirate::robots_txt::RobotsTxt;
 
 let robots = RobotsTxt::parse("User-agent: *\nCrawl-delay: 1.5\n\nUser-agent: Googlebot\nCrawl-delay: 10\n");
 assert_eq!(robots.crawl_delay(), Some("1.5"));
@@ -232,7 +244,7 @@ assert_eq!(robots.crawl_delay_for("Bingbot"), Some("1.5"));
 An agent without a delay of its own falls back to the wildcard delay. Partial user-agent matching does not change delay selection. Parse the string yourself when you need seconds as a number.
 
 ```rust
-use rupirate_robots_txt::RobotsTxt;
+use rupirate::robots_txt::RobotsTxt;
 
 let robots = RobotsTxt::parse("User-agent: *\nCrawl-delay: 1.5\n");
 let seconds: f64 = robots.crawl_delay().unwrap().parse().unwrap();
@@ -244,7 +256,7 @@ assert_eq!(seconds, 1.5);
 In `src/txt.rs`, `sitemaps` returns every sitemap URL declared in the document, in order, de-duplicated.
 
 ```rust
-use rupirate_robots_txt::RobotsTxt;
+use rupirate::robots_txt::RobotsTxt;
 
 let robots = RobotsTxt::parse("User-agent: *\nDisallow: /admin\n\nSitemap: https://example.com/sitemap.xml\nSitemap: https://example.com/sitemap.xml\n");
 assert_eq!(robots.sitemaps(), ["https://example.com/sitemap.xml"]);
@@ -257,7 +269,7 @@ Sitemap lines may appear anywhere in the document. They do not belong to a group
 In `src/txt.rs`, `with_partial_matches` combines every group whose name occurs inside the supplied user agent, plus the wildcard group. This matches a full crawler token such as `Mozilla/5.0 (compatible; UserAgent007/1.1)` against a group for `UserAgent007`.
 
 ```rust
-use rupirate_robots_txt::RobotsTxt;
+use rupirate::robots_txt::RobotsTxt;
 
 let robots = RobotsTxt::parse("User-agent: UserAgent007\nDisallow: /secret\n\nUser-agent: *\nDisallow: /private\n")
     .with_partial_matches();
@@ -273,7 +285,7 @@ assert!(robots.is_allowed("OtherBot", "/secret"));
 In `src/txt.rs`, `ignore_global_group` excludes the wildcard group from rule selection and crawl delays. `include_global_group` restores it (the default).
 
 ```rust
-use rupirate_robots_txt::RobotsTxt;
+use rupirate::robots_txt::RobotsTxt;
 
 let robots = RobotsTxt::parse("User-agent: Googlebot\nDisallow: /x\n\nUser-agent: *\nDisallow: /private\nCrawl-delay: 10\n")
     .ignore_global_group();
@@ -289,7 +301,7 @@ Use this when your crawler has explicit per-agent rules and must not inherit the
 In `src/txt.rs`, `read_from` loads a local file or an HTTP(S) URL and treats a failed read as an empty document, so crawling is allowed. `try_read_from` returns the error instead.
 
 ```rust
-use rupirate_robots_txt::RobotsTxt;
+use rupirate::robots_txt::RobotsTxt;
 
 let robots = RobotsTxt::read_from("public/robots.txt");
 assert!(robots.is_allowed("*", "/blog/hello"));
@@ -308,7 +320,7 @@ HTTP requests send `rupirate-robots-txt` as the User-Agent, time out after 60 se
 In `src/txt.rs`, `RobotsTxtBuilder` builds a document and `build` renders it. `GroupBuilder` adds rules to one group; `done` returns to the document builder.
 
 ```rust
-use rupirate_robots_txt::RobotsTxtBuilder;
+use rupirate::robots_txt::RobotsTxtBuilder;
 
 let text = RobotsTxtBuilder::new()
     .group("*")
@@ -328,7 +340,7 @@ assert!(text.contains("Disallow: /admin"));
 Calling `group` twice for the same agent adds to the one group, so the rendered document re-parses to the same decisions. `to_text` on a parsed document renders it back the same way: one group per agent, rules in their original order, sitemaps last.
 
 ```rust
-use rupirate_robots_txt::RobotsTxt;
+use rupirate::robots_txt::RobotsTxt;
 
 let robots = RobotsTxt::parse("User-agent: *\nDisallow: /admin\nCrawl-delay: 1.5\n");
 let text = robots.to_text();
@@ -344,7 +356,7 @@ The builder panics if a value would break the document: an empty agent, a non-fi
 In `src/meta.rs`, `RobotsMeta::create` inspects the first robots meta tag in HTML. The tag must start with `<meta name="robots"`; single quotes, mixed case, and line breaks inside the tag work, while attributes in a different order do not match.
 
 ```rust
-use rupirate_robots_txt::RobotsMeta;
+use rupirate::robots_txt::RobotsMeta;
 
 let meta = RobotsMeta::create("<meta name=\"robots\" content=\"noindex, nofollow\">");
 assert!(!meta.may_index());
@@ -360,7 +372,7 @@ Only the `noindex` and `nofollow` substrings are tested. A `content="none"` tag 
 As an extension beyond upstream, agent-specific tags such as `<meta name="googlebot" content="noindex">` are recorded too. The `_for` methods answer for one agent and fall back to the global `robots` tag when the agent has no tag of its own.
 
 ```rust
-use rupirate_robots_txt::RobotsMeta;
+use rupirate::robots_txt::RobotsMeta;
 
 let meta = RobotsMeta::create("<meta name=\"googlebot\" content=\"noindex\"><meta name=\"robots\" content=\"nofollow\">");
 assert!(!meta.may_index_for("googlebot"));
@@ -376,7 +388,7 @@ assert!(!meta.may_follow_for("bingbot"));
 In `src/headers.rs`, `RobotsHeaders::create` parses raw header lines. `from_pairs` takes name and value pairs instead, including repeated header names.
 
 ```rust
-use rupirate_robots_txt::RobotsHeaders;
+use rupirate::robots_txt::RobotsHeaders;
 
 let headers = RobotsHeaders::create(["X-custom: test", "X-Robots-Tag: nofollow", "X-Robots-Tag: google: noindex, nofollow"]);
 assert!(headers.may_index());
@@ -388,7 +400,7 @@ assert!(!headers.may_follow_for("google"));
 Header names and directive values are case-insensitive, while agent keys are case-sensitive: `Google` and `google` are different agents. The last header for an agent replaces earlier ones, and a specific agent's directives replace the global directives entirely, including explicit false values. `none` disables both indexing and following. Each predicate has a `_for` variant: `noindex_for`, `nofollow_for`, and `none_for`.
 
 ```rust
-use rupirate_robots_txt::RobotsHeaders;
+use rupirate::robots_txt::RobotsHeaders;
 
 let headers = RobotsHeaders::from_pairs([("X-Robots-Tag", "nofollow"), ("X-Robots-Tag", "google: noindex")]);
 assert!(!headers.may_follow());
@@ -403,7 +415,7 @@ assert!(headers.may_follow_for("google"));
 In `src/robots.rs`, `Robots` checks all three sources together. `may_index` first checks robots.txt, then reads the page and checks its meta tag and global headers. `may_follow_on` checks only the meta tag and headers, not robots.txt.
 
 ```rust
-use rupirate_robots_txt::{Robots, RobotsTxt};
+use rupirate::robots_txt::{Robots, RobotsTxt};
 
 let txt = RobotsTxt::parse("User-agent: *\nDisallow: /admin\n");
 let robots = Robots::create().with_txt(txt);
@@ -413,7 +425,7 @@ assert!(!robots.may_index("https://example.com/admin/dashboard").unwrap());
 By default the checker discovers `/robots.txt` on each page's origin, keeping the page's scheme, host, and port, and dropping credentials, query, and fragment. `with_txt` uses an already parsed document instead, and `with_txt_from` loads one from a file or URL, allowing crawling when the load fails. `user_agent` sets the agent used for rule selection and for page HTTP requests.
 
 ```rust
-use rupirate_robots_txt::Robots;
+use rupirate::robots_txt::Robots;
 
 let robots = Robots::create()
     .user_agent("MyCrawler/1.0")

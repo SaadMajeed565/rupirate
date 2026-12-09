@@ -18,8 +18,21 @@ You parse a robots.txt document and ask whether a crawler may fetch a URL, read 
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["robots_txt"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features robots_txt
+```
+
+Examples use the facade paths (`rupirate::robots_txt::`). If you installed the crate directly, use `rupirate_robots_txt::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-robots-txt = "0.1.0"
+rupirate-robots-txt = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -30,9 +43,10 @@ rupirate-robots-txt = { path = "../rupirate-robots-txt" }
 ```
 
 ## Quick Start
+The examples below use the rupirate facade, the recommended way to use this package.
 
 ```rust
-use rupirate_robots_txt::RobotsTxt;
+use rupirate::robots_txt::RobotsTxt;
 
 let robots = RobotsTxt::parse(
     "User-agent: *\nDisallow: /admin\nAllow: /admin/login\nCrawl-delay: 1.5\n",

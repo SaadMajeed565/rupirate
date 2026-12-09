@@ -50,7 +50,7 @@ The running example in this guide is Fern Cottage, a holiday cottage. You track 
 
 ```rust
 use chrono::{TimeZone, Utc};
-use rupirate_period::Period;
+use rupirate::period::Period;
 
 fn dt(y: i32, m: u32, d: u32) -> chrono::DateTime<Utc> {
     Utc.with_ymd_and_hms(y, m, d, 0, 0, 0).unwrap()
@@ -69,8 +69,21 @@ assert!(booking_a.touches(&booking_b));
 Add the crate to your `Cargo.toml`:
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["period"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features period
+```
+
+Examples use the facade paths (`rupirate::period::`). If you installed the crate directly, use `rupirate_period::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-period = "0.1.0"
+rupirate-period = "0.1.3"
 ```
 
 Or depend on a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -83,12 +96,13 @@ rupirate-period = { path = "../rupirate-period" }
 The crate needs only `chrono` and `thiserror`. It has no service provider, no migrations, and no config file.
 
 ## Getting Started
+The examples below use the rupirate facade, the recommended way to use this package.
 
 You create a period from a start and an end, then ask it questions. `Period::new` builds the usual half-open interval `[start, end)` at second precision, so the end instant itself is not part of the period.
 
 ```rust
 use chrono::{TimeZone, Utc};
-use rupirate_period::Period;
+use rupirate::period::Period;
 
 let january = Period::new(
     Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(),
@@ -107,7 +121,7 @@ The constructors live in `src/period.rs`. `Period::new` takes a start and an end
 
 ```rust
 use chrono::{Duration, TimeZone, Utc};
-use rupirate_period::Period;
+use rupirate::period::Period;
 
 let start = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
 let ten_days = Period::starting_at(start, Duration::days(10)).unwrap();
@@ -132,7 +146,7 @@ assert_eq!(moved.duration(), Duration::days(9));
 
 ```rust
 use chrono::{TimeZone, Utc};
-use rupirate_period::{Boundaries, Period, Precision};
+use rupirate::period::{Boundaries, Period, Precision};
 
 let start = Utc.with_ymd_and_hms(2026, 1, 1, 10, 30, 0).unwrap();
 let end = Utc.with_ymd_and_hms(2026, 1, 3, 15, 0, 0).unwrap();
@@ -146,7 +160,7 @@ assert_eq!(p.length(), 2);
 `Period::from_date_strs` builds a period from date strings, as in Spatie's `Period::make('2021-01-01', '2021-01-31')`. Each side accepts `YYYY-MM-DD` (midnight UTC) or an RFC 3339 timestamp. The result uses day precision with both endpoints included.
 
 ```rust
-use rupirate_period::Period;
+use rupirate::period::Period;
 
 let january = Period::from_date_strs("2026-01-01", "2026-01-31").unwrap();
 assert_eq!(january.length(), 31);
@@ -165,13 +179,13 @@ Precision and boundaries live in `src/precision.rs` and `src/boundaries.rs`. Tog
 
 ```rust
 use chrono::{TimeZone, Utc};
-use rupirate_period::{Period, Precision};
+use rupirate::period::{Period, Precision};
 
 let month = Period::make(
     Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(),
     Utc.with_ymd_and_hms(2026, 4, 1, 0, 0, 0).unwrap(),
     Precision::Month,
-    rupirate_period::Boundaries::ExcludeEnd,
+    rupirate::period::Boundaries::ExcludeEnd,
 ).unwrap();
 assert_eq!(month.length(), 3);
 ```
@@ -184,7 +198,7 @@ You change a period's precision with `with_precision`. The raw endpoints do not 
 
 ```rust
 use chrono::{TimeZone, Utc};
-use rupirate_period::{Boundaries, Period, Precision};
+use rupirate::period::{Boundaries, Period, Precision};
 
 let a = Period::from_date_strs("2026-01-01", "2026-02-01").unwrap();
 let b = Period::from_date_strs("2026-02-01", "2026-02-28").unwrap();
@@ -199,7 +213,7 @@ Every comparison in this crate reduces a period to its effective half-open inter
 
 ```rust
 use chrono::{TimeZone, Utc};
-use rupirate_period::{Boundaries, Period, Precision};
+use rupirate::period::{Boundaries, Period, Precision};
 
 let p = Period::make(
     Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(),
@@ -267,7 +281,7 @@ The `ends_*` methods compare the last included instant. At second precision that
 
 ```rust
 use chrono::{TimeZone, Utc};
-use rupirate_period::{Boundaries, Period, Precision};
+use rupirate::period::{Boundaries, Period, Precision};
 
 let a = Period::make(
     Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(),
@@ -364,7 +378,7 @@ Renewing returns an error when the renewed period would overflow the timeline. R
 `PeriodCollection` lives in `src/collection.rs`. It groups periods and runs set operations over the whole group. Operations never mutate the collection: they return a new one. Iteration order is insertion order, and set operations sort by effective start internally.
 
 ```rust
-use rupirate_period::PeriodCollection;
+use rupirate::period::PeriodCollection;
 
 let mut bookings = PeriodCollection::new();
 bookings.add(booking_a);
@@ -521,7 +535,7 @@ A parsed period uses second precision with the end excluded. It keeps its instan
 `visualize` renders labeled periods as text bars, mirroring Spatie's `Visualizer`. Each period becomes one line: a label, then a bar of `=` characters positioned inside brackets, scaled to the overall span of the displayable periods. `PeriodCollection::visualize` does the same with position labels (`0`, `1`, ...).
 
 ```rust
-let out = rupirate_period::visualize(
+let out = rupirate::period::visualize(
     &[
         ("A", &Period::from_date_strs("2026-01-01", "2026-01-31").unwrap()),
         ("B", &Period::from_date_strs("2026-02-10", "2026-02-20").unwrap()),

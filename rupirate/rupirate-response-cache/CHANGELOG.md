@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.3 — 2026-12-08
+
+Docs only, no code changed. README.md and DOCUMENTATION.md examples now use
+the facade import paths (`rupirate::response_cache::`), with the import-path note
+flipped and the facade recommendation line added. The direct install snippets
+now say 0.1.3.
+
+## 0.1.2 — 2026-12-08
+
+Docs only, no code changed. DOCUMENTATION.md now shows the facade install instructions first (`cargo add rupirate --features response_cache`), matching the README. The direct install snippets now say 0.1.2.
+
+## 0.1.1 — 2026-12-08
+
+Docs only, no code changed. README now shows the facade install
+instructions (`cargo add rupirate --features response_cache`). The direct
+install snippets now say 0.1.1.
+
 ## 0.1.0 — 2026-12-08
 
 - Initial release.

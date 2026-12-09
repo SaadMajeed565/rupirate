@@ -47,25 +47,39 @@ You use one running example through this guide: an invoice PDF for Acme Corp, in
 You add the crate and register its provider. The crate needs no migration and ships no database tables.
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["pdf"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features pdf
+```
+
+Examples use the facade paths (`rupirate::pdf::`). If you installed the crate directly, use `rupirate_pdf::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-pdf = "0.1.0"
+rupirate-pdf = "0.1.3"
 ```
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_pdf::PdfServiceProvider);
+    providers.add(rupirate::pdf::PdfServiceProvider);
 })
 ```
 
 You also install a headless Chromium or Chrome binary where the app runs. The crate finds it as described in [Choosing the Chrome binary](#choosing-the-chrome-binary).
 
 ## Getting Started
+The examples below use the rupirate facade, the recommended way to use this package.
 
 You inject `PdfRenderer` into a handler and build a PDF from HTML. `src/pdf.rs` holds the builder, `src/config.rs` holds the configuration, and `src/provider.rs` holds the service provider.
 
 ```rust
 use laravel::container::Inject;
-use rupirate_pdf::PdfRenderer;
+use rupirate::pdf::PdfRenderer;
 
 async fn invoice(renderer: Inject<PdfRenderer>) -> laravel::Result<Vec<u8>> {
     let bytes = renderer
@@ -80,7 +94,7 @@ async fn invoice(renderer: Inject<PdfRenderer>) -> laravel::Result<Vec<u8>> {
 You can skip the framework entirely. `Pdf::from_html`, `Pdf::from_url`, and `Pdf::from_view` build a PDF with default settings.
 
 ```rust
-use rupirate_pdf::Pdf;
+use rupirate::pdf::Pdf;
 
 let bytes = Pdf::from_html("<h1>Hello</h1>").bytes().await?;
 Pdf::from_url("https://example.com").save("out.pdf").await?;
@@ -143,7 +157,7 @@ Paper size, orientation, margins, and header/footer do not apply to URL sources.
 You pick a format with `format()` and the `Format` enum, or with `paper_size()` and a name. Both set the same option. The default is A4.
 
 ```rust
-use rupirate_pdf::Format;
+use rupirate::pdf::Format;
 
 let pdf = renderer
     .html("<h1>Invoice #42</h1>")
@@ -157,7 +171,7 @@ The formats are A0, A1, A2, A3, A4, A5, A6, Letter, Legal, Tabloid, and Ledger. 
 You set an exact width and height with `custom_paper_size()`. Upstream calls this `paper_size(width, height, unit)`; this crate already uses `paper_size` for named sizes, so the custom-size method has its own name.
 
 ```rust
-use rupirate_pdf::Unit;
+use rupirate::pdf::Unit;
 
 let pdf = renderer
     .html("<h1>Receipt</h1>")
@@ -171,7 +185,7 @@ The `Unit` enum is Millimeter, Centimeter, Inch, Pixel, and Point. Width and hei
 You switch to landscape with `landscape(true)` or with `orientation()` and the `Orientation` enum. The default is portrait.
 
 ```rust
-use rupirate_pdf::Orientation;
+use rupirate::pdf::Orientation;
 
 let pdf = renderer
     .html("<h1>Invoice #42</h1>")
@@ -183,7 +197,7 @@ let pdf = renderer
 You set margins with `margins()` in millimetres, or with `margins_unit()` in another unit. The default is Chrome's own print margin.
 
 ```rust
-use rupirate_pdf::{Margins, Unit};
+use rupirate::pdf::{Margins, Unit};
 
 let pdf = renderer
     .html("<h1>Invoice #42</h1>")
@@ -231,7 +245,7 @@ Explicit HTML wins over a view when you set both for the same slot.
 You embed an image with `inlined_image()`. You load the bytes yourself, through your own authorized file or HTTP adapter, and pass the bytes and the MIME type. The helper returns a `data:` URI and never reads a path or fetches a URL on its own. `src/pdf.rs` holds the helper.
 
 ```rust
-use rupirate_pdf::inlined_image;
+use rupirate::pdf::inlined_image;
 
 let logo = std::fs::read("public/assets/logo.png")?;
 let image = inlined_image(&logo, "image/png")?;
@@ -245,7 +259,7 @@ let pdf = renderer
 You can write `PAGE_NUMBER` and `TOTAL_PAGES` in header and footer HTML. The crate exports both as constants. The CLI driver cannot substitute them: Chrome's print pipeline has no CSS page counter, so they appear literally in the PDF. Page numbers need the DevTools protocol, which this crate does not speak.
 
 ```rust
-use rupirate_pdf::{PAGE_NUMBER, TOTAL_PAGES};
+use rupirate::pdf::{PAGE_NUMBER, TOTAL_PAGES};
 
 let footer = format!("<div>Page {PAGE_NUMBER} of {TOTAL_PAGES}</div>");
 ```
@@ -255,7 +269,7 @@ let footer = format!("<div>Page {PAGE_NUMBER} of {TOTAL_PAGES}</div>");
 Chrome draws the header inside the top margin and the footer inside the bottom margin. It does not enlarge those margins for you, so a margin smaller than the rendered header or footer overlaps your content. You raise the top and bottom margins until there is enough room.
 
 ```rust
-use rupirate_pdf::{Margins, Unit};
+use rupirate::pdf::{Margins, Unit};
 
 let pdf = renderer
     .view("pdf.invoice", json!({"number": 42, "customer": "Acme"}))
@@ -297,7 +311,7 @@ Page ranges look like `"1-3, 5"`: comma-separated pages or ranges, each starting
 You set document metadata with `meta()` and `PdfMetadata`. `src/meta.rs` holds the metadata writer. Every field is optional, and only the fields you set are written.
 
 ```rust
-use rupirate_pdf::PdfMetadata;
+use rupirate::pdf::PdfMetadata;
 
 let pdf = renderer
     .html("<h1>Invoice #42</h1>")
@@ -314,7 +328,7 @@ let pdf = renderer
 The metadata is patched into the finished PDF as an incremental update: the crate appends a new Info dictionary, a new xref subsection, and a new trailer. The original bytes stay untouched. Creation dates use raw PDF date strings, so you format application dates first.
 
 ```rust
-use rupirate_pdf::PdfMetadata;
+use rupirate::pdf::PdfMetadata;
 
 let pdf = renderer
     .html("<h1>Invoice #42</h1>")
@@ -398,13 +412,13 @@ let encoded = renderer
 You apply options conditionally with `when()` and `unless()`. The closure receives the builder and returns it, so the chain keeps reading the same way.
 
 ```rust
-use rupirate_pdf::Format;
+use rupirate::pdf::Format;
 
 let pdf = renderer
     .view("pdf.invoice", json!({"number": 42, "customer": "Acme"}))
     .format(Format::A4)
     .when(is_landscape, |pdf| pdf.landscape(true))
-    .unless(is_compact, |pdf| pdf.margins(rupirate_pdf::Margins::all(15.0)));
+    .unless(is_compact, |pdf| pdf.margins(rupirate::pdf::Margins::all(15.0)));
 ```
 
 ## Browser options

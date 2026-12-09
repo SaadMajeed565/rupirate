@@ -18,8 +18,21 @@ The crate renders a PDF with a headless Chromium or Chrome binary and gives you 
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["pdf"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features pdf
+```
+
+Examples use the facade paths (`rupirate::pdf::`). If you installed the crate directly, use `rupirate_pdf::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-pdf = "0.1.0"
+rupirate-pdf = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -33,23 +46,24 @@ Register the provider in `src/app.rs`:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_pdf::PdfServiceProvider);
+    providers.add(rupirate::pdf::PdfServiceProvider);
 })
 ```
 
 You also need a headless Chromium or Chrome binary where the app runs. The crate never downloads one. Set its path with `PDF_CHROME_PATH`, or leave it empty and let the crate resolve it from `BROWSERSHOT_CHROME_BINARY`, `PATH`, or a well-known install path.
 
 ## Quick Start
+The examples below use the rupirate facade, the recommended way to use this package.
 
 ```rust
 use laravel::container::Inject;
-use rupirate_pdf::PdfRenderer;
+use rupirate::pdf::PdfRenderer;
 
 async fn invoice(renderer: Inject<PdfRenderer>) -> laravel::Result<Vec<u8>> {
     let bytes = renderer
         .html("<h1>Invoice #42</h1><p>For Acme Corp</p>")
         .paper_size("A4")
-        .margins(rupirate_pdf::Margins::all(15.0))
+        .margins(rupirate::pdf::Margins::all(15.0))
         .bytes()
         .await?;
     Ok(bytes)
@@ -64,7 +78,7 @@ use serde_json::json;
 async fn download_invoice(renderer: Inject<PdfRenderer>) -> laravel::Result<laravel::http::Download> {
     let response = renderer
         .view("pdf.invoice", json!({"number": 42, "customer": "Acme"}))
-        .format(rupirate_pdf::Format::A4)
+        .format(rupirate::pdf::Format::A4)
         .name("invoice-42.pdf")
         .download()
         .await?;
