@@ -46,11 +46,22 @@ You run a rota for a US team through 2026 in the examples below. You build the c
 
 ## Installation
 
-Add the crate to your `Cargo.toml`:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["holidays"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features holidays
+```
+
+Examples use the facade paths (`rupirate::holidays::`). If you installed the crate directly, use `rupirate_holidays::` instead.
 
 ```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-holidays = "0.1.0"
+rupirate-holidays = "0.1.3"
 ```
 
 Or point at a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -64,10 +75,12 @@ The crate needs no network, no database, and no service provider. You depend on 
 
 ## Getting Started
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 You build a calendar with `Holidays::for_country` and you read its holidays with `get`. The examples in this guide use `?` and they assume a surrounding function that returns `Result<_, HolidaysError>`.
 
 ```rust
-use rupirate_holidays::Holidays;
+use rupirate::holidays::Holidays;
 
 let calendar = Holidays::for_country("US", 2026)?;
 let holidays = calendar.get()?;
@@ -240,9 +253,9 @@ Successive holidays separated by no more than the minimum are grouped. Only grou
 ```rust
 let calendar = Holidays::for_country("DE", 2026)?
     .region("DE-BW")?;
-let regional = calendar.get_by_type(rupirate_holidays::HolidayType::Regional)?;
+let regional = calendar.get_by_type(rupirate::holidays::HolidayType::Regional)?;
 assert_eq!(regional.len(), 3);
-let national = calendar.get_by_type(rupirate_holidays::HolidayType::National)?;
+let national = calendar.get_by_type(rupirate::holidays::HolidayType::National)?;
 assert_eq!(national.len(), 9);
 ```
 
@@ -418,7 +431,7 @@ assert_eq!(
     json,
     r#"{"name":"Christmas","date":"2026-12-25","type":"national","region":null}"#
 );
-let back: rupirate_holidays::Holiday = serde_json::from_str(&json).unwrap();
+let back: rupirate::holidays::Holiday = serde_json::from_str(&json).unwrap();
 assert_eq!(&back, christmas);
 ```
 
@@ -431,7 +444,7 @@ assert!(Holidays::has("be"));
 assert!(!Holidays::has("unknown"));
 let countries = Holidays::countries();
 assert_eq!(countries.len(), 26);
-let supported = rupirate_holidays::supported_countries();
+let supported = rupirate::holidays::supported_countries();
 assert_eq!(supported.len(), 26);
 ```
 
@@ -480,7 +493,7 @@ assert_eq!(supported.len(), 26);
 ```rust
 assert_eq!(
     Holidays::for_country("ZZ", 2026).unwrap_err(),
-    rupirate_holidays::HolidaysError::UnsupportedCountry("ZZ".to_string())
+    rupirate::holidays::HolidaysError::UnsupportedCountry("ZZ".to_string())
 );
 ```
 

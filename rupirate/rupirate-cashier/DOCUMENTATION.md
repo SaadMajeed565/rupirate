@@ -38,11 +38,25 @@ This guide uses one example throughout: a SaaS app with a Pro plan. Its user is 
 
 ## Installation
 
-The provider lives in `src/provider.rs`, and the config struct lives in `src/config.rs`. Add the crate to your `Cargo.toml`:
+The provider lives in `src/provider.rs`, and the config struct lives in `src/config.rs`.
+
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["cashier"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features cashier
+```
+
+Examples use the facade paths (`rupirate::cashier::`). If you installed the crate directly, use `rupirate_cashier::` instead.
+
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-cashier = "0.3.0"
+rupirate-cashier = "0.3.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -56,7 +70,7 @@ Register the provider in your application:
 
 ```rust
 use laravel::Application;
-use rupirate_cashier::CashierServiceProvider;
+use rupirate::cashier::CashierServiceProvider;
 
 Application::configure().with_providers(|providers| {
     providers.add(CashierServiceProvider);
@@ -67,11 +81,13 @@ The provider registers the `Cashier` service, the `POST /stripe/webhook` endpoin
 
 ## Getting Started
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 The `Cashier` service and the `Billable` trait live in `src/cashier.rs`. Resolve the service first. Every call below uses it.
 
 ```rust
 use laravel::resolve;
-use rupirate_cashier::Cashier;
+use rupirate::cashier::Cashier;
 
 let cashier = resolve::<Cashier>().await?;
 ```
@@ -79,7 +95,7 @@ let cashier = resolve::<Cashier>().await?;
 Your user model implements `Billable` to plug into Stripe:
 
 ```rust
-use rupirate_cashier::Billable;
+use rupirate::cashier::Billable;
 
 struct User {
     stripe_id: Option<String>,
@@ -245,7 +261,7 @@ let session = cashier.checkout_payment(
 For promotion codes or an explicit mode, use `checkout_with_options` with a `CheckoutOptions` struct:
 
 ```rust
-use rupirate_cashier::{CheckoutMode, CheckoutOptions};
+use rupirate::cashier::{CheckoutMode, CheckoutOptions};
 
 let session = cashier.checkout_with_options(
     Some(&customer.id),
@@ -325,7 +341,7 @@ The event types live in `src/webhook.rs` as `WebhookEvent`. Listen for the dispa
 
 ```rust
 use laravel::event::{listener, Event};
-use rupirate_cashier::{WebhookEvent, WebhookReceived};
+use rupirate::cashier::{WebhookEvent, WebhookReceived};
 
 #[listener]
 pub async fn handle_subscription(event: Event<WebhookReceived>) -> laravel::Result<()> {

@@ -16,8 +16,21 @@ A hidden honeypot field plus a signed timestamp catch bots that fill every field
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["honeypot"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features honeypot
+```
+
+Examples use the facade paths (`rupirate::honeypot::`). If you installed the crate directly, use `rupirate_honeypot::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-honeypot = "0.1.0"
+rupirate-honeypot = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -31,16 +44,18 @@ Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_honeypot::HoneypotServiceProvider);
+    providers.add(rupirate::honeypot::HoneypotServiceProvider);
 })
 ```
 
 ## Quick Start
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 ```rust
 use laravel::container::Inject;
 use laravel::http::Response;
-use rupirate_honeypot::{validate_honeypot, Honeypot};
+use rupirate::honeypot::{validate_honeypot, Honeypot};
 
 async fn show_form(honeypot: Inject<Honeypot>) -> Response {
     let html = format!(

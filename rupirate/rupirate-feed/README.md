@@ -18,8 +18,21 @@ You build a feed from items once and render it as RSS 2.0, Atom 1.0, or JSON Fee
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["feed"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features feed
+```
+
+Examples use the facade paths (`rupirate::feed::`). If you installed the crate directly, use `rupirate_feed::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-feed = "0.1.0"
+rupirate-feed = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -33,14 +46,16 @@ Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_feed::FeedServiceProvider);
+    providers.add(rupirate::feed::FeedServiceProvider);
 })
 ```
 
 ## Quick Start
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 ```rust
-use rupirate_feed::{Feed, FeedItem, FeedRegistry};
+use rupirate::feed::{Feed, FeedItem, FeedRegistry};
 
 let registry = app.resolve::<FeedRegistry>().await;
 registry.register("blog", || {

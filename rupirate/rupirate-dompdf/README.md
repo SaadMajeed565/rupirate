@@ -17,8 +17,21 @@ Render an invoice, a report, or any HTML page to PDF bytes, save it to disk, or 
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["dompdf"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features dompdf
+```
+
+Examples use the facade paths (`rupirate::dompdf::`). If you installed the crate directly, use `rupirate_dompdf::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-dompdf = "0.1.0"
+rupirate-dompdf = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -32,14 +45,16 @@ Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_dompdf::DompdfServiceProvider);
+    providers.add(rupirate::dompdf::DompdfServiceProvider);
 })
 ```
 
 ## Quick Start
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 ```rust
-use rupirate_dompdf::{Dompdf, DocumentMetadata, Orientation, PaperSize};
+use rupirate::dompdf::{Dompdf, DocumentMetadata, Orientation, PaperSize};
 
 let pdf = app.resolve::<Dompdf>().await;
 let mut document = pdf.load_view("invoices.show", invoice)?;

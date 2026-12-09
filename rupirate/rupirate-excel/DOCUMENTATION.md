@@ -38,11 +38,22 @@ The running example in this guide is a users spreadsheet with two columns, `Name
 
 ## Installation
 
-Add the crate to `Cargo.toml`:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["excel"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features excel
+```
+
+Examples use the facade paths (`rupirate::excel::`). If you installed the crate directly, use `rupirate_excel::` instead.
 
 ```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-excel = "0.1.0"
+rupirate-excel = "0.1.3"
 ```
 
 Or, from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -56,7 +67,7 @@ Register the provider in `src/app.rs`:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_excel::ExcelServiceProvider);
+    providers.add(rupirate::excel::ExcelServiceProvider);
 })
 ```
 
@@ -64,11 +75,13 @@ Then resolve `Excel` from the container in a handler. No database and no migrati
 
 ## Getting Started
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 You build a spreadsheet from rows and download it as XLSX:
 
 ```rust
 use laravel::container::Inject;
-use rupirate_excel::{Cell, Excel, Spreadsheet};
+use rupirate::excel::{Cell, Excel, Spreadsheet};
 
 pub async fn export_users(excel: Inject<Excel>) -> laravel::Result<laravel::http::Download> {
     let sheet = Spreadsheet::from_rows(
@@ -182,7 +195,7 @@ The XLSX response uses `application/vnd.openxmlformats-officedocument.spreadshee
 You map rows to your own type with `FromExcelRow` (in `src/excel.rs`):
 
 ```rust
-use rupirate_excel::{ExcelError, FromExcelRow, Row};
+use rupirate::excel::{ExcelError, FromExcelRow, Row};
 
 struct User {
     name: String,
@@ -206,7 +219,7 @@ let users: Vec<User> = excel.rows_as(sheet)?;
 You write your type back out with `ToExcelRow`:
 
 ```rust
-use rupirate_excel::{Cell, ToExcelRow};
+use rupirate::excel::{Cell, ToExcelRow};
 
 impl ToExcelRow for User {
     fn headings() -> Vec<String> {
@@ -218,7 +231,7 @@ impl ToExcelRow for User {
     }
 }
 
-let sheet = rupirate_excel::excel::from_typed_rows("Users", &users);
+let sheet = rupirate::excel::excel::from_typed_rows("Users", &users);
 ```
 
 `from_typed_rows` builds the sheet with the headings from the type. `Cell` also converts from `String`, `&str`, `f64`, `i64`, and `bool` with `From`.
@@ -268,7 +281,7 @@ XLSX files are fully parsed before chunking starts. Chunking bounds what your ca
 You shape an import with `ImportOptions`:
 
 ```rust
-use rupirate_excel::ImportOptions;
+use rupirate::excel::ImportOptions;
 
 let options = ImportOptions::new()
     .sheet("Users")
@@ -345,7 +358,7 @@ These apply to XLSX export only and are ignored for CSV. `set_column_width` take
 You set document properties on the spreadsheet:
 
 ```rust
-use rupirate_excel::DocumentProperties;
+use rupirate::excel::DocumentProperties;
 
 let spreadsheet = spreadsheet.set_properties(
     DocumentProperties::new()

@@ -38,11 +38,22 @@ This guide uses one running example throughout: a blog feed named `blog` for a s
 
 ## Installation
 
-Add the crate to your `Cargo.toml`:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["feed"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features feed
+```
+
+Examples use the facade paths (`rupirate::feed::`). If you installed the crate directly, use `rupirate_feed::` instead.
 
 ```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-feed = "0.1.0"
+rupirate-feed = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -56,16 +67,18 @@ Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_feed::FeedServiceProvider);
+    providers.add(rupirate::feed::FeedServiceProvider);
 })
 ```
 
 ## Getting started
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 You register a feed on the `FeedRegistry`, usually in a `booted` hook, and the provider serves it at `GET /feed/{name}`.
 
 ```rust
-use rupirate_feed::{Feed, FeedItem, FeedRegistry};
+use rupirate::feed::{Feed, FeedItem, FeedRegistry};
 
 let registry = app.resolve::<FeedRegistry>().await;
 registry.register("blog", || {
@@ -144,7 +157,7 @@ let feed = Feed::new("My Blog", "Posts & news", "https://example.com")
     .feed_url("https://example.com/feed")
     .language("en-US")
     .copyright("© 2026 Example")
-    .generator("rupirate-feed 0.1.0")
+    .generator("rupirate-feed 0.1.3")
     .image("https://example.com/logo.png");
 ```
 
@@ -157,7 +170,7 @@ The feed's update timestamp is the latest item's `updated`. When the feed has no
 `FeedItem::new` takes a stable id, a title, and the canonical link, in `src/feed.rs`. Every other field is set with a builder method.
 
 ```rust
-use rupirate_feed::{Enclosure, FeedItem};
+use rupirate::feed::{Enclosure, FeedItem};
 
 let item = FeedItem::new("post-1", "Hello World", "https://example.com/hello")
     .summary("First post")
@@ -345,7 +358,7 @@ Implement `Feedable` on a model to turn it into a feed item, in `src/feed.rs`. `
 
 ```rust
 use chrono::{DateTime, Utc};
-use rupirate_feed::{FeedItem, Feedable};
+use rupirate::feed::{FeedItem, Feedable};
 
 struct Post {
     slug: String,
@@ -402,7 +415,7 @@ Validation happens at render time, not when you build the feed, so a bad URL is 
 Feed readers find your feed through a `<link rel="alternate">` tag in a page's `<head>`. `Feed::discovery_link` renders one for a feed, and `discovery_links` renders several in the order you give them, in `src/feed.rs`. Neither loads entries.
 
 ```rust
-use rupirate_feed::{discovery_links, Feed, FeedFormat};
+use rupirate::feed::{discovery_links, Feed, FeedFormat};
 
 let atom = Feed::new("My Blog", "Posts & news", "https://example.com")
     .feed_url("https://example.com/feed")

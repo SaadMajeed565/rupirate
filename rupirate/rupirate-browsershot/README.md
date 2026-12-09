@@ -18,8 +18,21 @@ The library shells out to a headless Chrome binary and captures a page as a PNG 
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["browsershot"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features browsershot
+```
+
+Examples use the facade paths (`rupirate::browsershot::`). If you installed the crate directly, use `rupirate_browsershot::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-browsershot = "0.1.0"
+rupirate-browsershot = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -36,8 +49,10 @@ The crate finds it from the `BROWSERSHOT_CHROME_BINARY` variable, from `PATH`, o
 
 ## Quick Start
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 ```rust
-use rupirate_browsershot::Browsershot;
+use rupirate::browsershot::Browsershot;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = Browsershot::url("https://example.com/monthly-report")

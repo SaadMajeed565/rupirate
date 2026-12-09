@@ -67,7 +67,7 @@ The core pieces are:
 The running example in this guide crawls a docs site. You start from `https://example.com/docs` and collect every page under it with a `DocsCollector` observer.
 
 ```rust
-use rupirate_crawler::{Crawler, Observer, Page};
+use rupirate::crawler::{Crawler, Observer, Page};
 
 struct DocsCollector {
     pages: Vec<(String, u16)>,
@@ -89,11 +89,23 @@ The crawl returns a report, and `docs.pages` holds every page the crawler fetche
 
 ## Installation
 
-Add the crate to your `Cargo.toml`:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["crawler"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features crawler
+```
+
+Examples use the facade paths (`rupirate::crawler::`). If you installed the crate directly, use `rupirate_crawler::` instead.
+
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-crawler = "0.1.0"
+rupirate-crawler = "0.1.3"
 ```
 
 Or depend on a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -107,10 +119,12 @@ The crate is a plain Rust library. It has no service provider, no migrations, an
 
 ## Getting Started
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 You create a crawler, implement `Observer`, and call `crawl`. The code below is the running example from the Introduction, with a check at the end.
 
 ```rust
-use rupirate_crawler::{Crawler, CrawlReport, Observer, Page};
+use rupirate::crawler::{Crawler, CrawlReport, Observer, Page};
 
 struct DocsCollector {
     pages: Vec<(String, u16)>,
@@ -199,7 +213,7 @@ Each `FoundUrl` carries the URL, the page it was found on (`found_on_url`), the 
 The fake mode in `src/crawler.rs` replaces HTTP with a map of URLs to responses. You use it to test your observer and profile logic without a server.
 
 ```rust
-use rupirate_crawler::FakeResponse;
+use rupirate::crawler::FakeResponse;
 use std::collections::HashMap;
 
 let mut pages = HashMap::new();
@@ -270,7 +284,7 @@ The filtering pieces live in `src/profile.rs`. The crawler checks each discovere
 A profile implements `CrawlProfile` with one method, `should_crawl(url, base_url)`. The `base_url` argument is the start URL, so your profile can compare hosts without storing the base itself.
 
 ```rust
-use rupirate_crawler::{CrawlProfile, Crawler};
+use rupirate::crawler::{CrawlProfile, Crawler};
 
 struct DocsOnly;
 
@@ -382,7 +396,7 @@ The example waits 250 milliseconds after every page. A `robots.txt` `Crawl-delay
 You install a throttle with `throttle`, and it takes precedence over the fixed delay. `AdaptiveThrottle` starts at a minimum delay and moves it towards the measured response time after each request, clamped to a maximum.
 
 ```rust
-use rupirate_crawler::AdaptiveThrottle;
+use rupirate::crawler::AdaptiveThrottle;
 
 let report = Crawler::new()
     .throttle(AdaptiveThrottle::new(Duration::from_millis(50), Duration::from_secs(5)))
@@ -414,7 +428,7 @@ The parsers live in `src/parser.rs`. You choose one with `url_parser`, and the d
 `LinkUrlParser` reads links out of HTML with regular expressions, not a full HTML parser. It extracts `<a href>` links with their link text, plus `<link rel="next">`, `<link rel="prev">`, and `<link hreflang>` links. It drops `rel="nofollow"` links by default, and it strips fragments from extracted URLs.
 
 ```rust
-use rupirate_crawler::{LinkUrlParser, UrlParser};
+use rupirate::crawler::{LinkUrlParser, UrlParser};
 
 let parser = LinkUrlParser::new();
 let urls = parser.extract_urls(
@@ -432,7 +446,7 @@ The example returns only the guide link: the nofollow link is dropped. Link text
 You ask the default parser for more than links with `with_resource_types`. The resource types live in `src/types.rs` as `ResourceType`.
 
 ```rust
-use rupirate_crawler::{LinkUrlParser, ResourceType};
+use rupirate::crawler::{LinkUrlParser, ResourceType};
 
 let parser = LinkUrlParser::new().with_resource_types(vec![
     ResourceType::Link,
@@ -450,7 +464,7 @@ The parser then also extracts `<img src>` and `<img data-src>` as images, `<scri
 `SitemapUrlParser` reads `<loc>` entries out of XML sitemaps, both `<urlset>` and `<sitemapindex>` documents.
 
 ```rust
-use rupirate_crawler::SitemapUrlParser;
+use rupirate::crawler::SitemapUrlParser;
 
 let parser = SitemapUrlParser::new();
 let urls = parser.extract_urls(
@@ -466,7 +480,7 @@ The example returns one link URL. You use this parser when your crawl starts fro
 The `extract_links` function in `src/parser.rs` is the plain helper from the first version of this crate. It returns link URL strings only, with no link text and no nofollow handling.
 
 ```rust
-use rupirate_crawler::extract_links;
+use rupirate::crawler::extract_links;
 use url::Url;
 
 let base = Url::parse("https://example.com/docs/page.html").unwrap();
@@ -481,7 +495,7 @@ The example skips the `mailto:` link. You use this helper when you only need URL
 The renderer trait lives in `src/renderer.rs`. The crawler does not bundle a browser. You implement `JavaScriptRenderer` on top of a headless browser and pass it to `execute_javascript`.
 
 ```rust
-use rupirate_crawler::{Crawler, CrawlerError, JavaScriptRenderer, RenderedPage};
+use rupirate::crawler::{Crawler, CrawlerError, JavaScriptRenderer, RenderedPage};
 
 struct MyRenderer;
 
@@ -509,7 +523,7 @@ The queue pieces live in `src/queue.rs`. You resume a crawl by keeping the queue
 You install a queue with `crawl_queue`. The queue owns deduplication: a URL that is already pending or already processed is never queued again.
 
 ```rust
-use rupirate_crawler::{ArrayCrawlQueue, Crawler};
+use rupirate::crawler::{ArrayCrawlQueue, Crawler};
 
 let crawler = Crawler::new()
     .crawl_queue(ArrayCrawlQueue::new())

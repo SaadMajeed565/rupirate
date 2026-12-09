@@ -45,7 +45,7 @@ The core pieces are:
 The running example in this guide renders an invoice for Acme Corp, total $42.00. You render the `invoices.show` view with an invoice value, set A4 paper, and return the PDF as a download named `invoice.pdf`.
 
 ```rust
-use rupirate_dompdf::{Dompdf, Orientation, PaperSize};
+use rupirate::dompdf::{Dompdf, Orientation, PaperSize};
 
 let pdf = app.resolve::<Dompdf>().await;
 let mut document = pdf.load_view("invoices.show", invoice)?;
@@ -68,11 +68,23 @@ The view looks like this, in `resources/views/invoices/show.html`:
 
 ## Installation
 
-Add the crate to your `Cargo.toml`:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["dompdf"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features dompdf
+```
+
+Examples use the facade paths (`rupirate::dompdf::`). If you installed the crate directly, use `rupirate_dompdf::` instead.
+
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-dompdf = "0.1.0"
+rupirate-dompdf = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -86,7 +98,7 @@ Register the provider in your application setup:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_dompdf::DompdfServiceProvider);
+    providers.add(rupirate::dompdf::DompdfServiceProvider);
 })
 ```
 
@@ -94,10 +106,12 @@ No migration is needed. The crate stores no data.
 
 ## Getting Started
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 Resolve the `Dompdf` factory from the container and load HTML into a document:
 
 ```rust
-use rupirate_dompdf::Dompdf;
+use rupirate::dompdf::Dompdf;
 
 let pdf = app.resolve::<Dompdf>().await;
 let mut document = pdf.load_html("<h1>Invoice</h1><p>Thank you for your order.</p>");
@@ -339,7 +353,7 @@ Whether fonts are embedded is controlled by `Document::set_font_embedding`, whic
 `Document::set_metadata` in `src/dompdf.rs` writes metadata into the PDF info dictionary:
 
 ```rust
-use rupirate_dompdf::DocumentMetadata;
+use rupirate::dompdf::DocumentMetadata;
 
 document.set_metadata(
     DocumentMetadata::new()

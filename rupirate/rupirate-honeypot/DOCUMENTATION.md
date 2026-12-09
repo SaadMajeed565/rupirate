@@ -31,11 +31,22 @@ The running example in this guide is a contact form. It lives at `/contact`, its
 
 ## Installation
 
-Add the crate to your `Cargo.toml`:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["honeypot"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features honeypot
+```
+
+Examples use the facade paths (`rupirate::honeypot::`). If you installed the crate directly, use `rupirate_honeypot::` instead.
 
 ```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-honeypot = "0.1.0"
+rupirate-honeypot = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -49,7 +60,7 @@ Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_honeypot::HoneypotServiceProvider);
+    providers.add(rupirate::honeypot::HoneypotServiceProvider);
 })
 ```
 
@@ -57,12 +68,14 @@ The provider registers one shared `Honeypot` for the whole application. It also 
 
 ## Getting Started
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 Render the fields into your form:
 
 ```rust
 use laravel::container::Inject;
 use laravel::http::Response;
-use rupirate_honeypot::Honeypot;
+use rupirate::honeypot::Honeypot;
 
 async fn show_form(honeypot: Inject<Honeypot>) -> Response {
     let html = format!(
@@ -76,7 +89,7 @@ async fn show_form(honeypot: Inject<Honeypot>) -> Response {
 Protect the route that accepts the form:
 
 ```rust
-use rupirate_honeypot::validate_honeypot;
+use rupirate::honeypot::validate_honeypot;
 
 route.post("/contact", contact::store).middleware(validate_honeypot);
 ```
@@ -140,7 +153,7 @@ The plain `validate_honeypot` middleware answers spam with `422` and a generic m
 
 ```rust
 use std::sync::Arc;
-use rupirate_honeypot::{protect_against_spam, BlankPageResponder};
+use rupirate::honeypot::{protect_against_spam, BlankPageResponder};
 
 route
     .post("/contact", contact::store)
@@ -152,7 +165,7 @@ A responder receives the request, the next middleware, and the exact reason, so 
 ### The Blank Page Responder
 
 ```rust
-use rupirate_honeypot::BlankPageResponder;
+use rupirate::honeypot::BlankPageResponder;
 ```
 
 `BlankPageResponder` returns an empty `200` response. This is the upstream default: the spam submission is silently discarded without telling the bot why. Use it when you want no feedback at all.
@@ -160,7 +173,7 @@ use rupirate_honeypot::BlankPageResponder;
 ### The Reject Responder
 
 ```rust
-use rupirate_honeypot::RejectSpam;
+use rupirate::honeypot::RejectSpam;
 ```
 
 `RejectSpam` returns `422` with the message `This form could not be accepted. Reload the page and try again.` This is what the plain `validate_honeypot` middleware does. Use it for API-style forms where the client should know the submission failed.
@@ -168,7 +181,7 @@ use rupirate_honeypot::RejectSpam;
 ### The Redirect Back Responder
 
 ```rust
-use rupirate_honeypot::RedirectBackResponder;
+use rupirate::honeypot::RedirectBackResponder;
 ```
 
 `RedirectBackResponder` redirects back with `303` to the page the submission came from: the `Referer`, the session previous URL, or the application URL. The browser shows the form again with fresh honeypot fields. Use it for Inertia forms, which need a page response or a redirect and otherwise show an invalid-response dialog. It panics outside an application context, like the framework's own `Redirect::back()`, so only use it inside a request.
@@ -179,7 +192,7 @@ use rupirate_honeypot::RedirectBackResponder;
 use std::future::Future;
 use std::pin::Pin;
 use laravel::http::{Next, Request, Response};
-use rupirate_honeypot::{HoneypotError, RedirectBackResponder, RejectSpam, SpamResponder};
+use rupirate::honeypot::{HoneypotError, RedirectBackResponder, RejectSpam, SpamResponder};
 
 struct CustomResponder;
 
@@ -208,7 +221,7 @@ Implement `SpamResponder` for any type and pass it to `protect_against_spam` ins
 
 ```rust
 use laravel::event::Event;
-use rupirate_honeypot::SpamDetectedEvent;
+use rupirate::honeypot::SpamDetectedEvent;
 
 async fn log_spam(event: Event<SpamDetectedEvent>) {
     log::warn!("spam rejected: {} {} ({})", event.method, event.path, event.reason);
@@ -232,7 +245,7 @@ Direct `validate` calls and the validation rule do not dispatch this event.
 
 ```rust
 use laravel::validation::{Field, RuleError, Validate, ValidationRule};
-use rupirate_honeypot::HoneypotRule;
+use rupirate::honeypot::HoneypotRule;
 
 #[derive(serde::Deserialize, Validate)]
 #[validate(anyone)]
@@ -307,7 +320,7 @@ Pass `honeypot.fields()` as a page prop. It serializes to `enabled`, `name_field
 Select `RedirectBackResponder` on the `POST` route:
 
 ```rust
-use rupirate_honeypot::{protect_against_spam, RedirectBackResponder};
+use rupirate::honeypot::{protect_against_spam, RedirectBackResponder};
 
 let protection = protect_against_spam(std::sync::Arc::new(RedirectBackResponder));
 ```

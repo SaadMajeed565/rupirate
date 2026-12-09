@@ -17,8 +17,21 @@ This crate brings the [maatwebsite/excel](https://github.com/Maatwebsite/Laravel
 ## Install
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["excel"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features excel
+```
+
+Examples use the facade paths (`rupirate::excel::`). If you installed the crate directly, use `rupirate_excel::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-excel = "0.1.0"
+rupirate-excel = "0.1.3"
 ```
 
 Or, from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -32,15 +45,17 @@ Register the provider in `src/app.rs`:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_excel::ExcelServiceProvider);
+    providers.add(rupirate::excel::ExcelServiceProvider);
 })
 ```
 
 ## Quick Start
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 ```rust
 use laravel::container::Inject;
-use rupirate_excel::{Cell, Excel, Spreadsheet};
+use rupirate::excel::{Cell, Excel, Spreadsheet};
 
 pub async fn export_users(excel: Inject<Excel>) -> laravel::Result<laravel::http::Download> {
     let sheet = Spreadsheet::from_rows(

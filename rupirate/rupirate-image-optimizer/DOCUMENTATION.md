@@ -43,11 +43,22 @@ The running example in this guide is a product photo your upload handler just sa
 
 ## Installation
 
-Add the crate to your `Cargo.toml`:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["image_optimizer"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features image_optimizer
+```
+
+Examples use the facade paths (`rupirate::image_optimizer::`). If you installed the crate directly, use `rupirate_image_optimizer::` instead.
 
 ```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-image-optimizer = "0.1.0"
+rupirate-image-optimizer = "0.1.3"
 ```
 
 Or depend on a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -68,10 +79,12 @@ You do not need all seven tools. The chain skips the ones that are missing and r
 
 ## Getting Started
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 You build a chain with `OptimizerChain::new` and call `optimize` on the photo:
 
 ```rust
-use rupirate_image_optimizer::OptimizerChain;
+use rupirate::image_optimizer::OptimizerChain;
 
 let report = OptimizerChain::new().optimize("uploads/photo.jpg").unwrap();
 println!("saved {} bytes", report.bytes_saved());
@@ -84,7 +97,7 @@ The call returns an `OptimizationReport`. It tells you whether anything ran, whi
 The chain in `src/lib.rs` (`OptimizerChain::optimize`) overwrites the input file with the optimized version:
 
 ```rust
-use rupirate_image_optimizer::OptimizerChain;
+use rupirate::image_optimizer::OptimizerChain;
 
 let report = OptimizerChain::new().optimize("uploads/photo.jpg").unwrap();
 println!("{} -> {} bytes", report.size_before, report.size_after);
@@ -97,7 +110,7 @@ The tools write directly to the file, so a failure partway through can leave a p
 The chain in `src/lib.rs` (`OptimizerChain::optimize_to`) copies the input to the output path first, then optimizes the copy:
 
 ```rust
-use rupirate_image_optimizer::OptimizerChain;
+use rupirate::image_optimizer::OptimizerChain;
 
 let report = OptimizerChain::new()
     .optimize_to("uploads/photo.jpg", "uploads/photo-small.jpg")
@@ -112,20 +125,20 @@ The input file is untouched. The report records both paths: `path` is the input 
 The chain in `src/lib.rs` (`OptimizerChain::safe_output`) optimizes a working copy beside the destination and publishes it only when the result is worth keeping:
 
 ```rust
-use rupirate_image_optimizer::OptimizerChain;
+use rupirate::image_optimizer::OptimizerChain;
 
 let report = OptimizerChain::new()
     .safe_output(true)
     .optimize("uploads/photo.jpg")
     .unwrap();
 match report.status {
-    rupirate_image_optimizer::OutputStatus::Written => {
+    rupirate::image_optimizer::OutputStatus::Written => {
         println!("saved {} bytes", report.bytes_saved());
     }
-    rupirate_image_optimizer::OutputStatus::KeptOriginal => {
+    rupirate::image_optimizer::OutputStatus::KeptOriginal => {
         println!("no size reduction; kept the original");
     }
-    rupirate_image_optimizer::OutputStatus::Discarded => {
+    rupirate::image_optimizer::OutputStatus::Discarded => {
         println!("an optimizer failed; kept the original");
     }
 }
@@ -149,7 +162,7 @@ When the candidate is not smaller, or no optimizer ran, the original is kept and
 The chain in `src/lib.rs` (`detect_format`) detects the format from the file contents, not the name:
 
 ```rust
-use rupirate_image_optimizer::{ImageFormat, detect_format};
+use rupirate::image_optimizer::{ImageFormat, detect_format};
 use std::path::Path;
 
 let format = detect_format(Path::new("uploads/photo.jpg")).unwrap();
@@ -175,7 +188,7 @@ PNG runs two tools because pngquant is lossy quantization and optipng is lossles
 The report in `src/lib.rs` (`OptimizationReport`) is the result of every run:
 
 ```rust
-use rupirate_image_optimizer::OptimizerChain;
+use rupirate::image_optimizer::OptimizerChain;
 
 let report = OptimizerChain::new().optimize("uploads/photo.jpg").unwrap();
 println!("optimized: {}", report.optimized);
@@ -203,7 +216,7 @@ println!("saved: {} bytes in {:?}", report.bytes_saved(), report.elapsed);
 The chain in `src/lib.rs` (`OptimizerChain::set_timeout`) gives each optimizer its own time budget:
 
 ```rust
-use rupirate_image_optimizer::OptimizerChain;
+use rupirate::image_optimizer::OptimizerChain;
 use std::time::Duration;
 
 let report = OptimizerChain::new()
@@ -236,7 +249,7 @@ The chain in `src/lib.rs` (`OptimizerChain`) logs an optimizer failure and conti
 You call `throws(true)` to make the chain return the first failure as an error and stop:
 
 ```rust
-use rupirate_image_optimizer::OptimizerChain;
+use rupirate::image_optimizer::OptimizerChain;
 
 let report = OptimizerChain::new()
     .throws(true)
@@ -251,7 +264,7 @@ A missing binary is a skip, not a failure, so `throws` does not abort on it. In 
 You pass a closure to `on_error` to decide for yourself. The handler receives the error, the optimizer that failed, and the image being optimized. Return `Ok(())` to continue, or return `Err` to abort with that error:
 
 ```rust
-use rupirate_image_optimizer::OptimizerChain;
+use rupirate::image_optimizer::OptimizerChain;
 
 let report = OptimizerChain::new()
     .on_error(|error, optimizer, image| {
@@ -269,7 +282,7 @@ Calling `throws` replaces a custom handler, and calling `on_error` replaces `thr
 The chain in `src/lib.rs` (`OptimizerChain::with_quality`) builds a default chain with one global quality, 0 to 100:
 
 ```rust
-use rupirate_image_optimizer::OptimizerChain;
+use rupirate::image_optimizer::OptimizerChain;
 
 let chain = OptimizerChain::with_quality(75).unwrap();
 let report = chain.optimize("uploads/photo.jpg").unwrap();
@@ -280,7 +293,7 @@ The quality is applied the way the upstream factory applies it: JPEG uses `-m75`
 You can also set the quality on a chain you already built:
 
 ```rust
-use rupirate_image_optimizer::OptimizerChain;
+use rupirate::image_optimizer::OptimizerChain;
 
 let chain = OptimizerChain::new().set_quality(75).unwrap();
 ```
@@ -296,7 +309,7 @@ The chain in `src/lib.rs` (`OptimizerChain::empty` and `OptimizerChain::add_opti
 You start from an empty chain and add the tools you want, with the arguments you want:
 
 ```rust
-use rupirate_image_optimizer::{OptimizerChain, Tool};
+use rupirate::image_optimizer::{OptimizerChain, Tool};
 
 let chain = OptimizerChain::empty()
     .add_optimizer(Tool::Jpegoptim.with_options(["--strip-all", "--all-progressive"]))
@@ -311,7 +324,7 @@ let report = chain.optimize("uploads/photo.jpg").unwrap();
 You wrap any command-line tool in an `Optimizer` and add it to a chain:
 
 ```rust
-use rupirate_image_optimizer::{ImageFormat, Optimizer, OptimizerChain};
+use rupirate::image_optimizer::{ImageFormat, Optimizer, OptimizerChain};
 
 let chain = OptimizerChain::empty().add_optimizer(
     Optimizer::new("mytool", "/usr/bin/mytool")
@@ -330,7 +343,7 @@ The chain in `src/lib.rs` resolves each binary by name through `PATH` by default
 You set one tool's binary path:
 
 ```rust
-use rupirate_image_optimizer::OptimizerChain;
+use rupirate::image_optimizer::OptimizerChain;
 
 let chain = OptimizerChain::new()
     .jpegoptim("/opt/tools/jpegoptim")
@@ -342,7 +355,7 @@ There is one setter per tool: `jpegoptim`, `pngquant`, `optipng`, `svgo`, `gifsi
 You set the directory for all tools at once:
 
 ```rust
-use rupirate_image_optimizer::OptimizerChain;
+use rupirate::image_optimizer::OptimizerChain;
 
 let chain = OptimizerChain::new().set_binary_path("/opt/tools");
 ```
@@ -352,7 +365,7 @@ Only binaries that are still bare names get the prefix. A tool with an explicit 
 You replace a tool's arguments entirely:
 
 ```rust
-use rupirate_image_optimizer::OptimizerChain;
+use rupirate::image_optimizer::OptimizerChain;
 
 let chain = OptimizerChain::new().set_options("jpegoptim", ["-m75", "--strip-all"]);
 ```

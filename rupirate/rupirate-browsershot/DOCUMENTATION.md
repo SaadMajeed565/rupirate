@@ -43,11 +43,23 @@ The running example in this guide captures a monthly report page at `https://exa
 
 ## Installation
 
-Add the crate to `Cargo.toml`:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["browsershot"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features browsershot
+```
+
+Examples use the facade paths (`rupirate::browsershot::`). If you installed the crate directly, use `rupirate_browsershot::` instead.
+
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-browsershot = "0.1.0"
+rupirate-browsershot = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -61,10 +73,12 @@ There is no service provider and no migration. The crate is a plain library, so 
 
 ## Getting Started
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 Take a screenshot of the monthly report page:
 
 ```rust
-use rupirate_browsershot::Browsershot;
+use rupirate::browsershot::Browsershot;
 
 let path = Browsershot::url("https://example.com/monthly-report")
     .window_size(1280, 800)
@@ -78,7 +92,7 @@ The call returns the resolved absolute path of the written file. The default vie
 `src/lib.rs` defines `screenshot()` on the builder. It writes the capture to the path you pass and returns the resolved absolute path.
 
 ```rust
-use rupirate_browsershot::Browsershot;
+use rupirate::browsershot::Browsershot;
 
 let path = Browsershot::url("https://example.com/monthly-report")
     .window_size(1280, 800)
@@ -89,7 +103,7 @@ let path = Browsershot::url("https://example.com/monthly-report")
 Chrome writes PNG only, so PNG is the default. Pick JPEG with `screenshot_type()` and set the quality with `jpeg_quality()`:
 
 ```rust
-use rupirate_browsershot::{Browsershot, ScreenshotType};
+use rupirate::browsershot::{Browsershot, ScreenshotType};
 
 let path = Browsershot::url("https://example.com/monthly-report")
     .screenshot_type(ScreenshotType::Jpeg)
@@ -104,7 +118,7 @@ The crate converts Chrome's PNG to JPEG after Chrome exits, with the `image` cra
 `src/lib.rs` defines `pdf()` on the builder. It renders the page with `--print-to-pdf` and returns the resolved absolute path.
 
 ```rust
-use rupirate_browsershot::Browsershot;
+use rupirate::browsershot::Browsershot;
 
 let path = Browsershot::url("https://example.com/monthly-report")
     .pdf("monthly-report.pdf")?;
@@ -113,7 +127,7 @@ let path = Browsershot::url("https://example.com/monthly-report")
 Chrome includes its default header and footer in the PDF (date and title at the top, URL and page number at the bottom). Omit them with `no_pdf_header_footer()`:
 
 ```rust
-use rupirate_browsershot::Browsershot;
+use rupirate::browsershot::Browsershot;
 
 let path = Browsershot::url("https://example.com/monthly-report")
     .no_pdf_header_footer()
@@ -127,7 +141,7 @@ The flag only affects PDFs. Screenshots ignore it. Paper size, margins, orientat
 `src/lib.rs` defines `html()` on the builder. It captures a string of HTML instead of fetching a URL.
 
 ```rust
-use rupirate_browsershot::Browsershot;
+use rupirate::browsershot::Browsershot;
 
 let path = Browsershot::html("<h1>Monthly report</h1><p>Revenue is up.</p>")
     .window_size(1280, 800)
@@ -141,7 +155,7 @@ The HTML travels to Chrome inside a `data:text/html` URL, so the page never touc
 `src/lib.rs` defines `save()`, which picks the format from the output extension like upstream `save()`. A `.pdf` extension writes a PDF and anything else writes a screenshot.
 
 ```rust
-use rupirate_browsershot::Browsershot;
+use rupirate::browsershot::Browsershot;
 
 let shot = Browsershot::url("https://example.com/monthly-report");
 let png = shot.save("monthly-report.png")?;
@@ -155,7 +169,7 @@ The extension match is case-insensitive, so `.PDF` also writes a PDF. `save_pdf(
 `src/lib.rs` defines `screenshot_bytes()`, `pdf_bytes()`, `base64_screenshot()`, and `base64_pdf()`. They run the same capture and hand the bytes back instead of leaving a file on disk.
 
 ```rust
-use rupirate_browsershot::Browsershot;
+use rupirate::browsershot::Browsershot;
 
 let png = Browsershot::url("https://example.com/monthly-report")
     .screenshot_bytes()?;
@@ -172,7 +186,7 @@ The bytes methods capture to a temporary file, read it, and delete it. When you 
 `src/lib.rs` defines `window_size()`, `device_scale_factor()`, and `hide_scrollbars()` on the builder. They map to `--window-size`, `--force-device-scale-factor`, and `--hide-scrollbars`.
 
 ```rust
-use rupirate_browsershot::Browsershot;
+use rupirate::browsershot::Browsershot;
 
 let path = Browsershot::url("https://example.com/monthly-report")
     .window_size(1440, 900)
@@ -188,7 +202,7 @@ Both window dimensions must be at least 1, and the scale factor must be finite a
 `src/lib.rs` defines `delay_ms()` and `timeout_ms()` on the builder. A screenshot taken too early can miss fonts, charts, and lazy content.
 
 ```rust
-use rupirate_browsershot::Browsershot;
+use rupirate::browsershot::Browsershot;
 
 let path = Browsershot::url("https://example.com/monthly-report")
     .delay_ms(2000)
@@ -205,7 +219,7 @@ let path = Browsershot::url("https://example.com/monthly-report")
 ### Identity and network
 
 ```rust
-use rupirate_browsershot::Browsershot;
+use rupirate::browsershot::Browsershot;
 
 let path = Browsershot::url("https://example.com/monthly-report")
     .user_agent("ReportBot/1.0")
@@ -218,7 +232,7 @@ let path = Browsershot::url("https://example.com/monthly-report")
 ### Profile and sandbox
 
 ```rust
-use rupirate_browsershot::Browsershot;
+use rupirate::browsershot::Browsershot;
 
 let path = Browsershot::url("https://example.com/monthly-report")
     .user_data_dir("/tmp/report-profile")
@@ -234,7 +248,7 @@ let path = Browsershot::url("https://example.com/monthly-report")
 ### Rendering switches
 
 ```rust
-use rupirate_browsershot::Browsershot;
+use rupirate::browsershot::Browsershot;
 
 let path = Browsershot::url("https://example.com/monthly-report")
     .disable_javascript()
@@ -250,7 +264,7 @@ let path = Browsershot::url("https://example.com/monthly-report")
 `src/lib.rs` defines `block_domains()` and `block_domain()` on the builder. They map each domain to `~NOTFOUND` with `--host-resolver-rules`, so the page cannot reach it.
 
 ```rust
-use rupirate_browsershot::Browsershot;
+use rupirate::browsershot::Browsershot;
 
 let path = Browsershot::url("https://example.com/monthly-report")
     .block_domains(["googletagmanager.com", "doubleclick.net"])
@@ -273,7 +287,7 @@ Each entry blocks the domain and its subdomains, which is useful for ads and tra
 Override the resolution for one capture with `chrome_binary()`:
 
 ```rust
-use rupirate_browsershot::Browsershot;
+use rupirate::browsershot::Browsershot;
 
 let path = Browsershot::url("https://example.com/monthly-report")
     .chrome_binary("/usr/bin/chromium")
@@ -287,7 +301,7 @@ let path = Browsershot::url("https://example.com/monthly-report")
 `src/lib.rs` defines `chrome_version()` on the builder. It runs `<binary> --version` and returns the version string.
 
 ```rust
-use rupirate_browsershot::Browsershot;
+use rupirate::browsershot::Browsershot;
 
 let version = Browsershot::url("https://example.com/monthly-report")
     .chrome_version()?;
@@ -301,7 +315,7 @@ Use it as a health check before a capture. It fails with `BinaryNotFound` when n
 `src/lib.rs` defines `strict_output_paths()` and `confine_output_to()` on the builder. Output paths are resolved against the working directory, and every capture returns the resolved absolute path.
 
 ```rust
-use rupirate_browsershot::Browsershot;
+use rupirate::browsershot::Browsershot;
 
 let path = Browsershot::url("https://example.com/monthly-report")
     .confine_output_to("/srv/app/captures")
@@ -319,7 +333,7 @@ Strict paths are on by default, and they reject any output path containing `..`.
 Only `http://` and `https://` targets are allowed by default. `file://` targets are denied unless you call `allow_file_urls(true)`, and `javascript:`, `vbscript:`, and bare `data:` URLs are always denied. Use `html()` for inline HTML instead of a `data:` URL.
 
 ```rust
-use rupirate_browsershot::Browsershot;
+use rupirate::browsershot::Browsershot;
 
 let path = Browsershot::url("https://example.com/monthly-report")
     .allow_private_network(true)
@@ -361,7 +375,7 @@ Extra arguments go through `arg()`, which is the escape hatch for flags this cra
 | `DisallowedChromeArgument` | A forbidden extra argument, a bad window size or scale factor, or a bad option value |
 
 ```rust
-use rupirate_browsershot::{Browsershot, BrowsershotError};
+use rupirate::browsershot::{Browsershot, BrowsershotError};
 
 match Browsershot::url("https://example.com/monthly-report").screenshot("monthly-report.png") {
     Ok(path) => println!("wrote {}", path.display()),
@@ -380,7 +394,7 @@ match Browsershot::url("https://example.com/monthly-report").screenshot("monthly
 You can also dump the rendered DOM without saving a file:
 
 ```rust
-use rupirate_browsershot::Browsershot;
+use rupirate::browsershot::Browsershot;
 
 let dom = Browsershot::url("https://example.com/monthly-report")
     .body_html()?;

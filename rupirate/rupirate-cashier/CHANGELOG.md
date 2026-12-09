@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.3 - 2026-12-08
+
+Docs only: code examples now use the facade paths (`rupirate::cashier::`); direct-install import paths are noted after Installation.
+
+## 0.3.2 - 2026-12-08
+
+Docs only: DOCUMENTATION.md now shows the facade install instructions first, matching the README.
+
+## 0.3.1 - 2026-12-08
+
+Docs only: README now shows the facade install instructions.
+
 ## 0.3.0 - 2026-12-07
 
 Laravel Rust 0.2 support: the framework dependency moves from 0.1 to

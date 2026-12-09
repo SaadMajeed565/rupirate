@@ -18,8 +18,21 @@ You point it at an image and it runs the right command-line optimizers for that 
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["image_optimizer"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features image_optimizer
+```
+
+Examples use the facade paths (`rupirate::image_optimizer::`). If you installed the crate directly, use `rupirate_image_optimizer::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-image-optimizer = "0.1.0"
+rupirate-image-optimizer = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -38,8 +51,10 @@ npm install -g svgo
 
 ## Quick Start
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 ```rust
-use rupirate_image_optimizer::OptimizerChain;
+use rupirate::image_optimizer::OptimizerChain;
 
 let report = OptimizerChain::new().optimize("uploads/photo.jpg").unwrap();
 println!("saved {} bytes", report.bytes_saved());

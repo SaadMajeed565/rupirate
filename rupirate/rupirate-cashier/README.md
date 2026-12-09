@@ -18,8 +18,21 @@ Inspired by Laravel Cashier, rebuilt natively in Rust. It covers customers, subs
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["cashier"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features cashier
+```
+
+Examples use the facade paths (`rupirate::cashier::`). If you installed the crate directly, use `rupirate_cashier::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-cashier = "0.3.0"
+rupirate-cashier = "0.3.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -33,7 +46,7 @@ Register the provider:
 
 ```rust
 use laravel::Application;
-use rupirate_cashier::CashierServiceProvider;
+use rupirate::cashier::CashierServiceProvider;
 
 Application::configure().with_providers(|providers| {
     providers.add(CashierServiceProvider);
@@ -44,9 +57,11 @@ Set `STRIPE_SECRET` and `STRIPE_WEBHOOK_SECRET` in the environment. No migration
 
 ## Quick Start
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 ```rust
 use laravel::resolve;
-use rupirate_cashier::Cashier;
+use rupirate::cashier::Cashier;
 
 let cashier = resolve::<Cashier>().await?;
 

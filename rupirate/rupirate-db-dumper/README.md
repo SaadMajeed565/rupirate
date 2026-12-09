@@ -31,8 +31,21 @@ layout instead of a single archive file.
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["db_dumper"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features db_dumper
+```
+
+Examples use the facade paths (`rupirate::db_dumper::`). If you installed the crate directly, use `rupirate_db_dumper::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-db-dumper = "0.1.0"
+rupirate-db-dumper = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -46,8 +59,10 @@ The dump tools themselves are not bundled. Install `mysqldump`, `pg_dump`, `sqli
 
 ## Quick Start
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 ```rust
-use rupirate_db_dumper::{Dumper, GzipCompressor, MysqlDumper};
+use rupirate::db_dumper::{Dumper, GzipCompressor, MysqlDumper};
 
 let path = MysqlDumper::new("shop")
     .host("db.example.com")

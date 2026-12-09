@@ -18,8 +18,21 @@ Crawl a website from one start URL: fetch pages, extract links, and handle each 
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["crawler"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features crawler
+```
+
+Examples use the facade paths (`rupirate::crawler::`). If you installed the crate directly, use `rupirate_crawler::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-crawler = "0.1.0"
+rupirate-crawler = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -31,8 +44,10 @@ rupirate-crawler = { path = "../rupirate-crawler" }
 
 ## Quick Start
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 ```rust
-use rupirate_crawler::{Crawler, FakeResponse, Observer, Page};
+use rupirate::crawler::{Crawler, FakeResponse, Observer, Page};
 use std::collections::HashMap;
 
 struct Collector(Vec<String>);

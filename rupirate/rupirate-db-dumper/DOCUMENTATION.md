@@ -56,11 +56,23 @@ and the backup user is `backup`. The backup lands in `dumps/shop.sql.gz`.
 
 ## Installation
 
-Add the crate to your `Cargo.toml`:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["db_dumper"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features db_dumper
+```
+
+Examples use the facade paths (`rupirate::db_dumper::`). If you installed the crate directly, use `rupirate_db_dumper::` instead.
+
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-db-dumper = "0.1.0"
+rupirate-db-dumper = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -77,11 +89,13 @@ compressor is used, install `gzip` or `bzip2` too.
 
 ## Getting Started
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 `src/lib.rs` holds the `Dumper` trait and all four dumpers. This dump
 backs up the `shop` database to a gzip file:
 
 ```rust
-use rupirate_db_dumper::{Dumper, GzipCompressor, MysqlDumper};
+use rupirate::db_dumper::{Dumper, GzipCompressor, MysqlDumper};
 
 let path = MysqlDumper::new("shop")
     .host("db.example.com")
@@ -98,7 +112,7 @@ compressor does not add it for you.
 To get the dump as a string instead, call `dump_to_string()`:
 
 ```rust
-use rupirate_db_dumper::{Dumper, MysqlDumper};
+use rupirate::db_dumper::{Dumper, MysqlDumper};
 
 let sql = MysqlDumper::new("shop")
     .host("db.example.com")
@@ -116,7 +130,7 @@ when the bytes must be exact.
 MySQL and MariaDB.
 
 ```rust
-use rupirate_db_dumper::{Dumper, MysqlDumper};
+use rupirate::db_dumper::{Dumper, MysqlDumper};
 
 let sql = MysqlDumper::new("shop")
     .host("db.example.com")
@@ -135,7 +149,7 @@ dump from one consistent snapshot without locking them.
 host, port, socket, username and password:
 
 ```rust
-use rupirate_db_dumper::MysqlDumper;
+use rupirate::db_dumper::MysqlDumper;
 
 let dumper = MysqlDumper::new("shop")
     .host("db.example.com")
@@ -153,7 +167,7 @@ in a non-default location, or `set_dump_binary_path()` to give the
 directory that holds it:
 
 ```rust
-use rupirate_db_dumper::MysqlDumper;
+use rupirate::db_dumper::MysqlDumper;
 
 let dumper = MysqlDumper::new("shop")
     .set_dump_binary_path("/opt/mysql/bin");
@@ -168,7 +182,7 @@ are off by default. Call `include_routines()` to add `--routines` and
 dump stored procedures and functions:
 
 ```rust
-use rupirate_db_dumper::{Dumper, MysqlDumper};
+use rupirate::db_dumper::{Dumper, MysqlDumper};
 
 MysqlDumper::new("shop")
     .username("backup")
@@ -190,7 +204,7 @@ You can pass any other `mysqldump` option with `arg()`. Each argument
 is one literal argv item:
 
 ```rust
-use rupirate_db_dumper::MysqlDumper;
+use rupirate::db_dumper::MysqlDumper;
 
 let dumper = MysqlDumper::new("shop")
     .username("backup")
@@ -208,7 +222,7 @@ trust. It is the escape hatch for options the builder does not name.
 `dump_to_file()` append instead of overwriting:
 
 ```rust
-use rupirate_db_dumper::{Dumper, MysqlDumper};
+use rupirate::db_dumper::{Dumper, MysqlDumper};
 
 let dumper = MysqlDumper::new("shop")
     .username("backup")
@@ -232,7 +246,7 @@ you try.
 same connection setters as the MySQL dumper:
 
 ```rust
-use rupirate_db_dumper::{Dumper, PostgresDumper};
+use rupirate::db_dumper::{Dumper, PostgresDumper};
 
 let sql = PostgresDumper::new("shop")
     .host("db.example.com")
@@ -260,7 +274,7 @@ example `arg("--no-owner")`.
 `.dump` command:
 
 ```rust
-use rupirate_db_dumper::{Dumper, SqliteDumper};
+use rupirate::db_dumper::{Dumper, SqliteDumper};
 
 let sql = SqliteDumper::new("/var/lib/shop/shop.db")
     .dump_to_string()?;
@@ -274,7 +288,7 @@ that holds it. Extra CLI options go through `arg()` and are placed
 before the database path, as the `sqlite3` CLI requires:
 
 ```rust
-use rupirate_db_dumper::SqliteDumper;
+use rupirate::db_dumper::SqliteDumper;
 
 let dumper = SqliteDumper::new("/var/lib/shop/shop.db").arg("-batch");
 ```
@@ -288,7 +302,7 @@ so the CLI does not read it as an option.
 BSON archive:
 
 ```rust
-use rupirate_db_dumper::{Dumper, MongoDumper};
+use rupirate::db_dumper::{Dumper, MongoDumper};
 
 let path = MongoDumper::new("shop")
     .host("db.example.com")
@@ -315,7 +329,7 @@ that holds it.
 To connect with one URI instead of separate settings, use `uri()`:
 
 ```rust
-use rupirate_db_dumper::MongoDumper;
+use rupirate::db_dumper::MongoDumper;
 
 let dumper = MongoDumper::create()
     .uri("mongodb://backup:s3cret@db.example.com:27017/shop");
@@ -328,7 +342,7 @@ For the native directory layout instead of one archive file, call
 `dump_to_directory()`:
 
 ```rust
-use rupirate_db_dumper::MongoDumper;
+use rupirate::db_dumper::MongoDumper;
 
 let dir = MongoDumper::new("shop")
     .host("db.example.com")
@@ -350,7 +364,7 @@ PostgreSQL and SQLite dumpers. MongoDB uses `collection()` instead.
 Dump only the tables you name:
 
 ```rust
-use rupirate_db_dumper::{Dumper, MysqlDumper};
+use rupirate::db_dumper::{Dumper, MysqlDumper};
 
 MysqlDumper::new("shop")
     .username("backup")
@@ -369,7 +383,7 @@ works too, with `include_tables_csv("users, orders")`.
 Dump every table except the ones you name:
 
 ```rust
-use rupirate_db_dumper::{Dumper, PostgresDumper};
+use rupirate::db_dumper::{Dumper, PostgresDumper};
 
 PostgresDumper::new("shop")
     .username("backup")
@@ -395,7 +409,7 @@ the structure of the named tables but not their rows, which is what you
 want for log tables:
 
 ```rust
-use rupirate_db_dumper::{Dumper, MysqlDumper};
+use rupirate::db_dumper::{Dumper, MysqlDumper};
 
 MysqlDumper::new("shop")
     .username("backup")
@@ -426,7 +440,7 @@ compressors. Compression applies to `dump_to_file()` only.
 Use `GzipCompressor` for `gzip` or `Bzip2Compressor` for `bzip2`:
 
 ```rust
-use rupirate_db_dumper::{Dumper, GzipCompressor, MysqlDumper};
+use rupirate::db_dumper::{Dumper, GzipCompressor, MysqlDumper};
 
 MysqlDumper::new("shop")
     .username("backup")
@@ -446,7 +460,7 @@ fails with `BinaryNotFound` and no file is left behind.
 Implement the `Compressor` trait for any other tool:
 
 ```rust
-use rupirate_db_dumper::Compressor;
+use rupirate::db_dumper::Compressor;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -478,7 +492,7 @@ host, port, username, password and database from one URL instead of
 the separate setters:
 
 ```rust
-use rupirate_db_dumper::{Dumper, MysqlDumper};
+use rupirate::db_dumper::{Dumper, MysqlDumper};
 
 let path = MysqlDumper::create()
     .set_database_url("mysql://backup:s3cret@db.example.com:3306/shop")?
@@ -511,7 +525,7 @@ the connection URI; see the MongoDB section for the combination rules.
 that will run, binary first, without executing anything:
 
 ```rust
-use rupirate_db_dumper::{Dumper, MysqlDumper};
+use rupirate::db_dumper::{Dumper, MysqlDumper};
 
 let cmd = MysqlDumper::new("shop")
     .host("db.example.com")
@@ -529,7 +543,7 @@ Passwords never appear in the result. The MongoDB password shows as
 `std::process::Command` you can inspect or run yourself:
 
 ```rust
-use rupirate_db_dumper::MysqlDumper;
+use rupirate::db_dumper::MysqlDumper;
 
 let cmd = MysqlDumper::new("shop")
     .host("db.example.com")
@@ -556,7 +570,7 @@ written exactly as the tool produced them. Parent directories are
 created when they do not exist:
 
 ```rust
-use rupirate_db_dumper::{Dumper, MysqlDumper};
+use rupirate::db_dumper::{Dumper, MysqlDumper};
 
 MysqlDumper::new("shop")
     .username("backup")
@@ -598,7 +612,7 @@ returns `InvalidArgument`.
 Match on the error to decide what to do next:
 
 ```rust
-use rupirate_db_dumper::{DbDumperError, Dumper, MysqlDumper};
+use rupirate::db_dumper::{DbDumperError, Dumper, MysqlDumper};
 
 match MysqlDumper::new("shop").dump_to_string() {
     Ok(sql) => println!("{} bytes", sql.len()),

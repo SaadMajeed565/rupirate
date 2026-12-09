@@ -20,8 +20,21 @@ It is inspired by Spatie `spatie/holidays` for Laravel PHP and its Rust port, re
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["holidays"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features holidays
+```
+
+Examples use the facade paths (`rupirate::holidays::`). If you installed the crate directly, use `rupirate_holidays::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-holidays = "0.1.0"
+rupirate-holidays = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -33,8 +46,10 @@ rupirate-holidays = { path = "../rupirate-holidays" }
 
 ## Quick Start
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 ```rust
-use rupirate_holidays::Holidays;
+use rupirate::holidays::Holidays;
 
 let us_2026 = Holidays::for_country("US", 2026)?.get()?;
 assert!(us_2026.iter().any(|h| h.name == "Christmas"));
