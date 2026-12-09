@@ -1,0 +1,261 @@
+== A. auth setup ==
+login token len: 40
+login POST: 302
+FAIL login wrong password (want 422 got 302) http://127.0.0.1:8000/login -- 
+authed csrf len: 40
+POST /tokens: 200
+{"token":"7|5KbpERsKCBHWmMRFgT3AWCAOWjeIvexa3ArBFF7O"}
+sanctum token len: 42
+== B. public routes: happy + edge ==
+PASS blog index (200) http://127.0.0.1:8000/blog
+PASS blog show seed-1 (200) http://127.0.0.1:8000/blog/seed-post-1
+PASS blog show missing slug (404) http://127.0.0.1:8000/blog/no-such-post-xyz
+PASS blog show empty-ish slug (404) http://127.0.0.1:8000/blog/%20
+PASS blog json-ld (contains 'application/ld+json') http://127.0.0.1:8000/blog/seed-post-1
+PASS blog show emoji slug? (404) http://127.0.0.1:8000/blog/%F0%9F%98%80
+PASS inspire (200) http://127.0.0.1:8000/inspire
+PASS inspire has quote (contains 'quote') http://127.0.0.1:8000/inspire
+PASS health (200) http://127.0.0.1:8000/health
+PASS feed rss (200) http://127.0.0.1:8000/feed/blog
+PASS feed atom (200) http://127.0.0.1:8000/feed/blog?format=atom
+PASS feed json (200) http://127.0.0.1:8000/feed/blog?format=json
+PASS feed unknown name (404) http://127.0.0.1:8000/feed/no-such-feed
+FAIL feed bad format (want 400 got 200) http://127.0.0.1:8000/feed/blog?format=xml2 -- <?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+<channel>
+<title>Rupirate Testbed blog</title>
+<link>http://127.0.0.1:8000/blog</link>
+<description>Demo posts from the testbed</description>
+<item>
+<title>Welcome to the testbed</title>
+<link>http://127.0.0.1:8000/blog</link>
+<guid>demo-1</
+PASS sitemap (200) http://127.0.0.1:8000/sitemap.xml
+PASS site-search rust (200) http://127.0.0.1:8000/search?q=rust
+PASS site-search empty q (200) http://127.0.0.1:8000/search?q=
+PASS site-search no results (200) http://127.0.0.1:8000/search?q=zzzqqqxxyy-no-match
+PASS site-search huge q (200) http://127.0.0.1:8000/search?q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+PASS site-search xss q (200) http://127.0.0.1:8000/search?q=%3Cscript%3Ealert(1)%3C/script%3E
+PASS schedule-monitor (200) http://127.0.0.1:8000/schedule-monitor
+PASS robots (200) http://127.0.0.1:8000/robots.txt
+PASS robots disallows admin (contains 'Disallow: /admin') http://127.0.0.1:8000/robots.txt
+PASS old-blog redirect (301) http://127.0.0.1:8000/old-blog
+FAIL old-blog trailing slash (want 301 got 404) http://127.0.0.1:8000/old-blog/ -- <!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <link rel="preconnect" href="https://fonts.bunny.net">
+        <link rel="stylesheet" href="https://fonts.bunny.net/css?family=instrument-sa
+PASS unknown route (404) http://127.0.0.1:8000/definitely-not-a-route-xyz
+PASS api version (200) http://127.0.0.1:8000/api/version
+PASS api posts (200) http://127.0.0.1:8000/api/posts
+FAIL api posts filter (want 200 got 000) http://127.0.0.1:8000/api/posts?filter[title]=seed-post-1 -- {"data":[{"id":2,"user_id":2,"team_id":null,"title":"منشور 1 — نص عربي من اليمين إلى اليسار","slug":"seed-post-1","body":"هذا نص عربي للاختبار مع بعض English mixed in.","excerpt":null,"status":"published","published_at":null,"translations":{},"crea
+PASS api posts filter finds (contains 'seed-post') http://127.0.0.1:8000/api/posts?filter[title]=seed-post-1
+FAIL api posts filter no-match (want 200 got 000) http://127.0.0.1:8000/api/posts?filter[title]=zzz-no-match-qqq -- {"data":[{"id":2,"user_id":2,"team_id":null,"title":"منشور 1 — نص عربي من اليمين إلى اليسار","slug":"seed-post-1","body":"هذا نص عربي للاختبار مع بعض English mixed in.","excerpt":null,"status":"published","published_at":null,"translations":{},"crea
+PASS api posts sort title (200) http://127.0.0.1:8000/api/posts?sort=title
+PASS api posts sort bad field (200) http://127.0.0.1:8000/api/posts?sort=nonexistent_field
+PASS api posts page 99999 (200) http://127.0.0.1:8000/api/posts?page=99999
+PASS api posts page 0 (200) http://127.0.0.1:8000/api/posts?page=0
+PASS api posts per_page huge (200) http://127.0.0.1:8000/api/posts?per_page=100000
+PASS api post show 1 (200) http://127.0.0.1:8000/api/posts/1
+PASS api post show missing (404) http://127.0.0.1:8000/api/posts/99999999
+PASS api post show non-numeric (404) http://127.0.0.1:8000/api/posts/abc
+PASS api search scout (200) http://127.0.0.1:8000/api/search?q=quick%20brown%20fox
+PASS api search empty (200) http://127.0.0.1:8000/api/search?q=
+PASS api translated (200) http://127.0.0.1:8000/api/translated-posts
+PASS api settings site.name (200) http://127.0.0.1:8000/api/settings/site.name
+FAIL api settings missing key (want 404 got 200) http://127.0.0.1:8000/api/settings/no.such.key.zzz -- {"key":"no.such.key.zzz","value":null}
+PASS api settings empty key (404) http://127.0.0.1:8000/api/settings/
+PASS contact form (200) http://127.0.0.1:8000/contact
+PASS tenant no header (200) http://127.0.0.1:8000/tenant
+FAIL tenant unknown header (want 200 got 404) http://127.0.0.1:8000/tenant -- <!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <link rel="preconnect" href="https://fonts.bunny.net">
+        <link rel="stylesheet" href="https://fonts.bunny.net/css?family=instrument-sa
+FAIL tenant acme header (want 200 got 500) http://127.0.0.1:8000/tenant -- <!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>no such table: tenants (Connection: tenant_acme, Driver: SQLite, SQL: select `tenants`.* from `tenants` where `tenants`.`id` = ? 
+PASS tools page (200) http://127.0.0.1:8000/tools
+PASS tools has google link (contains 'google.com/calendar') http://127.0.0.1:8000/tools
+PASS tools christmas true (contains 'true') http://127.0.0.1:8000/tools
+PASS tools dump sqlite (200) http://127.0.0.1:8000/tools/dump
+FAIL tools dump pg (want 200 got 500) http://127.0.0.1:8000/tools/dump-pg -- <!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>dump failed with status exit status: 1: pg_dump: error: connection to server at &quot;127.0.0.1&quot;, port 5432 failed: Connecti
+FAIL tools dump mysql (want 200 got 500) http://127.0.0.1:8000/tools/dump-mysql -- <!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>dump failed with status exit status: 2: mysqldump: Got error: 2003: Can&#039;t connect to MySQL server on &#039;127.0.0.1:3306&#0
+PASS tools ssl-local (200) http://127.0.0.1:8000/tools/ssl-local
+PASS ssl-local localhost true (contains 'true') http://127.0.0.1:8000/tools/ssl-local
+PASS tools screenshot no chrome (200) http://127.0.0.1:8000/tools/screenshot
+PASS screenshot graceful (contains 'chrome binary not found') http://127.0.0.1:8000/tools/screenshot
+PASS tools pdf no chrome (200) http://127.0.0.1:8000/tools/pdf
+PASS pdf graceful (contains 'headless browser not found') http://127.0.0.1:8000/tools/pdf
+PASS tools lighthouse no binary (200) http://127.0.0.1:8000/tools/lighthouse
+PASS lighthouse graceful (contains 'lighthouse binary not found') http://127.0.0.1:8000/tools/lighthouse
+PASS exports xlsx (200) http://127.0.0.1:8000/exports/users.xlsx
+PASS exports csv (200) http://127.0.0.1:8000/exports/users.csv
+PASS exports ods (200) http://127.0.0.1:8000/exports/users.ods
+PASS exports simple csv (200) http://127.0.0.1:8000/exports/simple.csv
+PASS exports pdf-text (200) http://127.0.0.1:8000/exports/pdf-text
+PASS exports unknown ext (404) http://127.0.0.1:8000/exports/users.pdf
+PASS socialite facebook redirect (302) http://127.0.0.1:8000/auth/facebook
+PASS socialite unknown provider (404) http://127.0.0.1:8000/auth/no-such-provider
+FAIL socialite callback no code (want 400 got 403) http://127.0.0.1:8000/auth/facebook/callback -- <!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <link rel="preconnect" href="https://fonts.bunny.net">
+        <link rel="stylesheet" href="https://fonts.bunny.net/css?family=instrument-sa
+PASS framework mock redirect (302) http://127.0.0.1:8000/login/mock/redirect
+PASS login unknown provider redirect (404) http://127.0.0.1:8000/login/nope/redirect
+== C. data-demo (rupirate-data) edge cases ==
+PASS data-demo valid (200) http://127.0.0.1:8000/api/data-demo
+PASS data-demo invalid empty (422) http://127.0.0.1:8000/api/data-demo
+PASS data-demo missing fields (422) http://127.0.0.1:8000/api/data-demo
+PASS data-demo malformed json (400) http://127.0.0.1:8000/api/data-demo
+FAIL data-demo empty body (want 400 got 422) http://127.0.0.1:8000/api/data-demo -- {"message":"invalid JSON: missing field `title`"}
+PASS data-demo huge title (200) http://127.0.0.1:8000/api/data-demo
+PASS data-demo wrong type (422) http://127.0.0.1:8000/api/data-demo
+PASS data-demo GET not allowed (405) http://127.0.0.1:8000/api/data-demo
+== D. auth-gated ==
+PASS dashboard guest (401) http://127.0.0.1:8000/dashboard
+PASS dashboard authed (200) http://127.0.0.1:8000/dashboard
+FAIL admin analytics authed (want 200 got 500) http://127.0.0.1:8000/admin/analytics -- <!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>undefined value (./resources/views/admin/analytics.html:10)</title>
+    <style>/*! tailwindcss v4.3.1 | MIT License | https://tai
+FAIL admin settings authed (want 200 got 500) http://127.0.0.1:8000/admin/settings -- <!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>cannot unpack: value is not iterable (./resources/views/admin/settings.html:7)</title>
+    <style>/*! tailwindcss v4.3.1 | MIT Li
+PASS admin mailcoach authed (200) http://127.0.0.1:8000/admin/mailcoach
+PASS mailcoach has list (contains 'Testbed List') http://127.0.0.1:8000/admin/mailcoach
+PASS admin analytics guest (401) http://127.0.0.1:8000/admin/analytics
+PASS api me no token (401) http://127.0.0.1:8000/api/me
+PASS api me bad token (401) http://127.0.0.1:8000/api/me
+PASS api me sanctum (200) http://127.0.0.1:8000/api/me
+PASS api me is admin (contains 'admin@testbed.local') http://127.0.0.1:8000/api/me
+PASS api passport-me no token (401) http://127.0.0.1:8000/api/passport-me
+PASS billing invoices authed (200) http://127.0.0.1:8000/billing/invoices
+PASS billing invoice pdf authed (200) http://127.0.0.1:8000/billing/invoices/1/pdf
+PASS billing invoice pdf missing (404) http://127.0.0.1:8000/billing/invoices/999999/pdf
+PASS billing subscription authed (200) http://127.0.0.1:8000/billing/subscription
+PASS billing invoices guest (401) http://127.0.0.1:8000/billing/invoices
+PASS uploads list authed (200) http://127.0.0.1:8000/uploads
+PASS uploads form authed (200) http://127.0.0.1:8000/uploads/new
+PASS uploads guest (401) http://127.0.0.1:8000/uploads
+== E. response-cache lead (A) ==
+blog 1st X-Cache: x-cache: HIT
+blog 2nd X-Cache: x-cache: HIT
+blog 3rd (other cookie) X-Cache: x-cache: HIT
+PASS dashboard authed (pre-leak-test) (200) http://127.0.0.1:8000/dashboard
+PASS dashboard guest AFTER authed hit (leak?) (401) http://127.0.0.1:8000/dashboard
+cached blog set-cookie header: set-cookie: XSRF-TOKEN=eyJpdiI6IjJHWURaWkgyQkllWGh6WHdxbXVhb2c9PSIsInZhbHVlIjoiYlZSek9MVnRnREltbUQ1NlFpQTlvc3dtTXlKQ044SXZEMDhIbVB3M3VicjRHTjdxUU8wWWFNOUs4UE4xNjUxak1aNWxMeEo3VGt0RytOTUw1OHpkTXJrQW9GZmtBYk1LbUlSbk9KQ0dZZDVtcTQ0bWJDaXFBeHdnRXgxcG5QbzkiLCJtYWMiOiI2ZDJiM2I5ZTNhZDU5MTA2ODdmMjY0NTg4YTU5MTU1YWNiMzY3MTZmYTk2OTRhZjliODA3ZDg4Y2IyZWQ3ODEzIiwidGFnIjoiIn0%3D; SameSite=Lax; Path=/; Max-Age=7200
+set-cookie: laravel_session=eyJpdiI6IitJa0ZFdlY4c3FQOG1CRVRLMFlJZnc9PSIsInZhbHVlIjoiU2NWeFlyK0xWVW9HYVR5cUdDWnovSTlud0loQXJmY1FaOE9ZeGtJZEY0aVFyTWx3TklOUjB6VXU3MGhqTG42N1JwTUF5OGdIR3puWVg3Y094Y3BRN2lCeVdyVFNDZWpDdFpzNWNtWThsUytBRnowZTN5a3BQTFBGTnJuUWZ2a2wiLCJtYWMiOiIwYzEyZjZlN2JlZGQyMDkxMmZkZTg4MDU3ODc3MjVlNTMxNDM0OWVkMzU5MWVlNTZjMzQyMTBiODFhM2IwYTMzIiwidGFnIjoiIn0%3D; HttpOnly; SameSite=Lax; Path=/; Max-Age=7200
+== F. ray lead (B) ==
+2 /home/hatch/workspace/rupirate-testbed/services/ray-captured.jsonl
+GET /tools: 200
+2 /home/hatch/workspace/rupirate-testbed/services/ray-captured.jsonl
+{"type": "custom", "content": {"content": {"event": "tools page", "open_now": false}, "label": ""}, "meta": {}}
+
+== G. stripe webhook (cashier) ==
+200 Received
+200 Received
+200 Received
+tampered body: 400
+wrong secret: 400
+stale ts: 400
+no signature: 400
+unknown event: 200 b'Received'
+PASS checkout no stripe key (200) http://127.0.0.1:8000/billing/checkout
+== H. honeypot ==
+name="_token"
+name="extra_email"
+name="honeypot_time"
+name="message"
+name="name"
+name="viewport"
+honeypot field: extra_email time field: honeypot_time=1796270824.0247451
+contact csrf len 40 time token: 1796270824.0247451d8...
+time field name: _token
+FAIL contact valid submit (want 200 got 419) http://127.0.0.1:8000/contact -- <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>419 Page Expired</title><style>body{margin:0}.laravel-error, .laravel-error * { box-sizing: border-box; }
+.laravel-error {
+    position: fixed;
+    inset: 0;
+    over
+FAIL contact bot-filled honeypot (want 422 got 419) http://127.0.0.1:8000/contact -- <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>419 Page Expired</title><style>body{margin:0}.laravel-error, .laravel-error * { box-sizing: border-box; }
+.laravel-error {
+    position: fixed;
+    inset: 0;
+    over
+FAIL contact missing time token (want 422 got 419) http://127.0.0.1:8000/contact -- <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>419 Page Expired</title><style>body{margin:0}.laravel-error, .laravel-error * { box-sizing: border-box; }
+.laravel-error {
+    position: fixed;
+    inset: 0;
+    over
+FAIL contact tampered time token (want 422 got 419) http://127.0.0.1:8000/contact -- <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>419 Page Expired</title><style>body{margin:0}.laravel-error, .laravel-error * { box-sizing: border-box; }
+.laravel-error {
+    position: fixed;
+    inset: 0;
+    over
+PASS contact no csrf (419) http://127.0.0.1:8000/contact
+== I. sanctum ability + posts API edge ==
+FAIL POST /api/posts sanctum no-write? (want 201 got 422) http://127.0.0.1:8000/api/posts -- {"message":"The status field is required.","errors":{"status":["The status field is required."]}}
+PASS POST /api/posts no token (401) http://127.0.0.1:8000/api/posts
+FAIL POST /api/posts duplicate slug? (want 201 got 422) http://127.0.0.1:8000/api/posts -- {"message":"The status field is required.","errors":{"status":["The status field is required."]}}
+PASS POST /api/posts empty title (422) http://127.0.0.1:8000/api/posts
+== J. uploads (image / spatie-image / optimizer / medialibrary) ==
+-rw-rw---- 1 root root 73 Dec  3 04:07 /tmp/p2/red.png
+POST /uploads red png: 200
+{"media_id":4,"url":"/storage/media/4/conversions/thumb-red.png","thumb_bytes":5005,"optimized":0}
+POST /uploads corrupt png: 302
+
+POST /uploads empty png: 302
+
+== K. export content checks ==
+/tmp/p2/u.xlsx: Microsoft Excel 2007+
+b'PK'
+id,email
+1,seed0@testbed.local
+105 /tmp/p2/u.csv
+/tmp/p2/u.ods: JSON text data
+{"rows":2,"first":["id","name"]}{"pdf_bytes":1289,"pages":1,"text":"Testbed invoice \nTotal: $42.00 \n"}
+%PDF-1.3
+-rw-rw---- 1 root root 1469 Dec  3 04:07 /tmp/p2/inv.pdf
+{
+  "version": "https://jsonfeed.org/version/1.1",
+  "title": "Rupirate Testbed blog",
+  "description": "Demo posts from the testbed",
+  "home_page_url": "http://127.0.0.1:8000/blog",
+  "feed_url": "http://127.0.0.1:8000/blog",
+  "items": [
+    {
+      "id": "demo-1",
+      "title": "Welcome to the 
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+<title>Rupirate Testbed blog</title>
+<subtitle>Demo posts from the testbed</subtitle>
+<link href="http://127.0.0.1:800
+== RESULT: PASS=95 FAIL=20 ==

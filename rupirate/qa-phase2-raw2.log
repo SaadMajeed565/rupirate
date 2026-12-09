@@ -1,0 +1,63 @@
+== login wrong-password follow-up ==
+wrong-pass POST: 419 redirect: 
+PASS dashboard still guest after wrong pass (401)
+simon login POST: 302
+PASS simon dashboard (200)
+== honeypot (with session cookies) ==
+csrf=40 time-token=1796271036.66cf59dbc42e64...
+FAIL contact valid submit (want 200 got 422) -- <!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <link rel="preconnect" href="https://fonts.bunny.net">
+        <link rel="stylesheet" href="https://fonts.bunny.net/css?family=instrument-sa
+PASS contact bot-filled honeypot (422)
+PASS contact missing time token (422)
+PASS contact tampered time token (422)
+FAIL contact too-fast submit (fresh token, 0s) (want 422 got 200) -- {"ok":true,"message":"Thanks — message received."}
+PASS contact no csrf (419)
+== posts API with status field ==
+sanctum len 42
+FAIL POST /api/posts valid (want 201 got 200) -- {"id":100021,"slug":"qa2-probe-post"}
+{"id":100021,"slug":"qa2-probe-post"}
+FAIL POST /api/posts duplicate title (want 201 got 500) -- {"message":"UNIQUE constraint failed: posts.slug (Connection: sqlite, Driver: SQLite, SQL: insert into `posts` (`title`, `body`, `status`, `user_id`, `slug`, `translations`, `created_at`, `updated_at`) values (?, ?, ?, ?, ?, ?, ?, ?) returning *)","error":"sqlx_core::error::Error","file":"src/http/h
+{"message":"UNIQUE constraint failed: posts.slug (Connection: sqlite, Driver: SQLite, SQL: insert into `posts` (`title`, `body`, `status`, `user_id`, `slug`, `translations`, `created_at`, `updated_at`) values (?, ?, ?, ?, ?, ?, ?, ?) returning *)","error":"sqlx_core::error::Error","file":"src/http/h
+PASS POST /api/posts empty title (422)
+PASS POST /api/posts missing status (422)
+FAIL POST /api/posts huge title 100k (want 201 got 422) -- {"message":"The title field must not be greater than 255 characters.","errors":{"title":["The title field must not be greater than 255 characters."]}}
+{"message":"The title field must not be greater than 255 characters.","errors":{"title":["The title field must not be greater than 255 characters."]}}
+FAIL POST /api/posts bad status value (want 422 got 200) -- {"id":100022,"slug":"t"}
+== socialite callback detail ==
+callback no code: 403
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <link rel="preconnect" href="https://fonts.bunny.net">
+        <link rel="stylesheet" href="https://fonts.bunny.net/css?family=instrument-sa
+callback fake code: 403
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <link rel="preconnect" href="https://fonts.bunny.net">
+        <link rel="stylesheet" href="https://fonts.bunny.net/css?family=instrument-sa
+== response-cache: Set-Cookie replay test ==
+Response cache cleared.
+fresh client A 1st hit: x-cache: MISS; set-cookie: XSRF-TOKEN=eyJpdiI6IlpuS1VuRHVsdDdwZ3lhRmdpdTgwQVE9PSIsInZhbHVlIjoiYjg4QjZDQWdQTXF4YzA2S05uVUIzNWY0WEplK3FJREVqeHpxcDI1Q2VvOUhDRE1BMlhXYStsK2YxSEtBS2h3RmVPcDFSRWdKbVduMkRSSkVpVHZtL3VMSGcvakRFVHVVSDhmQlFBbjk5NzUyVnZXYndWTDA2MWlMR3g1VVEvV3kiLCJtYWMiOiI3MmM2NDYwMmI5ODBmMmIzMzFmYjNlZThmNjZhOWQ1MjM5NTRkNDVjYmVkOGU4OTgxZjNlOWJmNDlhN2I1OTZkIiwidGFnIjoiIn0%3D; SameSite=Lax; Path=/; Max-Age=7200|set-cookie: laravel_session=eyJpdiI6IjlEQU4wZXZYYUxBMFlpQ1J5RnpGUWc9PSIsInZhbHVlIjoiNytpMFUva3RQTmNUclJidEx2QUhndndiZTJRNmdyT3BFWU1HQ2VhNndPY3lMaVZpbURjVWROK2xWUTFxRVRhU1J2T0JIQlpZWURrdGxkVTMyTDhBOVRzZnRuWVVKdHdvOXQ0MThMb1BMeDNXZ3crYkgwUGl5OStDT3NRYktrS24iLCJtYWMiOiJlNmE1YTQxODdjZWQ3NWIzNTJkZmIwNDU5MDgwYmM2OWNlN2JhNzcwMTY0MGZiZTQyM2U5ZTM1YWVkYmU0ZjE5IiwidGFnIjoiIn0%3D; HttpOnly; SameSite=Lax; Path=/; Max-Age=7200|
+fresh client B 2nd hit: x-cache: HIT; set-cookie: XSRF-TOKEN=eyJpdiI6IllTMzV4aW11M05CTW1pbzFIVS93VXc9PSIsInZhbHVlIjoiY21NcVp2NnVVditSRVp5VC9TcjVWMmJ5dUhSZDRybXpManFUMmIwVjhvbTNaRUc2dkxLTDJtN2JraytMM2dGZVRoanhVekxXREl6cDhENXh2S3BXRHJBeW9jYVBaTm53QUhHeVBNL0RvNXRYVFFoMUFOb2taZFRzUXRmalc4NEIiLCJtYWMiOiIzNzZhOGJlOTkzZDQxZGI2ZjE0N2RkOWY1MjNkNjBkNDNiNDE0YTE2MWExODdmYzI4MzFmMWNiMTc5ZmVmNjhhIiwidGFnIjoiIn0%3D; SameSite=Lax; Path=/; Max-Age=7200|set-cookie: laravel_session=eyJpdiI6IlNnOE1KbzBKRTcvSHZkQVIrOEgwR3c9PSIsInZhbHVlIjoiRFhPV0l2eGI2QytjQ1RzWCtSeXRJazZnRTl2R01NL1N1SFJIRWo3MEs0S1VvZlphckJHamF4RVZNR0tMWVBMTFpLclRLa0M2aHZ6YVV1a21XTlpzK01qbVhKTjhQSDROSVQ4cTRiajNZbTRGd2hvWjJzcDNCZEhjdXBHSno0OWgiLCJtYWMiOiI0ODdlY2IxNWQwM2Q0NDEzMzYxNzM4M2I2ZDJmMGZjYTUzZWIzOGMwMTkxMTM3YWVmZmZjOWM0NDc0NWY2YTBjIiwidGFnIjoiIn0%3D; HttpOnly; SameSite=Lax; Path=/; Max-Age=7200|
+RESULT: Set-Cookie differs or absent (A='set-cookie: XSRF-TOKEN=eyJpdiI6IlpuS1VuRHVsdDdwZ3lhRmdpdTgwQVE9PSIsInZhbHVlIjoiYjg4QjZDQWdQTXF4YzA2S05uVUIzNWY0WEplK3FJREVqeHpxcDI1Q2VvOUhDRE1BMlhXYStsK2YxSEtBS2h3RmVPcDFSRWdKbVduMkRSSkVpVHZtL3VMSGcvakRFVHVVSDhmQlFBbjk5NzUyVnZXYndWTDA2MWlMR3g1VVEvV3kiLCJtYWMiOiI3MmM2NDYwMmI5ODBmMmIzMzFmYjNlZThmNjZhOWQ1MjM5NTRkNDVjYmVkOGU4OTgxZjNlOWJmNDlhN2I1OTZkIiwidGFnIjoiIn0%3D; SameSite=Lax; Path=/; Max-Age=7200' B='set-cookie: XSRF-TOKEN=eyJpdiI6IllTMzV4aW11M05CTW1pbzFIVS93VXc9PSIsInZhbHVlIjoiY21NcVp2NnVVditSRVp5VC9TcjVWMmJ5dUhSZDRybXpManFUMmIwVjhvbTNaRUc2dkxLTDJtN2JraytMM2dGZVRoanhVekxXREl6cDhENXh2S3BXRHJBeW9jYVBaTm53QUhHeVBNL0RvNXRYVFFoMUFOb2taZFRzUXRmalc4NEIiLCJtYWMiOiIzNzZhOGJlOTkzZDQxZGI2ZjE0N2RkOWY1MjNkNjBkNDNiNDE0YTE2MWExODdmYzI4MzFmMWNiMTc5ZmVmNjhhIiwidGFnIjoiIn0%3D; SameSite=Lax; Path=/; Max-Age=7200')
+Forgot cached response for http://127.0.0.1:8000/blog
+after forget: x-cache: MISS
+== ray clean test ==
+Response cache cleared.
+GET /tools (cold cache): 200
+ray-captured lines before=2 after=2
+{"type": "custom", "content": {"content": {"event": "tools page", "open_now": false}, "label": ""}, "meta": {}}
+
+GET /tools (warm cache): 200
+lines after warm hit: 2
+== RESULT: PASS=8 FAIL=6 ==

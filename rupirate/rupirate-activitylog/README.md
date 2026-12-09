@@ -17,8 +17,21 @@ You log who did what to which model, with the changed attributes stored as a dif
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["activitylog"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features activitylog
+```
+
+Examples use the facade paths (`rupirate::activitylog::`). If you installed the crate directly, use `rupirate_activitylog::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-activitylog = "0.1.0"
+rupirate-activitylog = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -32,7 +45,7 @@ Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_activitylog::ActivityLogServiceProvider);
+    providers.add(rupirate::activitylog::ActivityLogServiceProvider);
 })
 ```
 
@@ -40,9 +53,11 @@ Run migrations (`laravel migrate`) to create the `activity_log` table.
 
 ## Quick Start
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 ```rust
 use laravel::container::Inject;
-use rupirate_activitylog::{diff, ActivityLogger};
+use rupirate::activitylog::{diff, ActivityLogger};
 
 async fn update_post(logger: Inject<ActivityLogger>) -> laravel::Result<()> {
     let old = serde_json::json!({ "title": "Old" });

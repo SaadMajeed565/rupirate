@@ -1,0 +1,175 @@
+   Compiling thiserror-impl v2.0.21
+    Checking signal-hook-registry v1.4.8
+    Checking zerocopy v0.8.66
+    Checking rustls-webpki v0.103.17
+    Checking tokio v1.54.1
+    Checking rustls v0.23.47
+    Checking thiserror v2.0.21
+    Checking openssl-probe v0.2.2
+    Checking rustls-native-certs v0.8.5
+    Checking signal-hook v0.3.18
+    Checking laravel-vite-rust v0.1.1
+    Checking tracing-appender v0.2.5
+   Compiling proc-macro-error-attr v1.0.4
+    Checking av-scenechange v0.14.1
+   Compiling openssl-sys v0.9.118
+    Checking rav1e v0.8.1
+    Checking ppv-lite86 v0.2.21
+    Checking rustls-platform-verifier v0.7.1
+    Checking rand_chacha v0.9.0
+    Checking half v2.7.1
+    Checking rand v0.9.5
+    Checking tokio-util v0.7.20
+    Checking tokio-stream v0.1.19
+    Checking h2 v0.4.21
+    Checking tower v0.5.3
+    Checking sqlx-core v0.9.1
+    Checking ulid v1.2.1
+    Checking tokio-rustls v0.26.6
+    Checking tower-http v0.6.11
+    Checking tower-http v0.7.1
+    Checking exr v1.74.3
+    Checking sqlx-sqlite v0.9.1
+    Checking ravif v0.13.0
+    Checking hyper v1.13.0
+    Checking tiff v0.11.3
+    Checking sqlx v0.9.1
+    Checking laravel-rust-core v0.1.4
+   Compiling proc-macro-error v1.0.4
+    Checking hyper-util v0.1.21
+   Compiling ouroboros_macro v0.17.2
+    Checking image v0.25.10
+    Checking hyper-rustls v0.27.10
+    Checking reqwest v0.13.5
+    Checking axum v0.8.9
+    Checking laravel-rust-redis v0.1.4
+    Checking laravel-rust-cache v0.1.4
+    Checking laravel-rust-client v0.1.4
+    Checking laravel-rust-database v0.1.4
+    Checking laravel-rust-console v0.1.4
+   Compiling openssl v0.10.82
+    Checking ouroboros v0.17.2
+   Compiling openssl-macros v0.1.1
+   Compiling native-tls v0.2.18
+    Checking allsorts v0.16.1
+    Checking laravel-rust-http v0.1.4
+   Compiling cssparser-macros v0.6.1
+    Checking cssparser v0.27.2
+    Checking asn1-rs v0.7.2
+    Checking rand_chacha v0.3.1
+    Checking tokio-native-tls v0.3.1
+    Checking lopdf v0.35.0
+    Checking rust-fontconfig v1.2.2
+    Checking laravel-rust-queue v0.1.4
+    Checking azul-core v0.0.5
+    Checking selectors v0.22.0
+    Checking allsorts-subset-browser v0.16.0
+    Checking laravel-rust-feature v0.1.4
+    Checking laravel-rust-events v0.1.4
+    Checking laravel-rust-notifications v0.1.4
+    Checking laravel-rust-search v0.1.4
+    Checking laravel-rust-schedule v0.1.4
+    Checking laravel-rust-workflow v0.1.4
+    Checking hyper-tls v0.6.0
+    Checking rand v0.8.8
+   Compiling ref-cast-impl v1.0.27
+    Checking azul-layout v0.0.5
+    Checking zip v2.2.3
+    Checking ref-cast v1.0.27
+    Checking svg2pdf v0.13.0
+    Checking reqwest v0.12.28
+    Checking kuchiki v0.8.1
+    Checking oid-registry v0.8.1
+    Checking der-parser v10.0.0
+    Checking laravel-rust v0.1.4
+    Checking pulldown-cmark-escape v0.11.0
+    Checking schemars v1.2.3
+    Checking x509-parser v0.17.0
+    Checking pulldown-cmark v0.13.6
+    Checking printpdf v0.8.2
+    Checking rupirate-calendar-links v0.1.0 (/home/hatch/workspace/rupirate/rupirate-calendar-links)
+    Checking rupirate-spreadsheet-ods v0.1.0 (/home/hatch/workspace/rupirate/rupirate-spreadsheet-ods)
+    Checking rupirate-simple-excel v0.1.0 (/home/hatch/workspace/rupirate/rupirate-simple-excel)
+warning: value assigned to `in_table` is never read
+   --> rupirate-spreadsheet-ods/src/lib.rs:334:25
+    |
+334 |                         in_table = false;
+    |                         ^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: `rupirate-spreadsheet-ods` (lib) generated 1 warning
+    Checking rupirate-ssl-certificate v0.1.0 (/home/hatch/workspace/rupirate/rupirate-ssl-certificate)
+    Checking rupirate-ray v0.1.0 (/home/hatch/workspace/rupirate/rupirate-ray)
+    Checking rupirate-crawler v0.1.0 (/home/hatch/workspace/rupirate/rupirate-crawler)
+warning: variable does not need to be mutable
+   --> rupirate-crawler/src/lib.rs:290:13
+    |
+290 |         let mut response = client.get(url.clone()).send().map_err(|e| {
+    |             ----^^^^^^^^
+    |             |
+    |             help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+    Checking rupirate-url-signer v0.1.0 (/home/hatch/workspace/rupirate/rupirate-url-signer)
+warning: `rupirate-crawler` (lib) generated 1 warning (run `cargo fix --lib -p rupirate-crawler` to apply 1 suggestion)
+    Checking rupirate-pdf-to-text v0.1.0 (/home/hatch/workspace/rupirate/rupirate-pdf-to-text)
+    Checking rupirate-spatie-image v0.1.0 (/home/hatch/workspace/rupirate/rupirate-spatie-image)
+    Checking rupirate-holidays v0.1.0 (/home/hatch/workspace/rupirate/rupirate-holidays)
+    Checking rupirate-period v0.1.0 (/home/hatch/workspace/rupirate/rupirate-period)
+    Checking rupirate-opening-hours v0.1.0 (/home/hatch/workspace/rupirate/rupirate-opening-hours)
+    Checking rupirate-browsershot v0.1.0 (/home/hatch/workspace/rupirate/rupirate-browsershot)
+    Checking rupirate-temporary-directory v0.1.0 (/home/hatch/workspace/rupirate/rupirate-temporary-directory)
+    Checking rupirate-db-dumper v0.1.0 (/home/hatch/workspace/rupirate/rupirate-db-dumper)
+    Checking rupirate-lighthouse v0.1.0 (/home/hatch/workspace/rupirate/rupirate-lighthouse)
+    Checking rupirate-image-optimizer v0.1.0 (/home/hatch/workspace/rupirate/rupirate-image-optimizer)
+    Checking rupirate-robots-txt v0.1.0 (/home/hatch/workspace/rupirate/rupirate-robots-txt)
+    Checking rupirate-schema-org v0.1.0 (/home/hatch/workspace/rupirate/rupirate-schema-org)
+    Checking rupirate-cashier v0.1.0 (/home/hatch/workspace/rupirate/rupirate-cashier)
+    Checking rupirate-markdown v0.1.0 (/home/hatch/workspace/rupirate/rupirate-markdown)
+    Checking rupirate-scout v0.1.0 (/home/hatch/workspace/rupirate/rupirate-scout)
+    Checking rupirate-og-image v0.1.0 (/home/hatch/workspace/rupirate/rupirate-og-image)
+    Checking rupirate-dompdf v0.1.0 (/home/hatch/workspace/rupirate/rupirate-dompdf)
+    Checking rupirate-settings v0.1.0 (/home/hatch/workspace/rupirate/rupirate-settings)
+    Checking rupirate-query-builder v0.1.0 (/home/hatch/workspace/rupirate/rupirate-query-builder)
+    Checking rupirate-mailcoach-sdk v0.1.0 (/home/hatch/workspace/rupirate/rupirate-mailcoach-sdk)
+    Checking rupirate-analytics v0.1.0 (/home/hatch/workspace/rupirate/rupirate-analytics)
+    Checking rupirate-mailcoach-mailer v0.1.0 (/home/hatch/workspace/rupirate/rupirate-mailcoach-mailer)
+    Checking rupirate-excel v0.1.0 (/home/hatch/workspace/rupirate/rupirate-excel)
+    Checking rupirate-image v0.1.0 (/home/hatch/workspace/rupirate/rupirate-image)
+    Checking rupirate-health v0.1.0 (/home/hatch/workspace/rupirate/rupirate-health)
+    Checking rupirate-activitylog v0.1.0 (/home/hatch/workspace/rupirate/rupirate-activitylog)
+    Checking rupirate-feed v0.1.0 (/home/hatch/workspace/rupirate/rupirate-feed)
+    Checking rupirate-inspire v0.1.0 (/home/hatch/workspace/rupirate/rupirate-inspire)
+    Checking rupirate-response-cache v0.1.0 (/home/hatch/workspace/rupirate/rupirate-response-cache)
+    Checking rupirate-permission v0.1.0 (/home/hatch/workspace/rupirate/rupirate-permission)
+    Checking rupirate-suspicious-login v0.1.0 (/home/hatch/workspace/rupirate/rupirate-suspicious-login)
+    Checking rupirate-honeypot v0.1.0 (/home/hatch/workspace/rupirate/rupirate-honeypot)
+    Checking rupirate-backup v0.1.0 (/home/hatch/workspace/rupirate/rupirate-backup)
+warning: use of deprecated method `hmac::digest::generic_array::GenericArray::<T, N>::as_slice`: please upgrade to generic-array 1.x
+   --> rupirate-honeypot/src/honeypot.rs:140:38
+    |
+140 |         if constant_time_eq(expected.as_slice(), given.as_slice()) {
+    |                                      ^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+
+    Checking rupirate-medialibrary v0.1.0 (/home/hatch/workspace/rupirate/rupirate-medialibrary)
+warning: `rupirate-honeypot` (lib) generated 1 warning
+    Checking rupirate-schedule-monitor v0.1.0 (/home/hatch/workspace/rupirate/rupirate-schedule-monitor)
+    Checking rupirate-package-tools v0.1.0 (/home/hatch/workspace/rupirate/rupirate-package-tools)
+    Checking rupirate-pdf v0.1.0 (/home/hatch/workspace/rupirate/rupirate-pdf)
+    Checking rupirate-scramble v0.1.0 (/home/hatch/workspace/rupirate/rupirate-scramble)
+    Checking rupirate-socialite v0.1.0 (/home/hatch/workspace/rupirate/rupirate-socialite)
+    Checking rupirate-tags v0.1.0 (/home/hatch/workspace/rupirate/rupirate-tags)
+    Checking rupirate-translatable v0.1.0 (/home/hatch/workspace/rupirate/rupirate-translatable)
+    Checking rupirate-passport v0.1.0 (/home/hatch/workspace/rupirate/rupirate-passport)
+    Checking rupirate-tenancy v0.1.0 (/home/hatch/workspace/rupirate/rupirate-tenancy)
+    Checking rupirate-sitemap v0.1.0 (/home/hatch/workspace/rupirate/rupirate-sitemap)
+    Checking rupirate-data v0.1.0 (/home/hatch/workspace/rupirate/rupirate-data)
+    Checking rupirate-sanctum v0.1.0 (/home/hatch/workspace/rupirate/rupirate-sanctum)
+    Checking rupirate-missing-page-redirector v0.1.0 (/home/hatch/workspace/rupirate/rupirate-missing-page-redirector)
+    Checking rupirate-site-search v0.1.0 (/home/hatch/workspace/rupirate/rupirate-site-search)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2m 42s

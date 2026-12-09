@@ -40,18 +40,30 @@ The running example in this guide is a blog. A user with id `3` edits a post wit
 
 ## Installation
 
-Add the crate to your `Cargo.toml`:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["activitylog"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features activitylog
+```
+
+Examples use the facade paths (`rupirate::activitylog::`). If you installed the crate directly, use `rupirate_activitylog::` instead.
+
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-activitylog = "0.1.0"
+rupirate-activitylog = "0.1.3"
 ```
 
 Register the provider in your application:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_activitylog::ActivityLogServiceProvider);
+    providers.add(rupirate::activitylog::ActivityLogServiceProvider);
 })
 ```
 
@@ -65,11 +77,13 @@ The migration lives in `database/migrations/2026_12_02_000001_create_activity_lo
 
 ## Getting Started
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 Resolve the logger and log your first entry. The example below is in `src/logger.rs`.
 
 ```rust
 use laravel::container::Inject;
-use rupirate_activitylog::ActivityLogger;
+use rupirate::activitylog::ActivityLogger;
 
 async fn record_edit(logger: Inject<ActivityLogger>) -> laravel::Result<()> {
     logger
@@ -209,7 +223,7 @@ logger
 You compute a diff between two attribute maps with `diff()`, in `src/activity.rs`. It returns `{"attributes": {...}, "old": {...}}` with only the keys that changed, were added, or were removed.
 
 ```rust
-use rupirate_activitylog::diff;
+use rupirate::activitylog::diff;
 
 let old = serde_json::json!({ "title": "Old", "views": 1 }).as_object().unwrap().clone();
 let new = serde_json::json!({ "title": "New", "views": 1 }).as_object().unwrap().clone();
@@ -283,7 +297,7 @@ You log a model's creates, updates, and deletes automatically from the framework
 You implement `LogsActivity` on the model. Only `activity_subject_id()` is required.
 
 ```rust
-use rupirate_activitylog::{LogOptions, LogsActivity};
+use rupirate::activitylog::{LogOptions, LogsActivity};
 
 impl LogsActivity for Post {
     fn activity_subject_id(&self) -> i64 {
@@ -309,7 +323,7 @@ You call the `log_model_*` helpers from the model's listeners. Listeners take th
 use laravel::container::Inject;
 use laravel::event::{Event, listener};
 use laravel::model::{Created, Deleted, Updated};
-use rupirate_activitylog::{ActivityLogger, LogsActivity};
+use rupirate::activitylog::{ActivityLogger, LogsActivity};
 
 #[listener]
 async fn log_post_created(

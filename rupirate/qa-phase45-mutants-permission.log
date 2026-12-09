@@ -1,0 +1,10 @@
+Found 50 mutants to test
+ok       Unmutated baseline
+MISSED   rupirate-permission/src/commands.rs:33:5: replace cache_reset -> laravel::Result<()> with Ok(())
+MISSED   rupirate-permission/src/permissions.rs:29:9: replace Permissions::now -> laravel::time::Timestamp with Default::default()
+MISSED   rupirate-permission/src/permissions.rs:176:9: replace Permissions::revoke_permission -> laravel::Result<()> with Ok(())
+MISSED   rupirate-permission/src/permissions.rs:275:9: replace Permissions::has_any_role -> laravel::Result<bool> with Ok(true)
+MISSED   rupirate-permission/src/permissions.rs:290:9: replace Permissions::can -> laravel::Result<bool> with Ok(true)
+MISSED   rupirate-permission/src/permissions.rs:294:9: replace Permissions::has_any_permission -> laravel::Result<bool> with Ok(true)
+MISSED   rupirate-permission/src/permissions.rs:309:9: replace Permissions::forget_cached_permissions with ()
+50 mutants tested: 7 missed, 33 caught, 10 unviable

@@ -16,8 +16,21 @@ You fetch visitors, page views, top pages, referrers, browsers, countries, opera
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["analytics"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features analytics
+```
+
+Examples use the facade paths (`rupirate::analytics::`). If you installed the crate directly, use `rupirate_analytics::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-analytics = "0.1.0"
+rupirate-analytics = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -31,14 +44,16 @@ Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_analytics::AnalyticsServiceProvider);
+    providers.add(rupirate::analytics::AnalyticsServiceProvider);
 })
 ```
 
 ## Quick Start
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 ```rust
-use rupirate_analytics::{Analytics, AnalyticsPeriod};
+use rupirate::analytics::{Analytics, AnalyticsPeriod};
 
 let analytics = app.resolve::<Analytics>().await;
 let period = AnalyticsPeriod::days(7);

@@ -45,11 +45,23 @@ You use one running example through this guide: a small shop app. Its name is `s
 
 ## Installation
 
-Add the crate to your `Cargo.toml`:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["backup"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features backup
+```
+
+Examples use the facade paths (`rupirate::backup::`). If you installed the crate directly, use `rupirate_backup::` instead.
+
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-backup = "0.1.0"
+rupirate-backup = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -63,13 +75,15 @@ Register the provider in your application:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_backup::BackupServiceProvider);
+    providers.add(rupirate::backup::BackupServiceProvider);
 })
 ```
 
 The provider registers the `Backup` service, the `Notifier` service, and the `backup:run`, `backup:clean`, `backup:list`, and `backup:monitor` commands. The package needs no migrations and no database tables of its own.
 
 ## Getting Started
+
+The examples below use the rupirate facade, the recommended way to use this package.
 
 You run your first backup from the command line:
 
@@ -103,7 +117,7 @@ You run a backup with `backup:run` (`src/commands.rs`). It zips every configured
 
 ```rust
 use laravel::container::Inject;
-use rupirate_backup::Backup;
+use rupirate::backup::Backup;
 
 async fn nightly(backup: Inject<Backup>) -> laravel::Result<()> {
     let result = backup.run()?;
@@ -128,7 +142,7 @@ You back up just the database with `--only-db`, and just the files with `--only-
 You cannot combine the two flags; the command fails if you do. The same options exist on the `RunOptions` struct (`src/backup.rs`) when you run a backup from code:
 
 ```rust
-use rupirate_backup::RunOptions;
+use rupirate::backup::RunOptions;
 
 let result = backup.run_with(&RunOptions {
     only_db: true,
@@ -268,7 +282,7 @@ Encryption runs only when a password is set. `BACKUP_ENCRYPTION` takes `none`, `
 Entry names stay visible in an encrypted archive; only the contents are encrypted. You read an encrypted entry back with `zip_entry_bytes_decrypt`:
 
 ```rust
-use rupirate_backup::zip_entry_bytes_decrypt;
+use rupirate::backup::zip_entry_bytes_decrypt;
 
 let bytes = zip_entry_bytes_decrypt(&path, "database.sqlite", b"a-long-random-password")?;
 ```
@@ -326,7 +340,7 @@ You replace the strategy by implementing `CleanupStrategy` (`src/cleanup.rs`) an
 
 ```rust
 use std::path::PathBuf;
-use rupirate_backup::{BackupFile, CleanupStrategy};
+use rupirate::backup::{BackupFile, CleanupStrategy};
 
 pub struct KeepOnlyTheNewest;
 
@@ -368,7 +382,7 @@ A missing backup is unhealthy: a destination with no backups at all fails the "n
 You read the same report from code:
 
 ```rust
-use rupirate_backup::MonitorConfig;
+use rupirate::backup::MonitorConfig;
 
 let report = backup.monitor(backup.monitor_config());
 if !report.healthy {
@@ -416,7 +430,7 @@ The commands dispatch events (`src/events.rs`) that your application listens for
 
 ```rust
 use laravel::event::{Event, listener};
-use rupirate_backup::BackupHasFailed;
+use rupirate::backup::BackupHasFailed;
 
 #[listener]
 async fn alert_on_failed_backup(event: Event<BackupHasFailed>) -> laravel::Result<()> {

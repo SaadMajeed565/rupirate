@@ -42,16 +42,30 @@ The running example through this guide is a weekly traffic dashboard for your bl
 
 ## Installation
 
-Add the crate and register the provider. The provider reads config from the environment and registers `Analytics` as a singleton.
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["analytics"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features analytics
+```
+
+Examples use the facade paths (`rupirate::analytics::`). If you installed the crate directly, use `rupirate_analytics::` instead.
+
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-analytics = "0.1.0"
+rupirate-analytics = "0.1.3"
 ```
+
+Register the provider. The provider reads config from the environment and registers `Analytics` as a singleton.
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_analytics::AnalyticsServiceProvider);
+    providers.add(rupirate::analytics::AnalyticsServiceProvider);
 })
 ```
 
@@ -64,10 +78,12 @@ ANALYTICS_SERVICE_ACCOUNT_CREDENTIALS_JSON=storage/app/analytics/service-account
 
 ## Getting Started
 
+The examples below use the rupirate facade, the recommended way to use this package.
+
 Resolve `Analytics` from the container and call a named report. This is in `src/analytics.rs`.
 
 ```rust
-use rupirate_analytics::{Analytics, AnalyticsPeriod};
+use rupirate::analytics::{Analytics, AnalyticsPeriod};
 
 let analytics = app.resolve::<Analytics>().await;
 let period = AnalyticsPeriod::days(7);
@@ -90,7 +106,7 @@ Every report method returns `laravel::Result`, so a missing credential or a Goog
 `AnalyticsPeriod` is in `src/period.rs`. Every period ends today and counts back that many calendar units, so `days(7)` covers today and the six days before it.
 
 ```rust
-use rupirate_analytics::AnalyticsPeriod;
+use rupirate::analytics::AnalyticsPeriod;
 
 let week = AnalyticsPeriod::days(7);
 let six_months = AnalyticsPeriod::months(6);
@@ -229,7 +245,7 @@ Each row's `user_type` is `new`, `returning`, or a Google label such as `(not se
 ### Building a query
 
 ```rust
-use rupirate_analytics::{OrderBy, Query};
+use rupirate::analytics::{OrderBy, Query};
 
 let query = Query::new(["activeUsers", "screenPageViews"], ["country", "city"])
     .max_results(100)
@@ -281,7 +297,7 @@ A dimension filter narrows which rows Google returns. A metric filter applies af
 `get_realtime()` is in `src/analytics.rs`, and `MinuteRange` is in `src/query.rs`. It calls `runRealtimeReport` with the same query shape as `get()`, for the last minutes instead of a date period.
 
 ```rust
-use rupirate_analytics::{MinuteRange, Query};
+use rupirate::analytics::{MinuteRange, Query};
 
 let query = Query::new(["activeUsers"], ["country"]).max_results(100);
 let rows = analytics

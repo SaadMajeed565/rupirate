@@ -1,0 +1,522 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+warning: value assigned to `in_table` is never read
+   --> rupirate-spreadsheet-ods/src/lib.rs:334:25
+    |
+334 |                         in_table = false;
+    |                         ^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: `rupirate-spreadsheet-ods` (lib) generated 1 warning
+warning: use of deprecated method `hmac::digest::generic_array::GenericArray::<T, N>::as_slice`: please upgrade to generic-array 1.x
+   --> rupirate-honeypot/src/honeypot.rs:140:21
+    |
+140 |         if expected.as_slice() == given.as_slice() {
+    |                     ^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+
+warning: `rupirate-honeypot` (lib) generated 1 warning
+warning: unused import: `std::path::Path`
+ --> rupirate-image-optimizer/tests/optimize.rs:2:5
+  |
+2 | use std::path::Path;
+  |     ^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `rupirate-image-optimizer` (test "optimize") generated 1 warning (run `cargo fix --test "optimize" -p rupirate-image-optimizer` to apply 1 suggestion)
+warning: unused variable: `app`
+  --> rupirate-mailcoach-mailer/tests/package.rs:33:37
+   |
+33 | async fn send_goes_to_mailcoach_api(app: Application) {
+   |                                     ^^^ help: if this is intentional, prefix it with an underscore: `_app`
+   |
+   = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `app`
+  --> rupirate-mailcoach-mailer/tests/package.rs:59:46
+   |
+59 | async fn failed_connection_surfaces_as_error(app: Application) {
+   |                                              ^^^ help: if this is intentional, prefix it with an underscore: `_app`
+
+warning: `rupirate-mailcoach-mailer` (test "package") generated 2 warnings (run `cargo fix --test "package" -p rupirate-mailcoach-mailer` to apply 2 suggestions)
+warning: unused import: `laravel::container::Inject`
+ --> rupirate-mailcoach-sdk/tests/package.rs:1:5
+  |
+1 | use laravel::container::Inject;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `rupirate-mailcoach-sdk` (test "package") generated 1 warning (run `cargo fix --test "package" -p rupirate-mailcoach-sdk` to apply 1 suggestion)
+warning: unused import: `laravel::testing::MakesHttpRequests`
+ --> rupirate-analytics/tests/package.rs:2:5
+  |
+2 | use laravel::testing::MakesHttpRequests;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `app`
+  --> rupirate-analytics/tests/package.rs:68:40
+   |
+68 | async fn unconfigured_analytics_errors(app: Application) {
+   |                                        ^^^ help: if this is intentional, prefix it with an underscore: `_app`
+   |
+   = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `rupirate-analytics` (test "package") generated 2 warnings (run `cargo fix --test "package" -p rupirate-analytics` to apply 2 suggestions)
+warning: `rupirate-spreadsheet-ods` (lib test) generated 1 warning (1 duplicate)
+warning: `rupirate-honeypot` (lib test) generated 1 warning (1 duplicate)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 51.90s
+     Running unittests src/lib.rs (target/debug/build/rupirate-activitylog/3098b3d51e61c811/out/rupirate_activitylog-3098b3d51e61c811)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-activitylog/f9a72f0764015ce3/out/package-f9a72f0764015ce3)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-analytics/7286f215336b572c/out/rupirate_analytics-7286f215336b572c)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-analytics/2fa88f0a5af05c13/out/package-2fa88f0a5af05c13)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-backup/3c294d298d39bb0f/out/rupirate_backup-3c294d298d39bb0f)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-backup/61cec67631307108/out/package-61cec67631307108)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-browsershot/f5fab2c664fcc002/out/rupirate_browsershot-f5fab2c664fcc002)
+0 tests, 0 benchmarks
+     Running tests/cli.rs (target/debug/build/rupirate-browsershot/5beb26b4ca6d8318/out/cli-5beb26b4ca6d8318)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-calendar-links/c09725e7deaf92f8/out/rupirate_calendar_links-c09725e7deaf92f8)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-cashier/ec30e5ecf10681e9/out/rupirate_cashier-ec30e5ecf10681e9)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-cashier/3a94285dab011aa1/out/package-3a94285dab011aa1)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-crawler/4187bfc93ce4de98/out/rupirate_crawler-4187bfc93ce4de98)
+0 tests, 0 benchmarks
+     Running tests/crawl.rs (target/debug/build/rupirate-crawler/d1b25e93a37891c3/out/crawl-d1b25e93a37891c3)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-data/53591e19b9c1bfcd/out/rupirate_data-53591e19b9c1bfcd)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-data/6d2f3ced05c55c72/out/package-6d2f3ced05c55c72)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-db-dumper/29654bf43410a1d8/out/rupirate_db_dumper-29654bf43410a1d8)
+0 tests, 0 benchmarks
+     Running tests/dump.rs (target/debug/build/rupirate-db-dumper/04afb0584ab8be27/out/dump-04afb0584ab8be27)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-dompdf/bb27fa2c091c7c4e/out/rupirate_dompdf-bb27fa2c091c7c4e)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-dompdf/eddd7c4b4b45d8a5/out/package-eddd7c4b4b45d8a5)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-excel/f27f111ebcaa95fc/out/rupirate_excel-f27f111ebcaa95fc)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-excel/71e23bd7fe6dfe15/out/package-71e23bd7fe6dfe15)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-feed/f63a7294274665a4/out/rupirate_feed-f63a7294274665a4)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-feed/1cf5659d7c27fc51/out/package-1cf5659d7c27fc51)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-health/67d786c1f85152ac/out/rupirate_health-67d786c1f85152ac)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-health/91f9e920ed72a062/out/package-91f9e920ed72a062)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-holidays/068b15c3d6403907/out/rupirate_holidays-068b15c3d6403907)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-honeypot/f44bcff0467e9f65/out/rupirate_honeypot-f44bcff0467e9f65)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-honeypot/ad238e51f9a21261/out/package-ad238e51f9a21261)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-image/174712fc6d0e066a/out/rupirate_image-174712fc6d0e066a)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-image/51dfecc83d4e4111/out/package-51dfecc83d4e4111)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-image-optimizer/2ecf27eb27383055/out/rupirate_image_optimizer-2ecf27eb27383055)
+0 tests, 0 benchmarks
+     Running tests/optimize.rs (target/debug/build/rupirate-image-optimizer/eab696cfd359e019/out/optimize-eab696cfd359e019)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-inspire/086144a9738bd11f/out/rupirate_inspire-086144a9738bd11f)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-inspire/8e1a0e32eefb907d/out/package-8e1a0e32eefb907d)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-lighthouse/e40f80f8434c8ea9/out/rupirate_lighthouse-e40f80f8434c8ea9)
+0 tests, 0 benchmarks
+     Running tests/report.rs (target/debug/build/rupirate-lighthouse/9461ffb33c5c8c7e/out/report-9461ffb33c5c8c7e)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-mailcoach-mailer/c4e90c0ec152f3b4/out/rupirate_mailcoach_mailer-c4e90c0ec152f3b4)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-mailcoach-mailer/588c93402e337bb7/out/package-588c93402e337bb7)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-mailcoach-sdk/577ff1a0c1a93afc/out/rupirate_mailcoach_sdk-577ff1a0c1a93afc)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-mailcoach-sdk/70157e12ade279fe/out/package-70157e12ade279fe)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-markdown/262caee8c297467f/out/rupirate_markdown-262caee8c297467f)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-markdown/ebacf3373c3dafdf/out/package-ebacf3373c3dafdf)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-medialibrary/7f28dcf8ec765cad/out/rupirate_medialibrary-7f28dcf8ec765cad)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-medialibrary/e0a2d04ef7290d82/out/package-e0a2d04ef7290d82)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-missing-page-redirector/6427f1e613f47871/out/rupirate_missing_page_redirector-6427f1e613f47871)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-missing-page-redirector/fb8426252e508f0d/out/package-fb8426252e508f0d)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-og-image/5d3811bf4b9bd62d/out/rupirate_og_image-5d3811bf4b9bd62d)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-og-image/3bd6b8cfba912e57/out/package-3bd6b8cfba912e57)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-opening-hours/b937db96f7dd1956/out/rupirate_opening_hours-b937db96f7dd1956)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-package-tools/5b551aed7d6496ff/out/rupirate_package_tools-5b551aed7d6496ff)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-package-tools/60e6693a7a566e4e/out/package-60e6693a7a566e4e)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-passport/f6920e74ae5038ac/out/rupirate_passport-f6920e74ae5038ac)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-passport/7b9fc3279a3e65ea/out/package-7b9fc3279a3e65ea)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-pdf/e92f627697f4bef0/out/rupirate_pdf-e92f627697f4bef0)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-pdf/a5292b2553f1f4a0/out/package-a5292b2553f1f4a0)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-pdf-to-text/6a3e3fdfac2eae09/out/rupirate_pdf_to_text-6a3e3fdfac2eae09)
+0 tests, 0 benchmarks
+     Running tests/extract.rs (target/debug/build/rupirate-pdf-to-text/09bbfcc51ea89ce3/out/extract-09bbfcc51ea89ce3)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-period/fabd502b7c07be8b/out/rupirate_period-fabd502b7c07be8b)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-permission/7b8c7be100b1a891/out/rupirate_permission-7b8c7be100b1a891)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-permission/5466f64269326d0b/out/package-5466f64269326d0b)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-query-builder/982a8d168e2da836/out/rupirate_query_builder-982a8d168e2da836)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-query-builder/dc10a2ec844ca502/out/package-dc10a2ec844ca502)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-ray/d8049ea8c08513fc/out/rupirate_ray-d8049ea8c08513fc)
+0 tests, 0 benchmarks
+     Running tests/client.rs (target/debug/build/rupirate-ray/bc42a8e66b7b009c/out/client-bc42a8e66b7b009c)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-response-cache/06e2146d420c4082/out/rupirate_response_cache-06e2146d420c4082)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-response-cache/00830381becc0152/out/package-00830381becc0152)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-robots-txt/84b34a5519e5638a/out/rupirate_robots_txt-84b34a5519e5638a)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-sanctum/35e6b2fd64ee156c/out/rupirate_sanctum-35e6b2fd64ee156c)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-sanctum/579dcbd14540e23e/out/package-579dcbd14540e23e)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-schedule-monitor/18f3a61c7727e760/out/rupirate_schedule_monitor-18f3a61c7727e760)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-schedule-monitor/786971449bab6b25/out/package-786971449bab6b25)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-schema-org/a2717c40921b110f/out/rupirate_schema_org-a2717c40921b110f)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-scout/e66f9fe48a7d2eb3/out/rupirate_scout-e66f9fe48a7d2eb3)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-scout/eb4ae0498ea76a74/out/package-eb4ae0498ea76a74)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-scramble/1cfbdacbe1dca59f/out/rupirate_scramble-1cfbdacbe1dca59f)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-scramble/dd514f51cdae568e/out/package-dd514f51cdae568e)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-settings/b5a3f1f150ea8750/out/rupirate_settings-b5a3f1f150ea8750)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-settings/05196a8de5c2f566/out/package-05196a8de5c2f566)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-simple-excel/80dd2531174d7f4f/out/rupirate_simple_excel-80dd2531174d7f4f)
+0 tests, 0 benchmarks
+     Running tests/io.rs (target/debug/build/rupirate-simple-excel/bfe92754d1c5d045/out/io-bfe92754d1c5d045)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-site-search/e076d383b802c9c6/out/rupirate_site_search-e076d383b802c9c6)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-site-search/8c1ee9d34a322465/out/package-8c1ee9d34a322465)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-sitemap/a9001a721a1ecb3f/out/rupirate_sitemap-a9001a721a1ecb3f)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-sitemap/a1fdf7d61cf9dd24/out/package-a1fdf7d61cf9dd24)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-socialite/4b1e21b178116c90/out/rupirate_socialite-4b1e21b178116c90)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-socialite/1df188e16841a7d4/out/package-1df188e16841a7d4)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-spatie-image/cce3aead96ccf706/out/rupirate_spatie_image-cce3aead96ccf706)
+0 tests, 0 benchmarks
+     Running tests/manipulate.rs (target/debug/build/rupirate-spatie-image/2e56adf1775fefec/out/manipulate-2e56adf1775fefec)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-spreadsheet-ods/36148b9c9ca5ea53/out/rupirate_spreadsheet_ods-36148b9c9ca5ea53)
+0 tests, 0 benchmarks
+     Running tests/io.rs (target/debug/build/rupirate-spreadsheet-ods/77e9f9e254185633/out/io-77e9f9e254185633)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-ssl-certificate/74c62a4b894d3f3c/out/rupirate_ssl_certificate-74c62a4b894d3f3c)
+tests::live_fetch_of_example_com: test
+
+1 test, 0 benchmarks
+     Running tests/cert.rs (target/debug/build/rupirate-ssl-certificate/38dbefa6aa990559/out/cert-38dbefa6aa990559)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-suspicious-login/4383d2cb16090aad/out/rupirate_suspicious_login-4383d2cb16090aad)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-suspicious-login/6af051de36897e32/out/package-6af051de36897e32)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-tags/717c893a1d913605/out/rupirate_tags-717c893a1d913605)
+0 tests, 0 benchmarks
+     Running tests/database.rs (target/debug/build/rupirate-tags/9d07bc62a48ed09d/out/database-9d07bc62a48ed09d)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-tags/d57b8264620e0ec7/out/package-d57b8264620e0ec7)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-temporary-directory/759cdea7a8c9d44d/out/rupirate_temporary_directory-759cdea7a8c9d44d)
+0 tests, 0 benchmarks
+     Running tests/lifecycle.rs (target/debug/build/rupirate-temporary-directory/4b602653e6ff00fa/out/lifecycle-4b602653e6ff00fa)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-tenancy/198dfd405b1c7216/out/rupirate_tenancy-198dfd405b1c7216)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-tenancy/e97fca06a162a006/out/package-e97fca06a162a006)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-translatable/c9474007cb0957f7/out/rupirate_translatable-c9474007cb0957f7)
+0 tests, 0 benchmarks
+     Running tests/package.rs (target/debug/build/rupirate-translatable/e86bdbe403180942/out/package-e86bdbe403180942)
+0 tests, 0 benchmarks
+     Running unittests src/lib.rs (target/debug/build/rupirate-url-signer/c48c2db900a3aa6e/out/rupirate_url_signer-c48c2db900a3aa6e)
+0 tests, 0 benchmarks
+   Doc-tests rupirate_activitylog
+rupirate-activitylog/src/logger.rs - logger::ActivityLogger (line 12): test
+rupirate-activitylog/src/provider.rs - provider::ActivityLogServiceProvider (line 12): test
+
+2 tests, 0 benchmarks
+   Doc-tests rupirate_analytics
+rupirate-analytics/src/provider.rs - provider::AnalyticsServiceProvider (line 12): test
+
+1 test, 0 benchmarks
+   Doc-tests rupirate_backup
+rupirate-backup/src/provider.rs - provider::BackupServiceProvider (line 12): test
+
+1 test, 0 benchmarks
+   Doc-tests rupirate_browsershot
+0 tests, 0 benchmarks
+   Doc-tests rupirate_calendar_links
+0 tests, 0 benchmarks
+   Doc-tests rupirate_cashier
+rupirate-cashier/src/provider.rs - provider::CashierServiceProvider (line 12): test
+rupirate-cashier/src/webhook.rs - webhook (line 12): test
+
+2 tests, 0 benchmarks
+   Doc-tests rupirate_crawler
+0 tests, 0 benchmarks
+   Doc-tests rupirate_data
+rupirate-data/src/provider.rs - provider::DataServiceProvider (line 11): test
+
+1 test, 0 benchmarks
+   Doc-tests rupirate_db_dumper
+0 tests, 0 benchmarks
+   Doc-tests rupirate_dompdf
+rupirate-dompdf/src/dompdf.rs - dompdf (line 12): test
+rupirate-dompdf/src/lib.rs - (line 16): test
+rupirate-dompdf/src/lib.rs - (line 8): test
+rupirate-dompdf/src/provider.rs - provider::DompdfServiceProvider (line 12): test
+
+4 tests, 0 benchmarks
+   Doc-tests rupirate_excel
+rupirate-excel/src/excel.rs - excel::Excel (line 70): test
+rupirate-excel/src/lib.rs - (line 13): test
+rupirate-excel/src/lib.rs - (line 6): test
+rupirate-excel/src/provider.rs - provider::ExcelServiceProvider (line 12): test
+
+4 tests, 0 benchmarks
+   Doc-tests rupirate_feed
+rupirate-feed/src/provider.rs - provider::FeedServiceProvider (line 11): test
+rupirate-feed/src/provider.rs - provider::FeedServiceProvider (line 20): test
+
+2 tests, 0 benchmarks
+   Doc-tests rupirate_health
+rupirate-health/src/provider.rs - provider::HealthServiceProvider (line 13): test
+
+1 test, 0 benchmarks
+   Doc-tests rupirate_holidays
+0 tests, 0 benchmarks
+   Doc-tests rupirate_honeypot
+rupirate-honeypot/src/middleware.rs - middleware::validate_honeypot (line 15): test
+rupirate-honeypot/src/provider.rs - provider::HoneypotServiceProvider (line 12): test
+
+2 tests, 0 benchmarks
+   Doc-tests rupirate_image
+rupirate-image/src/provider.rs - provider::ImageServiceProvider (line 11): test
+
+1 test, 0 benchmarks
+   Doc-tests rupirate_image_optimizer
+0 tests, 0 benchmarks
+   Doc-tests rupirate_inspire
+rupirate-inspire/src/provider.rs - provider::InspireServiceProvider (line 12): test
+
+1 test, 0 benchmarks
+   Doc-tests rupirate_lighthouse
+0 tests, 0 benchmarks
+   Doc-tests rupirate_mailcoach_mailer
+rupirate-mailcoach-mailer/src/provider.rs - provider::MailcoachMailerServiceProvider (line 13): test
+rupirate-mailcoach-mailer/src/transport.rs - transport::MailcoachOptions (line 11): test
+
+2 tests, 0 benchmarks
+   Doc-tests rupirate_mailcoach_sdk
+rupirate-mailcoach-sdk/src/client.rs - client::Mailcoach (line 14): test
+rupirate-mailcoach-sdk/src/provider.rs - provider::MailcoachSdkServiceProvider (line 12): test
+
+2 tests, 0 benchmarks
+   Doc-tests rupirate_markdown
+rupirate-markdown/src/provider.rs - provider::MarkdownServiceProvider (line 12): test
+
+1 test, 0 benchmarks
+   Doc-tests rupirate_medialibrary
+rupirate-medialibrary/src/provider.rs - provider::MediaLibraryServiceProvider (line 12): test
+
+1 test, 0 benchmarks
+   Doc-tests rupirate_missing_page_redirector
+rupirate-missing-page-redirector/src/provider.rs - provider::MissingPageRedirectorServiceProvider (line 12): test
+
+1 test, 0 benchmarks
+   Doc-tests rupirate_og_image
+rupirate-og-image/src/lib.rs - (line 7): test
+rupirate-og-image/src/og_image.rs - og_image::OgImage (line 29): test
+rupirate-og-image/src/provider.rs - provider::OgImageServiceProvider (line 12): test
+
+3 tests, 0 benchmarks
+   Doc-tests rupirate_opening_hours
+0 tests, 0 benchmarks
+   Doc-tests rupirate_package_tools
+rupirate-package-tools/src/lib.rs - (line 7): test
+rupirate-package-tools/src/package.rs - package::Package (line 19): test
+rupirate-package-tools/src/provider.rs - provider::PackageToolsServiceProvider (line 12): test
+
+3 tests, 0 benchmarks
+   Doc-tests rupirate_passport
+rupirate-passport/src/lib.rs - (line 35): test
+rupirate-passport/src/lib.rs - (line 7): test
+rupirate-passport/src/middleware.rs - middleware::authenticate_with_passport (line 14): test
+rupirate-passport/src/middleware.rs - middleware::require_passport_scope (line 38): test
+rupirate-passport/src/passport.rs - passport::Passport (line 118): test
+rupirate-passport/src/provider.rs - provider (line 5): test
+
+6 tests, 0 benchmarks
+   Doc-tests rupirate_pdf
+rupirate-pdf/src/lib.rs - (line 5): test
+rupirate-pdf/src/pdf.rs - pdf::PdfRenderer (line 61): test
+rupirate-pdf/src/provider.rs - provider::PdfServiceProvider (line 12): test
+
+3 tests, 0 benchmarks
+   Doc-tests rupirate_pdf_to_text
+0 tests, 0 benchmarks
+   Doc-tests rupirate_period
+0 tests, 0 benchmarks
+   Doc-tests rupirate_permission
+rupirate-permission/src/provider.rs - provider::PermissionServiceProvider (line 12): test
+
+1 test, 0 benchmarks
+   Doc-tests rupirate_query_builder
+rupirate-query-builder/src/lib.rs - (line 5): test
+rupirate-query-builder/src/provider.rs - provider::QueryBuilderServiceProvider (line 12): test
+
+2 tests, 0 benchmarks
+   Doc-tests rupirate_ray
+0 tests, 0 benchmarks
+   Doc-tests rupirate_response_cache
+rupirate-response-cache/src/lib.rs - (line 6): test
+rupirate-response-cache/src/middleware.rs - middleware::cache_response (line 11): test
+rupirate-response-cache/src/provider.rs - provider::ResponseCacheServiceProvider (line 12): test
+rupirate-response-cache/src/provider.rs - provider::ResponseCacheServiceProvider (line 21): test
+
+4 tests, 0 benchmarks
+   Doc-tests rupirate_robots_txt
+0 tests, 0 benchmarks
+   Doc-tests rupirate_sanctum
+rupirate-sanctum/src/guard.rs - guard::SanctumGuard (line 22): test
+rupirate-sanctum/src/lib.rs - (line 11): test
+rupirate-sanctum/src/lib.rs - (line 22): test
+rupirate-sanctum/src/middleware.rs - middleware::CheckAbilities (line 12): test
+rupirate-sanctum/src/provider.rs - provider::SanctumServiceProvider (line 12): test
+
+5 tests, 0 benchmarks
+   Doc-tests rupirate_schedule_monitor
+rupirate-schedule-monitor/src/lib.rs - (line 8): test
+rupirate-schedule-monitor/src/provider.rs - provider::ScheduleMonitorServiceProvider (line 12): test
+
+2 tests, 0 benchmarks
+   Doc-tests rupirate_schema_org
+0 tests, 0 benchmarks
+   Doc-tests rupirate_scout
+rupirate-scout/src/framework.rs - framework (line 12): test
+rupirate-scout/src/provider.rs - provider::ScoutServiceProvider (line 13): test
+
+2 tests, 0 benchmarks
+   Doc-tests rupirate_scramble
+rupirate-scramble/src/lib.rs - (line 10): test
+rupirate-scramble/src/provider.rs - provider::ScrambleServiceProvider (line 12): test
+rupirate-scramble/src/service.rs - service::Scramble (line 21): test
+
+3 tests, 0 benchmarks
+   Doc-tests rupirate_settings
+rupirate-settings/src/lib.rs - (line 14): test
+rupirate-settings/src/lib.rs - (line 7): test
+rupirate-settings/src/provider.rs - provider::SettingsServiceProvider (line 13): test
+rupirate-settings/src/settings.rs - settings::Settings (line 28): test
+
+4 tests, 0 benchmarks
+   Doc-tests rupirate_simple_excel
+0 tests, 0 benchmarks
+   Doc-tests rupirate_site_search
+rupirate-site-search/src/lib.rs - (line 6): test
+rupirate-site-search/src/provider.rs - provider::SiteSearchServiceProvider (line 12): test
+
+2 tests, 0 benchmarks
+   Doc-tests rupirate_sitemap
+rupirate-sitemap/src/lib.rs - (line 6): test
+rupirate-sitemap/src/provider.rs - provider::SitemapServiceProvider (line 12): test
+
+2 tests, 0 benchmarks
+   Doc-tests rupirate_socialite
+rupirate-socialite/src/lib.rs - (line 23): test
+rupirate-socialite/src/lib.rs - (line 9): test
+rupirate-socialite/src/provider.rs - provider::SocialiteServiceProvider (line 13): test
+rupirate-socialite/src/socialite.rs - socialite::Socialite (line 12): test
+rupirate-socialite/src/socialite.rs - socialite::Socialite::driver (line 56): test
+
+5 tests, 0 benchmarks
+   Doc-tests rupirate_spatie_image
+0 tests, 0 benchmarks
+   Doc-tests rupirate_spreadsheet_ods
+0 tests, 0 benchmarks
+   Doc-tests rupirate_ssl_certificate
+0 tests, 0 benchmarks
+   Doc-tests rupirate_suspicious_login
+rupirate-suspicious-login/src/lib.rs - (line 6): test
+rupirate-suspicious-login/src/provider.rs - provider::SuspiciousLoginServiceProvider (line 12): test
+
+2 tests, 0 benchmarks
+   Doc-tests rupirate_tags
+rupirate-tags/src/lib.rs - (line 7): test
+rupirate-tags/src/provider.rs - provider::TagsServiceProvider (line 12): test
+rupirate-tags/src/tags.rs - tags::HasTags (line 324): test
+
+3 tests, 0 benchmarks
+   Doc-tests rupirate_temporary_directory
+0 tests, 0 benchmarks
+   Doc-tests rupirate_tenancy
+rupirate-tenancy/src/cache.rs - cache (line 9): test
+rupirate-tenancy/src/lib.rs - (line 13): test
+rupirate-tenancy/src/lib.rs - (line 19): test
+rupirate-tenancy/src/middleware.rs - middleware::IdentifyTenant (line 24): test
+rupirate-tenancy/src/provider.rs - provider::TenancyServiceProvider (line 12): test
+rupirate-tenancy/src/storage.rs - storage (line 8): test
+
+6 tests, 0 benchmarks
+   Doc-tests rupirate_translatable
+rupirate-translatable/src/lib.rs - (line 8): test
+rupirate-translatable/src/provider.rs - provider::TranslatableServiceProvider (line 12): test
+rupirate-translatable/src/translatable.rs - translatable::HasTranslations (line 124): test
+
+3 tests, 0 benchmarks
+   Doc-tests rupirate_url_signer
+0 tests, 0 benchmarks

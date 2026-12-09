@@ -1,0 +1,2447 @@
+warning: value assigned to `in_table` is never read
+   --> rupirate-spreadsheet-ods/src/lib.rs:334:25
+    |
+334 |                         in_table = false;
+    |                         ^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: `rupirate-spreadsheet-ods` (lib) generated 1 warning
+warning: use of deprecated method `hmac::digest::generic_array::GenericArray::<T, N>::as_slice`: please upgrade to generic-array 1.x
+   --> rupirate-honeypot/src/honeypot.rs:140:21
+    |
+140 |         if expected.as_slice() == given.as_slice() {
+    |                     ^^^^^^^^
+    |
+    = note: `#[warn(deprecated)]` on by default
+
+warning: `rupirate-honeypot` (lib) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.21s
+   Doc-tests rupirate_activitylog
+
+running 2 tests
+test rupirate-activitylog/src/provider.rs - provider::ActivityLogServiceProvider (line 12) ... FAILED
+test rupirate-activitylog/src/logger.rs - logger::ActivityLogger (line 12) ... FAILED
+
+failures:
+
+---- rupirate-activitylog/src/provider.rs - provider::ActivityLogServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-activitylog/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-activitylog/src/logger.rs - logger::ActivityLogger (line 12) stdout ----
+error[E0425]: cannot find value `logger` in this scope
+  --> rupirate-activitylog/src/logger.rs:13:1
+   |
+13 | logger
+   | ^^^^^^ not found in this scope
+
+error[E0425]: cannot find value `post` in this scope
+  --> rupirate-activitylog/src/logger.rs:15:27
+   |
+15 |     .performed_on("post", post.id)
+   |                           ^^^^ not found in this scope
+
+error[E0425]: cannot find value `user` in this scope
+  --> rupirate-activitylog/src/logger.rs:16:24
+   |
+16 |     .caused_by("user", user.id)
+   |                        ^^^^ not found in this scope
+
+error[E0425]: cannot find value `old` in this scope
+  --> rupirate-activitylog/src/logger.rs:17:28
+   |
+17 |     .with_properties(diff(&old, &new))
+   |                            ^^^ not found in this scope
+
+error[E0425]: cannot find value `new` in this scope
+  --> rupirate-activitylog/src/logger.rs:17:34
+   |
+17 |     .with_properties(diff(&old, &new))
+   |                                  ^^^ not found in this scope
+
+error[E0728]: `await` is only allowed inside `async` functions and blocks
+  --> rupirate-activitylog/src/logger.rs:20:6
+   |
+12 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_activitylog_src_logger_rs_12_0() {
+   |                                      ---------------------------------------------------------- this is not `async`
+...
+20 |     .await?;
+   |      ^^^^^ only allowed inside `async` functions and blocks
+
+error[E0425]: cannot find function `diff` in this scope
+  --> rupirate-activitylog/src/logger.rs:17:22
+   |
+17 |     .with_properties(diff(&old, &new))
+   |                      ^^^^ not found in this scope
+
+error: aborting due to 7 previous errors
+
+Some errors have detailed explanations: E0425, E0728.
+For more information about an error, try `rustc --explain E0425`.
+Couldn't compile the test.
+
+failures:
+    rupirate-activitylog/src/logger.rs - logger::ActivityLogger (line 12)
+    rupirate-activitylog/src/provider.rs - provider::ActivityLogServiceProvider (line 12)
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.50s
+
+error: doctest failed, to rerun pass `-p rupirate-activitylog --doc`
+   Doc-tests rupirate_analytics
+
+running 1 test
+test rupirate-analytics/src/provider.rs - provider::AnalyticsServiceProvider (line 12) ... FAILED
+
+failures:
+
+---- rupirate-analytics/src/provider.rs - provider::AnalyticsServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-analytics/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+
+failures:
+    rupirate-analytics/src/provider.rs - provider::AnalyticsServiceProvider (line 12)
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.20s
+
+error: doctest failed, to rerun pass `-p rupirate-analytics --doc`
+   Doc-tests rupirate_backup
+
+running 1 test
+test rupirate-backup/src/provider.rs - provider::BackupServiceProvider (line 12) ... FAILED
+
+failures:
+
+---- rupirate-backup/src/provider.rs - provider::BackupServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-backup/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+
+failures:
+    rupirate-backup/src/provider.rs - provider::BackupServiceProvider (line 12)
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.58s
+
+error: doctest failed, to rerun pass `-p rupirate-backup --doc`
+   Doc-tests rupirate_browsershot
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_calendar_links
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_cashier
+
+running 2 tests
+test rupirate-cashier/src/provider.rs - provider::CashierServiceProvider (line 12) ... FAILED
+test rupirate-cashier/src/webhook.rs - webhook (line 12) ... FAILED
+
+failures:
+
+---- rupirate-cashier/src/provider.rs - provider::CashierServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-cashier/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-cashier/src/webhook.rs - webhook (line 12) stdout ----
+error: cannot find attribute `listener` in this scope
+  --> rupirate-cashier/src/webhook.rs:17:3
+   |
+17 | #[listener(WebhookReceived)]
+   |   ^^^^^^^^
+
+error: aborting due to 1 previous error
+
+Couldn't compile the test.
+
+failures:
+    rupirate-cashier/src/provider.rs - provider::CashierServiceProvider (line 12)
+    rupirate-cashier/src/webhook.rs - webhook (line 12)
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+
+error: doctest failed, to rerun pass `-p rupirate-cashier --doc`
+   Doc-tests rupirate_crawler
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_data
+
+running 1 test
+test rupirate-data/src/provider.rs - provider::DataServiceProvider (line 11) ... FAILED
+
+failures:
+
+---- rupirate-data/src/provider.rs - provider::DataServiceProvider (line 11) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-data/src/provider.rs:13:1
+   |
+13 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+
+failures:
+    rupirate-data/src/provider.rs - provider::DataServiceProvider (line 11)
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.30s
+
+error: doctest failed, to rerun pass `-p rupirate-data --doc`
+   Doc-tests rupirate_db_dumper
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_dompdf
+
+running 4 tests
+test rupirate-dompdf/src/lib.rs - (line 8) ... FAILED
+test rupirate-dompdf/src/dompdf.rs - dompdf (line 12) ... FAILED
+test rupirate-dompdf/src/lib.rs - (line 16) ... FAILED
+test rupirate-dompdf/src/provider.rs - provider::DompdfServiceProvider (line 12) ... FAILED
+
+failures:
+
+---- rupirate-dompdf/src/lib.rs - (line 8) stdout ----
+error[E0425]: cannot find value `app` in this scope
+ --> rupirate-dompdf/src/lib.rs:9:11
+  |
+9 | let pdf = app.resolve::<Dompdf>().await;
+  |           ^^^ not found in this scope
+
+error[E0425]: cannot find type `Dompdf` in this scope
+ --> rupirate-dompdf/src/lib.rs:9:25
+  |
+9 | let pdf = app.resolve::<Dompdf>().await;
+  |                         ^^^^^^ not found in this scope
+  |
+help: you might be missing a type parameter
+  |
+8 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_dompdf_src_lib_rs_8_0<Dompdf>() {
+  |                                                                                     ++++++++
+
+error[E0728]: `await` is only allowed inside `async` functions and blocks
+ --> rupirate-dompdf/src/lib.rs:9:35
+  |
+8 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_dompdf_src_lib_rs_8_0() {
+  |                                      ------------------------------------------------- this is not `async`
+9 | let pdf = app.resolve::<Dompdf>().await;
+  |                                   ^^^^^ only allowed inside `async` functions and blocks
+
+error: aborting due to 3 previous errors
+
+Some errors have detailed explanations: E0425, E0728.
+For more information about an error, try `rustc --explain E0425`.
+Couldn't compile the test.
+---- rupirate-dompdf/src/dompdf.rs - dompdf (line 12) stdout ----
+error[E0425]: cannot find value `app` in this scope
+  --> rupirate-dompdf/src/dompdf.rs:13:11
+   |
+13 | let pdf = app.resolve::<Dompdf>().await;
+   |           ^^^ not found in this scope
+
+error[E0425]: cannot find type `Dompdf` in this scope
+  --> rupirate-dompdf/src/dompdf.rs:13:25
+   |
+13 | let pdf = app.resolve::<Dompdf>().await;
+   |                         ^^^^^^ not found in this scope
+   |
+help: you might be missing a type parameter
+   |
+12 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_dompdf_src_dompdf_rs_12_0<Dompdf>() {
+   |                                                                                         ++++++++
+
+error[E0728]: `await` is only allowed inside `async` functions and blocks
+  --> rupirate-dompdf/src/dompdf.rs:13:35
+   |
+12 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_dompdf_src_dompdf_rs_12_0() {
+   |                                      ----------------------------------------------------- this is not `async`
+13 | let pdf = app.resolve::<Dompdf>().await;
+   |                                   ^^^^^ only allowed inside `async` functions and blocks
+
+error: aborting due to 3 previous errors
+
+Some errors have detailed explanations: E0425, E0728.
+For more information about an error, try `rustc --explain E0425`.
+Couldn't compile the test.
+---- rupirate-dompdf/src/lib.rs - (line 16) stdout ----
+error[E0425]: cannot find value `app` in this scope
+  --> rupirate-dompdf/src/lib.rs:17:11
+   |
+17 | let pdf = app.resolve::<Dompdf>().await;
+   |           ^^^ not found in this scope
+
+error[E0425]: cannot find type `Dompdf` in this scope
+  --> rupirate-dompdf/src/lib.rs:17:25
+   |
+17 | let pdf = app.resolve::<Dompdf>().await;
+   |                         ^^^^^^ not found in this scope
+   |
+help: you might be missing a type parameter
+   |
+16 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_dompdf_src_lib_rs_16_0<Dompdf>() {
+   |                                                                                      ++++++++
+
+error[E0425]: cannot find value `invoice` in this scope
+  --> rupirate-dompdf/src/lib.rs:18:51
+   |
+18 | let mut document = pdf.load_view("invoices.show", invoice)?;
+   |                                                   ^^^^^^^ not found in this scope
+
+error[E0728]: `await` is only allowed inside `async` functions and blocks
+  --> rupirate-dompdf/src/lib.rs:17:35
+   |
+16 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_dompdf_src_lib_rs_16_0() {
+   |                                      -------------------------------------------------- this is not `async`
+17 | let pdf = app.resolve::<Dompdf>().await;
+   |                                   ^^^^^ only allowed inside `async` functions and blocks
+
+error[E0433]: cannot find type `PaperSize` in this scope
+  --> rupirate-dompdf/src/lib.rs:19:20
+   |
+19 | document.set_paper(PaperSize::A4, Orientation::Portrait);
+   |                    ^^^^^^^^^ use of undeclared type `PaperSize`
+
+error[E0433]: cannot find type `Orientation` in this scope
+  --> rupirate-dompdf/src/lib.rs:19:35
+   |
+19 | document.set_paper(PaperSize::A4, Orientation::Portrait);
+   |                                   ^^^^^^^^^^^ use of undeclared type `Orientation`
+
+error: aborting due to 6 previous errors
+
+Some errors have detailed explanations: E0425, E0433, E0728.
+For more information about an error, try `rustc --explain E0425`.
+Couldn't compile the test.
+---- rupirate-dompdf/src/provider.rs - provider::DompdfServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-dompdf/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+
+failures:
+    rupirate-dompdf/src/dompdf.rs - dompdf (line 12)
+    rupirate-dompdf/src/lib.rs - (line 16)
+    rupirate-dompdf/src/lib.rs - (line 8)
+    rupirate-dompdf/src/provider.rs - provider::DompdfServiceProvider (line 12)
+
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.67s
+
+error: doctest failed, to rerun pass `-p rupirate-dompdf --doc`
+   Doc-tests rupirate_excel
+
+running 4 tests
+test rupirate-excel/src/provider.rs - provider::ExcelServiceProvider (line 12) ... FAILED
+test rupirate-excel/src/excel.rs - excel::Excel (line 70) ... FAILED
+test rupirate-excel/src/lib.rs - (line 6) ... FAILED
+test rupirate-excel/src/lib.rs - (line 13) ... ok
+
+failures:
+
+---- rupirate-excel/src/provider.rs - provider::ExcelServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-excel/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-excel/src/excel.rs - excel::Excel (line 70) stdout ----
+error[E0425]: cannot find type `Download` in this scope
+  --> rupirate-excel/src/excel.rs:75:62
+   |
+75 | pub async fn export(excel: Inject<Excel>) -> laravel::Result<Download> {
+   |                                                              ^^^^^^^^ not found in this scope
+   |
+help: you might be missing a type parameter
+   |
+75 | pub async fn export<Download>(excel: Inject<Excel>) -> laravel::Result<Download> {
+   |                    ++++++++++
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0425`.
+Couldn't compile the test.
+---- rupirate-excel/src/lib.rs - (line 6) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+ --> rupirate-excel/src/lib.rs:9:1
+  |
+9 | Application::configure().with_providers(|providers| {
+  | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+
+failures:
+    rupirate-excel/src/excel.rs - excel::Excel (line 70)
+    rupirate-excel/src/lib.rs - (line 6)
+    rupirate-excel/src/provider.rs - provider::ExcelServiceProvider (line 12)
+
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 1 filtered out; finished in 24.40s
+
+error: doctest failed, to rerun pass `-p rupirate-excel --doc`
+   Doc-tests rupirate_feed
+
+running 2 tests
+test rupirate-feed/src/provider.rs - provider::FeedServiceProvider (line 11) ... FAILED
+test rupirate-feed/src/provider.rs - provider::FeedServiceProvider (line 20) ... FAILED
+
+failures:
+
+---- rupirate-feed/src/provider.rs - provider::FeedServiceProvider (line 11) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-feed/src/provider.rs:13:1
+   |
+13 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-feed/src/provider.rs - provider::FeedServiceProvider (line 20) stdout ----
+error: unexpected token: `...`
+  --> rupirate-feed/src/provider.rs:22:63
+   |
+22 |     Feed::new("My Blog", "Posts", "https://example.com").item(...)
+   |                                                               ^^^
+   |
+help: use `..` for an exclusive range
+   |
+22 -     Feed::new("My Blog", "Posts", "https://example.com").item(...)
+22 +     Feed::new("My Blog", "Posts", "https://example.com").item(..)
+   |
+help: or `..=` for an inclusive range
+   |
+22 -     Feed::new("My Blog", "Posts", "https://example.com").item(...)
+22 +     Feed::new("My Blog", "Posts", "https://example.com").item(..=)
+   |
+
+error[E0586]: inclusive range with no end
+  --> rupirate-feed/src/provider.rs:22:63
+   |
+22 |     Feed::new("My Blog", "Posts", "https://example.com").item(...)
+   |                                                               ^^^
+   |
+   = note: inclusive ranges must be bounded at the end (`..=b` or `a..=b`)
+help: use `..` instead
+   |
+22 -     Feed::new("My Blog", "Posts", "https://example.com").item(...)
+22 +     Feed::new("My Blog", "Posts", "https://example.com").item(..)
+   |
+
+error[E0425]: cannot find value `app` in this scope
+  --> rupirate-feed/src/provider.rs:21:1
+   |
+21 | app.resolve::<FeedRegistry>().await.register("blog", || {
+   | ^^^ not found in this scope
+
+error[E0425]: cannot find type `FeedRegistry` in this scope
+  --> rupirate-feed/src/provider.rs:21:15
+   |
+21 | app.resolve::<FeedRegistry>().await.register("blog", || {
+   |               ^^^^^^^^^^^^ not found in this scope
+   |
+help: you might be missing a type parameter
+   |
+20 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_feed_src_provider_rs_20_0<FeedRegistry>() {
+   |                                                                                         ++++++++++++++
+
+error[E0728]: `await` is only allowed inside `async` functions and blocks
+  --> rupirate-feed/src/provider.rs:21:31
+   |
+20 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_feed_src_provider_rs_20_0() {
+   |                                      ----------------------------------------------------- this is not `async`
+21 | app.resolve::<FeedRegistry>().await.register("blog", || {
+   |                               ^^^^^ only allowed inside `async` functions and blocks
+
+error[E0433]: cannot find type `Feed` in this scope
+  --> rupirate-feed/src/provider.rs:22:5
+   |
+22 |     Feed::new("My Blog", "Posts", "https://example.com").item(...)
+   |     ^^^^ use of undeclared type `Feed`
+
+error: aborting due to 6 previous errors
+
+Some errors have detailed explanations: E0425, E0433, E0586, E0728.
+For more information about an error, try `rustc --explain E0425`.
+Couldn't compile the test.
+
+failures:
+    rupirate-feed/src/provider.rs - provider::FeedServiceProvider (line 11)
+    rupirate-feed/src/provider.rs - provider::FeedServiceProvider (line 20)
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.41s
+
+error: doctest failed, to rerun pass `-p rupirate-feed --doc`
+   Doc-tests rupirate_health
+
+running 1 test
+test rupirate-health/src/provider.rs - provider::HealthServiceProvider (line 13) ... FAILED
+
+failures:
+
+---- rupirate-health/src/provider.rs - provider::HealthServiceProvider (line 13) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-health/src/provider.rs:15:1
+   |
+15 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+
+failures:
+    rupirate-health/src/provider.rs - provider::HealthServiceProvider (line 13)
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.71s
+
+error: doctest failed, to rerun pass `-p rupirate-health --doc`
+   Doc-tests rupirate_holidays
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_honeypot
+
+running 2 tests
+test rupirate-honeypot/src/provider.rs - provider::HoneypotServiceProvider (line 12) ... FAILED
+test rupirate-honeypot/src/middleware.rs - middleware::validate_honeypot (line 15) ... FAILED
+
+failures:
+
+---- rupirate-honeypot/src/provider.rs - provider::HoneypotServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-honeypot/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-honeypot/src/middleware.rs - middleware::validate_honeypot (line 15) stdout ----
+error[E0425]: cannot find value `route` in this scope
+  --> rupirate-honeypot/src/middleware.rs:16:1
+   |
+16 | route.post("/contact", contact::store).middleware(validate_honeypot);
+   | ^^^^^ not found in this scope
+
+error[E0425]: cannot find value `validate_honeypot` in this scope
+  --> rupirate-honeypot/src/middleware.rs:16:51
+   |
+16 | route.post("/contact", contact::store).middleware(validate_honeypot);
+   |                                                   ^^^^^^^^^^^^^^^^^ not found in this scope
+
+error[E0433]: cannot find module or crate `contact` in this scope
+  --> rupirate-honeypot/src/middleware.rs:16:24
+   |
+16 | route.post("/contact", contact::store).middleware(validate_honeypot);
+   |                        ^^^^^^^ use of unresolved module or unlinked crate `contact`
+   |
+   = help: if you wanted to use a crate named `contact`, use `cargo add contact` to add it to your `Cargo.toml`
+
+error: aborting due to 3 previous errors
+
+Some errors have detailed explanations: E0425, E0433.
+For more information about an error, try `rustc --explain E0425`.
+Couldn't compile the test.
+
+failures:
+    rupirate-honeypot/src/middleware.rs - middleware::validate_honeypot (line 15)
+    rupirate-honeypot/src/provider.rs - provider::HoneypotServiceProvider (line 12)
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.33s
+
+error: doctest failed, to rerun pass `-p rupirate-honeypot --doc`
+   Doc-tests rupirate_image
+
+running 1 test
+test rupirate-image/src/provider.rs - provider::ImageServiceProvider (line 11) ... FAILED
+
+failures:
+
+---- rupirate-image/src/provider.rs - provider::ImageServiceProvider (line 11) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-image/src/provider.rs:13:1
+   |
+13 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+
+failures:
+    rupirate-image/src/provider.rs - provider::ImageServiceProvider (line 11)
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 2.21s
+
+error: doctest failed, to rerun pass `-p rupirate-image --doc`
+   Doc-tests rupirate_image_optimizer
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_inspire
+
+running 1 test
+test rupirate-inspire/src/provider.rs - provider::InspireServiceProvider (line 12) ... FAILED
+
+failures:
+
+---- rupirate-inspire/src/provider.rs - provider::InspireServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-inspire/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+
+failures:
+    rupirate-inspire/src/provider.rs - provider::InspireServiceProvider (line 12)
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.00s
+
+error: doctest failed, to rerun pass `-p rupirate-inspire --doc`
+   Doc-tests rupirate_lighthouse
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_mailcoach_mailer
+
+running 2 tests
+test rupirate-mailcoach-mailer/src/provider.rs - provider::MailcoachMailerServiceProvider (line 13) ... FAILED
+test rupirate-mailcoach-mailer/src/transport.rs - transport::MailcoachOptions (line 11) ... FAILED
+
+failures:
+
+---- rupirate-mailcoach-mailer/src/provider.rs - provider::MailcoachMailerServiceProvider (line 13) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-mailcoach-mailer/src/provider.rs:15:1
+   |
+15 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-mailcoach-mailer/src/transport.rs - transport::MailcoachOptions (line 11) stdout ----
+error[E0422]: cannot find struct, variant or union type `MailcoachOptions` in this scope
+  --> rupirate-mailcoach-mailer/src/transport.rs:14:11
+   |
+14 |     .with(MailcoachOptions { mail_name: Some("welcome".into()), ..Default::default() })
+   |           ^^^^^^^^^^^^^^^^ not found in this scope
+
+error[E0433]: cannot find type `MailMessage` in this scope
+  --> rupirate-mailcoach-mailer/src/transport.rs:12:1
+   |
+12 | MailMessage::new()
+   | ^^^^^^^^^^^ use of undeclared type `MailMessage`
+
+error: aborting due to 2 previous errors
+
+Some errors have detailed explanations: E0422, E0433.
+For more information about an error, try `rustc --explain E0422`.
+Couldn't compile the test.
+
+failures:
+    rupirate-mailcoach-mailer/src/provider.rs - provider::MailcoachMailerServiceProvider (line 13)
+    rupirate-mailcoach-mailer/src/transport.rs - transport::MailcoachOptions (line 11)
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.02s
+
+error: doctest failed, to rerun pass `-p rupirate-mailcoach-mailer --doc`
+   Doc-tests rupirate_mailcoach_sdk
+
+running 2 tests
+test rupirate-mailcoach-sdk/src/client.rs - client::Mailcoach (line 14) ... FAILED
+test rupirate-mailcoach-sdk/src/provider.rs - provider::MailcoachSdkServiceProvider (line 12) ... FAILED
+
+failures:
+
+---- rupirate-mailcoach-sdk/src/client.rs - client::Mailcoach (line 14) stdout ----
+error[E0728]: `await` is only allowed inside `async` functions and blocks
+  --> rupirate-mailcoach-sdk/src/client.rs:16:37
+   |
+14 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_mailcoach_sdk_src_client_rs_14_0() {
+   |                                      ------------------------------------------------------------ this is not `async`
+15 | let mailcoach = Mailcoach::new("token", "https://my-app.mailcoach.app/api");
+16 | let lists = mailcoach.email_lists().await?;
+   |                                     ^^^^^ only allowed inside `async` functions and blocks
+
+error[E0433]: cannot find type `Mailcoach` in this scope
+  --> rupirate-mailcoach-sdk/src/client.rs:15:17
+   |
+15 | let mailcoach = Mailcoach::new("token", "https://my-app.mailcoach.app/api");
+   |                 ^^^^^^^^^ use of undeclared type `Mailcoach`
+
+error: aborting due to 2 previous errors
+
+Some errors have detailed explanations: E0433, E0728.
+For more information about an error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-mailcoach-sdk/src/provider.rs - provider::MailcoachSdkServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-mailcoach-sdk/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+
+failures:
+    rupirate-mailcoach-sdk/src/client.rs - client::Mailcoach (line 14)
+    rupirate-mailcoach-sdk/src/provider.rs - provider::MailcoachSdkServiceProvider (line 12)
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.19s
+
+error: doctest failed, to rerun pass `-p rupirate-mailcoach-sdk --doc`
+   Doc-tests rupirate_markdown
+
+running 1 test
+test rupirate-markdown/src/provider.rs - provider::MarkdownServiceProvider (line 12) ... FAILED
+
+failures:
+
+---- rupirate-markdown/src/provider.rs - provider::MarkdownServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-markdown/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+
+failures:
+    rupirate-markdown/src/provider.rs - provider::MarkdownServiceProvider (line 12)
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.97s
+
+error: doctest failed, to rerun pass `-p rupirate-markdown --doc`
+   Doc-tests rupirate_medialibrary
+
+running 1 test
+test rupirate-medialibrary/src/provider.rs - provider::MediaLibraryServiceProvider (line 12) ... FAILED
+
+failures:
+
+---- rupirate-medialibrary/src/provider.rs - provider::MediaLibraryServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-medialibrary/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+
+failures:
+    rupirate-medialibrary/src/provider.rs - provider::MediaLibraryServiceProvider (line 12)
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.99s
+
+error: doctest failed, to rerun pass `-p rupirate-medialibrary --doc`
+   Doc-tests rupirate_missing_page_redirector
+
+running 1 test
+test rupirate-missing-page-redirector/src/provider.rs - provider::MissingPageRedirectorServiceProvider (line 12) ... FAILED
+
+failures:
+
+---- rupirate-missing-page-redirector/src/provider.rs - provider::MissingPageRedirectorServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-missing-page-redirector/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+
+failures:
+    rupirate-missing-page-redirector/src/provider.rs - provider::MissingPageRedirectorServiceProvider (line 12)
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.19s
+
+error: doctest failed, to rerun pass `-p rupirate-missing-page-redirector --doc`
+   Doc-tests rupirate_og_image
+
+running 3 tests
+test rupirate-og-image/src/provider.rs - provider::OgImageServiceProvider (line 12) ... FAILED
+test rupirate-og-image/src/og_image.rs - og_image::OgImage (line 29) ... FAILED
+test rupirate-og-image/src/lib.rs - (line 7) ... FAILED
+
+failures:
+
+---- rupirate-og-image/src/provider.rs - provider::OgImageServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-og-image/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-og-image/src/og_image.rs - og_image::OgImage (line 29) stdout ----
+error[E0433]: cannot find type `OgImage` in this scope
+  --> rupirate-og-image/src/og_image.rs:30:11
+   |
+30 | let png = OgImage::new()
+   |           ^^^^^^^ use of undeclared type `OgImage`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-og-image/src/lib.rs - (line 7) stdout ----
+error[E0277]: the `?` operator can only be used in a function that returns `Result` or `Option` (or another type that implements `FromResidual`)
+  --> rupirate-og-image/src/lib.rs:14:18
+   |
+ 8 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_og_image_src_lib_rs_7_0() {
+   |                                      --------------------------------------------------- this function should return `Result` or `Option` to accept `?`
+...
+14 |     .render_png()?;
+   |                  ^ cannot use the `?` operator in a function that returns `()`
+   |
+help: consider adding return type
+   |
+ 8 ~ fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_og_image_src_lib_rs_7_0() -> Result<(), Box<dyn std::error::Error>> {
+ 9 | use rupirate_og_image::OgImage;
+...
+14 |     .render_png()?;
+15 +     Ok(())
+   |
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0277`.
+Couldn't compile the test.
+
+failures:
+    rupirate-og-image/src/lib.rs - (line 7)
+    rupirate-og-image/src/og_image.rs - og_image::OgImage (line 29)
+    rupirate-og-image/src/provider.rs - provider::OgImageServiceProvider (line 12)
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+
+error: doctest failed, to rerun pass `-p rupirate-og-image --doc`
+   Doc-tests rupirate_opening_hours
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_package_tools
+
+running 3 tests
+test rupirate-package-tools/src/package.rs - package::Package (line 19) ... FAILED
+test rupirate-package-tools/src/lib.rs - (line 7) ... FAILED
+test rupirate-package-tools/src/provider.rs - provider::PackageToolsServiceProvider (line 12) ... FAILED
+
+failures:
+
+---- rupirate-package-tools/src/package.rs - package::Package (line 19) stdout ----
+error[E0433]: cannot find type `Package` in this scope
+  --> rupirate-package-tools/src/package.rs:20:1
+   |
+20 | Package::new("rupirate-settings")
+   | ^^^^^^^ use of undeclared type `Package`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-package-tools/src/lib.rs - (line 7) stdout ----
+error[E0277]: the `?` operator can only be used in a function that returns `Result` or `Option` (or another type that implements `FromResidual`)
+  --> rupirate-package-tools/src/lib.rs:15:35
+   |
+ 8 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_package_tools_src_lib_rs_7_0() {
+   |                                      -------------------------------------------------------- this function should return `Result` or `Option` to accept `?`
+...
+15 |     .scaffold("rupirate-settings")?;
+   |                                   ^ cannot use the `?` operator in a function that returns `()`
+   |
+help: consider adding return type
+   |
+ 8 ~ fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_package_tools_src_lib_rs_7_0() -> Result<(), Box<dyn std::error::Error>> {
+ 9 | use rupirate_package_tools::Package;
+...
+15 |     .scaffold("rupirate-settings")?;
+16 +     Ok(())
+   |
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0277`.
+Couldn't compile the test.
+---- rupirate-package-tools/src/provider.rs - provider::PackageToolsServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-package-tools/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+
+failures:
+    rupirate-package-tools/src/lib.rs - (line 7)
+    rupirate-package-tools/src/package.rs - package::Package (line 19)
+    rupirate-package-tools/src/provider.rs - provider::PackageToolsServiceProvider (line 12)
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.23s
+
+error: doctest failed, to rerun pass `-p rupirate-package-tools --doc`
+   Doc-tests rupirate_passport
+
+running 6 tests
+test rupirate-passport/src/lib.rs - (line 7) ... FAILED
+test rupirate-passport/src/lib.rs - (line 35) ... FAILED
+test rupirate-passport/src/middleware.rs - middleware::require_passport_scope (line 38) ... FAILED
+test rupirate-passport/src/middleware.rs - middleware::authenticate_with_passport (line 14) ... FAILED
+test rupirate-passport/src/provider.rs - provider (line 5) ... FAILED
+test rupirate-passport/src/passport.rs - passport::Passport (line 118) ... ok
+
+failures:
+
+---- rupirate-passport/src/lib.rs - (line 7) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-passport/src/lib.rs:10:1
+   |
+10 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-passport/src/lib.rs - (line 35) stdout ----
+error[E0425]: cannot find value `route` in this scope
+  --> rupirate-passport/src/lib.rs:40:1
+   |
+40 | route.get("/api/me", me).middleware(authenticate_with_passport);
+   | ^^^^^ not found in this scope
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0425`.
+Couldn't compile the test.
+---- rupirate-passport/src/middleware.rs - middleware::require_passport_scope (line 38) stdout ----
+error[E0425]: cannot find value `route` in this scope
+  --> rupirate-passport/src/middleware.rs:42:1
+   |
+42 | route
+   | ^^^^^ not found in this scope
+
+error[E0425]: cannot find value `notes` in this scope
+  --> rupirate-passport/src/middleware.rs:43:24
+   |
+43 |     .get("/api/notes", notes)
+   |                        ^^^^^ not found in this scope
+
+error: aborting due to 2 previous errors
+
+For more information about this error, try `rustc --explain E0425`.
+Couldn't compile the test.
+---- rupirate-passport/src/middleware.rs - middleware::authenticate_with_passport (line 14) stdout ----
+error[E0425]: cannot find value `route` in this scope
+  --> rupirate-passport/src/middleware.rs:18:1
+   |
+18 | route.get("/api/me", me).middleware(authenticate_with_passport);
+   | ^^^^^ not found in this scope
+
+error[E0425]: cannot find value `me` in this scope
+  --> rupirate-passport/src/middleware.rs:18:22
+   |
+18 | route.get("/api/me", me).middleware(authenticate_with_passport);
+   |                      ^^ not found in this scope
+
+error: aborting due to 2 previous errors
+
+For more information about this error, try `rustc --explain E0425`.
+Couldn't compile the test.
+---- rupirate-passport/src/provider.rs - provider (line 5) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+ --> rupirate-passport/src/provider.rs:7:1
+  |
+7 | Application::configure().with_providers(|providers| {
+  | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+
+failures:
+    rupirate-passport/src/lib.rs - (line 35)
+    rupirate-passport/src/lib.rs - (line 7)
+    rupirate-passport/src/middleware.rs - middleware::authenticate_with_passport (line 14)
+    rupirate-passport/src/middleware.rs - middleware::require_passport_scope (line 38)
+    rupirate-passport/src/provider.rs - provider (line 5)
+
+test result: FAILED. 1 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.10s
+
+error: doctest failed, to rerun pass `-p rupirate-passport --doc`
+   Doc-tests rupirate_pdf
+
+running 3 tests
+test rupirate-pdf/src/pdf.rs - pdf::PdfRenderer (line 61) ... FAILED
+test rupirate-pdf/src/lib.rs - (line 5) ... FAILED
+test rupirate-pdf/src/provider.rs - provider::PdfServiceProvider (line 12) ... FAILED
+
+failures:
+
+---- rupirate-pdf/src/pdf.rs - pdf::PdfRenderer (line 61) stdout ----
+error[E0425]: cannot find value `renderer` in this scope
+  --> rupirate-pdf/src/pdf.rs:62:13
+   |
+62 | let bytes = renderer.html("<h1>Invoice</h1>").paper_size("A4").bytes().await?;
+   |             ^^^^^^^^ not found in this scope
+
+error[E0728]: `await` is only allowed inside `async` functions and blocks
+  --> rupirate-pdf/src/pdf.rs:62:72
+   |
+61 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_pdf_src_pdf_rs_61_0() {
+   |                                      ----------------------------------------------- this is not `async`
+62 | let bytes = renderer.html("<h1>Invoice</h1>").paper_size("A4").bytes().await?;
+   |                                                                        ^^^^^ only allowed inside `async` functions and blocks
+
+error: aborting due to 2 previous errors
+
+Some errors have detailed explanations: E0425, E0728.
+For more information about an error, try `rustc --explain E0425`.
+Couldn't compile the test.
+---- rupirate-pdf/src/lib.rs - (line 5) stdout ----
+error[E0425]: cannot find value `renderer` in this scope
+ --> rupirate-pdf/src/lib.rs:9:11
+  |
+9 | let pdf = renderer
+  |           ^^^^^^^^ not found in this scope
+
+error[E0728]: `await` is only allowed inside `async` functions and blocks
+  --> rupirate-pdf/src/lib.rs:14:6
+   |
+ 6 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_pdf_src_lib_rs_5_0() {
+   |                                      ---------------------------------------------- this is not `async`
+...
+14 |     .await?;
+   |      ^^^^^ only allowed inside `async` functions and blocks
+
+error: aborting due to 2 previous errors
+
+Some errors have detailed explanations: E0425, E0728.
+For more information about an error, try `rustc --explain E0425`.
+Couldn't compile the test.
+---- rupirate-pdf/src/provider.rs - provider::PdfServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-pdf/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+
+failures:
+    rupirate-pdf/src/lib.rs - (line 5)
+    rupirate-pdf/src/pdf.rs - pdf::PdfRenderer (line 61)
+    rupirate-pdf/src/provider.rs - provider::PdfServiceProvider (line 12)
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.09s
+
+error: doctest failed, to rerun pass `-p rupirate-pdf --doc`
+   Doc-tests rupirate_pdf_to_text
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_period
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_permission
+
+running 1 test
+test rupirate-permission/src/provider.rs - provider::PermissionServiceProvider (line 12) ... FAILED
+
+failures:
+
+---- rupirate-permission/src/provider.rs - provider::PermissionServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-permission/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+
+failures:
+    rupirate-permission/src/provider.rs - provider::PermissionServiceProvider (line 12)
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.88s
+
+error: doctest failed, to rerun pass `-p rupirate-permission --doc`
+   Doc-tests rupirate_query_builder
+
+running 2 tests
+test rupirate-query-builder/src/provider.rs - provider::QueryBuilderServiceProvider (line 12) ... FAILED
+test rupirate-query-builder/src/lib.rs - (line 5) ... FAILED
+
+failures:
+
+---- rupirate-query-builder/src/provider.rs - provider::QueryBuilderServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-query-builder/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-query-builder/src/lib.rs - (line 5) stdout ----
+error[E0425]: cannot find value `posts` in this scope
+  --> rupirate-query-builder/src/lib.rs:10:30
+   |
+10 | let page = QueryBuilder::new(posts)
+   |                              ^^^^^ not found in this scope
+
+error[E0425]: cannot find type `Post` in this scope
+  --> rupirate-query-builder/src/lib.rs:11:57
+   |
+11 |     .allowed_filters([AllowedFilter::exact("name", |p: &Post| p.name.as_str())])
+   |                                                         ^^^^ not found in this scope
+
+error[E0425]: cannot find type `Post` in this scope
+  --> rupirate-query-builder/src/lib.rs:12:52
+   |
+12 |     .allowed_sorts([AllowedSort::by_key("id", |p: &Post| p.id)])
+   |                                                    ^^^^ not found in this scope
+
+error: aborting due to 3 previous errors
+
+For more information about this error, try `rustc --explain E0425`.
+Couldn't compile the test.
+
+failures:
+    rupirate-query-builder/src/lib.rs - (line 5)
+    rupirate-query-builder/src/provider.rs - provider::QueryBuilderServiceProvider (line 12)
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.10s
+
+error: doctest failed, to rerun pass `-p rupirate-query-builder --doc`
+   Doc-tests rupirate_ray
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_response_cache
+
+running 4 tests
+test rupirate-response-cache/src/lib.rs - (line 6) ... FAILED
+test rupirate-response-cache/src/provider.rs - provider::ResponseCacheServiceProvider (line 21) ... FAILED
+test rupirate-response-cache/src/provider.rs - provider::ResponseCacheServiceProvider (line 12) ... FAILED
+test rupirate-response-cache/src/middleware.rs - middleware::cache_response (line 11) ... FAILED
+
+failures:
+
+---- rupirate-response-cache/src/lib.rs - (line 6) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-response-cache/src/lib.rs:11:1
+   |
+11 | Application::configure()
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-response-cache/src/provider.rs - provider::ResponseCacheServiceProvider (line 21) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-response-cache/src/provider.rs:23:1
+   |
+23 | Application::configure().with_middleware(|middleware, _| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-response-cache/src/provider.rs - provider::ResponseCacheServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-response-cache/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-response-cache/src/middleware.rs - middleware::cache_response (line 11) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-response-cache/src/middleware.rs:13:1
+   |
+13 | Application::configure().with_middleware(|middleware, _| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+
+failures:
+    rupirate-response-cache/src/lib.rs - (line 6)
+    rupirate-response-cache/src/middleware.rs - middleware::cache_response (line 11)
+    rupirate-response-cache/src/provider.rs - provider::ResponseCacheServiceProvider (line 12)
+    rupirate-response-cache/src/provider.rs - provider::ResponseCacheServiceProvider (line 21)
+
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.38s
+
+error: doctest failed, to rerun pass `-p rupirate-response-cache --doc`
+   Doc-tests rupirate_robots_txt
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_sanctum
+
+running 5 tests
+test rupirate-sanctum/src/middleware.rs - middleware::CheckAbilities (line 12) ... FAILED
+test rupirate-sanctum/src/lib.rs - (line 11) ... FAILED
+test rupirate-sanctum/src/lib.rs - (line 22) ... FAILED
+test rupirate-sanctum/src/guard.rs - guard::SanctumGuard (line 22) ... FAILED
+test rupirate-sanctum/src/provider.rs - provider::SanctumServiceProvider (line 12) ... FAILED
+
+failures:
+
+---- rupirate-sanctum/src/middleware.rs - middleware::CheckAbilities (line 12) stdout ----
+error[E0425]: cannot find value `route` in this scope
+  --> rupirate-sanctum/src/middleware.rs:13:1
+   |
+13 | route
+   | ^^^^^ not found in this scope
+
+error[E0425]: cannot find type `SanctumGuard` in this scope
+  --> rupirate-sanctum/src/middleware.rs:14:37
+   |
+14 |     .middleware(Authenticate::via::<SanctumGuard<User>>())
+   |                                     ^^^^^^^^^^^^ not found in this scope
+
+error[E0425]: cannot find type `User` in this scope
+  --> rupirate-sanctum/src/middleware.rs:14:50
+   |
+14 |     .middleware(Authenticate::via::<SanctumGuard<User>>())
+   |                                                  ^^^^ not found in this scope
+   |
+help: you might be missing a type parameter
+   |
+12 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_sanctum_src_middleware_rs_12_0<User>() {
+   |                                                                                              ++++++
+
+error[E0433]: cannot find type `Authenticate` in this scope
+  --> rupirate-sanctum/src/middleware.rs:14:17
+   |
+14 |     .middleware(Authenticate::via::<SanctumGuard<User>>())
+   |                 ^^^^^^^^^^^^ use of undeclared type `Authenticate`
+
+error[E0433]: cannot find type `CheckAbilities` in this scope
+  --> rupirate-sanctum/src/middleware.rs:15:17
+   |
+15 |     .middleware(CheckAbilities::new(["servers:create", "servers:delete"]))
+   |                 ^^^^^^^^^^^^^^ use of undeclared type `CheckAbilities`
+
+error[E0433]: cannot find module or crate `servers` in this scope
+  --> rupirate-sanctum/src/middleware.rs:17:32
+   |
+17 |         route.post("/servers", servers::store);
+   |                                ^^^^^^^ use of unresolved module or unlinked crate `servers`
+   |
+   = help: if you wanted to use a crate named `servers`, use `cargo add servers` to add it to your `Cargo.toml`
+
+error: aborting due to 6 previous errors
+
+Some errors have detailed explanations: E0425, E0433.
+For more information about an error, try `rustc --explain E0425`.
+Couldn't compile the test.
+---- rupirate-sanctum/src/lib.rs - (line 11) stdout ----
+error[E0425]: cannot find value `app` in this scope
+  --> rupirate-sanctum/src/lib.rs:12:15
+   |
+12 | let sanctum = app.resolve::<Sanctum>().await;
+   |               ^^^ not found in this scope
+
+error[E0425]: cannot find type `Sanctum` in this scope
+  --> rupirate-sanctum/src/lib.rs:12:29
+   |
+12 | let sanctum = app.resolve::<Sanctum>().await;
+   |                             ^^^^^^^ not found in this scope
+   |
+help: you might be missing a type parameter
+   |
+11 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_sanctum_src_lib_rs_11_0<Sanctum>() {
+   |                                                                                       +++++++++
+
+error[E0425]: cannot find value `user` in this scope
+  --> rupirate-sanctum/src/lib.rs:14:20
+   |
+14 |     .create_token(&user, "ci-deploy", &["read"], None)
+   |                    ^^^^ not found in this scope
+
+error[E0728]: `await` is only allowed inside `async` functions and blocks
+  --> rupirate-sanctum/src/lib.rs:12:40
+   |
+11 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_sanctum_src_lib_rs_11_0() {
+   |                                      --------------------------------------------------- this is not `async`
+12 | let sanctum = app.resolve::<Sanctum>().await;
+   |                                        ^^^^^ only allowed inside `async` functions and blocks
+
+error[E0728]: `await` is only allowed inside `async` functions and blocks
+  --> rupirate-sanctum/src/lib.rs:15:6
+   |
+11 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_sanctum_src_lib_rs_11_0() {
+   |                                      --------------------------------------------------- this is not `async`
+...
+15 |     .await?;
+   |      ^^^^^ only allowed inside `async` functions and blocks
+
+error: aborting due to 5 previous errors
+
+Some errors have detailed explanations: E0425, E0728.
+For more information about an error, try `rustc --explain E0425`.
+Couldn't compile the test.
+---- rupirate-sanctum/src/lib.rs - (line 22) stdout ----
+error[E0425]: cannot find value `route` in this scope
+  --> rupirate-sanctum/src/lib.rs:23:1
+   |
+23 | route
+   | ^^^^^ not found in this scope
+
+error[E0425]: cannot find type `SanctumGuard` in this scope
+  --> rupirate-sanctum/src/lib.rs:24:37
+   |
+24 |     .middleware(Authenticate::via::<SanctumGuard<User>>())
+   |                                     ^^^^^^^^^^^^ not found in this scope
+
+error[E0425]: cannot find type `User` in this scope
+  --> rupirate-sanctum/src/lib.rs:24:50
+   |
+24 |     .middleware(Authenticate::via::<SanctumGuard<User>>())
+   |                                                  ^^^^ not found in this scope
+   |
+help: you might be missing a type parameter
+   |
+22 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_sanctum_src_lib_rs_22_0<User>() {
+   |                                                                                       ++++++
+
+error[E0433]: cannot find type `Authenticate` in this scope
+  --> rupirate-sanctum/src/lib.rs:24:17
+   |
+24 |     .middleware(Authenticate::via::<SanctumGuard<User>>())
+   |                 ^^^^^^^^^^^^ use of undeclared type `Authenticate`
+
+error[E0433]: cannot find type `CheckAbilities` in this scope
+  --> rupirate-sanctum/src/lib.rs:25:17
+   |
+25 |     .middleware(CheckAbilities::new(["servers:create"]))
+   |                 ^^^^^^^^^^^^^^ use of undeclared type `CheckAbilities`
+
+error[E0433]: cannot find module or crate `servers` in this scope
+  --> rupirate-sanctum/src/lib.rs:27:32
+   |
+27 |         route.post("/servers", servers::store);
+   |                                ^^^^^^^ use of unresolved module or unlinked crate `servers`
+   |
+   = help: if you wanted to use a crate named `servers`, use `cargo add servers` to add it to your `Cargo.toml`
+
+error: aborting due to 6 previous errors
+
+Some errors have detailed explanations: E0425, E0433.
+For more information about an error, try `rustc --explain E0425`.
+Couldn't compile the test.
+---- rupirate-sanctum/src/guard.rs - guard::SanctumGuard (line 22) stdout ----
+error[E0425]: cannot find type `User` in this scope
+  --> rupirate-sanctum/src/guard.rs:26:31
+   |
+26 |             Ok(SanctumGuard::<User>::new())
+   |                               ^^^^ not found in this scope
+   |
+help: you might be missing a type parameter
+   |
+22 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_sanctum_src_guard_rs_22_0<User>() {
+   |                                                                                         ++++++
+
+error[E0425]: cannot find type `SanctumGuard` in this scope
+  --> rupirate-sanctum/src/guard.rs:32:49
+   |
+32 |                 .middleware(Authenticate::via::<SanctumGuard<User>>())
+   |                                                 ^^^^^^^^^^^^ not found in this scope
+
+error[E0425]: cannot find type `User` in this scope
+  --> rupirate-sanctum/src/guard.rs:32:62
+   |
+32 |                 .middleware(Authenticate::via::<SanctumGuard<User>>())
+   |                                                              ^^^^ not found in this scope
+   |
+help: you might be missing a type parameter
+   |
+22 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_sanctum_src_guard_rs_22_0<User>() {
+   |                                                                                         ++++++
+
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-sanctum/src/guard.rs:23:1
+   |
+23 | Application::configure()
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error[E0433]: cannot find type `SanctumGuard` in this scope
+  --> rupirate-sanctum/src/guard.rs:26:16
+   |
+26 |             Ok(SanctumGuard::<User>::new())
+   |                ^^^^^^^^^^^^ use of undeclared type `SanctumGuard`
+
+error[E0433]: cannot find type `Authenticate` in this scope
+  --> rupirate-sanctum/src/guard.rs:32:29
+   |
+32 |                 .middleware(Authenticate::via::<SanctumGuard<User>>())
+   |                             ^^^^^^^^^^^^ use of undeclared type `Authenticate`
+
+error[E0433]: cannot find module or crate `me` in this scope
+  --> rupirate-sanctum/src/guard.rs:34:38
+   |
+34 |                     route.get("/me", me::show);
+   |                                      ^^ use of unresolved module or unlinked crate `me`
+   |
+   = help: if you wanted to use a crate named `me`, use `cargo add me` to add it to your `Cargo.toml`
+
+error: aborting due to 7 previous errors
+
+Some errors have detailed explanations: E0425, E0433.
+For more information about an error, try `rustc --explain E0425`.
+Couldn't compile the test.
+---- rupirate-sanctum/src/provider.rs - provider::SanctumServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-sanctum/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+
+failures:
+    rupirate-sanctum/src/guard.rs - guard::SanctumGuard (line 22)
+    rupirate-sanctum/src/lib.rs - (line 11)
+    rupirate-sanctum/src/lib.rs - (line 22)
+    rupirate-sanctum/src/middleware.rs - middleware::CheckAbilities (line 12)
+    rupirate-sanctum/src/provider.rs - provider::SanctumServiceProvider (line 12)
+
+test result: FAILED. 0 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.01s
+
+error: doctest failed, to rerun pass `-p rupirate-sanctum --doc`
+   Doc-tests rupirate_schedule_monitor
+
+running 2 tests
+test rupirate-schedule-monitor/src/provider.rs - provider::ScheduleMonitorServiceProvider (line 12) ... FAILED
+test rupirate-schedule-monitor/src/lib.rs - (line 8) ... FAILED
+
+failures:
+
+---- rupirate-schedule-monitor/src/provider.rs - provider::ScheduleMonitorServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-schedule-monitor/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-schedule-monitor/src/lib.rs - (line 8) stdout ----
+error[E0425]: cannot find value `monitor` in this scope
+ --> rupirate-schedule-monitor/src/lib.rs:9:14
+  |
+9 | let issues = monitor.check();
+  |              ^^^^^^^ not found in this scope
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0425`.
+Couldn't compile the test.
+
+failures:
+    rupirate-schedule-monitor/src/lib.rs - (line 8)
+    rupirate-schedule-monitor/src/provider.rs - provider::ScheduleMonitorServiceProvider (line 12)
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.13s
+
+error: doctest failed, to rerun pass `-p rupirate-schedule-monitor --doc`
+   Doc-tests rupirate_schema_org
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_scout
+
+running 2 tests
+test rupirate-scout/src/provider.rs - provider::ScoutServiceProvider (line 13) ... FAILED
+test rupirate-scout/src/framework.rs - framework (line 12) ... ok
+
+failures:
+
+---- rupirate-scout/src/provider.rs - provider::ScoutServiceProvider (line 13) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-scout/src/provider.rs:15:1
+   |
+15 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+
+failures:
+    rupirate-scout/src/provider.rs - provider::ScoutServiceProvider (line 13)
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.89s
+
+error: doctest failed, to rerun pass `-p rupirate-scout --doc`
+   Doc-tests rupirate_scramble
+
+running 3 tests
+test rupirate-scramble/src/service.rs - service::Scramble (line 21) ... FAILED
+test rupirate-scramble/src/provider.rs - provider::ScrambleServiceProvider (line 12) ... FAILED
+test rupirate-scramble/src/lib.rs - (line 10) ... FAILED
+
+failures:
+
+---- rupirate-scramble/src/service.rs - service::Scramble (line 21) stdout ----
+error[E0425]: cannot find value `app` in this scope
+  --> rupirate-scramble/src/service.rs:22:1
+   |
+22 | app.resolve::<Scramble>().await.operation(
+   | ^^^ not found in this scope
+
+error[E0425]: cannot find type `Scramble` in this scope
+  --> rupirate-scramble/src/service.rs:22:15
+   |
+22 | app.resolve::<Scramble>().await.operation(
+   |               ^^^^^^^^ not found in this scope
+   |
+help: you might be missing a type parameter
+   |
+21 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_scramble_src_service_rs_21_0<Scramble>() {
+   |                                                                                            ++++++++++
+
+error[E0425]: cannot find type `CreateUser` in this scope
+  --> rupirate-scramble/src/service.rs:26:25
+   |
+26 |         .request_body::<CreateUser>()
+   |                         ^^^^^^^^^^ not found in this scope
+   |
+help: you might be missing a type parameter
+   |
+21 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_scramble_src_service_rs_21_0<CreateUser>() {
+   |                                                                                            ++++++++++++
+
+error[E0425]: cannot find type `User` in this scope
+  --> rupirate-scramble/src/service.rs:27:21
+   |
+27 |         .responds::<User>(201, "Created"),
+   |                     ^^^^ not found in this scope
+   |
+help: you might be missing a type parameter
+   |
+21 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_scramble_src_service_rs_21_0<User>() {
+   |                                                                                            ++++++
+
+error[E0728]: `await` is only allowed inside `async` functions and blocks
+  --> rupirate-scramble/src/service.rs:22:27
+   |
+21 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_scramble_src_service_rs_21_0() {
+   |                                      -------------------------------------------------------- this is not `async`
+22 | app.resolve::<Scramble>().await.operation(
+   |                           ^^^^^ only allowed inside `async` functions and blocks
+
+error[E0433]: cannot find type `Operation` in this scope
+  --> rupirate-scramble/src/service.rs:24:5
+   |
+24 |     Operation::new()
+   |     ^^^^^^^^^ use of undeclared type `Operation`
+   |
+help: an enum with a similar name exists
+   |
+24 -     Operation::new()
+24 +     Option::new()
+   |
+
+error: aborting due to 6 previous errors
+
+Some errors have detailed explanations: E0425, E0433, E0728.
+For more information about an error, try `rustc --explain E0425`.
+Couldn't compile the test.
+---- rupirate-scramble/src/provider.rs - provider::ScrambleServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-scramble/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-scramble/src/lib.rs - (line 10) stdout ----
+error[E0425]: cannot find value `app` in this scope
+  --> rupirate-scramble/src/lib.rs:11:1
+   |
+11 | app.resolve::<Scramble>().await.operation(
+   | ^^^ not found in this scope
+
+error[E0425]: cannot find type `Scramble` in this scope
+  --> rupirate-scramble/src/lib.rs:11:15
+   |
+11 | app.resolve::<Scramble>().await.operation(
+   |               ^^^^^^^^ not found in this scope
+   |
+help: you might be missing a type parameter
+   |
+10 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_scramble_src_lib_rs_10_0<Scramble>() {
+   |                                                                                        ++++++++++
+
+error[E0425]: cannot find type `CreateUser` in this scope
+  --> rupirate-scramble/src/lib.rs:15:25
+   |
+15 |         .request_body::<CreateUser>()
+   |                         ^^^^^^^^^^ not found in this scope
+   |
+help: you might be missing a type parameter
+   |
+10 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_scramble_src_lib_rs_10_0<CreateUser>() {
+   |                                                                                        ++++++++++++
+
+error[E0425]: cannot find type `User` in this scope
+  --> rupirate-scramble/src/lib.rs:16:21
+   |
+16 |         .responds::<User>(201, "Created"),
+   |                     ^^^^ not found in this scope
+   |
+help: you might be missing a type parameter
+   |
+10 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_scramble_src_lib_rs_10_0<User>() {
+   |                                                                                        ++++++
+
+error[E0728]: `await` is only allowed inside `async` functions and blocks
+  --> rupirate-scramble/src/lib.rs:11:27
+   |
+10 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_scramble_src_lib_rs_10_0() {
+   |                                      ---------------------------------------------------- this is not `async`
+11 | app.resolve::<Scramble>().await.operation(
+   |                           ^^^^^ only allowed inside `async` functions and blocks
+
+error[E0433]: cannot find type `Operation` in this scope
+  --> rupirate-scramble/src/lib.rs:13:5
+   |
+13 |     Operation::new()
+   |     ^^^^^^^^^ use of undeclared type `Operation`
+   |
+help: an enum with a similar name exists
+   |
+13 -     Operation::new()
+13 +     Option::new()
+   |
+
+error: aborting due to 6 previous errors
+
+Some errors have detailed explanations: E0425, E0433, E0728.
+For more information about an error, try `rustc --explain E0425`.
+Couldn't compile the test.
+
+failures:
+    rupirate-scramble/src/lib.rs - (line 10)
+    rupirate-scramble/src/provider.rs - provider::ScrambleServiceProvider (line 12)
+    rupirate-scramble/src/service.rs - service::Scramble (line 21)
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.23s
+
+error: doctest failed, to rerun pass `-p rupirate-scramble --doc`
+   Doc-tests rupirate_settings
+
+running 4 tests
+test rupirate-settings/src/lib.rs - (line 7) ... FAILED
+test rupirate-settings/src/provider.rs - provider::SettingsServiceProvider (line 13) ... FAILED
+test rupirate-settings/src/settings.rs - settings::Settings (line 28) ... FAILED
+test rupirate-settings/src/lib.rs - (line 14) ... ok
+
+failures:
+
+---- rupirate-settings/src/lib.rs - (line 7) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-settings/src/lib.rs:10:1
+   |
+10 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-settings/src/provider.rs - provider::SettingsServiceProvider (line 13) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-settings/src/provider.rs:15:1
+   |
+15 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-settings/src/settings.rs - settings::Settings (line 28) stdout ----
+error[E0308]: `?` operator has incompatible types
+  --> rupirate-settings/src/settings.rs:34:8
+   |
+33 | pub async fn show(settings: Inject<Settings>) -> laravel::Result<String> {
+   |                                                  ----------------------- expected `std::string::String` because of return type
+34 |     Ok(settings.get_or("site.name", "Untitled").await?)
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `String`, found `&str`
+   |
+   = note: `?` operator cannot convert from `&str` to `std::string::String`
+help: try using a conversion method
+   |
+34 |     Ok(settings.get_or("site.name", "Untitled").await?.to_string())
+   |                                                       ++++++++++++
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0308`.
+Couldn't compile the test.
+
+failures:
+    rupirate-settings/src/lib.rs - (line 7)
+    rupirate-settings/src/provider.rs - provider::SettingsServiceProvider (line 13)
+    rupirate-settings/src/settings.rs - settings::Settings (line 28)
+
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 1 filtered out; finished in 17.60s
+
+error: doctest failed, to rerun pass `-p rupirate-settings --doc`
+   Doc-tests rupirate_simple_excel
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_site_search
+
+running 2 tests
+test rupirate-site-search/src/provider.rs - provider::SiteSearchServiceProvider (line 12) ... FAILED
+test rupirate-site-search/src/lib.rs - (line 6) ... ok
+
+failures:
+
+---- rupirate-site-search/src/provider.rs - provider::SiteSearchServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-site-search/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+
+failures:
+    rupirate-site-search/src/provider.rs - provider::SiteSearchServiceProvider (line 12)
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.20s
+
+error: doctest failed, to rerun pass `-p rupirate-site-search --doc`
+   Doc-tests rupirate_sitemap
+
+running 2 tests
+test rupirate-sitemap/src/provider.rs - provider::SitemapServiceProvider (line 12) ... FAILED
+test rupirate-sitemap/src/lib.rs - (line 6) ... ok
+
+failures:
+
+---- rupirate-sitemap/src/provider.rs - provider::SitemapServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-sitemap/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+
+failures:
+    rupirate-sitemap/src/provider.rs - provider::SitemapServiceProvider (line 12)
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.38s
+
+error: doctest failed, to rerun pass `-p rupirate-sitemap --doc`
+   Doc-tests rupirate_socialite
+
+running 5 tests
+test rupirate-socialite/src/provider.rs - provider::SocialiteServiceProvider (line 13) ... FAILED
+test rupirate-socialite/src/lib.rs - (line 9) ... FAILED
+test rupirate-socialite/src/socialite.rs - socialite::Socialite::driver (line 56) ... FAILED
+test rupirate-socialite/src/socialite.rs - socialite::Socialite (line 12) ... ok
+test rupirate-socialite/src/lib.rs - (line 23) ... ok
+
+failures:
+
+---- rupirate-socialite/src/provider.rs - provider::SocialiteServiceProvider (line 13) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-socialite/src/provider.rs:15:1
+   |
+15 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-socialite/src/lib.rs - (line 9) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-socialite/src/lib.rs:12:1
+   |
+12 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-socialite/src/socialite.rs - socialite::Socialite::driver (line 56) stdout ----
+error[E0425]: cannot find value `socialite` in this scope
+  --> rupirate-socialite/src/socialite.rs:57:1
+   |
+57 | socialite.driver(Provider::GITHUB).scopes(["repo"]).redirect()?;
+   | ^^^^^^^^^ not found in this scope
+
+error[E0433]: cannot find type `Provider` in this scope
+  --> rupirate-socialite/src/socialite.rs:57:18
+   |
+57 | socialite.driver(Provider::GITHUB).scopes(["repo"]).redirect()?;
+   |                  ^^^^^^^^ use of undeclared type `Provider`
+
+error: aborting due to 2 previous errors
+
+Some errors have detailed explanations: E0425, E0433.
+For more information about an error, try `rustc --explain E0425`.
+Couldn't compile the test.
+
+failures:
+    rupirate-socialite/src/lib.rs - (line 9)
+    rupirate-socialite/src/provider.rs - provider::SocialiteServiceProvider (line 13)
+    rupirate-socialite/src/socialite.rs - socialite::Socialite::driver (line 56)
+
+test result: FAILED. 2 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.58s
+
+error: doctest failed, to rerun pass `-p rupirate-socialite --doc`
+   Doc-tests rupirate_spatie_image
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_spreadsheet_ods
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_ssl_certificate
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_suspicious_login
+
+running 2 tests
+test rupirate-suspicious-login/src/provider.rs - provider::SuspiciousLoginServiceProvider (line 12) ... FAILED
+test rupirate-suspicious-login/src/lib.rs - (line 6) ... FAILED
+
+failures:
+
+---- rupirate-suspicious-login/src/provider.rs - provider::SuspiciousLoginServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-suspicious-login/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-suspicious-login/src/lib.rs - (line 6) stdout ----
+error[E0425]: cannot find value `login` in this scope
+  --> rupirate-suspicious-login/src/lib.rs:10:15
+   |
+10 | let verdict = login.check_and_record("user-42", &LoginContext::new(ip, user_agent));
+   |               ^^^^^ not found in this scope
+
+error[E0425]: cannot find value `ip` in this scope
+  --> rupirate-suspicious-login/src/lib.rs:10:68
+   |
+10 | let verdict = login.check_and_record("user-42", &LoginContext::new(ip, user_agent));
+   |                                                                    ^^ not found in this scope
+
+error[E0425]: cannot find value `user_agent` in this scope
+  --> rupirate-suspicious-login/src/lib.rs:10:72
+   |
+10 | let verdict = login.check_and_record("user-42", &LoginContext::new(ip, user_agent));
+   |                                                                        ^^^^^^^^^^ not found in this scope
+
+error: aborting due to 3 previous errors
+
+For more information about this error, try `rustc --explain E0425`.
+Couldn't compile the test.
+
+failures:
+    rupirate-suspicious-login/src/lib.rs - (line 6)
+    rupirate-suspicious-login/src/provider.rs - provider::SuspiciousLoginServiceProvider (line 12)
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.11s
+
+error: doctest failed, to rerun pass `-p rupirate-suspicious-login --doc`
+   Doc-tests rupirate_tags
+
+running 3 tests
+test rupirate-tags/src/provider.rs - provider::TagsServiceProvider (line 12) ... FAILED
+test rupirate-tags/src/tags.rs - tags::HasTags (line 324) ... FAILED
+test rupirate-tags/src/lib.rs - (line 7) ... FAILED
+
+failures:
+
+---- rupirate-tags/src/provider.rs - provider::TagsServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-tags/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-tags/src/tags.rs - tags::HasTags (line 324) stdout ----
+error[E0405]: cannot find trait `HasTags` in this scope
+   --> rupirate-tags/src/tags.rs:325:6
+    |
+325 | impl HasTags for Post {
+    |      ^^^^^^^ not found in this scope
+
+error[E0425]: cannot find type `Post` in this scope
+   --> rupirate-tags/src/tags.rs:325:18
+    |
+325 | impl HasTags for Post {
+    |                  ^^^^ not found in this scope
+
+error: aborting due to 2 previous errors
+
+Some errors have detailed explanations: E0405, E0425.
+For more information about an error, try `rustc --explain E0405`.
+Couldn't compile the test.
+---- rupirate-tags/src/lib.rs - (line 7) stdout ----
+error[E0425]: cannot find value `service` in this scope
+  --> rupirate-tags/src/lib.rs:12:1
+   |
+12 | service.attach_names("posts", post_id, &["rust", "laravel"], None).await?;
+   | ^^^^^^^ not found in this scope
+
+error[E0425]: cannot find value `post_id` in this scope
+  --> rupirate-tags/src/lib.rs:12:31
+   |
+12 | service.attach_names("posts", post_id, &["rust", "laravel"], None).await?;
+   |                               ^^^^^^^ not found in this scope
+
+error[E0425]: cannot find value `service` in this scope
+  --> rupirate-tags/src/lib.rs:15:15
+   |
+15 | let changes = service.sync_names("posts", post_id, &["rust"], None).await?;
+   |               ^^^^^^^ not found in this scope
+
+error[E0425]: cannot find value `post_id` in this scope
+  --> rupirate-tags/src/lib.rs:15:43
+   |
+15 | let changes = service.sync_names("posts", post_id, &["rust"], None).await?;
+   |                                           ^^^^^^^ not found in this scope
+
+error[E0425]: cannot find type `Post` in this scope
+  --> rupirate-tags/src/lib.rs:18:18
+   |
+18 | impl HasTags for Post {
+   |                  ^^^^ not found in this scope
+
+error[E0425]: cannot find value `post` in this scope
+  --> rupirate-tags/src/lib.rs:22:12
+   |
+22 | let tags = post.tags(&service).await?;
+   |            ^^^^ not found in this scope
+
+error[E0425]: cannot find value `service` in this scope
+  --> rupirate-tags/src/lib.rs:22:23
+   |
+22 | let tags = post.tags(&service).await?;
+   |                       ^^^^^^^ not found in this scope
+
+error[E0728]: `await` is only allowed inside `async` functions and blocks
+  --> rupirate-tags/src/lib.rs:12:68
+   |
+ 8 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_tags_src_lib_rs_7_0() {
+   |                                      ----------------------------------------------- this is not `async`
+...
+12 | service.attach_names("posts", post_id, &["rust", "laravel"], None).await?;
+   |                                                                    ^^^^^ only allowed inside `async` functions and blocks
+
+error[E0728]: `await` is only allowed inside `async` functions and blocks
+  --> rupirate-tags/src/lib.rs:15:69
+   |
+ 8 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_tags_src_lib_rs_7_0() {
+   |                                      ----------------------------------------------- this is not `async`
+...
+15 | let changes = service.sync_names("posts", post_id, &["rust"], None).await?;
+   |                                                                     ^^^^^ only allowed inside `async` functions and blocks
+
+error[E0728]: `await` is only allowed inside `async` functions and blocks
+  --> rupirate-tags/src/lib.rs:22:32
+   |
+ 8 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_tags_src_lib_rs_7_0() {
+   |                                      ----------------------------------------------- this is not `async`
+...
+22 | let tags = post.tags(&service).await?;
+   |                                ^^^^^ only allowed inside `async` functions and blocks
+
+error: aborting due to 10 previous errors
+
+Some errors have detailed explanations: E0425, E0728.
+For more information about an error, try `rustc --explain E0425`.
+Couldn't compile the test.
+
+failures:
+    rupirate-tags/src/lib.rs - (line 7)
+    rupirate-tags/src/provider.rs - provider::TagsServiceProvider (line 12)
+    rupirate-tags/src/tags.rs - tags::HasTags (line 324)
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.42s
+
+error: doctest failed, to rerun pass `-p rupirate-tags --doc`
+   Doc-tests rupirate_temporary_directory
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+   Doc-tests rupirate_tenancy
+
+running 6 tests
+test rupirate-tenancy/src/lib.rs - (line 13) ... FAILED
+test rupirate-tenancy/src/lib.rs - (line 19) ... FAILED
+test rupirate-tenancy/src/middleware.rs - middleware::IdentifyTenant (line 24) ... FAILED
+test rupirate-tenancy/src/provider.rs - provider::TenancyServiceProvider (line 12) ... FAILED
+test rupirate-tenancy/src/storage.rs - storage (line 8) ... FAILED
+test rupirate-tenancy/src/cache.rs - cache (line 9) ... FAILED
+
+failures:
+
+---- rupirate-tenancy/src/lib.rs - (line 13) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-tenancy/src/lib.rs:15:1
+   |
+15 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-tenancy/src/lib.rs - (line 19) stdout ----
+error[E0425]: cannot find value `route` in this scope
+  --> rupirate-tenancy/src/lib.rs:20:1
+   |
+20 | route.middleware(IdentifyTenant).group(|route| {
+   | ^^^^^ not found in this scope
+
+error[E0425]: cannot find value `IdentifyTenant` in this scope
+  --> rupirate-tenancy/src/lib.rs:20:18
+   |
+20 | route.middleware(IdentifyTenant).group(|route| {
+   |                  ^^^^^^^^^^^^^^ not found in this scope
+
+error[E0433]: cannot find module or crate `dashboard` in this scope
+  --> rupirate-tenancy/src/lib.rs:21:29
+   |
+21 |     route.get("/dashboard", dashboard::show);
+   |                             ^^^^^^^^^ use of unresolved module or unlinked crate `dashboard`
+   |
+   = help: if you wanted to use a crate named `dashboard`, use `cargo add dashboard` to add it to your `Cargo.toml`
+
+error: aborting due to 3 previous errors
+
+Some errors have detailed explanations: E0425, E0433.
+For more information about an error, try `rustc --explain E0425`.
+Couldn't compile the test.
+---- rupirate-tenancy/src/middleware.rs - middleware::IdentifyTenant (line 24) stdout ----
+error[E0425]: cannot find value `route` in this scope
+  --> rupirate-tenancy/src/middleware.rs:25:1
+   |
+25 | route.middleware(IdentifyTenant).group(|route| {
+   | ^^^^^ not found in this scope
+
+error[E0425]: cannot find value `IdentifyTenant` in this scope
+  --> rupirate-tenancy/src/middleware.rs:25:18
+   |
+25 | route.middleware(IdentifyTenant).group(|route| {
+   |                  ^^^^^^^^^^^^^^ not found in this scope
+
+error[E0433]: cannot find module or crate `dashboard` in this scope
+  --> rupirate-tenancy/src/middleware.rs:26:29
+   |
+26 |     route.get("/dashboard", dashboard::show);
+   |                             ^^^^^^^^^ use of unresolved module or unlinked crate `dashboard`
+   |
+   = help: if you wanted to use a crate named `dashboard`, use `cargo add dashboard` to add it to your `Cargo.toml`
+
+error: aborting due to 3 previous errors
+
+Some errors have detailed explanations: E0425, E0433.
+For more information about an error, try `rustc --explain E0425`.
+Couldn't compile the test.
+---- rupirate-tenancy/src/provider.rs - provider::TenancyServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-tenancy/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-tenancy/src/storage.rs - storage (line 8) stdout ----
+error[E0425]: cannot find value `tenancy` in this scope
+ --> rupirate-tenancy/src/storage.rs:9:15
+  |
+9 | let storage = tenancy.storage();
+  |               ^^^^^^^ not found in this scope
+
+error[E0425]: cannot find value `pdf_bytes` in this scope
+  --> rupirate-tenancy/src/storage.rs:10:31
+   |
+10 | storage.put("invoices/1.pdf", pdf_bytes).await?;
+   |                               ^^^^^^^^^ not found in this scope
+
+error[E0728]: `await` is only allowed inside `async` functions and blocks
+  --> rupirate-tenancy/src/storage.rs:10:42
+   |
+ 8 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_tenancy_src_storage_rs_8_0() {
+   |                                      ------------------------------------------------------ this is not `async`
+ 9 | let storage = tenancy.storage();
+10 | storage.put("invoices/1.pdf", pdf_bytes).await?;
+   |                                          ^^^^^ only allowed inside `async` functions and blocks
+
+error[E0728]: `await` is only allowed inside `async` functions and blocks
+  --> rupirate-tenancy/src/storage.rs:11:43
+   |
+ 8 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_tenancy_src_storage_rs_8_0() {
+   |                                      ------------------------------------------------------ this is not `async`
+...
+11 | let bytes = storage.get("invoices/1.pdf").await?;
+   |                                           ^^^^^ only allowed inside `async` functions and blocks
+
+error: aborting due to 4 previous errors
+
+Some errors have detailed explanations: E0425, E0728.
+For more information about an error, try `rustc --explain E0425`.
+Couldn't compile the test.
+---- rupirate-tenancy/src/cache.rs - cache (line 9) stdout ----
+error[E0425]: cannot find value `report` in this scope
+  --> rupirate-tenancy/src/cache.rs:11:25
+   |
+11 | cache.put("dashboard", &report, 10.minutes()).await?;
+   |                         ^^^^^^ not found in this scope
+
+error[E0425]: cannot find type `Report` in this scope
+  --> rupirate-tenancy/src/cache.rs:12:20
+   |
+12 | let report: Option<Report> = cache.get("dashboard").await?;
+   |                    ^^^^^^ not found in this scope
+   |
+help: you might be missing a type parameter
+   |
+ 9 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_tenancy_src_cache_rs_9_0<Report>() {
+   |                                                                                        ++++++++
+
+error[E0728]: `await` is only allowed inside `async` functions and blocks
+  --> rupirate-tenancy/src/cache.rs:11:47
+   |
+ 9 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_tenancy_src_cache_rs_9_0() {
+   |                                      ---------------------------------------------------- this is not `async`
+10 | let cache = TenantCache::new();
+11 | cache.put("dashboard", &report, 10.minutes()).await?;
+   |                                               ^^^^^ only allowed inside `async` functions and blocks
+
+error[E0728]: `await` is only allowed inside `async` functions and blocks
+  --> rupirate-tenancy/src/cache.rs:12:53
+   |
+ 9 | fn main() { #[allow(non_snake_case)] fn _doctest_main_rupirate_tenancy_src_cache_rs_9_0() {
+   |                                      ---------------------------------------------------- this is not `async`
+...
+12 | let report: Option<Report> = cache.get("dashboard").await?;
+   |                                                     ^^^^^ only allowed inside `async` functions and blocks
+
+error[E0433]: cannot find type `TenantCache` in this scope
+  --> rupirate-tenancy/src/cache.rs:10:13
+   |
+10 | let cache = TenantCache::new();
+   |             ^^^^^^^^^^^ use of undeclared type `TenantCache`
+
+error[E0689]: can't call method `minutes` on ambiguous numeric type `{integer}`
+  --> rupirate-tenancy/src/cache.rs:11:36
+   |
+11 | cache.put("dashboard", &report, 10.minutes()).await?;
+   |                                    ^^^^^^^
+   |
+help: you must specify a concrete type for this numeric value, like `i32`
+   |
+11 | cache.put("dashboard", &report, 10_i32.minutes()).await?;
+   |                                   ++++
+
+error: aborting due to 6 previous errors
+
+Some errors have detailed explanations: E0425, E0433, E0689, E0728.
+For more information about an error, try `rustc --explain E0425`.
+Couldn't compile the test.
+
+failures:
+    rupirate-tenancy/src/cache.rs - cache (line 9)
+    rupirate-tenancy/src/lib.rs - (line 13)
+    rupirate-tenancy/src/lib.rs - (line 19)
+    rupirate-tenancy/src/middleware.rs - middleware::IdentifyTenant (line 24)
+    rupirate-tenancy/src/provider.rs - provider::TenancyServiceProvider (line 12)
+    rupirate-tenancy/src/storage.rs - storage (line 8)
+
+test result: FAILED. 0 passed; 6 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.89s
+
+error: doctest failed, to rerun pass `-p rupirate-tenancy --doc`
+   Doc-tests rupirate_translatable
+
+running 3 tests
+test rupirate-translatable/src/provider.rs - provider::TranslatableServiceProvider (line 12) ... FAILED
+test rupirate-translatable/src/lib.rs - (line 8) ... FAILED
+test rupirate-translatable/src/translatable.rs - translatable::HasTranslations (line 124) ... FAILED
+
+failures:
+
+---- rupirate-translatable/src/provider.rs - provider::TranslatableServiceProvider (line 12) stdout ----
+error[E0433]: cannot find type `Application` in this scope
+  --> rupirate-translatable/src/provider.rs:14:1
+   |
+14 | Application::configure().with_providers(|providers| {
+   | ^^^^^^^^^^^ use of undeclared type `Application`
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0433`.
+Couldn't compile the test.
+---- rupirate-translatable/src/lib.rs - (line 8) stdout ----
+error[E0422]: cannot find struct, variant or union type `Product` in this scope
+  --> rupirate-translatable/src/lib.rs:12:19
+   |
+12 | let mut product = Product {
+   |                   ^^^^^^^ not found in this scope
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `rustc --explain E0422`.
+Couldn't compile the test.
+---- rupirate-translatable/src/translatable.rs - translatable::HasTranslations (line 124) stdout ----
+error[E0405]: cannot find trait `HasTranslations` in this scope
+   --> rupirate-translatable/src/translatable.rs:125:6
+    |
+125 | impl HasTranslations for Product {
+    |      ^^^^^^^^^^^^^^^ not found in this scope
+
+error[E0425]: cannot find type `Product` in this scope
+   --> rupirate-translatable/src/translatable.rs:125:26
+    |
+125 | impl HasTranslations for Product {
+    |                          ^^^^^^^ not found in this scope
+    |
+help: consider importing this trait
+    |
+124 + use std::iter::Product;
+    |
+
+error[E0425]: cannot find type `TranslatableFields` in this scope
+   --> rupirate-translatable/src/translatable.rs:126:32
+    |
+126 |     fn translatable(&self) -> &TranslatableFields { &self.translations }
+    |                                ^^^^^^^^^^^^^^^^^^ not found in this scope
+
+error[E0425]: cannot find type `TranslatableFields` in this scope
+   --> rupirate-translatable/src/translatable.rs:127:44
+    |
+127 |     fn translatable_mut(&mut self) -> &mut TranslatableFields { &mut self.translations }
+    |                                            ^^^^^^^^^^^^^^^^^^ not found in this scope
+
+error: aborting due to 4 previous errors
+
+Some errors have detailed explanations: E0405, E0425.
+For more information about an error, try `rustc --explain E0405`.
+Couldn't compile the test.
+
+failures:
+    rupirate-translatable/src/lib.rs - (line 8)
+    rupirate-translatable/src/provider.rs - provider::TranslatableServiceProvider (line 12)
+    rupirate-translatable/src/translatable.rs - translatable::HasTranslations (line 124)
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.33s
+
+error: doctest failed, to rerun pass `-p rupirate-translatable --doc`
+   Doc-tests rupirate_url_signer
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+error: 36 targets failed:
+    `-p rupirate-activitylog --doc`
+    `-p rupirate-analytics --doc`
+    `-p rupirate-backup --doc`
+    `-p rupirate-cashier --doc`
+    `-p rupirate-data --doc`
+    `-p rupirate-dompdf --doc`
+    `-p rupirate-excel --doc`
+    `-p rupirate-feed --doc`
+    `-p rupirate-health --doc`
+    `-p rupirate-honeypot --doc`
+    `-p rupirate-image --doc`
+    `-p rupirate-inspire --doc`
+    `-p rupirate-mailcoach-mailer --doc`
+    `-p rupirate-mailcoach-sdk --doc`
+    `-p rupirate-markdown --doc`
+    `-p rupirate-medialibrary --doc`
+    `-p rupirate-missing-page-redirector --doc`
+    `-p rupirate-og-image --doc`
+    `-p rupirate-package-tools --doc`
+    `-p rupirate-passport --doc`
+    `-p rupirate-pdf --doc`
+    `-p rupirate-permission --doc`
+    `-p rupirate-query-builder --doc`
+    `-p rupirate-response-cache --doc`
+    `-p rupirate-sanctum --doc`
+    `-p rupirate-schedule-monitor --doc`
+    `-p rupirate-scout --doc`
+    `-p rupirate-scramble --doc`
+    `-p rupirate-settings --doc`
+    `-p rupirate-site-search --doc`
+    `-p rupirate-sitemap --doc`
+    `-p rupirate-socialite --doc`
+    `-p rupirate-suspicious-login --doc`
+    `-p rupirate-tags --doc`
+    `-p rupirate-tenancy --doc`
+    `-p rupirate-translatable --doc`
+EXIT=101
