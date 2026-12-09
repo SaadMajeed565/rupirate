@@ -3,7 +3,7 @@ name = "rupirate-ssl-certificate"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.1.0"
+version = "0.1.3"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"

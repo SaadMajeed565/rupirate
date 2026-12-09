@@ -55,7 +55,7 @@ The core pieces are:
 The running example in this guide configures a site called Acme. You store its name and active flag in a `GeneralSettings` group, its mail sender in a nested struct, and its API key as an encrypted setting.
 
 ```rust
-use rupirate_settings::SettingsGroup;
+use rupirate::settings::SettingsGroup;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -80,11 +80,22 @@ impl SettingsGroup for GeneralSettings {
 
 ## Installation
 
-You add the crate to your dependencies:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["settings"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features settings
+```
+
+Examples use the facade paths (`rupirate::settings::`). If you installed the crate directly, use `rupirate_settings::` instead.
 
 ```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-settings = "0.1.0"
+rupirate-settings = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -98,19 +109,20 @@ You register the provider in `src/app.rs`:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_settings::SettingsServiceProvider);
+    providers.add(rupirate::settings::SettingsServiceProvider);
 })
 ```
 
 You run `laravel migrate` once. The package ships two migrations: one creates the `settings` table (`id`, `key` unique, `value` as JSON text), and one adds the `locked` boolean column (default `false`).
 
 ## Getting Started
+The examples below use the rupirate facade, the recommended way to use this package.
 
 You resolve `Settings` from the container and use it directly. The service is a singleton, so every handler sees the same instance and the same cache.
 
 ```rust
 use laravel::container::Inject;
-use rupirate_settings::Settings;
+use rupirate::settings::Settings;
 
 pub async fn show(settings: Inject<Settings>) -> laravel::Result<String> {
     settings.set("general.site_name", "Acme").await?;
@@ -361,7 +373,7 @@ The events live in `src/events.rs`: `SettingsSaved`, `SettingsDeleted`, and `Set
 ```rust
 use laravel::Application;
 use laravel::event::Event;
-use rupirate_settings::events::SettingsSaved;
+use rupirate::settings::events::SettingsSaved;
 
 async fn log_save(event: Event<SettingsSaved>) {
     println!("setting {} was saved", event.key);

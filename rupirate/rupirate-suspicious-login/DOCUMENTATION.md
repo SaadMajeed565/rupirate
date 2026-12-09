@@ -61,20 +61,31 @@ monitor unless you have a reason not to.
 
 ## Installation
 
-Add the crate to your `Cargo.toml`:
-
 ```toml
-[dependencies]
-rupirate-suspicious-login = "0.1.0"
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["suspicious_login"] }
 ```
 
-The snippet installs version 0.1.0, the first published version.
+```bash
+# Or with cargo:
+cargo add rupirate --features suspicious_login
+```
+
+Examples use the facade paths (`rupirate::suspicious_login::`). If you installed the crate directly, use `rupirate_suspicious_login::` instead.
+
+```toml
+# Or install the crate directly:
+[dependencies]
+rupirate-suspicious-login = "0.1.3"
+```
+
+The snippet installs version 0.1.3.
 
 Register the provider in your application setup:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_suspicious_login::SuspiciousLoginServiceProvider);
+    providers.add(rupirate::suspicious_login::SuspiciousLoginServiceProvider);
 })
 ```
 
@@ -89,12 +100,13 @@ The migration creates the table and its indexes. The monitor needs
 the table; without it, recording a login fails.
 
 ## Getting Started
+The examples below use the rupirate facade, the recommended way to use this package.
 
 You call the monitor from your login handler after the credentials
 check out. `src/monitor.rs` holds the monitor.
 
 ```rust
-use rupirate_suspicious_login::{
+use rupirate::suspicious_login::{
     LoginContext, LoginOptions, SuspiciousLoginMonitor,
 };
 
@@ -172,7 +184,7 @@ the history, the store, and the reputation, and returns a reason
 when it flags.
 
 ```rust
-use rupirate_suspicious_login::{Check, Reason};
+use rupirate::suspicious_login::{Check, Reason};
 
 let check = <dyn Check>::from_fn("vpn_exit", 15, |ctx| {
     if ctx.attempt.ip.starts_with("10.") {

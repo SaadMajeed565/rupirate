@@ -16,8 +16,21 @@ You point it at a site, it crawls the pages, and you get ranked results with sni
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["site_search"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features site_search
+```
+
+Examples use the facade paths (`rupirate::site_search::`). If you installed the crate directly, use `rupirate_site_search::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-site-search = "0.1.0"
+rupirate-site-search = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -31,16 +44,17 @@ Register the provider in `src/app.rs`:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_site_search::SiteSearchServiceProvider);
+    providers.add(rupirate::site_search::SiteSearchServiceProvider);
 })
 ```
 
 No migration is needed. The index lives in memory; use `site-search:save` and `site-search:load` to persist it across restarts.
 
 ## Quick Start
+The examples below use the rupirate facade, the recommended way to use this package.
 
 ```rust
-use rupirate_site_search::{CrawlConfig, Document, SiteSearch};
+use rupirate::site_search::{CrawlConfig, Document, SiteSearch};
 
 // Index documents by hand:
 let search = SiteSearch::new();

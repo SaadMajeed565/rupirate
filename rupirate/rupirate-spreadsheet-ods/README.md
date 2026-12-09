@@ -22,8 +22,21 @@ no database: depend on it from any Rust app.
 ## Install
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["spreadsheet_ods"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features spreadsheet_ods
+```
+
+Examples use the facade paths (`rupirate::spreadsheet_ods::`). If you installed the crate directly, use `rupirate_spreadsheet_ods::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-spreadsheet-ods = "0.1.0"
+rupirate-spreadsheet-ods = "0.1.4"
 ```
 
 Or, from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -36,9 +49,10 @@ rupirate-spreadsheet-ods = { path = "../rupirate-spreadsheet-ods" }
 No provider registration, no config, and no migration are needed.
 
 ## Quick Start
+The examples below use the rupirate facade, the recommended way to use this package.
 
 ```rust
-use rupirate_spreadsheet_ods::{Cell, Ods};
+use rupirate::spreadsheet_ods::{Cell, Ods};
 
 let rows = vec![
     vec!["name".to_string(), "age".to_string()],

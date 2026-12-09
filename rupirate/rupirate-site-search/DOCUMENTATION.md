@@ -31,27 +31,41 @@ The package keeps one in-memory inverted index per process. It has four parts yo
 
 ## Installation
 
-You add the crate and register its provider.
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["site_search"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features site_search
+```
+
+Examples use the facade paths (`rupirate::site_search::`). If you installed the crate directly, use `rupirate_site_search::` instead.
 
 ```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-site-search = "0.1.0"
+rupirate-site-search = "0.1.3"
 ```
+
+Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_site_search::SiteSearchServiceProvider);
+    providers.add(rupirate::site_search::SiteSearchServiceProvider);
 })
 ```
 
 No migration is needed. The provider also registers a `GET /search` route, described in [HTTP search route](#http-search-route).
 
 ## Getting Started
+The examples below use the rupirate facade, the recommended way to use this package.
 
 You resolve the `SiteSearch` service and index something, then search it.
 
 ```rust
-use rupirate_site_search::{Document, SiteSearch};
+use rupirate::site_search::{Document, SiteSearch};
 
 let search = SiteSearch::new();
 search.index(Document::new("post-1", "Hello World", "The body.", "/posts/1").kind("post"));
@@ -65,7 +79,7 @@ You get a list of hits, best first. Each hit carries the document, a score, and 
 You index documents with `SiteSearch` in `src/search.rs`. A document has an id, a title, body text, a URL, and a kind.
 
 ```rust
-use rupirate_site_search::{Document, SiteSearch};
+use rupirate::site_search::{Document, SiteSearch};
 
 let search = SiteSearch::new();
 search.index(Document::new("post-1", "Hello World", "The body.", "/posts/1").kind("post"));
@@ -142,7 +156,7 @@ The kind is the free-form string you set with `Document::kind`. Crawled pages al
 You crawl a site with `CrawlConfig` and `SiteSearch::crawl` in `src/crawl.rs`. The crawl runs on the `rupirate-crawler` crate, so SSRF protection, `robots.txt`, politeness delays, and redirect checks come from there.
 
 ```rust
-use rupirate_site_search::{CrawlConfig, SiteSearch};
+use rupirate::site_search::{CrawlConfig, SiteSearch};
 
 let search = SiteSearch::new();
 let outcome = search.crawl(&CrawlConfig::new("https://example.com/blog")?)?;
@@ -156,7 +170,7 @@ The outcome reports pages crawled, pages indexed, pages skipped, pages failed, a
 A profile names a site and remembers how to crawl it. You create one with `SearchProfile::new(name, url)`, or with the command below. Names are lowercase slugs: `[a-z0-9][a-z0-9_-]*`, at most 64 characters.
 
 ```rust
-use rupirate_site_search::SearchProfile;
+use rupirate::site_search::SearchProfile;
 
 let profile = SearchProfile::new("blog", "https://example.com/blog")?;
 search.register_profile(profile)?;
@@ -238,7 +252,7 @@ search.index(doc);
 You add heading entries with `SectionEntry`, from `src/search.rs`. An entry has an anchor, a heading level, heading text, and the text under the heading.
 
 ```rust
-use rupirate_site_search::{Document, SectionEntry};
+use rupirate::site_search::{Document, SectionEntry};
 
 let doc = Document::new("guide-1", "Guide", "Intro text.", "/guide")
     .entry(SectionEntry::new("install", 2, "Installation").text("Run the installer."));
@@ -303,7 +317,7 @@ The framework ships its own search module (`laravel::search`). It is model-bound
 
 This package is page-bound and document-bound instead. It crawls rendered HTML pages, indexes arbitrary documents that are not models, and serves a public JSON search route. It adds what the framework search does not have: crawling, HTML extraction, snippets, profiles, and the route.
 
-Two names collide, so do not mix them up: `rupirate_site_search::Searchable` is this crate's trait for turning a value into a `Document`, while `laravel::search::Searchable` is the framework trait for searchable models. They are different traits.
+Two names collide, so do not mix them up: `rupirate::site_search::Searchable` is this crate's trait for turning a value into a `Document`, while `laravel::search::Searchable` is the framework trait for searchable models. They are different traits.
 
 ## Configuration
 

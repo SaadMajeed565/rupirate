@@ -1,6 +1,18 @@
 # Changelog
 
+## 0.1.3 — 2026-12-08
+
+- Docs only: all code examples now use the facade paths (`rupirate::simple_excel::`); the import-path note now says direct installs use `rupirate_simple_excel::`.
+
 All notable changes to `rupirate-simple-excel` will be documented in this file.
+
+## [0.1.2] - 2026-12-08
+
+- Docs only: DOCUMENTATION.md now shows the facade install instructions first, matching the README. The direct install snippets now say 0.1.2.
+
+## [0.1.1] - 2026-12-08
+
+- Docs only: README now shows the facade install instructions.
 
 ## [0.1.0] - 2026-12-08
 

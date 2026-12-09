@@ -54,11 +54,22 @@ You run a blog at `https://example.com`. It has a home page, an about page, a pr
 
 ## Installation
 
-Add the crate to your `Cargo.toml`:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["sitemap"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features sitemap
+```
+
+Examples use the facade paths (`rupirate::sitemap::`). If you installed the crate directly, use `rupirate_sitemap::` instead.
 
 ```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-sitemap = "0.1.0"
+rupirate-sitemap = "0.1.3"
 ```
 
 Or depend on a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -72,18 +83,19 @@ Register the provider in your application setup:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_sitemap::SitemapServiceProvider);
+    providers.add(rupirate::sitemap::SitemapServiceProvider);
 })
 ```
 
 The provider registers the `Sitemap`, `SitemapIndex`, and `SitemapGenerator` services, the `GET /sitemap.xml` route, and the `sitemap:generate` command. The provider lives in `src/provider.rs`.
 
 ## Getting Started
+The examples below use the rupirate facade, the recommended way to use this package.
 
 You build a sitemap for the blog and render it as XML:
 
 ```rust
-use rupirate_sitemap::{Changefreq, Sitemap, Url};
+use rupirate::sitemap::{Changefreq, Sitemap, Url};
 
 let sitemap = Sitemap::new("https://example.com")
     .add_url("/")
@@ -112,7 +124,7 @@ The sitemap is now served at `GET /sitemap.xml`, because the shared `Sitemap` se
 You add URLs three ways: one at a time, by path, or in bulk. `add` takes a full `Url` and returns `self`, so you chain calls. `add_url` takes a path relative to the base URL. `add_all` takes any iterator of `Url` values.
 
 ```rust
-use rupirate_sitemap::{Sitemap, Url};
+use rupirate::sitemap::{Sitemap, Url};
 
 let sitemap = Sitemap::new("https://example.com")
     .add_url("/")
@@ -143,7 +155,7 @@ Cloning a `Sitemap` is cheap, and clones share the same URL list. The settings (
 A `Url` carries the fields search engines read. You set them with builder methods, and each one is optional.
 
 ```rust
-use rupirate_sitemap::{Changefreq, Url};
+use rupirate::sitemap::{Changefreq, Url};
 
 let url = Url::new("https://example.com/blog/hello-world")
     .lastmod("2026-12-01")
@@ -171,7 +183,7 @@ assert_eq!(url.segment(1).as_deref(), Some("blog"));
 You tell search engines about translated versions of a page with `add_alternate`, which renders an `<xhtml:link rel="alternate">` tag.
 
 ```rust
-use rupirate_sitemap::Url;
+use rupirate::sitemap::Url;
 
 let url = Url::new("https://example.com/blog/hello-world")
     .add_alternate("https://example.com/nl/blog/hallo-wereld", "nl")
@@ -185,7 +197,7 @@ Each alternate needs a URL and a locale, such as `nl`, `fr`, or `x-default` for 
 You attach Google image metadata with `add_image`. Only `loc` is required; the other fields are omitted when they are empty.
 
 ```rust
-use rupirate_sitemap::{tags::Image, Url};
+use rupirate::sitemap::{tags::Image, Url};
 
 let url = Url::new("https://example.com/blog/hello-world")
     .add_image(
@@ -204,7 +216,7 @@ The image renders as `<image:image>` with `<image:loc>`, `<image:caption>`, `<im
 You attach Google video metadata with `add_video`. A video needs a thumbnail, a title, and a description, plus either a content location or a player location.
 
 ```rust
-use rupirate_sitemap::{tags::{Video, VIDEO_OPTION_YES, VIDEO_PLATFORM_MOBILE}, Url};
+use rupirate::sitemap::{tags::{Video, VIDEO_OPTION_YES, VIDEO_PLATFORM_MOBILE}, Url};
 
 let url = Url::new("https://example.com/blog/hello-world")
     .add_video(
@@ -229,7 +241,7 @@ The constants in `src/tags.rs` cover the common values: `VIDEO_OPTION_YES` and `
 You attach Google News metadata with `add_news`. A news entry needs a publication name, a language, a title, and a publication date.
 
 ```rust
-use rupirate_sitemap::{tags::{News, NEWS_ACCESS_SUBSCRIPTION}, Url};
+use rupirate::sitemap::{tags::{News, NEWS_ACCESS_SUBSCRIPTION}, Url};
 
 let url = Url::new("https://example.com/blog/hello-world")
     .add_news(
@@ -246,7 +258,7 @@ The entry renders as `<news:news>` with a `<news:publication>` (name and languag
 You add free-form extension tags with `add_custom_tag`. The name must be a valid XML element name, or rendering fails.
 
 ```rust
-use rupirate_sitemap::Url;
+use rupirate::sitemap::Url;
 
 let url = Url::new("https://example.com/blog/hello-world")
     .add_custom_tag("changefreq_note", "often");
@@ -273,7 +285,7 @@ The sitemap now renders `/about`, `/blog/hello-world`, `/blog/rust-notes`, in th
 You let a model add itself with the `Sitemapable` trait, mirroring upstream `toSitemapTag()`. A model returns one URL, one location string, or several tags at once.
 
 ```rust
-use rupirate_sitemap::{Sitemap, SitemapTag, Sitemapable, Url};
+use rupirate::sitemap::{Sitemap, SitemapTag, Sitemapable, Url};
 
 struct Post {
     slug: String,
@@ -364,7 +376,7 @@ The stylesheet is propagated to chunk sitemaps and the generated index when the 
 You build a `<sitemapindex>` when the site has several sitemap files, for example one per section.
 
 ```rust
-use rupirate_sitemap::SitemapIndex;
+use rupirate::sitemap::SitemapIndex;
 
 let index = SitemapIndex::new()
     .add("https://example.com/sitemap-posts.xml", Some("2026-12-01".into()))
@@ -427,7 +439,7 @@ You crawl the blog instead of listing its URLs by hand. The crawler starts at th
 
 ```rust
 let sitemap = Sitemap::new("https://example.com");
-let report = rupirate_sitemap::crawl(&sitemap, 200).await;
+let report = rupirate::sitemap::crawl(&sitemap, 200).await;
 ```
 
 `crawl` stops after 200 fetches. Non-HTML responses and asset links (images, stylesheets, scripts, PDFs, archives) are skipped without a fetch error, and a page that fails to fetch is counted and skipped, never fatal. The crawler runs inside the application context (a request, a command, or `Application::scope`), because the framework HTTP client panics outside it.
@@ -435,7 +447,7 @@ let report = rupirate_sitemap::crawl(&sitemap, 200).await;
 For full control you use `crawl_with_options` with a `CrawlOptions` value:
 
 ```rust
-use rupirate_sitemap::crawler::{crawl_with_options, CrawlOptions};
+use rupirate::sitemap::crawler::{crawl_with_options, CrawlOptions};
 
 let options = CrawlOptions::new()
     .max_pages(200)
@@ -454,7 +466,7 @@ The defaults are 200 pages, no depth limit (`0`), 10 concurrent requests (upstre
 `SitemapGenerator` is the crawl-first builder, in the style of upstream `SitemapGenerator`. You create one for a URL, configure it, then crawl or write.
 
 ```rust
-use rupirate_sitemap::SitemapGenerator;
+use rupirate::sitemap::SitemapGenerator;
 
 let generator = SitemapGenerator::create("https://example.com")
     .set_concurrency(5)
@@ -489,7 +501,7 @@ let options = CrawlOptions::new()
 A `CrawlProfile` replaces the same-host rule entirely, so it can allow subdomains or other hosts:
 
 ```rust
-use rupirate_sitemap::CrawlProfile;
+use rupirate::sitemap::CrawlProfile;
 
 struct SubdomainProfile;
 
@@ -534,7 +546,7 @@ Relative links resolve against the page URL, or against `<base href>` when the p
 Every crawl returns a `CrawlReport` with four counts:
 
 ```rust
-let report = rupirate_sitemap::crawl(&sitemap, 200).await;
+let report = rupirate::sitemap::crawl(&sitemap, 200).await;
 println!("visited: {}", report.visited);
 println!("found: {}", report.found);
 println!("failed: {}", report.failed);

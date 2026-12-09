@@ -16,8 +16,21 @@ You build a sitemap by hand or by crawling your site, and serve it at `GET /site
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["sitemap"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features sitemap
+```
+
+Examples use the facade paths (`rupirate::sitemap::`). If you installed the crate directly, use `rupirate_sitemap::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-sitemap = "0.1.0"
+rupirate-sitemap = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -31,14 +44,15 @@ Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_sitemap::SitemapServiceProvider);
+    providers.add(rupirate::sitemap::SitemapServiceProvider);
 })
 ```
 
 ## Quick Start
+The examples below use the rupirate facade, the recommended way to use this package.
 
 ```rust
-use rupirate_sitemap::{Changefreq, Sitemap, Url};
+use rupirate::sitemap::{Changefreq, Sitemap, Url};
 
 let sitemap = Sitemap::new("https://example.com")
     .add_url("/")
@@ -52,7 +66,7 @@ let xml = sitemap.to_xml()?;
 sitemap.save(None)?; // writes the configured path
 ```
 
-The sitemap is now served at `GET /sitemap.xml`. To crawl the site instead of listing URLs by hand, call `rupirate_sitemap::crawl(&sitemap, 200).await` before you save.
+The sitemap is now served at `GET /sitemap.xml`. To crawl the site instead of listing URLs by hand, call `rupirate::sitemap::crawl(&sitemap, 200).await` before you save.
 
 ## Configuration
 

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.3 — 2026-12-08
+
+Docs only, no code changed. README.md and DOCUMENTATION.md examples now use
+the facade import paths (`rupirate::sanctum::`), with the import-path note
+flipped and the facade recommendation line added. The direct install snippets
+now say 0.3.3.
+
+## 0.3.2 - 2026-12-08
+
+Docs only, no code changed. DOCUMENTATION.md now shows the facade install instructions first (`cargo add rupirate --features sanctum`), matching the README. The direct install snippets now say 0.3.2.
+
+## 0.3.1 - 2026-12-08
+
+Docs only, no code changed. README now shows the facade install
+instructions (`cargo add rupirate --features sanctum`). The direct install
+snippets now say 0.3.1.
+
 ## 0.3.0 - 2026-12-07
 
 Laravel Rust 0.2 support: the framework pin moves 0.1 to 0.2 and the

@@ -31,11 +31,22 @@ The running example in this guide is a people file. It has a header row with `na
 
 ## Installation
 
-Add the crate to your `Cargo.toml`:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["simple_excel"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features simple_excel
+```
+
+Examples use the facade paths (`rupirate::simple_excel::`). If you installed the crate directly, use `rupirate_simple_excel::` instead.
 
 ```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-simple-excel = "0.1.0"
+rupirate-simple-excel = "0.1.3"
 ```
 
 Or, from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -48,9 +59,10 @@ rupirate-simple-excel = { path = "../rupirate-simple-excel" }
 This crate is framework-agnostic. It has no service provider, no config, and no database, so there is nothing to register and nothing to migrate.
 
 ## Getting Started
+The examples below use the rupirate facade, the recommended way to use this package.
 
 ```rust
-use rupirate_simple_excel::{SimpleExcelReader, SimpleExcelWriter};
+use rupirate::simple_excel::{SimpleExcelReader, SimpleExcelWriter};
 
 SimpleExcelWriter::create("people.csv")
     .add_row_map([("name", "Ada"), ("age", "36"), ("city", "London")])
@@ -72,7 +84,7 @@ You write the people with the writer and read them back with the reader. The fir
 Source: `src/lib.rs`.
 
 ```rust
-use rupirate_simple_excel::{Sheet, SimpleExcel};
+use rupirate::simple_excel::{Sheet, SimpleExcel};
 
 let written = Sheet::new(
     "People",
@@ -114,7 +126,7 @@ Excel date cells come back as their serial numbers, days since 1899-12-30, not a
 Source: `src/reader.rs`.
 
 ```rust
-use rupirate_simple_excel::SimpleExcelReader;
+use rupirate::simple_excel::SimpleExcelReader;
 
 let rows = SimpleExcelReader::create("people.csv")
     .trim_header_row()
@@ -150,7 +162,7 @@ assert_eq!(rows[0]["name"], "Ada");
 Source: `src/reader.rs`.
 
 ```rust
-use rupirate_simple_excel::SimpleExcelReader;
+use rupirate::simple_excel::SimpleExcelReader;
 
 let mut rows = SimpleExcelReader::create("people.csv").rows_lazy().unwrap();
 for row in rows.by_ref() {
@@ -173,7 +185,7 @@ Blank lines in a CSV file are skipped by the CSV parser and never appear as rows
 Source: `src/reader.rs`.
 
 ```rust
-use rupirate_simple_excel::{SimpleExcelReader, SimpleExcelWriter};
+use rupirate::simple_excel::{SimpleExcelReader, SimpleExcelWriter};
 
 SimpleExcelWriter::create("people.xlsx")
     .add_row(["name", "age"])
@@ -202,7 +214,7 @@ let cities = SimpleExcelReader::create("people.xlsx")
 Source: `src/lib.rs`.
 
 ```rust
-use rupirate_simple_excel::{Sheet, SimpleExcel};
+use rupirate::simple_excel::{Sheet, SimpleExcel};
 
 let sheet = Sheet::new(
     "People",
@@ -235,7 +247,7 @@ Sheet names follow Excel's rules: 1 to 31 characters, no `[ ] : * ? / \` charact
 Source: `src/writer.rs`.
 
 ```rust
-use rupirate_simple_excel::SimpleExcelWriter;
+use rupirate::simple_excel::SimpleExcelWriter;
 
 SimpleExcelWriter::create("people.xlsx")
     .set_header_bold(true)
@@ -269,7 +281,7 @@ SimpleExcelWriter::create("people.xlsx")
 Source: `src/writer.rs`.
 
 ```rust
-use rupirate_simple_excel::SimpleExcelWriter;
+use rupirate::simple_excel::SimpleExcelWriter;
 
 SimpleExcelWriter::create("people.xlsx")
     .add_row(["name", "age"])
@@ -288,7 +300,7 @@ SimpleExcelWriter::create("people.xlsx")
 Source: `src/writer.rs`.
 
 ```rust
-use rupirate_simple_excel::SimpleExcelWriter;
+use rupirate::simple_excel::SimpleExcelWriter;
 
 let bytes: Vec<u8> = SimpleExcelWriter::create("people.csv")
     .add_row(["name", "age"])
@@ -304,7 +316,7 @@ let bytes: Vec<u8> = SimpleExcelWriter::create("people.csv")
 Source: `src/sheet.rs`.
 
 ```rust
-use rupirate_simple_excel::Sheet;
+use rupirate::simple_excel::Sheet;
 
 let sheet = Sheet::new(
     "People",
@@ -324,7 +336,7 @@ assert_eq!(maps[0]["name"], "Ada");
 Source: `src/reader.rs`.
 
 ```rust
-use rupirate_simple_excel::{ReadLimits, SimpleExcelReader, SimpleExcelWriter};
+use rupirate::simple_excel::{ReadLimits, SimpleExcelReader, SimpleExcelWriter};
 
 SimpleExcelWriter::create("upload.xlsx")
     .add_row(["name", "age", "city"])
@@ -364,7 +376,7 @@ The reader never extracts zip entries to disk. It reads entries by name into mem
 Source: `src/writer.rs`.
 
 ```rust
-use rupirate_simple_excel::escape_csv_formula;
+use rupirate::simple_excel::escape_csv_formula;
 
 assert_eq!(escape_csv_formula("=2+5"), "'=2+5");
 assert_eq!(escape_csv_formula("-42"), "-42");

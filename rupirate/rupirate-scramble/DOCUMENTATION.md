@@ -71,11 +71,22 @@ routing.api(|route| {
 
 ## Installation
 
-Add the crate to your `Cargo.toml`.
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["scramble"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features scramble
+```
+
+Examples use the facade paths (`rupirate::scramble::`). If you installed the crate directly, use `rupirate_scramble::` instead.
 
 ```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-scramble = "0.1.0"
+rupirate-scramble = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -89,18 +100,19 @@ Register the provider in `src/app.rs` (see `src/provider.rs`).
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_scramble::ScrambleServiceProvider);
+    providers.add(rupirate::scramble::ScrambleServiceProvider);
 })
 ```
 
 The provider registers the `Scramble` service, the `scramble:export` command, and the live docs routes. It needs no migration and no database.
 
 ## Getting Started
+The examples below use the rupirate facade, the recommended way to use this package.
 
 Register metadata for one handler, then export the document.
 
 ```rust
-use rupirate_scramble::{Operation, Scramble};
+use rupirate::scramble::{Operation, Scramble};
 
 app.resolve::<Scramble>().await.operation(
     "app::http::handlers::users::store",
@@ -152,7 +164,7 @@ Every operation id in the document is unique. A custom id you register twice bec
 `src/document.rs` defines `Operation`, the builder you register per handler. Every method returns the operation, so you chain them.
 
 ```rust
-use rupirate_scramble::Operation;
+use rupirate::scramble::Operation;
 
 Operation::new()
     .summary("Create a user")
@@ -201,7 +213,7 @@ An operation with no responses at all gets a default `200` response with the des
 `Parameter::query::<T>(name)` adds one query parameter whose schema comes from a `schemars` type. It is optional unless you mark it required.
 
 ```rust
-use rupirate_scramble::document::Parameter;
+use rupirate::scramble::document::Parameter;
 
 Operation::new()
     .summary("List users")
@@ -317,7 +329,7 @@ The live routes serve a snapshot, not a document generated per request. Laravel 
 
 ```rust
 let app = Application::configure().with_providers(|providers| {
-    providers.add(rupirate_scramble::ScrambleServiceProvider);
+    providers.add(rupirate::scramble::ScrambleServiceProvider);
 }).create();
 app.resolve::<Scramble>().await.snapshot(&app);
 app.run()
@@ -337,8 +349,8 @@ Register the handlers on your own paths instead of the provider's defaults. The 
 
 ```rust
 routing.routes(|route| {
-    route.get("/api/openapi.json", rupirate_scramble::handlers::api_json);
-    route.get("/api/docs", rupirate_scramble::handlers::api_docs);
+    route.get("/api/openapi.json", rupirate::scramble::handlers::api_json);
+    route.get("/api/docs", rupirate::scramble::handlers::api_docs);
 });
 ```
 

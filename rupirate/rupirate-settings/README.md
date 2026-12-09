@@ -24,8 +24,21 @@ Spatie or Laravel.
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["settings"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features settings
+```
+
+Examples use the facade paths (`rupirate::settings::`). If you installed the crate directly, use `rupirate_settings::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-settings = "0.1.0"
+rupirate-settings = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -39,7 +52,7 @@ Register the provider in `src/app.rs`:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_settings::SettingsServiceProvider);
+    providers.add(rupirate::settings::SettingsServiceProvider);
 })
 ```
 
@@ -48,10 +61,11 @@ create the `settings` table (`id`, `key` unique, `value` as JSON text,
 `locked` as a boolean).
 
 ## Quick Start
+The examples below use the rupirate facade, the recommended way to use this package.
 
 ```rust
 use laravel::container::Inject;
-use rupirate_settings::{Settings, SettingsGroup};
+use rupirate::settings::{Settings, SettingsGroup};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Default)]

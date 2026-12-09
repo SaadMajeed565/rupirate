@@ -52,11 +52,22 @@ This guide uses one example throughout: a notes API. Its user is Ada, with id `4
 
 ## Installation
 
-Add the crate to your `Cargo.toml`. From crates.io:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["sanctum"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features sanctum
+```
+
+Examples use the facade paths (`rupirate::sanctum::`). If you installed the crate directly, use `rupirate_sanctum::` instead.
 
 ```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-sanctum = "0.3.0"
+rupirate-sanctum = "0.3.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -74,7 +85,7 @@ Register the provider in your application. The provider lives in `src/provider.r
 use laravel::Application;
 
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_sanctum::SanctumServiceProvider);
+    providers.add(rupirate::sanctum::SanctumServiceProvider);
 });
 ```
 
@@ -94,6 +105,7 @@ The package ships 2 migration files:
 The table columns are `id`, `tokenable_type`, `tokenable_id`, `name`, `token` (unique), `abilities`, `last_used_at`, `expires_at`, `created_at`, and `updated_at`. The framework's migrations are forward only, so there is no down migration.
 
 ## Getting Started
+The examples below use the rupirate facade, the recommended way to use this package.
 
 This section builds the notes API in one pass. The app has a `User` model. Ada creates a token, then calls the API with it.
 
@@ -123,7 +135,7 @@ Next, register the guard as a service. The guard lives in `src/guard.rs`. The pr
 
 ```rust
 use laravel::Application;
-use rupirate_sanctum::SanctumGuard;
+use rupirate::sanctum::SanctumGuard;
 
 Application::configure()
     .with_services(|services| {
@@ -140,7 +152,7 @@ use laravel::auth::Authenticated;
 use laravel::container::Inject;
 use laravel::http::Json;
 use laravel::prelude::*;
-use rupirate_sanctum::Sanctum;
+use rupirate::sanctum::Sanctum;
 use serde_json::json;
 
 pub async fn create_token(
@@ -161,7 +173,7 @@ Now protect a route. The guard checks the token. The abilities middleware checks
 ```rust
 use laravel::auth::{Authenticate, Authenticated};
 use laravel::prelude::*;
-use rupirate_sanctum::{CheckAbilities, SanctumGuard};
+use rupirate::sanctum::{CheckAbilities, SanctumGuard};
 
 pub fn routes(route: &mut Router) {
     route
@@ -451,7 +463,7 @@ The flow has four parts:
 
 ```rust
 use laravel::cookie::EncryptCookies;
-use rupirate_sanctum::EnsureFrontendRequestsAreStateful;
+use rupirate::sanctum::EnsureFrontendRequestsAreStateful;
 
 routing.api(|route| {
     route
@@ -537,7 +549,7 @@ A successful bearer-token authentication fires a `TokenAuthenticated` event. The
 
 ```rust
 use laravel::event::Event;
-use rupirate_sanctum::TokenAuthenticated;
+use rupirate::sanctum::TokenAuthenticated;
 
 async fn on_token_authenticated(event: Event<TokenAuthenticated>) {
     // e.g. record the token's last-seen IP, or alert on a new device.

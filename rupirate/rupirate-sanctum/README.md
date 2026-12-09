@@ -17,8 +17,21 @@ Sanctum gives your Laravel Rust app personal access tokens with abilities and ex
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["sanctum"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features sanctum
+```
+
+Examples use the facade paths (`rupirate::sanctum::`). If you installed the crate directly, use `rupirate_sanctum::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-sanctum = "0.3.0"
+rupirate-sanctum = "0.3.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -34,17 +47,18 @@ Register the provider:
 use laravel::Application;
 
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_sanctum::SanctumServiceProvider);
+    providers.add(rupirate::sanctum::SanctumServiceProvider);
 });
 ```
 
 Then run `migrate` once. The package ships 2 migration files.
 
 ## Quick Start
+The examples below use the rupirate facade, the recommended way to use this package.
 
 ```rust
 use laravel::auth::Authenticate;
-use rupirate_sanctum::{CheckAbilities, Sanctum, SanctumGuard};
+use rupirate::sanctum::{CheckAbilities, Sanctum, SanctumGuard};
 
 let sanctum = app.resolve::<Sanctum>().await;
 let created = sanctum

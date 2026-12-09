@@ -20,8 +20,21 @@ It also loads certificates from files and strings, so you can inspect a certific
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["ssl_certificate"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features ssl_certificate
+```
+
+Examples use the facade paths (`rupirate::ssl_certificate::`). If you installed the crate directly, use `rupirate_ssl_certificate::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-ssl-certificate = "0.1.0"
+rupirate-ssl-certificate = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -32,9 +45,10 @@ rupirate-ssl-certificate = { path = "../rupirate-ssl-certificate" }
 ```
 
 ## Quick Start
+The examples below use the rupirate facade, the recommended way to use this package.
 
 ```rust
-use rupirate_ssl_certificate::SslCertificate;
+use rupirate::ssl_certificate::SslCertificate;
 
 let cert = SslCertificate::for_host("example.com").unwrap();
 

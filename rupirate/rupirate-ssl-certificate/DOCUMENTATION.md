@@ -32,7 +32,7 @@ The crate has three pieces. `SslCertificate` is the simple entry point for one c
 The running example in this guide checks `example.com`. You fetch its certificate, read the expiry, and confirm it covers the domain.
 
 ```rust
-use rupirate_ssl_certificate::SslCertificate;
+use rupirate::ssl_certificate::SslCertificate;
 
 let cert = SslCertificate::for_host("example.com").unwrap();
 assert!(cert.is_valid());
@@ -41,11 +41,22 @@ assert!(cert.matches_domain("example.com"));
 
 ## Installation
 
-Add the crate to your `Cargo.toml`:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["ssl_certificate"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features ssl_certificate
+```
+
+Examples use the facade paths (`rupirate::ssl_certificate::`). If you installed the crate directly, use `rupirate_ssl_certificate::` instead.
 
 ```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-ssl-certificate = "0.1.0"
+rupirate-ssl-certificate = "0.1.3"
 ```
 
 Or depend on a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -58,11 +69,12 @@ rupirate-ssl-certificate = { path = "../rupirate-ssl-certificate" }
 The crate is framework agnostic plain Rust. It has no Laravel Rust dependency, no service provider, and nothing to migrate. It works in any Rust program, including a binary that only checks certificates.
 
 ## Getting Started
+The examples below use the rupirate facade, the recommended way to use this package.
 
 The one call most programs need is `SslCertificate::for_host`. It connects to port 443, verifies the chain and the host name against the Mozilla roots, and returns the leaf certificate.
 
 ```rust
-use rupirate_ssl_certificate::SslCertificate;
+use rupirate::ssl_certificate::SslCertificate;
 
 let cert = SslCertificate::for_host("example.com").unwrap();
 
@@ -82,7 +94,7 @@ All fetching code lives in `src/lib.rs`, on `SslCertificate` and `Downloader`.
 ### Fetching by host
 
 ```rust
-use rupirate_ssl_certificate::SslCertificate;
+use rupirate::ssl_certificate::SslCertificate;
 
 // Port 443.
 let cert = SslCertificate::for_host("example.com").unwrap();
@@ -98,7 +110,7 @@ A trailing dot on the host is ignored, so `example.com.` fetches the same certif
 ### Fetching by URL
 
 ```rust
-use rupirate_ssl_certificate::SslCertificate;
+use rupirate::ssl_certificate::SslCertificate;
 
 let cert = SslCertificate::for_url("https://example.com:8443/some/path").unwrap();
 ```
@@ -110,7 +122,7 @@ let cert = SslCertificate::for_url("https://example.com:8443/some/path").unwrap(
 `Downloader` in `src/lib.rs` is the builder behind `SslCertificate`. You start one with `SslCertificate::download()` or `Downloader::new()`, tune it, and fetch.
 
 ```rust
-use rupirate_ssl_certificate::SslCertificate;
+use rupirate::ssl_certificate::SslCertificate;
 
 let cert = SslCertificate::download()
     .timeout(std::time::Duration::from_secs(5))
@@ -123,7 +135,7 @@ The defaults are a 10 second timeout, verification on, and the Mozilla roots. `D
 ### Timeouts
 
 ```rust
-use rupirate_ssl_certificate::SslCertificate;
+use rupirate::ssl_certificate::SslCertificate;
 use std::time::Duration;
 
 let cert = SslCertificate::download()
@@ -137,7 +149,7 @@ The timeout bounds the TCP connect, every read, and every write. Values under 1 
 ### Turning verification off
 
 ```rust
-use rupirate_ssl_certificate::SslCertificate;
+use rupirate::ssl_certificate::SslCertificate;
 
 let cert = SslCertificate::download()
     .verify(false)
@@ -155,7 +167,7 @@ With verification off, the handshake accepts any certificate, including expired 
 ### Trusting a private CA
 
 ```rust
-use rupirate_ssl_certificate::SslCertificate;
+use rupirate::ssl_certificate::SslCertificate;
 
 let ca_pem = std::fs::read("ca.pem").unwrap();
 let cert = SslCertificate::download()
@@ -169,7 +181,7 @@ let cert = SslCertificate::download()
 ## Downloading the Chain
 
 ```rust
-use rupirate_ssl_certificate::SslCertificate;
+use rupirate::ssl_certificate::SslCertificate;
 
 let chain = SslCertificate::download_chain("example.com").unwrap();
 let leaf = &chain[0];
@@ -187,7 +199,7 @@ You load a certificate without any network access when you already have the byte
 ### Loading from a file
 
 ```rust
-use rupirate_ssl_certificate::Certificate;
+use rupirate::ssl_certificate::Certificate;
 use std::path::Path;
 
 let cert = Certificate::from_file(Path::new("cert.pem")).unwrap();
@@ -199,7 +211,7 @@ assert!(cert.is_valid());
 ### Loading from PEM or DER
 
 ```rust
-use rupirate_ssl_certificate::Certificate;
+use rupirate::ssl_certificate::Certificate;
 
 let pem = std::fs::read("cert.pem").unwrap();
 let cert = Certificate::from_pem(&pem).unwrap();
@@ -223,7 +235,7 @@ let all = Certificate::all_from_pem(&pem).unwrap();
 ## Validity Checks
 
 ```rust
-use rupirate_ssl_certificate::SslCertificate;
+use rupirate::ssl_certificate::SslCertificate;
 
 let cert = SslCertificate::for_host("example.com").unwrap();
 
@@ -249,7 +261,7 @@ The checks on `Certificate` are:
 ## Domain Coverage
 
 ```rust
-use rupirate_ssl_certificate::SslCertificate;
+use rupirate::ssl_certificate::SslCertificate;
 
 let cert = SslCertificate::for_host("example.com").unwrap();
 
@@ -269,7 +281,7 @@ assert!(cert.additional_domains().contains(&"www.example.com".to_string()));
 ## Certificate Details
 
 ```rust
-use rupirate_ssl_certificate::SslCertificate;
+use rupirate::ssl_certificate::SslCertificate;
 
 let cert = SslCertificate::for_host("example.com").unwrap();
 
@@ -309,7 +321,7 @@ The fingerprints are digests of the DER bytes, for display and change detection.
 ## Exporting a Certificate
 
 ```rust
-use rupirate_ssl_certificate::SslCertificate;
+use rupirate::ssl_certificate::SslCertificate;
 
 let cert = SslCertificate::for_host("example.com").unwrap();
 

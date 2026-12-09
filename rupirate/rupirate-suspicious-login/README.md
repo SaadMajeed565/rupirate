@@ -28,18 +28,29 @@ with Spatie.
 
 ## Installation
 
-Add the crate:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["suspicious_login"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features suspicious_login
+```
+
+Examples use the facade paths (`rupirate::suspicious_login::`). If you installed the crate directly, use `rupirate_suspicious_login::` instead.
 
 ```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-suspicious-login = "0.1.0"
+rupirate-suspicious-login = "0.1.3"
 ```
 
 Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_suspicious_login::SuspiciousLoginServiceProvider);
+    providers.add(rupirate::suspicious_login::SuspiciousLoginServiceProvider);
 })
 ```
 
@@ -50,12 +61,13 @@ laravel migrate
 ```
 
 ## Quick Start
+The examples below use the rupirate facade, the recommended way to use this package.
 
 Score a login in your login handler, after the credentials check
 out:
 
 ```rust
-use rupirate_suspicious_login::{
+use rupirate::suspicious_login::{
     LoginContext, LoginOptions, SuspiciousLoginMonitor,
 };
 

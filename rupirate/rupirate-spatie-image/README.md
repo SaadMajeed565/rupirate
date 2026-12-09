@@ -18,8 +18,21 @@ Load an image, chain transformations on it, and save it back. It is inspired by 
 ## Installation
 
 ```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["spatie_image"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features spatie_image
+```
+
+Examples use the facade paths (`rupirate::spatie_image::`). If you installed the crate directly, use `rupirate_spatie_image::` instead.
+
+```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-spatie-image = "0.1.0"
+rupirate-spatie-image = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -30,14 +43,15 @@ rupirate-spatie-image = { path = "../rupirate-spatie-image" }
 ```
 
 ## Quick Start
+The examples below use the rupirate facade, the recommended way to use this package.
 
 ```rust
-use rupirate_spatie_image::{AlignPosition, Image};
+use rupirate::spatie_image::{AlignPosition, Image};
 
 let logo = Image::load("logo.png").unwrap();
 Image::load("photo.jpg")
     .unwrap()
-    .fit_mode(rupirate_spatie_image::Fit::Crop, 800, 600)
+    .fit_mode(rupirate::spatie_image::Fit::Crop, 800, 600)
     .watermark_position(&logo, AlignPosition::BottomRight)
     .quality(85)
     .save("photo-web.jpg")
@@ -50,7 +64,7 @@ bottom right corner, and the result is saved as a JPEG.
 You can also work fully in memory, with bytes in and bytes out:
 
 ```rust
-use rupirate_spatie_image::{Format, Image};
+use rupirate::spatie_image::{Format, Image};
 
 let bytes: &[u8] = &std::fs::read("photo.jpg").unwrap();
 let thumb = Image::from_bytes(bytes)

@@ -63,11 +63,22 @@ The running example through this guide is a shop product photo. You load `photo.
 
 ## Installation
 
-Add the crate to your `Cargo.toml`:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["spatie_image"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features spatie_image
+```
+
+Examples use the facade paths (`rupirate::spatie_image::`). If you installed the crate directly, use `rupirate_spatie_image::` instead.
 
 ```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-spatie-image = "0.1.0"
+rupirate-spatie-image = "0.1.3"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -80,9 +91,10 @@ rupirate-spatie-image = { path = "../rupirate-spatie-image" }
 The crate has no framework dependency, no service provider, and no config file. It depends only on the `image` crate, `base64`, and `thiserror`.
 
 ## Getting Started
+The examples below use the rupirate facade, the recommended way to use this package.
 
 ```rust
-use rupirate_spatie_image::{AlignPosition, Fit, Image};
+use rupirate::spatie_image::{AlignPosition, Fit, Image};
 
 let logo = Image::load("logo.png").unwrap();
 Image::load("photo.jpg")
@@ -103,7 +115,7 @@ You load the photo and the logo, crop the photo to 800 by 600, stamp the logo in
 `Image::load` in `src/lib.rs` reads a file. The format is detected from the file contents, not from its extension, so a PNG renamed to `.jpg` still loads as a PNG.
 
 ```rust
-use rupirate_spatie_image::Image;
+use rupirate::spatie_image::Image;
 
 let image = Image::load("photo.jpg").unwrap();
 let _ = image.dimensions();
@@ -116,7 +128,7 @@ A missing file or an unreadable file returns `ImageError::Unreadable` with the p
 `Image::from_bytes` in `src/lib.rs` decodes bytes you already hold, for example an uploaded file. It applies the same limits as `load`.
 
 ```rust
-use rupirate_spatie_image::Image;
+use rupirate::spatie_image::Image;
 
 let bytes: &[u8] = &std::fs::read("photo.jpg").unwrap();
 let image = Image::from_bytes(bytes).unwrap();
@@ -130,7 +142,7 @@ Garbage bytes return an error, never a panic. Empty input, truncated headers, an
 `Image::new` and `Image::solid` in `src/lib.rs` create images from nothing. You use them for tests, placeholders, and watermarks built in code.
 
 ```rust
-use rupirate_spatie_image::Image;
+use rupirate::spatie_image::Image;
 
 let blank = Image::new(100, 100);
 assert_eq!(blank.dimensions(), (100, 100));
@@ -159,7 +171,7 @@ Every `load` and `from_bytes` call applies these limits. Every operation that gr
 `Image::load_with_limits` and `Image::from_bytes_with_limits` in `src/lib.rs` take explicit limits for one call.
 
 ```rust
-use rupirate_spatie_image::{Image, Limits};
+use rupirate::spatie_image::{Image, Limits};
 
 let tight = Limits {
     max_width: 4000,
@@ -176,7 +188,7 @@ A tighter limit rejects a photo that the defaults would accept. You use this whe
 `Image::load_unlimited` and `Image::from_bytes_unlimited` in `src/lib.rs` remove the caps entirely. `Limits::no_limits` does the same for a `Limits` value.
 
 ```rust
-use rupirate_spatie_image::Image;
+use rupirate::spatie_image::Image;
 
 let image = Image::load_unlimited("huge-scan.tiff").unwrap();
 ```
@@ -190,7 +202,7 @@ Use these only for trusted input. A hostile file can force an allocation as larg
 `Image::width_to` and `Image::height_to` in `src/lib.rs` resize one side and keep the aspect ratio. These are upstream Spatie's `width()` and `height()`. This crate names them `width_to` and `height_to` because `width()` and `height()` already report the current size.
 
 ```rust
-use rupirate_spatie_image::Image;
+use rupirate::spatie_image::Image;
 
 let image = Image::load("photo.jpg").unwrap().width_to(800);
 assert_eq!(image.width(), 800);
@@ -205,7 +217,7 @@ A target over the limits is clamped down. Resampling uses Lanczos3.
 `Image::resize` in `src/lib.rs` resizes to exactly the given size, stretching when the aspect ratio differs. This is the `Fit::Stretch` behaviour.
 
 ```rust
-use rupirate_spatie_image::Image;
+use rupirate::spatie_image::Image;
 
 let image = Image::load("photo.jpg").unwrap().resize(800, 600);
 assert_eq!(image.dimensions(), (800, 600));
@@ -218,7 +230,7 @@ Use `fit_mode` when you want the aspect ratio kept.
 `Image::scale` in `src/lib.rs` scales by a factor. `Image::dpr` does the same thing, for device pixel ratios.
 
 ```rust
-use rupirate_spatie_image::Image;
+use rupirate::spatie_image::Image;
 
 let half = Image::load("photo.jpg").unwrap().scale(0.5);
 let retina = Image::load("photo.jpg").unwrap().dpr(2.0);
@@ -233,7 +245,7 @@ A non-finite or non-positive factor leaves the image unchanged. A result over th
 `Image::fit_mode` in `src/lib.rs` fits the photo into a box using a `Fit` mode. `Image::fit` is the same call with `Fit::Max`.
 
 ```rust
-use rupirate_spatie_image::{Fit, Image};
+use rupirate::spatie_image::{Fit, Image};
 
 let image = Image::load("photo.jpg")
     .unwrap()
@@ -257,7 +269,7 @@ The running example uses `Fit::Crop`, so the product photo fills 800 by 600 with
 `Image::background` in `src/lib.rs` sets the colour `Fit::Fill` and `Fit::FillMax` use for the remaining space. White is the default.
 
 ```rust
-use rupirate_spatie_image::{Fit, Image};
+use rupirate::spatie_image::{Fit, Image};
 
 let image = Image::load("photo.jpg")
     .unwrap()
@@ -275,7 +287,7 @@ The fill is black here, and the photo sits centred on it.
 `Image::crop_position` in `src/lib.rs` crops a window from a `CropPosition`. This is upstream Spatie's `crop()`.
 
 ```rust
-use rupirate_spatie_image::{CropPosition, Image};
+use rupirate::spatie_image::{CropPosition, Image};
 
 let image = Image::load("photo.jpg")
     .unwrap()
@@ -290,7 +302,7 @@ The nine positions are `TopLeft`, `Top`, `TopRight`, `Left`, `Center`, `Right`, 
 `Image::crop` in `src/lib.rs` crops a rectangle starting at (`x`, `y`). `Image::manual_crop` is the same call in upstream Spatie's argument order: width, height, then `x` and `y`.
 
 ```rust
-use rupirate_spatie_image::Image;
+use rupirate::spatie_image::Image;
 
 let image = Image::load("photo.jpg")
     .unwrap()
@@ -306,7 +318,7 @@ A rectangle that runs past an edge is an error, not a silent clamp. Coordinates 
 `Image::focal_crop` in `src/lib.rs` crops a window centred on a focal point, so the subject stays in frame. The focal point runs 0.0 (left or top edge) to 1.0 (right or bottom edge) on each axis, and out-of-range values clamp to the edges. The image is scaled up first when it is smaller than the window.
 
 ```rust
-use rupirate_spatie_image::Image;
+use rupirate::spatie_image::Image;
 
 let image = Image::load("photo.jpg")
     .unwrap()
@@ -321,7 +333,7 @@ assert_eq!(image.dimensions(), (400, 400));
 `Image::border` in `src/lib.rs` adds a border outside the image. `Image::border_with_type` picks how the border is applied.
 
 ```rust
-use rupirate_spatie_image::{BorderType, Fit, Image};
+use rupirate::spatie_image::{BorderType, Fit, Image};
 
 let image = Image::load("photo.jpg")
     .unwrap()
@@ -345,7 +357,7 @@ An expanding border that would pass the size limits shrinks until it fits instea
 `Image::blur`, `Image::sharpen`, and `Image::pixelate` in `src/lib.rs` soften, sharpen, and mosaic the photo.
 
 ```rust
-use rupirate_spatie_image::Image;
+use rupirate::spatie_image::Image;
 
 let image = Image::load("photo.jpg")
     .unwrap()
@@ -361,7 +373,7 @@ Blur takes a sigma, clamped to 0-100; NaN becomes 0, and 0 is a no-op. Sharpen t
 `Image::grayscale`, `Image::greyscale`, `Image::sepia`, and `Image::invert` in `src/lib.rs` change the colours without changing the size.
 
 ```rust
-use rupirate_spatie_image::Image;
+use rupirate::spatie_image::Image;
 
 let image = Image::load("photo.jpg").unwrap().sepia();
 let pixel = image.pixel(0, 0);
@@ -374,7 +386,7 @@ let pixel = image.pixel(0, 0);
 `Image::brightness`, `Image::contrast`, `Image::gamma`, and `Image::colorize` in `src/lib.rs` adjust the tones.
 
 ```rust
-use rupirate_spatie_image::Image;
+use rupirate::spatie_image::Image;
 
 let image = Image::load("photo.jpg")
     .unwrap()
@@ -393,7 +405,7 @@ Brightness runs -255 to 255 and is clamped. Contrast runs -100 to 100, where 0 i
 `Image::rotate` in `src/lib.rs` rotates by 90, 180, or 270 degrees clockwise. `Image::rotate_degrees` also accepts -90 for a counter-clockwise turn. Anything else is an error.
 
 ```rust
-use rupirate_spatie_image::Image;
+use rupirate::spatie_image::Image;
 
 let image = Image::load("photo.jpg").unwrap().rotate(90).unwrap();
 let image = Image::load("photo.jpg")
@@ -409,7 +421,7 @@ let image = Image::load("photo.jpg")
 `Image::load_oriented` and `Image::from_bytes_oriented` in `src/lib.rs` read the EXIF orientation tag and rotate or flip the photo so it displays the way up. Phone photos stored sideways come back upright.
 
 ```rust
-use rupirate_spatie_image::Image;
+use rupirate::spatie_image::Image;
 
 let image = Image::load_oriented("photo.jpg").unwrap();
 ```
@@ -426,7 +438,7 @@ Only the orientation tag is read, from a JPEG APP1 segment or a bare TIFF file, 
 `Image::watermark` in `src/lib.rs` overlays another image at (`x`, `y`), at full opacity. Coordinates outside the image are clipped, never a panic.
 
 ```rust
-use rupirate_spatie_image::Image;
+use rupirate::spatie_image::Image;
 
 let logo = Image::load("logo.png").unwrap();
 let image = Image::load("photo.jpg").unwrap().watermark(&logo, 10, 10);
@@ -437,7 +449,7 @@ let image = Image::load("photo.jpg").unwrap().watermark(&logo, 10, 10);
 `Image::watermark_position` in `src/lib.rs` overlays at an `AlignPosition`, 10 px from the edges. This is the call the running example uses.
 
 ```rust
-use rupirate_spatie_image::{AlignPosition, Image};
+use rupirate::spatie_image::{AlignPosition, Image};
 
 let logo = Image::load("logo.png").unwrap();
 let image = Image::load("photo.jpg")
@@ -452,7 +464,7 @@ The nine positions are the same as `CropPosition`: `TopLeft`, `Top`, `TopRight`,
 `Image::watermark_with_options` in `src/lib.rs` takes a `WatermarkOptions` value for full control: position, padding, size, and opacity.
 
 ```rust
-use rupirate_spatie_image::{AlignPosition, Image, WatermarkOptions};
+use rupirate::spatie_image::{AlignPosition, Image, WatermarkOptions};
 
 let logo = Image::load("logo.png").unwrap();
 let image = Image::load("photo.jpg").unwrap().watermark_with_options(
@@ -474,7 +486,7 @@ Opacity runs 0.0 (transparent) to 1.0 (opaque); NaN becomes 0.0. Size resizes th
 `Image::format` in `src/lib.rs` sets the output format, and `Format` lists the formats this crate encodes: PNG, JPEG, GIF, WebP, BMP, TIFF, and ICO.
 
 ```rust
-use rupirate_spatie_image::{Format, Image};
+use rupirate::spatie_image::{Format, Image};
 
 let image = Image::load("photo.jpg")
     .unwrap()
@@ -488,7 +500,7 @@ let image = Image::load("photo.jpg")
 `Image::save` in `src/lib.rs` writes the image. The format comes from the file extension: `.png`, `.jpg` or `.jpeg`, `.gif`, `.webp`, `.bmp`, `.tiff` or `.tif`, and `.ico`. When the path has no usable extension, the format set with `format` is used instead.
 
 ```rust
-use rupirate_spatie_image::Image;
+use rupirate::spatie_image::Image;
 
 Image::load("photo.jpg")
     .unwrap()
@@ -503,7 +515,7 @@ The image is encoded to bytes first, so a failed encode never leaves a truncated
 `Image::encode` in `src/lib.rs` encodes to bytes in a given format. `Image::to_bytes` encodes in the format set with `format`, or PNG when none was set.
 
 ```rust
-use rupirate_spatie_image::{Format, Image};
+use rupirate::spatie_image::{Format, Image};
 
 let bytes = Image::load("photo.jpg")
     .unwrap()
@@ -519,7 +531,7 @@ JPEG encodes from RGB, so alpha is dropped. WebP encodes losslessly: the `image`
 `Image::base64` in `src/lib.rs` returns a data URI for the image, in the format set with `format` or PNG when none was set. This is upstream Spatie's `base64()`.
 
 ```rust
-use rupirate_spatie_image::Image;
+use rupirate::spatie_image::Image;
 
 let uri = Image::load("photo.jpg").unwrap().base64().unwrap();
 assert!(uri.starts_with("data:image/png;base64,"));
@@ -532,7 +544,7 @@ You embed the string directly in an `<img>` tag or a JSON response.
 `Image::width`, `Image::height`, and `Image::dimensions` in `src/lib.rs` report the size. `Image::pixel` reads one pixel and panics outside the image; `Image::try_pixel` returns `None` instead. `Image::rgba8_bytes` returns the raw RGBA8 bytes, row-major.
 
 ```rust
-use rupirate_spatie_image::Image;
+use rupirate::spatie_image::Image;
 
 let image = Image::load("photo.jpg").unwrap().width_to(800);
 assert_eq!(image.dimensions().0, 800);

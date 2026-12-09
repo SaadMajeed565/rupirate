@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.3 — 2026-12-08
+
+- Docs only: all code examples now use the facade paths (`rupirate::settings::`); the import-path note now says direct installs use `rupirate_settings::`.
+
+## 0.1.2 — 2026-12-08
+
+- Docs only: DOCUMENTATION.md now shows the facade install instructions first, matching the README. The direct install snippets now say 0.1.2.
+
+## 0.1.1 — 2026-12-08
+
+- Docs only: README now shows the facade install instructions.
+
 ## 0.1.0 — 2026-12-08
 
 - Initial release.

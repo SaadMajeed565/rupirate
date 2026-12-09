@@ -31,7 +31,7 @@ You work with three ideas throughout this guide:
 The running example is a team roster. The `Roster` sheet holds a name, an age, whether the person is an admin, and the date they joined. You read it as strings when you only need display values, and as typed cells when the types matter.
 
 ```rust
-use rupirate_spreadsheet_ods::{Cell, Ods};
+use rupirate::spreadsheet_ods::{Cell, Ods};
 
 let typed = vec![vec![
     Cell::Text("Ada".into()),
@@ -44,11 +44,22 @@ Ods::write_typed("/tmp/roster.ods", "Roster", &typed).unwrap();
 
 ## Installation
 
-Add the crate to `Cargo.toml`:
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.2", features = ["spreadsheet_ods"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features spreadsheet_ods
+```
+
+Examples use the facade paths (`rupirate::spreadsheet_ods::`). If you installed the crate directly, use `rupirate_spreadsheet_ods::` instead.
 
 ```toml
+# Or install the crate directly:
 [dependencies]
-rupirate-spreadsheet-ods = "0.1.0"
+rupirate-spreadsheet-ods = "0.1.4"
 ```
 
 Or, from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -61,11 +72,12 @@ rupirate-spreadsheet-ods = { path = "../rupirate-spreadsheet-ods" }
 There is no provider registration, no config file, and no migration. The crate has no Laravel Rust dependency: depend on it from any Rust app.
 
 ## Getting Started
+The examples below use the rupirate facade, the recommended way to use this package.
 
 The string API is the shortest path. `Ods::write` writes rows as a single-sheet file, and `Ods::read` reads the first sheet back. The code lives in `src/lib.rs`.
 
 ```rust
-use rupirate_spreadsheet_ods::Ods;
+use rupirate::spreadsheet_ods::Ods;
 
 let rows = vec![
     vec!["name".to_string(), "age".to_string()],
@@ -84,7 +96,7 @@ Every read has a bytes twin that takes ODS bytes in memory instead of a path: `r
 `Ods::read` reads the first sheet of a file. The result is a `Sheet` with a `name` and `rows`, each row a list of cell values as strings. The methods live in `src/lib.rs`.
 
 ```rust
-use rupirate_spreadsheet_ods::Ods;
+use rupirate::spreadsheet_ods::Ods;
 
 let sheet = Ods::read("/tmp/roster.ods").unwrap();
 assert_eq!(sheet.name, "Roster");
@@ -100,7 +112,7 @@ Trailing empty rows are dropped: a sheet that LibreOffice padded with blank rows
 `Ods::read_workbook` reads every sheet in the file, in workbook order. The methods live in `src/lib.rs`.
 
 ```rust
-use rupirate_spreadsheet_ods::Ods;
+use rupirate::spreadsheet_ods::Ods;
 
 let workbook = Ods::read_workbook("/tmp/roster.ods").unwrap();
 assert_eq!(workbook.sheet_names(), vec!["Roster"]);
@@ -115,7 +127,7 @@ assert_eq!(roster.rows[0][0], "Ada");
 `Ods::sheet_names` lists the sheet names without parsing the rows. Use it when you only need to know what a file holds.
 
 ```rust
-use rupirate_spreadsheet_ods::Ods;
+use rupirate::spreadsheet_ods::Ods;
 
 let names = Ods::sheet_names("/tmp/roster.ods").unwrap();
 assert_eq!(names, vec!["Roster"]);
@@ -126,7 +138,7 @@ assert_eq!(names, vec!["Roster"]);
 `Ods::read_sheet` reads one sheet by name, and `Ods::read_sheet_at` reads one by zero-based index. Both return `OdsError::Invalid` when the sheet is not there.
 
 ```rust
-use rupirate_spreadsheet_ods::Ods;
+use rupirate::spreadsheet_ods::Ods;
 
 let roster = Ods::read_sheet("/tmp/roster.ods", "Roster").unwrap();
 assert_eq!(roster.name, "Roster");
@@ -139,7 +151,7 @@ assert_eq!(first.name, "Roster");
 `Ods::read_typed` reads the first sheet as typed cells. The types live in `src/lib.rs` as the `Cell` enum.
 
 ```rust
-use rupirate_spreadsheet_ods::{Cell, Ods};
+use rupirate::spreadsheet_ods::{Cell, Ods};
 
 let sheet = Ods::read_typed("/tmp/roster.ods").unwrap();
 assert_eq!(
@@ -164,7 +176,7 @@ The typed reader maps the stored value type to a variant. A float, percentage, o
 `Ods::write` writes rows as a single-sheet file. The writer lives in `src/lib.rs`.
 
 ```rust
-use rupirate_spreadsheet_ods::Ods;
+use rupirate::spreadsheet_ods::Ods;
 
 let rows = vec![
     vec!["name".to_string(), "age".to_string()],
@@ -192,7 +204,7 @@ A sheet name must not be empty: `Ods::write` with an empty name returns `OdsErro
 `Ods::write_workbook` writes one table per sheet. The methods live in `src/lib.rs`.
 
 ```rust
-use rupirate_spreadsheet_ods::{Ods, Sheet, Workbook};
+use rupirate::spreadsheet_ods::{Ods, Sheet, Workbook};
 
 let workbook = Workbook::new(vec![
     Sheet::new("Roster", vec![vec!["Ada".to_string()]]),
@@ -210,7 +222,7 @@ The file starts with the `mimetype` entry stored uncompressed, as the ODF spec r
 `Ods::write_typed` writes typed rows as a single-sheet file, and `Ods::write_workbook_typed` writes a typed workbook. The writers live in `src/lib.rs`.
 
 ```rust
-use rupirate_spreadsheet_ods::{Cell, Ods};
+use rupirate::spreadsheet_ods::{Cell, Ods};
 
 let rows = vec![vec![
     Cell::Text("Ada".into()),
@@ -232,7 +244,7 @@ A non-finite `Cell::Number`, such as `f64::INFINITY`, has no ODF representation,
 A formula cell keeps its formula text and its cached result together. The `Cell::Formula` variant lives in `src/lib.rs`.
 
 ```rust
-use rupirate_spreadsheet_ods::{Cell, Ods};
+use rupirate::spreadsheet_ods::{Cell, Ods};
 
 let rows = vec![vec![Cell::Formula {
     formula: "of:=SUM([.A1:.A2])".to_string(),
@@ -260,7 +272,7 @@ Repeats are bounded by the read limits. A single cell that claims to repeat 50,0
 A cell can hold more than one paragraph, and a paragraph can hold space runs and line breaks. The reader keeps all three. The parsing lives in `src/lib.rs`.
 
 ```rust
-use rupirate_spreadsheet_ods::Ods;
+use rupirate::spreadsheet_ods::Ods;
 
 // A file whose first cell holds "a   b", a line break, "c", and a
 // second paragraph "second" reads back as one string:
@@ -277,7 +289,7 @@ An entity reference the XML standard does not define, such as `&nbsp;` or `&copy
 Spreadsheet files come from untrusted sources, so every read is bounded. The limits live in `src/lib.rs` as `ReadLimits` and the `MAX_*` constants.
 
 ```rust
-use rupirate_spreadsheet_ods::{Ods, ReadLimits};
+use rupirate::spreadsheet_ods::{Ods, ReadLimits};
 
 let limits = ReadLimits::default().with_max_rows(10_000);
 let sheet = Ods::read_with_limits("/tmp/upload.ods", limits).unwrap();
