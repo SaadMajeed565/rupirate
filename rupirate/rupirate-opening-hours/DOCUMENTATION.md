@@ -75,7 +75,7 @@ Add the crate to your `Cargo.toml`:
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["opening_hours"] }
+rupirate = { version = "0.3", features = ["opening_hours"] }
 ```
 
 ```bash
@@ -88,7 +88,7 @@ Examples use the facade paths (`rupirate::opening_hours::`). If you installed th
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-opening-hours = "0.1.3"
+rupirate-opening-hours = "0.1.5"
 ```
 
 Or depend on a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -796,7 +796,7 @@ The holidays integration needs the `holidays` feature, which adds a dependency o
 
 ```toml
 [dependencies]
-rupirate-opening-hours = { version = "0.1.3", features = ["holidays"] }
+rupirate-opening-hours = { version = "0.1.5", features = ["holidays"] }
 ```
 
 Then you close on every public holiday in a calendar with `close_on_holidays()`:

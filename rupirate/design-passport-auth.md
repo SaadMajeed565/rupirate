@@ -1,6 +1,6 @@
 # Design proposal: Passport auth gaps (M14)
 
-**Status:** Proposal only — no code changed. Written for a user decision before implementation.
+**Status:** IMPLEMENTED — the design below was built with the proposed defaults; see `PASSPORT-COMPLETION-REPORT.md` for the report. The 6 open questions in §10 were resolved with the recommended defaults: Q1 explicit revocation does not cascade, Q2 10 s grace, Q3 a failed exchange does not burn the code, Q4 server-level `off` only (no per-client creation opt-out), Q5 account checks are the app's job, Q6 family revocation defaults to on. Verified in code 2026-12-10 (`family_id`/`replaced_by`, `pkce_mode`, `refresh_reuse_grace_seconds`, `revoke_family`, CAS claims, `Authenticate` middleware on authorize routes). This file is kept as the design record; the code is the source of truth.
 **QA finding:** M14, `QA-REPORT.md` §2 — "Passport refresh-token reuse / rotation race / PKCE-optional — CONFIRMED, NOT FIXED (design decisions needed)", plus the documented session-fingerprint gap.
 **Packages:** `rupirate-passport` (`src/passport.rs`, `src/http.rs`, `src/models.rs`, `src/config.rs`, `src/provider.rs`, `database/migrations/`).
 

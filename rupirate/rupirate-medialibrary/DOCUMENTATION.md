@@ -56,7 +56,7 @@ The running example in this guide is a `Post` model. The post has id `42`, its i
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["medialibrary"] }
+rupirate = { version = "0.3", features = ["medialibrary"] }
 ```
 
 ```bash
@@ -69,7 +69,7 @@ Examples use the facade paths (`rupirate::medialibrary::`). If you installed the
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-medialibrary = "0.2.3"
+rupirate-medialibrary = "0.3.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -784,4 +784,4 @@ Every behaviour added in 0.2.0 is a builder method on `MediaLibrary`, `Conversio
 
 ## License
 
-Licensed under the [MIT License](LICENSE).
+Licensed under the [MIT License](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-medialibrary/LICENSE).
