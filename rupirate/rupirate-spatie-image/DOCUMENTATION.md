@@ -65,7 +65,7 @@ The running example through this guide is a shop product photo. You load `photo.
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["spatie_image"] }
+rupirate = { version = "0.3", features = ["spatie_image"] }
 ```
 
 ```bash
@@ -78,7 +78,7 @@ Examples use the facade paths (`rupirate::spatie_image::`). If you installed the
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-spatie-image = "0.1.3"
+rupirate-spatie-image = "0.1.5"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:

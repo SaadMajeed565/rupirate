@@ -45,7 +45,7 @@ The running example in this guide is a product photo your upload handler just sa
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["image_optimizer"] }
+rupirate = { version = "0.3", features = ["image_optimizer"] }
 ```
 
 ```bash
@@ -58,7 +58,7 @@ Examples use the facade paths (`rupirate::image_optimizer::`). If you installed 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-image-optimizer = "0.1.3"
+rupirate-image-optimizer = "0.1.5"
 ```
 
 Or depend on a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -405,4 +405,4 @@ This crate has no environment variables, no config file, and no service provider
 
 ## License
 
-MIT. See [LICENSE](LICENSE) in the repository.
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-image-optimizer/LICENSE) in the repository.

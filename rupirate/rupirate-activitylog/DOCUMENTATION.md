@@ -42,7 +42,7 @@ The running example in this guide is a blog. A user with id `3` edits a post wit
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["activitylog"] }
+rupirate = { version = "0.3", features = ["activitylog"] }
 ```
 
 ```bash
@@ -56,7 +56,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-activitylog = "0.1.3"
+rupirate-activitylog = "0.2.1"
 ```
 
 Register the provider in your application:

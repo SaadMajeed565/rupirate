@@ -44,7 +44,7 @@ The running example through this guide is a weekly traffic dashboard for your bl
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["analytics"] }
+rupirate = { version = "0.3", features = ["analytics"] }
 ```
 
 ```bash
@@ -58,7 +58,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-analytics = "0.1.3"
+rupirate-analytics = "0.2.1"
 ```
 
 Register the provider. The provider reads config from the environment and registers `Analytics` as a singleton.
@@ -427,4 +427,4 @@ To exercise the service-account exchange, fake the token endpoint too and point 
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-analytics/LICENSE).

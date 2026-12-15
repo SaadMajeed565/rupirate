@@ -33,7 +33,7 @@ The running example in this guide is a contact form. It lives at `/contact`, its
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["honeypot"] }
+rupirate = { version = "0.3", features = ["honeypot"] }
 ```
 
 ```bash
@@ -46,7 +46,7 @@ Examples use the facade paths (`rupirate::honeypot::`). If you installed the cra
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-honeypot = "0.1.3"
+rupirate-honeypot = "0.2.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:

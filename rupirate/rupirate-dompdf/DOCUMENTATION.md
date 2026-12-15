@@ -70,7 +70,7 @@ The view looks like this, in `resources/views/invoices/show.html`:
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["dompdf"] }
+rupirate = { version = "0.3", features = ["dompdf"] }
 ```
 
 ```bash
@@ -84,7 +84,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-dompdf = "0.1.3"
+rupirate-dompdf = "0.2.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -441,4 +441,4 @@ Per-document settings override the configuration for that document only: `set_pa
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-dompdf/LICENSE).

@@ -57,7 +57,7 @@ A thinner framework-free sibling, `rupirate-spatie-image`, covers the same groun
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["image"] }
+rupirate = { version = "0.3", features = ["image"] }
 ```
 
 ```bash
@@ -70,7 +70,7 @@ Examples use the facade paths (`rupirate::image::`). If you installed the crate 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-image = "0.1.3"
+rupirate-image = "0.2.1"
 ```
 
 Or you use a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -473,4 +473,4 @@ A bad `IMAGE_DEFAULT_FORMAT` value falls back to PNG. A JPEG quality outside 1-1
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-image/LICENSE).

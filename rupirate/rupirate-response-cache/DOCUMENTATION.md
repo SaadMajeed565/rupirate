@@ -36,7 +36,7 @@ The running example in this guide is your public pricing page at `https://exampl
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["response_cache"] }
+rupirate = { version = "0.3", features = ["response_cache"] }
 ```
 
 ```bash
@@ -49,7 +49,7 @@ Examples use the facade paths (`rupirate::response_cache::`). If you installed t
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-response-cache = "0.1.3"
+rupirate-response-cache = "0.2.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -436,4 +436,4 @@ The defaults for the TTL, the ignored parameters, and the excluded headers follo
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-response-cache/LICENSE).

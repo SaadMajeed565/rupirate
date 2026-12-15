@@ -33,7 +33,7 @@ The package keeps one in-memory inverted index per process. It has four parts yo
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["site_search"] }
+rupirate = { version = "0.3", features = ["site_search"] }
 ```
 
 ```bash
@@ -46,7 +46,7 @@ Examples use the facade paths (`rupirate::site_search::`). If you installed the 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-site-search = "0.1.3"
+rupirate-site-search = "0.2.1"
 ```
 
 Register the provider:

@@ -43,7 +43,7 @@ assert!(cert.matches_domain("example.com"));
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["ssl_certificate"] }
+rupirate = { version = "0.3", features = ["ssl_certificate"] }
 ```
 
 ```bash
@@ -56,7 +56,7 @@ Examples use the facade paths (`rupirate::ssl_certificate::`). If you installed 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-ssl-certificate = "0.1.3"
+rupirate-ssl-certificate = "0.1.5"
 ```
 
 Or depend on a local checkout of <https://github.com/SaadMajeed565/rupirate>:

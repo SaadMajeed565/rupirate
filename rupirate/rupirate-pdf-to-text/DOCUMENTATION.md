@@ -47,7 +47,7 @@ Add the crate to your `Cargo.toml`:
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["pdf_to_text"] }
+rupirate = { version = "0.3", features = ["pdf_to_text"] }
 ```
 
 ```bash
@@ -60,7 +60,7 @@ Examples use the facade paths (`rupirate::pdf_to_text::`). If you installed the 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-pdf-to-text = "0.1.3"
+rupirate-pdf-to-text = "0.1.5"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:

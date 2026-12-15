@@ -40,7 +40,7 @@ The running example in this guide is a users spreadsheet with two columns, `Name
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["excel"] }
+rupirate = { version = "0.3", features = ["excel"] }
 ```
 
 ```bash
@@ -53,7 +53,7 @@ Examples use the facade paths (`rupirate::excel::`). If you installed the crate 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-excel = "0.1.3"
+rupirate-excel = "0.2.1"
 ```
 
 Or, from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -425,4 +425,4 @@ The reader itself never writes to disk, so a zip entry named `../evil.txt` canno
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-excel/LICENSE).

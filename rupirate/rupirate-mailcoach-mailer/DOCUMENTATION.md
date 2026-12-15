@@ -36,7 +36,7 @@ Your running example through this guide is an online store called Acme. You send
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["mailcoach_mailer"] }
+rupirate = { version = "0.3", features = ["mailcoach_mailer"] }
 ```
 
 ```bash
@@ -49,7 +49,7 @@ Examples use the facade paths (`rupirate::mailcoach_mailer::`). If you installed
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-mailcoach-mailer = "0.1.3"
+rupirate-mailcoach-mailer = "0.2.1"
 ```
 
 Or use a local checkout:
@@ -339,11 +339,11 @@ let transport = MailcoachTransport::new("my-app.mailcoach.app", "token", "")
 - The crate has only been exercised against the framework HTTP fake and a local mock server, never against a live Mailcoach installation or a real app.
 - Configuration is checked when a mail is sent, not at boot, so a bad domain, token, or timeout fails the first send.
 - Webhooks, template management, and reading the sent-mail log are not part of this crate. `rupirate-mailcoach-sdk` covers the Mailcoach API for those.
-- `Rejection` and `Refused`, the framework's permanent-failure markers, are not publicly exported by `laravel-rust` 0.2, so a third-party transport cannot construct them. API failures still get permanent treatment through the HTTP error in the error chain; validation failures surface as plain errors instead.
+- `Rejection` and `Refused`, the framework's permanent-failure markers, are not publicly exported by `laravel-rust` 0.3, so a third-party transport cannot construct them. API failures still get permanent treatment through the HTTP error in the error chain; validation failures surface as plain errors instead.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-mailcoach-mailer/LICENSE).
 
 ## Behaviors to verify
 

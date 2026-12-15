@@ -40,7 +40,7 @@ This guide uses one running example throughout: a blog feed named `blog` for a s
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["feed"] }
+rupirate = { version = "0.3", features = ["feed"] }
 ```
 
 ```bash
@@ -53,7 +53,7 @@ Examples use the facade paths (`rupirate::feed::`). If you installed the crate d
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-feed = "0.1.3"
+rupirate-feed = "0.2.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -157,7 +157,7 @@ let feed = Feed::new("My Blog", "Posts & news", "https://example.com")
     .feed_url("https://example.com/feed")
     .language("en-US")
     .copyright("© 2026 Example")
-    .generator("rupirate-feed 0.1.3")
+    .generator("rupirate-feed 0.2.1")
     .image("https://example.com/logo.png");
 ```
 

@@ -73,7 +73,7 @@ routing.api(|route| {
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["scramble"] }
+rupirate = { version = "0.3", features = ["scramble"] }
 ```
 
 ```bash
@@ -86,7 +86,7 @@ Examples use the facade paths (`rupirate::scramble::`). If you installed the cra
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-scramble = "0.1.3"
+rupirate-scramble = "0.2.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -407,7 +407,7 @@ Set `docs_json_path` or `docs_ui_path` to empty to skip that one route while kee
 
 ## Limitations
 
-- No inference of validation rules or handler return types. Rust has no runtime reflection over handlers, and the framework's `Rule` type exposes no public introspection in laravel-rust 0.2.0, so schemas come from the `schemars` types you register per handler.
+- No inference of validation rules or handler return types. Rust has no runtime reflection over handlers, and the framework's `Rule` type exposes no public introspection in laravel-rust 0.3.0, so schemas come from the `schemars` types you register per handler.
 - No inference of return types, API resources, or `abort` calls. Scramble for PHP reads those from code; this port documents what you register and defaults the rest to a `200` response.
 - The live routes serve a snapshot taken in `main`. Routes or metadata registered after the snapshot do not appear until you snapshot again.
 - The Scalar docs pages load Scalar from a CDN, so they need network access to render.

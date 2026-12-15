@@ -42,7 +42,7 @@ The provider lives in `src/provider.rs`, and the config struct lives in `src/con
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["cashier"] }
+rupirate = { version = "0.3", features = ["cashier"] }
 ```
 
 ```bash
@@ -56,7 +56,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-cashier = "0.3.3"
+rupirate-cashier = "0.4.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -442,4 +442,4 @@ Every Stripe call sends the pinned API version `2025-08-27.basil` and the secret
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-cashier/LICENSE).

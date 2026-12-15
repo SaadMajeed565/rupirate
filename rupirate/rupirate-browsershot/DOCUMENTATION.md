@@ -45,7 +45,7 @@ The running example in this guide captures a monthly report page at `https://exa
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["browsershot"] }
+rupirate = { version = "0.3", features = ["browsershot"] }
 ```
 
 ```bash
@@ -59,7 +59,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-browsershot = "0.1.3"
+rupirate-browsershot = "0.1.5"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -431,4 +431,4 @@ These behaviors were checked at the argument level only, because no runnable Chr
 
 ## License
 
-MIT. See [LICENSE](LICENSE) in the crate.
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-browsershot/LICENSE) in the crate.

@@ -48,7 +48,7 @@ You run a rota for a US team through 2026 in the examples below. You build the c
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["holidays"] }
+rupirate = { version = "0.3", features = ["holidays"] }
 ```
 
 ```bash
@@ -61,7 +61,7 @@ Examples use the facade paths (`rupirate::holidays::`). If you installed the cra
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-holidays = "0.1.3"
+rupirate-holidays = "0.1.5"
 ```
 
 Or point at a local checkout of <https://github.com/SaadMajeed565/rupirate>:
