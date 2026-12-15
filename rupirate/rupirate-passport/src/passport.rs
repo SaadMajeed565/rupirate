@@ -2745,7 +2745,7 @@ impl Passport {
     #[allow(clippy::too_many_arguments)]
     async fn insert_pair_tx(
         &self,
-        tx: &mut db::AnyTransaction<'_>,
+        tx: &mut db::Transaction<'_>,
         user_id: Option<i64>,
         client: &Client,
         name: Option<&str>,
