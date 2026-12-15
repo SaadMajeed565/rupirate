@@ -58,7 +58,7 @@ and the backup user is `backup`. The backup lands in `dumps/shop.sql.gz`.
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["db_dumper"] }
+rupirate = { version = "0.3", features = ["db_dumper"] }
 ```
 
 ```bash
@@ -72,7 +72,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-db-dumper = "0.1.3"
+rupirate-db-dumper = "0.1.5"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:

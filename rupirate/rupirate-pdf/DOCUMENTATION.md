@@ -48,7 +48,7 @@ You add the crate and register its provider. The crate needs no migration and sh
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["pdf"] }
+rupirate = { version = "0.3", features = ["pdf"] }
 ```
 
 ```bash
@@ -61,7 +61,7 @@ Examples use the facade paths (`rupirate::pdf::`). If you installed the crate di
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-pdf = "0.1.3"
+rupirate-pdf = "0.2.1"
 ```
 
 ```rust

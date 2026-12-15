@@ -91,7 +91,7 @@ The crawl returns a report, and `docs.pages` holds every page the crawler fetche
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["crawler"] }
+rupirate = { version = "0.3", features = ["crawler"] }
 ```
 
 ```bash
@@ -105,7 +105,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-crawler = "0.1.3"
+rupirate-crawler = "0.1.5"
 ```
 
 Or depend on a local checkout of <https://github.com/SaadMajeed565/rupirate>:

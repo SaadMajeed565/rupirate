@@ -63,7 +63,7 @@ monitor unless you have a reason not to.
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["suspicious_login"] }
+rupirate = { version = "0.3", features = ["suspicious_login"] }
 ```
 
 ```bash
@@ -76,10 +76,10 @@ Examples use the facade paths (`rupirate::suspicious_login::`). If you installed
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-suspicious-login = "0.1.3"
+rupirate-suspicious-login = "0.2.1"
 ```
 
-The snippet installs version 0.1.3.
+The snippet installs version 0.2.1.
 
 Register the provider in your application setup:
 

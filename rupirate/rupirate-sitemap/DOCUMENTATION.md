@@ -56,7 +56,7 @@ You run a blog at `https://example.com`. It has a home page, an about page, a pr
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["sitemap"] }
+rupirate = { version = "0.3", features = ["sitemap"] }
 ```
 
 ```bash
@@ -69,7 +69,7 @@ Examples use the facade paths (`rupirate::sitemap::`). If you installed the crat
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-sitemap = "0.1.3"
+rupirate-sitemap = "0.2.1"
 ```
 
 Or depend on a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -588,4 +588,4 @@ You read the section in your own code with `app.config().section::<SitemapConfig
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-sitemap/LICENSE).

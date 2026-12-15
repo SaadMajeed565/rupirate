@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1 — 2026-12-09
+
+Docs only, no code changed. The DOCUMENTATION.md and LICENSE links are now absolute GitHub URLs so they work from crates.io.
+
+## 0.3.0 — 2026-12-09
+
+Laravel Rust 0.3: sqlx removed, unified database API; `AnyTransaction` renamed to `Transaction`.
+
 ## 0.2.3 — 2026-12-08
 
 Docs only, no code changed. README.md and DOCUMENTATION.md examples now use

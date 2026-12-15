@@ -47,7 +47,7 @@ You use one running example through this guide: a small shop app. Its name is `s
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["backup"] }
+rupirate = { version = "0.3", features = ["backup"] }
 ```
 
 ```bash
@@ -61,7 +61,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-backup = "0.1.3"
+rupirate-backup = "0.2.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -502,4 +502,4 @@ You override the section in `src/config/` like any other config section. The sec
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-backup/LICENSE).

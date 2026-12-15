@@ -70,7 +70,7 @@ Add the crate to your `Cargo.toml`:
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["period"] }
+rupirate = { version = "0.3", features = ["period"] }
 ```
 
 ```bash
@@ -83,7 +83,7 @@ Examples use the facade paths (`rupirate::period::`). If you installed the crate
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-period = "0.1.3"
+rupirate-period = "0.1.5"
 ```
 
 Or depend on a local checkout of <https://github.com/SaadMajeed565/rupirate>:

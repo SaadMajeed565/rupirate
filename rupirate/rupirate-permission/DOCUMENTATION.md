@@ -41,7 +41,7 @@ This guide uses one example throughout: a blog app. It has two roles, `admin` an
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["permission"] }
+rupirate = { version = "0.3", features = ["permission"] }
 ```
 
 ```bash
@@ -54,7 +54,7 @@ Examples use the facade paths (`rupirate::permission::`). If you installed the c
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-permission = "0.3.3"
+rupirate-permission = "0.4.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -483,4 +483,4 @@ let permissions = Permissions::new("web")
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-permission/LICENSE).
