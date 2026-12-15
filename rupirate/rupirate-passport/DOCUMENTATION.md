@@ -95,7 +95,7 @@ The service lives in `src/passport.rs`. The `Passport` struct is what your code 
 Add the crate to your app's `Cargo.toml` through the rupirate facade (recommended - one dependency, enable only what you need):
 
 ```toml
-rupirate = { version = "0.2", features = ["passport"] }
+rupirate = { version = "0.3", features = ["passport"] }
 ```
 
 ```bash
@@ -109,7 +109,7 @@ Or install the crate directly from crates.io:
 
 ```toml
 [dependencies]
-rupirate-passport = "0.2.3"
+rupirate-passport = "0.3.1"
 ```
 
 Or, from a local checkout of <https://github.com/SaadMajeed565/rupirate>, use the path dependency:
@@ -1307,7 +1307,7 @@ A resource server that only validates tokens, with no database and no server cod
 
 ```toml
 [dependencies]
-rupirate-passport = { version = "0.2", default-features = false, features = ["verify-only"] }
+rupirate-passport = { version = "0.3", default-features = false, features = ["verify-only"] }
 ```
 
 ```rust
@@ -1762,4 +1762,4 @@ The config struct lives in `src/config.rs`. Every setting is an env var. Change 
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-passport/LICENSE).
