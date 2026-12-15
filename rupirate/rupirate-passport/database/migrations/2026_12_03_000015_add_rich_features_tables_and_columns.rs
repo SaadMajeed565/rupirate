@@ -1,4 +1,4 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// The second rich-features program (2026-12-03): the columns and
 /// tables for RFC 8414 metadata, token exchange (RFC 8693), JWT
@@ -14,7 +14,7 @@ use laravel::db::AnyTransaction;
 /// and `src/saml.rs`) — the framework does not expose the TLS peer
 /// certificate, and no XML-signature crate is available — so no
 /// columns for them are added.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .alter("oauth_clients", |table| {
             // JWT client authentication (RFC 7523): the client's

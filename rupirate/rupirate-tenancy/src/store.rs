@@ -63,7 +63,7 @@ impl TenantStore {
     /// The tenant connection for the current tenant, or an error when
     /// no tenant is current. The connection must already be registered
     /// (see the module docs); an unregistered tenant fails here.
-    fn connection(&self) -> laravel::Result<db::AnyConnection> {
+    fn connection(&self) -> laravel::Result<db::Connection> {
         let Some(id) = Tenancy::current_id() else {
             return Err(laravel::Error::msg(
                 "tenancy: no tenant is current; `TenantStore` needs a tenant \

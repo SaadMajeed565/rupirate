@@ -35,7 +35,7 @@ Install the crate from crates.io, with the features you need:
 
 ```toml
 [dependencies]
-rupirate = { version = "0.2.1", features = ["sanctum", "medialibrary"] }
+rupirate = { version = "0.3.1", features = ["sanctum", "medialibrary"] }
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -64,7 +64,7 @@ Each feature enables exactly one module. The table in [The Modules](#the-modules
 
 ```toml
 [dependencies]
-rupirate = { version = "0.2.1", features = ["sanctum"] }
+rupirate = { version = "0.3.1", features = ["sanctum"] }
 ```
 
 ```rust
@@ -79,7 +79,7 @@ The default feature set is empty. A bare dependency enables no package at all:
 
 ```toml
 [dependencies]
-rupirate = "0.2.1"
+rupirate = "0.3.1"
 ```
 
 This compiles, and the crate contains no modules. Any `use rupirate::sanctum` in your code then fails to compile, which tells you the feature is missing. You add the feature and the module appears.
@@ -96,44 +96,44 @@ Every module, its feature, its crate, and its current version:
 
 | Feature | Module | Crate | Version | What it does |
 |---|---|---|---|---|
-| `activitylog` | `activitylog` | `rupirate-activitylog` | 0.1.0 | Audit log of model changes with diffs |
-| `analytics` | `analytics` | `rupirate-analytics` | 0.1.0 | Google Analytics 4 reporting |
-| `backup` | `backup` | `rupirate-backup` | 0.1.0 | App and database backups to local disk |
-| `browsershot` | `browsershot` | `rupirate-browsershot` | 0.1.0 | Headless-Chrome screenshots and PDFs via the Chrome CLI |
-| `cashier` | `cashier` | `rupirate-cashier` | 0.3.0 | Subscriptions and billing over the Stripe HTTP API, plus verified Stripe webhooks |
-| `crawler` | `crawler` | `rupirate-crawler` | 0.1.0 | A small web crawler: fetch pages, follow links, observe responses |
-| `db_dumper` | `db_dumper` | `rupirate-db-dumper` | 0.1.0 | Dump MySQL, PostgreSQL, SQLite and MongoDB databases via their CLI tools |
-| `dompdf` | `dompdf` | `rupirate-dompdf` | 0.1.0 | PDFs from HTML, rendered with printpdf, no browser and no Chrome |
-| `excel` | `excel` | `rupirate-excel` | 0.1.0 | Spreadsheet import/export: XLSX/XLS/ODS/CSV/TSV read, XLSX/CSV/TSV write |
-| `feed` | `feed` | `rupirate-feed` | 0.1.0 | RSS, Atom and JSON feeds |
-| `holidays` | `holidays` | `rupirate-holidays` | 0.1.0 | Holiday calendars: country and year to holiday dates, regions, business days |
-| `honeypot` | `honeypot` | `rupirate-honeypot` | 0.1.0 | Spam protection for forms with a honeypot field and a time check |
-| `image` | `image` | `rupirate-image` | 0.1.0 | Image manipulation: read an image, chain operations, encode it |
-| `image_optimizer` | `image_optimizer` | `rupirate-image-optimizer` | 0.1.0 | Optimize images via CLI tools (jpegoptim, pngquant, gifsicle, svgo) |
-| `mailcoach_mailer` | `mailcoach_mailer` | `rupirate-mailcoach-mailer` | 0.1.0 | Transactional mail through Mailcoach |
-| `mailcoach_sdk` | `mailcoach_sdk` | `rupirate-mailcoach-sdk` | 0.1.0 | Mailcoach API client |
-| `medialibrary` | `medialibrary` | `rupirate-medialibrary` | 0.2.0 | Attach files and image conversions to models |
-| `og_image` | `og_image` | `rupirate-og-image` | 0.1.0 | Open Graph images: 1200x630 social-share images, PNG or SVG |
-| `opening_hours` | `opening_hours` | `rupirate-opening-hours` | 0.1.0 | Business opening-hours logic: is it open now, when does it open next |
-| `passport` | `passport` | `rupirate-passport` | 0.2.0 | A full OAuth2 server: authorization codes (+PKCE), client credentials, refresh tokens, personal access tokens |
-| `pdf` | `pdf` | `rupirate-pdf` | 0.1.0 | PDF from HTML, a view, or a URL via headless Chrome |
-| `pdf_to_text` | `pdf_to_text` | `rupirate-pdf-to-text` | 0.1.0 | Extract plain text from PDF files |
-| `period` | `period` | `rupirate-period` | 0.1.0 | Date periods and intervals: overlap, contains, boundaries |
-| `permission` | `permission` | `rupirate-permission` | 0.3.0 | Database-backed roles and permissions with checks, route middleware, and audit logging |
-| `response_cache` | `response_cache` | `rupirate-response-cache` | 0.1.0 | Full-page response caching for GET/HEAD responses |
-| `robots_txt` | `robots_txt` | `rupirate-robots-txt` | 0.1.0 | Parse robots.txt, robots meta tags and X-Robots-Tag headers |
-| `sanctum` | `sanctum` | `rupirate-sanctum` | 0.3.0 | API-token authentication: personal access tokens with abilities and expiry |
-| `scramble` | `scramble` | `rupirate-scramble` | 0.1.0 | Auto-generated OpenAPI documentation from the route table |
-| `settings` | `settings` | `rupirate-settings` | 0.1.0 | Typed, cached key-value settings backed by the database |
-| `simple_excel` | `simple_excel` | `rupirate-simple-excel` | 0.1.0 | Simple spreadsheet read/write: CSV, XLSX, XLS, and ODS |
-| `site_search` | `site_search` | `rupirate-site-search` | 0.1.0 | Site search: index pages and models in an in-memory inverted index |
-| `sitemap` | `sitemap` | `rupirate-sitemap` | 0.1.0 | XML sitemaps: urlsets and sitemap indexes by hand or by crawling |
+| `activitylog` | `activitylog` | `rupirate-activitylog` | 0.2.1 | Audit log of model changes with diffs |
+| `analytics` | `analytics` | `rupirate-analytics` | 0.2.1 | Google Analytics 4 reporting |
+| `backup` | `backup` | `rupirate-backup` | 0.2.1 | App and database backups to local disk |
+| `browsershot` | `browsershot` | `rupirate-browsershot` | 0.1.5 | Headless-Chrome screenshots and PDFs via the Chrome CLI |
+| `cashier` | `cashier` | `rupirate-cashier` | 0.4.1 | Subscriptions and billing over the Stripe HTTP API, plus verified Stripe webhooks |
+| `crawler` | `crawler` | `rupirate-crawler` | 0.1.5 | A small web crawler: fetch pages, follow links, observe responses |
+| `db_dumper` | `db_dumper` | `rupirate-db-dumper` | 0.1.5 | Dump MySQL, PostgreSQL, SQLite and MongoDB databases via their CLI tools |
+| `dompdf` | `dompdf` | `rupirate-dompdf` | 0.2.1 | PDFs from HTML, rendered with printpdf, no browser and no Chrome |
+| `excel` | `excel` | `rupirate-excel` | 0.2.1 | Spreadsheet import/export: XLSX/XLS/ODS/CSV/TSV read, XLSX/CSV/TSV write |
+| `feed` | `feed` | `rupirate-feed` | 0.2.1 | RSS, Atom and JSON feeds |
+| `holidays` | `holidays` | `rupirate-holidays` | 0.1.5 | Holiday calendars: country and year to holiday dates, regions, business days |
+| `honeypot` | `honeypot` | `rupirate-honeypot` | 0.2.1 | Spam protection for forms with a honeypot field and a time check |
+| `image` | `image` | `rupirate-image` | 0.2.1 | Image manipulation: read an image, chain operations, encode it |
+| `image_optimizer` | `image_optimizer` | `rupirate-image-optimizer` | 0.1.5 | Optimize images via CLI tools (jpegoptim, pngquant, gifsicle, svgo) |
+| `mailcoach_mailer` | `mailcoach_mailer` | `rupirate-mailcoach-mailer` | 0.2.1 | Transactional mail through Mailcoach |
+| `mailcoach_sdk` | `mailcoach_sdk` | `rupirate-mailcoach-sdk` | 0.2.1 | Mailcoach API client |
+| `medialibrary` | `medialibrary` | `rupirate-medialibrary` | 0.3.1 | Attach files and image conversions to models |
+| `og_image` | `og_image` | `rupirate-og-image` | 0.2.1 | Open Graph images: 1200x630 social-share images, PNG or SVG |
+| `opening_hours` | `opening_hours` | `rupirate-opening-hours` | 0.1.5 | Business opening-hours logic: is it open now, when does it open next |
+| `passport` | `passport` | `rupirate-passport` | 0.3.1 | A full OAuth2 server: authorization codes (+PKCE), client credentials, refresh tokens, personal access tokens |
+| `pdf` | `pdf` | `rupirate-pdf` | 0.2.1 | PDF from HTML, a view, or a URL via headless Chrome |
+| `pdf_to_text` | `pdf_to_text` | `rupirate-pdf-to-text` | 0.1.5 | Extract plain text from PDF files |
+| `period` | `period` | `rupirate-period` | 0.1.5 | Date periods and intervals: overlap, contains, boundaries |
+| `permission` | `permission` | `rupirate-permission` | 0.4.1 | Database-backed roles and permissions with checks, route middleware, and audit logging |
+| `response_cache` | `response_cache` | `rupirate-response-cache` | 0.2.1 | Full-page response caching for GET/HEAD responses |
+| `robots_txt` | `robots_txt` | `rupirate-robots-txt` | 0.1.5 | Parse robots.txt, robots meta tags and X-Robots-Tag headers |
+| `sanctum` | `sanctum` | `rupirate-sanctum` | 0.4.1 | API-token authentication: personal access tokens with abilities and expiry |
+| `scramble` | `scramble` | `rupirate-scramble` | 0.2.1 | Auto-generated OpenAPI documentation from the route table |
+| `settings` | `settings` | `rupirate-settings` | 0.2.1 | Typed, cached key-value settings backed by the database |
+| `simple_excel` | `simple_excel` | `rupirate-simple-excel` | 0.1.5 | Simple spreadsheet read/write: CSV, XLSX, XLS, and ODS |
+| `site_search` | `site_search` | `rupirate-site-search` | 0.2.1 | Site search: index pages and models in an in-memory inverted index |
+| `sitemap` | `sitemap` | `rupirate-sitemap` | 0.2.1 | XML sitemaps: urlsets and sitemap indexes by hand or by crawling |
 | `socialite` | `socialite` | `rupirate-socialite` | 0.2.2 | OAuth login: Google, GitHub, Microsoft and Facebook drivers, redirect and callback routes |
-| `spatie_image` | `spatie_image` | `rupirate-spatie-image` | 0.1.0 | Image manipulation with a Spatie-style fluent API |
-| `spreadsheet_ods` | `spreadsheet_ods` | `rupirate-spreadsheet-ods` | 0.1.0 | ODS spreadsheet read/write |
-| `ssl_certificate` | `ssl_certificate` | `rupirate-ssl-certificate` | 0.1.0 | Fetch and validate SSL certificates for a host |
-| `suspicious_login` | `suspicious_login` | `rupirate-suspicious-login` | 0.1.0 | Detect logins from new devices or locations |
-| `tenancy` | `tenancy` | `rupirate-tenancy` | 0.4.0 | Multi-tenancy: tenant identification, per-tenant databases, cache/storage/queue scoping |
+| `spatie_image` | `spatie_image` | `rupirate-spatie-image` | 0.1.5 | Image manipulation with a Spatie-style fluent API |
+| `spreadsheet_ods` | `spreadsheet_ods` | `rupirate-spreadsheet-ods` | 0.1.6 | ODS spreadsheet read/write |
+| `ssl_certificate` | `ssl_certificate` | `rupirate-ssl-certificate` | 0.1.5 | Fetch and validate SSL certificates for a host |
+| `suspicious_login` | `suspicious_login` | `rupirate-suspicious-login` | 0.2.1 | Detect logins from new devices or locations |
+| `tenancy` | `tenancy` | `rupirate-tenancy` | 0.5.1 | Multi-tenancy: tenant identification, per-tenant databases, cache/storage/queue scoping |
 
 ## Using a Module
 
@@ -163,7 +163,7 @@ You do not have to use the facade. Every package is still its own crate on crate
 
 ```toml
 [dependencies]
-rupirate-sanctum = "0.3"
+rupirate-sanctum = "0.4"
 ```
 
 ```rust
@@ -174,9 +174,9 @@ The result is the same code, reached by the direct path. Use the facade when you
 
 ## Versioning
 
-The facade version is not the version of the packages inside it. The facade is 0.2.1. Inside it, sanctum is 0.3.0, tenancy is 0.4.0, passport and medialibrary are 0.2.0, socialite is 0.2.2, and the rest are 0.1.0. The table in [The Modules](#the-modules) lists the current version of each one.
+The facade version is not the version of the packages inside it. The facade is 0.3.1. Inside it, sanctum, cashier and permission are 0.4.1, tenancy is 0.5.1, passport and medialibrary are 0.3.1, socialite is 0.2.2, eighteen packages are 0.2.1, and the rest are 0.1.5 (spreadsheet-ods is 0.1.6). The table in [The Modules](#the-modules) lists the current version of each one.
 
-The facade depends on each package with a version range, not a pin. A patch release of a package (0.3.0 to 0.3.1) flows in without a new facade release, because the range accepts it. A minor bump (0.3.0 to 0.4.0) needs a new facade release, because the range no longer matches. When the facade ships a new version, its changelog lists which package versions it picks up.
+The facade depends on each package with a version range, not a pin. A patch release of a package (0.4.0 to 0.4.1) flows in without a new facade release, because the range accepts it. A minor bump (0.4.0 to 0.5.0) needs a new facade release, because the range no longer matches. When the facade ships a new version, its changelog lists which package versions it picks up.
 
 ## Configuration
 
@@ -184,7 +184,7 @@ This crate has no configuration of its own and reads no env vars. Each package k
 
 ## Limitations
 
-- No feature is enabled by default. A bare `rupirate = "0.2.1"` dependency gives you no package at all, and any `use rupirate::sanctum` fails to compile until you add the feature.
+- No feature is enabled by default. A bare `rupirate = "0.3.1"` dependency gives you no package at all, and any `use rupirate::sanctum` fails to compile until you add the feature.
 - There is no `all` feature. You enable each package by name.
 - The facade adds no API of its own. Anything you cannot do through a package's own API, you cannot do through the facade either.
 - Enabling a feature pulls in that package's own dependencies. Enabling `sanctum` also brings in the database backend it stores tokens in, and enabling `cashier` brings in the Stripe client.
@@ -193,4 +193,4 @@ This crate has no configuration of its own and reads no env vars. Each package k
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate/LICENSE).
