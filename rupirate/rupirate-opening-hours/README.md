@@ -20,7 +20,7 @@ It is inspired by Spatie `spatie/opening-hours` for Laravel PHP and its Rust por
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["opening_hours"] }
+rupirate = { version = "0.3", features = ["opening_hours"] }
 ```
 
 ```bash
@@ -33,7 +33,7 @@ Examples use the facade paths (`rupirate::opening_hours::`). If you installed th
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-opening-hours = "0.1.3"
+rupirate-opening-hours = "0.1.5"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -83,7 +83,7 @@ This crate has no environment variables, no config file, and no service provider
 
 **Note:** `next_open_at` skips the range you are inside, so when the business is open it returns the start of the next range, not the time you asked about.
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-opening-hours/DOCUMENTATION.md) for the full guide.
 
 ## Limitations
 

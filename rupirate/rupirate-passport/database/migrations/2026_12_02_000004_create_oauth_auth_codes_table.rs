@@ -1,9 +1,9 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// The authorization codes. Single-use: exchanging a code revokes it.
 /// `expires_at` is Unix seconds. PKCE lives here too: the challenge
 /// and its method, `S256` or `plain`.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("oauth_auth_codes", |table| {
             table.string("id").primary();

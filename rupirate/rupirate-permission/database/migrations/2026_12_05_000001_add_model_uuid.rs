@@ -1,4 +1,4 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// String model ids (UUIDs, ULIDs, any string key) on the two model
 /// pivot tables.
@@ -27,7 +27,7 @@ use laravel::db::AnyTransaction;
 ///
 /// The framework's migrations are forward-only (no down/rollback
 /// support), so there is no down migration for this one either.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .alter("model_has_roles", |table| {
             table.string("model_uuid").nullable();

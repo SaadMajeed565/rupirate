@@ -18,7 +18,7 @@ You log who did what to which model, with the changed attributes stored as a dif
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["activitylog"] }
+rupirate = { version = "0.3", features = ["activitylog"] }
 ```
 
 ```bash
@@ -31,7 +31,7 @@ Examples use the facade paths (`rupirate::activitylog::`). If you installed the 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-activitylog = "0.1.3"
+rupirate-activitylog = "0.2.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -89,7 +89,7 @@ async fn update_post(logger: Inject<ActivityLogger>) -> laravel::Result<()> {
 
 ## Documentation
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-activitylog/DOCUMENTATION.md) for the full guide.
 
 ## Limitations
 

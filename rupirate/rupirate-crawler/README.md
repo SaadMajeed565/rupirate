@@ -19,7 +19,7 @@ Crawl a website from one start URL: fetch pages, extract links, and handle each 
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["crawler"] }
+rupirate = { version = "0.3", features = ["crawler"] }
 ```
 
 ```bash
@@ -32,7 +32,7 @@ Examples use the facade paths (`rupirate::crawler::`). If you installed the crat
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-crawler = "0.1.3"
+rupirate-crawler = "0.1.5"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -77,11 +77,11 @@ Local test servers need `.allow_private_hosts(true)`.
 ## Configuration
 
 This crate has no environment variables, no config file, and no service provider. You configure everything on the `Crawler` builder. The builder methods chain, and `Crawler` is `Clone`.
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the defaults.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-crawler/DOCUMENTATION.md) for the defaults.
 
 ## Documentation
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-crawler/DOCUMENTATION.md) for the full guide.
 
 ## Limitations
 

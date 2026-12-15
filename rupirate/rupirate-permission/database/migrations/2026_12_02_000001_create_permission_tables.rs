@@ -1,10 +1,10 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Roles, permissions, and their links to models and each other,
 /// following Spatie Permission's table layout — including composite
 /// primary keys and cascading foreign keys so concurrent assigns cannot
 /// duplicate pivots and deletes cannot leave orphans.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("roles", |table| {
             table.id();

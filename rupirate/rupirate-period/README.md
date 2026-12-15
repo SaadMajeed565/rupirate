@@ -21,7 +21,7 @@ Periods are immutable: every operation returns a new period, so a period you pas
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["period"] }
+rupirate = { version = "0.3", features = ["period"] }
 ```
 
 ```bash
@@ -34,7 +34,7 @@ Examples use the facade paths (`rupirate::period::`). If you installed the crate
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-period = "0.1.3"
+rupirate-period = "0.1.5"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -80,7 +80,7 @@ This crate has no environment variables, no config file, and no service provider
 
 **Note:** `length()` counts precision units, so a second-precision period reports seconds. Use day precision or `effective_duration()` when you want a calendar length.
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-period/DOCUMENTATION.md) for the full guide.
 
 ## Limitations
 

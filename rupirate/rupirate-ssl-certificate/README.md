@@ -21,7 +21,7 @@ It also loads certificates from files and strings, so you can inspect a certific
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["ssl_certificate"] }
+rupirate = { version = "0.3", features = ["ssl_certificate"] }
 ```
 
 ```bash
@@ -34,7 +34,7 @@ Examples use the facade paths (`rupirate::ssl_certificate::`). If you installed 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-ssl-certificate = "0.1.3"
+rupirate-ssl-certificate = "0.1.5"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -78,11 +78,11 @@ This crate has no environment variables, no config file, and no service provider
 | `verify` | `true` |
 | `with_ca_pem` | Mozilla roots |
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for what each setting does.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-ssl-certificate/DOCUMENTATION.md) for what each setting does.
 
 ## Documentation
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-ssl-certificate/DOCUMENTATION.md) for the full guide.
 
 ## Limitations
 

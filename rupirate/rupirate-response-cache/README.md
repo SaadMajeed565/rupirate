@@ -18,7 +18,7 @@ The middleware stores successful public responses and serves them again with an 
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["response_cache"] }
+rupirate = { version = "0.3", features = ["response_cache"] }
 ```
 
 ```bash
@@ -31,7 +31,7 @@ Examples use the facade paths (`rupirate::response_cache::`). If you installed t
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-response-cache = "0.1.3"
+rupirate-response-cache = "0.2.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -98,7 +98,7 @@ async fn refresh_pricing(cache: Inject<ResponseCache>) -> laravel::Result<()> {
 
 ## Documentation
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide: cache keys, `Vary`, per-route lifetimes, opt-outs, replacers, events, and invalidation.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-response-cache/DOCUMENTATION.md) for the full guide: cache keys, `Vary`, per-route lifetimes, opt-outs, replacers, events, and invalidation.
 
 ## Limitations
 
@@ -109,4 +109,4 @@ See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide: cache keys, `Vary`,
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-response-cache/LICENSE).

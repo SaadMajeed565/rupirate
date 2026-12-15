@@ -17,7 +17,7 @@ You manage email lists, subscribers, campaigns, templates, automation mails, and
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["mailcoach_sdk"] }
+rupirate = { version = "0.3", features = ["mailcoach_sdk"] }
 ```
 
 ```bash
@@ -30,7 +30,7 @@ Examples use the facade paths (`rupirate::mailcoach_sdk::`). If you installed th
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-mailcoach-sdk = "0.1.3"
+rupirate-mailcoach-sdk = "0.2.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -81,7 +81,7 @@ mailcoach.send_campaign(&campaign.uuid).await?;
 
 ## Documentation
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide: every method, list options, error handling, and custom endpoints.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-mailcoach-sdk/DOCUMENTATION.md) for the full guide: every method, list options, error handling, and custom endpoints.
 
 ## Limitations
 
@@ -92,4 +92,4 @@ See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide: every method, list 
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-mailcoach-sdk/LICENSE).

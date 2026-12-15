@@ -1,4 +1,4 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Team scoping (upstream Spatie's teams feature): a nullable
 /// `team_id` on the `roles` table and on the two model pivot tables.
@@ -23,7 +23,7 @@ use laravel::db::AnyTransaction;
 ///
 /// The framework's migrations are forward-only (no down/rollback
 /// support), so there is no down migration for this one either.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .alter("roles", |table| {
             table.big_integer("team_id").nullable();

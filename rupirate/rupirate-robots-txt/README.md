@@ -19,7 +19,7 @@ You parse a robots.txt document and ask whether a crawler may fetch a URL, read 
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["robots_txt"] }
+rupirate = { version = "0.3", features = ["robots_txt"] }
 ```
 
 ```bash
@@ -32,7 +32,7 @@ Examples use the facade paths (`rupirate::robots_txt::`). If you installed the c
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-robots-txt = "0.1.3"
+rupirate-robots-txt = "0.1.5"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -76,11 +76,11 @@ This crate has no environment variables, no config file, and no service provider
 | Largest source read (file, robots.txt, or page) | 500 KiB (512,000 bytes) |
 | Default User-Agent sent on HTTP requests | `rupirate-robots-txt` |
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for what each value means and how to work around it.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-robots-txt/DOCUMENTATION.md) for what each value means and how to work around it.
 
 ## Documentation
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-robots-txt/DOCUMENTATION.md) for the full guide.
 
 ## Limitations
 

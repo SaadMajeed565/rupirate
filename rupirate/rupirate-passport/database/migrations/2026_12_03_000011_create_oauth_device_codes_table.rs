@@ -1,4 +1,4 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// The device authorization grant (RFC 8628). A device asks for a
 /// code pair; the user enters the short `user_code` on the
@@ -10,7 +10,7 @@ use laravel::db::AnyTransaction;
 /// `interval_seconds` enforce the poll interval: a device that polls
 /// faster than its interval gets `slow_down` and its interval grows
 /// by 5 seconds.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("oauth_device_codes", |table| {
             table.string("id").primary();

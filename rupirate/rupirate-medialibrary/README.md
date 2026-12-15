@@ -17,7 +17,7 @@ The library stores one `media` row per attached file, generates image conversion
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["medialibrary"] }
+rupirate = { version = "0.3", features = ["medialibrary"] }
 ```
 
 ```bash
@@ -30,7 +30,7 @@ Examples use the facade paths (`rupirate::medialibrary::`). If you installed the
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-medialibrary = "0.2.3"
+rupirate-medialibrary = "0.3.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -90,7 +90,7 @@ library.delete_media(media.id).await?;
 
 ## Documentation
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-medialibrary/DOCUMENTATION.md) for the full guide.
 
 ## Limitations
 
@@ -101,4 +101,4 @@ See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
 
 ## License
 
-Licensed under the [MIT License](LICENSE).
+Licensed under the [MIT License](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-medialibrary/LICENSE).

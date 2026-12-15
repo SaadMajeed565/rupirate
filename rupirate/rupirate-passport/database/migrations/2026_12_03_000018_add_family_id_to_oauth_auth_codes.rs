@@ -1,4 +1,4 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// The review-fixes program (2026-12-03): the token family an
 /// authorization code issued, so a replay of the code can revoke
@@ -8,7 +8,7 @@ use laravel::db::AnyTransaction;
 /// that claims it, so the claim and the family write are atomic.
 /// Nullable: codes issued before this migration have no family,
 /// and a replay of one just returns InvalidGrant as before.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .alter("oauth_auth_codes", |table| {
             // The token family the code issued, when it issued one.

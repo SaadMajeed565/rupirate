@@ -17,7 +17,7 @@ Inspired by spatie/laravel-permission, rebuilt natively in Rust. A role groups p
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["permission"] }
+rupirate = { version = "0.3", features = ["permission"] }
 ```
 
 ```bash
@@ -30,7 +30,7 @@ Examples use the facade paths (`rupirate::permission::`). If you installed the c
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-permission = "0.3.3"
+rupirate-permission = "0.4.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -84,7 +84,7 @@ if permissions.can("user", 42, "edit posts", None).await? {
 
 ## Documentation
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-permission/DOCUMENTATION.md) for the full guide.
 
 ## Limitations
 
@@ -94,4 +94,4 @@ See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-permission/LICENSE).

@@ -1,4 +1,4 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Per-client configuration: a client may override the server-wide
 /// token lifetimes and narrow the scopes it may request. All three
@@ -8,7 +8,7 @@ use laravel::db::AnyTransaction;
 /// and `allowed_scopes` (comma-separated) falls back to the global
 /// scope list. Personal-access tokens always use the server-wide
 /// personal lifetime; there is no per-client personal lifetime.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .alter("oauth_clients", |table| {
             table.big_integer("access_token_minutes").nullable();

@@ -17,7 +17,7 @@ You point it at a site, it crawls the pages, and you get ranked results with sni
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["site_search"] }
+rupirate = { version = "0.3", features = ["site_search"] }
 ```
 
 ```bash
@@ -30,7 +30,7 @@ Examples use the facade paths (`rupirate::site_search::`). If you installed the 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-site-search = "0.1.3"
+rupirate-site-search = "0.2.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -83,7 +83,7 @@ println!("indexed {} page(s)", outcome.pages_indexed);
 
 ## Documentation
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide: crawling rules, profiles, snippets, pagination, commands, and the HTTP route.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-site-search/DOCUMENTATION.md) for the full guide: crawling rules, profiles, snippets, pagination, commands, and the HTTP route.
 
 ## Limitations
 

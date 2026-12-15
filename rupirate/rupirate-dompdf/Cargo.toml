@@ -3,7 +3,7 @@ name = "rupirate-dompdf"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.1.3"
+version = "0.2.1"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
@@ -25,10 +25,10 @@ name = "rupirate_dompdf"
 path = "src/lib.rs"
 
 [dependencies]
-laravel-rust = { version = "0.2", default-features = false, features = ["minijinja"] }
+laravel-rust = { version = "0.3", default-features = false, features = ["minijinja"] }
 printpdf = { version = "0.8", features = ["png", "jpeg", "gif", "webp", "bmp"] }
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
-laravel-rust = { version = "0.2", default-features = false, features = ["minijinja"] }
+laravel-rust = { version = "0.3", default-features = false, features = ["minijinja"] }
 serde = { version = "1", features = ["derive"] }

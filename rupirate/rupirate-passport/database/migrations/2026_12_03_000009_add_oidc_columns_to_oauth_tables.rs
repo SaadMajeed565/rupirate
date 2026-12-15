@@ -1,4 +1,4 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// OIDC persistence: the `nonce` and `auth_time` a code was issued
 /// with, so the ID token minted at exchange (and at every refresh
@@ -9,7 +9,7 @@ use laravel::db::AnyTransaction;
 /// token from the token being rotated — the code is long gone by
 /// then. NULL for rows issued before this migration (their refreshed
 /// ID tokens simply omit `auth_time` / `nonce`).
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .alter("oauth_auth_codes", |table| {
             table.string("nonce").nullable();

@@ -19,7 +19,7 @@ Inspired by Laravel Cashier, rebuilt natively in Rust. It covers customers, subs
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["cashier"] }
+rupirate = { version = "0.3", features = ["cashier"] }
 ```
 
 ```bash
@@ -32,7 +32,7 @@ Examples use the facade paths (`rupirate::cashier::`). If you installed the crat
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-cashier = "0.3.3"
+rupirate-cashier = "0.4.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -90,7 +90,7 @@ let session = cashier.checkout(
 
 ## Documentation
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-cashier/DOCUMENTATION.md) for the full guide.
 
 ## Limitations
 
@@ -101,4 +101,4 @@ See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-cashier/LICENSE).

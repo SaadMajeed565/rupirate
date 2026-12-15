@@ -17,7 +17,7 @@ You fetch visitors, page views, top pages, referrers, browsers, countries, opera
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["analytics"] }
+rupirate = { version = "0.3", features = ["analytics"] }
 ```
 
 ```bash
@@ -30,7 +30,7 @@ Examples use the facade paths (`rupirate::analytics::`). If you installed the cr
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-analytics = "0.1.3"
+rupirate-analytics = "0.2.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -83,7 +83,7 @@ let pages = analytics
 
 ## Documentation
 
-Full guide: [DOCUMENTATION.md](DOCUMENTATION.md).
+Full guide: [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-analytics/DOCUMENTATION.md).
 
 ## Limitations
 
@@ -94,4 +94,4 @@ Full guide: [DOCUMENTATION.md](DOCUMENTATION.md).
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-analytics/LICENSE).

@@ -17,7 +17,7 @@ A hidden honeypot field plus a signed timestamp catch bots that fill every field
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["honeypot"] }
+rupirate = { version = "0.3", features = ["honeypot"] }
 ```
 
 ```bash
@@ -30,7 +30,7 @@ Examples use the facade paths (`rupirate::honeypot::`). If you installed the cra
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-honeypot = "0.1.3"
+rupirate-honeypot = "0.2.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -86,7 +86,7 @@ route.post("/contact", contact::store).middleware(validate_honeypot);
 
 ## Documentation
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide: responders, events, the validation rule, templates, and Inertia forms.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-honeypot/DOCUMENTATION.md) for the full guide: responders, events, the validation rule, templates, and Inertia forms.
 
 ## Limitations
 

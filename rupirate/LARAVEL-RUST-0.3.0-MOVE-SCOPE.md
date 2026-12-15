@@ -54,8 +54,10 @@ the v0.2.0...v0.3.0 diff on GitHub, and the rupirate workspace.
 - **Not used anywhere:** `AnyQuery`, `AnyRow`, `AnyQueryResult`,
   `AnyResultSet`, `connection_for`, `default_connection_for`, `db::sqlx`,
   `sqlx::`, `PgConnectOptions`, `MySqlConnectOptions`, `SqliteConnectOptions`.
-  No crate depends on `sqlx` directly. The testbed uses none of the removed
-  names.
+  No crate depends on `sqlx` directly. CORRECTION (found during the move):
+  the testbed DID use `AnyTransaction` — 18 occurrences in 9 files under
+  `database/migrations/`, all renamed mechanically per the upgrade guide.
+  No other removed name appears in the testbed.
 - **Sanctum note (decision, not a break):** `rupirate-sanctum/src/guard.rs`
   deliberately returns `419` itself (`laravel::abort(419)`, 3 spots) and its
   SPA tests assert 419. That still compiles, but it is now inconsistent with

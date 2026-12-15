@@ -1,4 +1,4 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Pushed authorization requests (RFC 9126). A client pushes its
 /// authorize parameters to the server and gets a `request_uri`
@@ -8,7 +8,7 @@ use laravel::db::AnyTransaction;
 /// resolves it. Only the hash of the URI's random part is stored.
 /// `params` is the authorize parameters as JSON (client id,
 /// redirect URI, scope, state, PKCE challenge, nonce).
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("oauth_par_requests", |table| {
             table.string("id").primary();

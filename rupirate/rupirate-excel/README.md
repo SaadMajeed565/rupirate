@@ -18,7 +18,7 @@ This crate brings the [maatwebsite/excel](https://github.com/Maatwebsite/Laravel
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["excel"] }
+rupirate = { version = "0.3", features = ["excel"] }
 ```
 
 ```bash
@@ -31,7 +31,7 @@ Examples use the facade paths (`rupirate::excel::`). If you installed the crate 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-excel = "0.1.3"
+rupirate-excel = "0.2.1"
 ```
 
 Or, from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -95,7 +95,7 @@ When a file has no header row, set the matching flag to `false` and read columns
 
 ## Documentation
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide: every format, the import options, formulas and dates, styling, CSV safety, and the limits for untrusted files.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-excel/DOCUMENTATION.md) for the full guide: every format, the import options, formulas and dates, styling, CSV safety, and the limits for untrusted files.
 
 ## Limitations
 
@@ -106,4 +106,4 @@ See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide: every format, the i
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-excel/LICENSE).

@@ -24,7 +24,7 @@ app.
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["simple_excel"] }
+rupirate = { version = "0.3", features = ["simple_excel"] }
 ```
 
 ```bash
@@ -37,7 +37,7 @@ Examples use the facade paths (`rupirate::simple_excel::`). If you installed the
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-simple-excel = "0.1.3"
+rupirate-simple-excel = "0.1.5"
 ```
 
 Or, from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -76,7 +76,7 @@ environment.
 
 ## Documentation
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide: every read
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-simple-excel/DOCUMENTATION.md) for the full guide: every read
 and write option, lazy streaming, multi-sheet files, CSV safety, and the
 limits for untrusted files.
 
@@ -92,4 +92,4 @@ limits for untrusted files.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-simple-excel/LICENSE).

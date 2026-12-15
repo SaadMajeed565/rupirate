@@ -1,11 +1,11 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Feature columns for the media library: a UUID per row, arbitrary
 /// JSON custom properties, and the responsive-image width map.
 ///
 /// All three columns are nullable so rows created before this
 /// migration survive it unchanged (their values read back as `None`).
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .alter("media", |table| {
             table.string("uuid").nullable();

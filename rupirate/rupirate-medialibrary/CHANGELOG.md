@@ -2,6 +2,14 @@
 
 All notable changes to `rupirate-medialibrary` will be documented in this file.
 
+## 0.3.1 — 2026-12-09
+
+- Docs only: fixed the DOCUMENTATION.md and LICENSE links to absolute GitHub URLs so they work from crates.io. No code changes.
+
+## 0.3.0 — 2026-12-09
+
+- Laravel Rust 0.3: sqlx removed, unified database API; `AnyTransaction` renamed to `Transaction`.
+
 ## 0.2.3 — 2026-12-08
 
 - Docs only: code examples now use the facade paths (`rupirate::medialibrary::`) and the docs recommend the facade. No code changes.

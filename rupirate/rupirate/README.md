@@ -23,7 +23,7 @@ Add the crate from crates.io, with the features you need:
 
 ```toml
 [dependencies]
-rupirate = { version = "0.2.1", features = ["sanctum", "medialibrary"] }
+rupirate = { version = "0.3.1", features = ["sanctum", "medialibrary"] }
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -37,7 +37,7 @@ rupirate = { path = "../rupirate", features = ["sanctum"] }
 
 ```toml
 [dependencies]
-rupirate = { version = "0.2.1", features = ["sanctum"] }
+rupirate = { version = "0.3.1", features = ["sanctum"] }
 ```
 
 ```rust
@@ -63,19 +63,19 @@ This crate has no configuration of its own and reads no env vars. Each package k
 
 ## Documentation
 
-Full guide: [DOCUMENTATION.md](DOCUMENTATION.md)
+Full guide: [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate/DOCUMENTATION.md)
 
 The guide lists every module, its feature, its crate, and its version.
 
 ## Limitations
 
-- No feature is enabled by default: a bare `rupirate = "0.2.1"` dependency gives you no package at all.
+- No feature is enabled by default: a bare `rupirate = "0.3.1"` dependency gives you no package at all.
 - There is no `all` feature: you enable each package by name.
 - The `socialite` feature resolves from crates.io (`rupirate-socialite` 0.2.2), not from the workspace checkout, so a path checkout of the repo still fetches it from the registry.
-- The facade version (0.2.1) is not the version of the packages inside it: sanctum is 0.3.0, tenancy is 0.4.0, most others are 0.1.0.
+- The facade version (0.3.1) is not the version of the packages inside it: sanctum, cashier and permission are 0.4.1, tenancy is 0.5.1, passport and medialibrary are 0.3.1, socialite is 0.2.2, eighteen packages are 0.2.1, and the rest are 0.1.5 (spreadsheet-ods is 0.1.6).
 - Enabling a feature pulls in that package's own dependencies: enabling `sanctum` also brings in the database backend it stores tokens in.
 - Docs.rs builds this crate with all features on, so its docs list every module.
 
 ## License
 
-MIT. See LICENSE.
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate/LICENSE).

@@ -6,7 +6,7 @@
 //! whole ecosystem:
 //!
 //! ```toml
-//! rupirate = { version = "0.2.1", features = ["sanctum", "passport"] }
+//! rupirate = { version = "0.3.0", features = ["sanctum", "passport"] }
 //! ```
 //!
 //! ```ignore
@@ -15,7 +15,7 @@
 //!
 //! Nothing is enabled by default. Each package sits behind its own
 //! feature, named after the package, so you only download and compile
-//! what you ask for. A bare `rupirate = "0.2.1"` dependency enables no
+//! what you ask for. A bare `rupirate = "0.3.0"` dependency enables no
 //! package at all. There is deliberately no `all` feature.
 //!
 //! Every package still works on its own as its own crate

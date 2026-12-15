@@ -17,7 +17,7 @@ You build a sitemap by hand or by crawling your site, and serve it at `GET /site
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["sitemap"] }
+rupirate = { version = "0.3", features = ["sitemap"] }
 ```
 
 ```bash
@@ -30,7 +30,7 @@ Examples use the facade paths (`rupirate::sitemap::`). If you installed the crat
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-sitemap = "0.1.3"
+rupirate-sitemap = "0.2.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -88,7 +88,7 @@ The sitemap is now served at `GET /sitemap.xml`. To crawl the site instead of li
 
 ## Documentation
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-sitemap/DOCUMENTATION.md) for the full guide.
 
 ## Limitations
 

@@ -18,7 +18,7 @@ Inspired by laravel/passport, rebuilt natively in Rust. Your app is the authoriz
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["passport"] }
+rupirate = { version = "0.3", features = ["passport"] }
 ```
 
 ```bash
@@ -31,7 +31,7 @@ Examples use the facade paths (`rupirate::passport::`). If you installed the cra
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-passport = "0.2.3"
+rupirate-passport = "0.3.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -74,7 +74,7 @@ pub async fn list_notes(request: Request) -> laravel::Result<String> {
 }
 ```
 
-Create a client first, then send users to the authorize URL. See [DOCUMENTATION.md](DOCUMENTATION.md) for the full flow.
+Create a client first, then send users to the authorize URL. See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-passport/DOCUMENTATION.md) for the full flow.
 
 ## Configuration
 
@@ -102,7 +102,7 @@ Create a client first, then send users to the authorize URL. See [DOCUMENTATION.
 
 ## Documentation
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-passport/DOCUMENTATION.md) for the full guide.
 
 ## Limitations
 
@@ -113,4 +113,4 @@ See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-passport/LICENSE).

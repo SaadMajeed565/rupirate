@@ -1,10 +1,10 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// The `suspicious_login_attempts` table: one row per recorded login
 /// attempt, successful or failed, like upstream's `login_attempts`
 /// table. `observed_at` is Unix seconds (indexed, like upstream's Rust
 /// port); `reasons` and `properties` are JSON.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("suspicious_login_attempts", |table| {
             table.id();

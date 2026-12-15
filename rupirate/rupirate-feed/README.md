@@ -19,7 +19,7 @@ You build a feed from items once and render it as RSS 2.0, Atom 1.0, or JSON Fee
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["feed"] }
+rupirate = { version = "0.3", features = ["feed"] }
 ```
 
 ```bash
@@ -32,7 +32,7 @@ Examples use the facade paths (`rupirate::feed::`). If you installed the crate d
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-feed = "0.1.3"
+rupirate-feed = "0.2.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -83,7 +83,7 @@ let json = feed.to_json()?;  // JSON Feed 1.1
 | --- | --- | --- |
 | `FEED_DEFAULT_FORMAT` | `rss` | Format served when no `?format=` is given and the feed has no format of its own. `rss`, `atom`, or `json`; anything else falls back to RSS. |
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-feed/DOCUMENTATION.md) for the full guide.
 
 ## Limitations
 

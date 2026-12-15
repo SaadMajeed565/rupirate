@@ -21,7 +21,7 @@ It is inspired by Spatie `spatie/holidays` for Laravel PHP and its Rust port, re
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["holidays"] }
+rupirate = { version = "0.3", features = ["holidays"] }
 ```
 
 ```bash
@@ -34,7 +34,7 @@ Examples use the facade paths (`rupirate::holidays::`). If you installed the cra
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-holidays = "0.1.3"
+rupirate-holidays = "0.1.5"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -84,7 +84,7 @@ This crate has no environment variables, no config file, and no service provider
 
 **Note:** country codes are case-insensitive, and `EL` is accepted for Greece and `UK` for Great Britain.
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-holidays/DOCUMENTATION.md) for the full guide.
 
 ## Limitations
 

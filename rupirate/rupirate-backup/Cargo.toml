@@ -3,7 +3,7 @@ name = "rupirate-backup"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.1.3"
+version = "0.2.1"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
@@ -23,7 +23,7 @@ name = "rupirate_backup"
 path = "src/lib.rs"
 
 [dependencies]
-laravel-rust = { version = "0.2", default-features = false }
+laravel-rust = { version = "0.3", default-features = false }
 # Database dumps for MySQL, PostgreSQL and MongoDB (0.1.0 is live on
 # crates.io, so this path dependency still publishes — same pattern as
 # rupirate-pdf -> rupirate-browsershot).
@@ -38,5 +38,5 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 log = "0.4"
 
 [dev-dependencies]
-laravel-rust = { version = "0.2", default-features = false }
+laravel-rust = { version = "0.3", default-features = false }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

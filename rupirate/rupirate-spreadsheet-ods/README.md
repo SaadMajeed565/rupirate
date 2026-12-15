@@ -23,7 +23,7 @@ no database: depend on it from any Rust app.
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["spreadsheet_ods"] }
+rupirate = { version = "0.3", features = ["spreadsheet_ods"] }
 ```
 
 ```bash
@@ -36,7 +36,7 @@ Examples use the facade paths (`rupirate::spreadsheet_ods::`). If you installed 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-spreadsheet-ods = "0.1.4"
+rupirate-spreadsheet-ods = "0.1.6"
 ```
 
 Or, from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -83,7 +83,7 @@ environment.
 
 ## Documentation
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide: workbooks,
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-spreadsheet-ods/DOCUMENTATION.md) for the full guide: workbooks,
 typed cells, formulas, repeated rows and columns, and the limits for
 untrusted files.
 

@@ -19,7 +19,7 @@ Load an image, chain transformations on it, and save it back. It is inspired by 
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["spatie_image"] }
+rupirate = { version = "0.3", features = ["spatie_image"] }
 ```
 
 ```bash
@@ -32,7 +32,7 @@ Examples use the facade paths (`rupirate::spatie_image::`). If you installed the
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-spatie-image = "0.1.3"
+rupirate-spatie-image = "0.1.5"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -83,11 +83,11 @@ quality a JPEG was encoded with; the bytes were still encoded at 80.
 ## Configuration
 
 This crate has no environment variables, no config file, and no service provider. You configure everything on the `Image` chain: `quality`, `format`, and `background` are methods, and size limits are passed per call with `load_with_limits` or `from_bytes_with_limits`.
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the defaults.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-spatie-image/DOCUMENTATION.md) for the defaults.
 
 ## Documentation
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-spatie-image/DOCUMENTATION.md) for the full guide.
 
 ## Limitations
 

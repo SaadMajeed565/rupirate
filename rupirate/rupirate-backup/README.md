@@ -18,7 +18,7 @@ You zip your app's files and a database dump into a timestamped archive, copy it
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["backup"] }
+rupirate = { version = "0.3", features = ["backup"] }
 ```
 
 ```bash
@@ -31,7 +31,7 @@ Examples use the facade paths (`rupirate::backup::`). If you installed the crate
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-backup = "0.1.3"
+rupirate-backup = "0.2.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -99,7 +99,7 @@ a daily `./app backup:clean`, and a daily `./app backup:monitor`).
 
 ## Documentation
 
-Full guide: [DOCUMENTATION.md](DOCUMENTATION.md).
+Full guide: [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-backup/DOCUMENTATION.md).
 
 ## Limitations
 
@@ -110,4 +110,4 @@ Full guide: [DOCUMENTATION.md](DOCUMENTATION.md).
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-backup/LICENSE).

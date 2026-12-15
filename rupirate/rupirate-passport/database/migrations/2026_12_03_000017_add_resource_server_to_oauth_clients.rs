@@ -1,4 +1,4 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// The review-fixes program (2026-12-03): the per-client
 /// `resource_server` flag. A client marked as a resource server may
@@ -6,7 +6,7 @@ use laravel::db::AnyTransaction;
 /// server can validate tokens. Off by default: without the flag, a
 /// token only answers to the client it was issued to, exactly as
 /// before.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .alter("oauth_clients", |table| {
             // Whether this client is a resource server allowed to

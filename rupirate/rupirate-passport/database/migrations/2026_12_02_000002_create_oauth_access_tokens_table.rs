@@ -1,9 +1,9 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// The access tokens. A token's ID is the SHA-256 of the token
 /// string itself; the plaintext token is never stored. `expires_at`
 /// is Unix seconds, NULL when the token never expires.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("oauth_access_tokens", |table| {
             table.string("id").primary();

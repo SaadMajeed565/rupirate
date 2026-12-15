@@ -1,9 +1,9 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Token families (R-C1): every access token belongs to a family, so
 /// revoking a family kills the live access tokens too — not just the
 /// refresh tokens. `family_id` is an opaque identifier, not a secret.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .alter("oauth_access_tokens", |table| {
             table.string("family_id").nullable();

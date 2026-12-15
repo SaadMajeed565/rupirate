@@ -19,7 +19,7 @@ You point it at an image and it runs the right command-line optimizers for that 
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["image_optimizer"] }
+rupirate = { version = "0.3", features = ["image_optimizer"] }
 ```
 
 ```bash
@@ -32,7 +32,7 @@ Examples use the facade paths (`rupirate::image_optimizer::`). If you installed 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-image-optimizer = "0.1.3"
+rupirate-image-optimizer = "0.1.5"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -77,11 +77,11 @@ println!("status: {:?}, saved {} bytes", report.status, report.bytes_saved());
 
 ## Configuration
 
-This crate has no environment variables, no config file, and no service provider. You configure everything on the `OptimizerChain`: `set_timeout`, `throws`, `on_error`, `safe_output`, `set_quality`, `set_binary_path`, and the per-tool binary setters. See [DOCUMENTATION.md](DOCUMENTATION.md) for the defaults.
+This crate has no environment variables, no config file, and no service provider. You configure everything on the `OptimizerChain`: `set_timeout`, `throws`, `on_error`, `safe_output`, `set_quality`, `set_binary_path`, and the per-tool binary setters. See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-image-optimizer/DOCUMENTATION.md) for the defaults.
 
 ## Documentation
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-image-optimizer/DOCUMENTATION.md) for the full guide.
 
 ## Limitations
 

@@ -1,4 +1,4 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// Token families (R-C1): every refresh token belongs to a family, so
 /// a stolen token exercised after the victim rotated it can be
@@ -6,7 +6,7 @@ use laravel::db::AnyTransaction;
 /// identifier, not a secret. `replaced_by` is the id (hash) of the
 /// refresh token that replaced this one on rotation. `revoked_at` is
 /// when the token was revoked, in Unix seconds.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .alter("oauth_refresh_tokens", |table| {
             table.string("family_id").nullable();

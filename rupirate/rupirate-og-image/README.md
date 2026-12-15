@@ -22,7 +22,7 @@ for Laravel PHP, rebuilt natively in Rust. It is not affiliated with Spatie.
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["og_image"] }
+rupirate = { version = "0.3", features = ["og_image"] }
 ```
 
 ```bash
@@ -35,7 +35,7 @@ Examples use the facade paths (`rupirate::og_image::`). If you installed the cra
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-og-image = "0.1.3"
+rupirate-og-image = "0.2.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -103,7 +103,7 @@ All knobs live in the `OgImageConfig` section (`OG_IMAGE_*` env vars):
 
 ## Documentation
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide: rendering,
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-og-image/DOCUMENTATION.md) for the full guide: rendering,
 formats, caching and the image route, meta tags, and commands.
 
 ## Limitations
@@ -117,4 +117,4 @@ formats, caching and the image route, meta tags, and commands.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-og-image/LICENSE).

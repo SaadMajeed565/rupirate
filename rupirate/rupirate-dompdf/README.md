@@ -18,7 +18,7 @@ Render an invoice, a report, or any HTML page to PDF bytes, save it to disk, or 
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["dompdf"] }
+rupirate = { version = "0.3", features = ["dompdf"] }
 ```
 
 ```bash
@@ -31,7 +31,7 @@ Examples use the facade paths (`rupirate::dompdf::`). If you installed the crate
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-dompdf = "0.1.3"
+rupirate-dompdf = "0.2.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -83,7 +83,7 @@ let bytes = document.render()?;
 
 ## Documentation
 
-Full guide: [DOCUMENTATION.md](DOCUMENTATION.md).
+Full guide: [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-dompdf/DOCUMENTATION.md).
 
 ## Limitations
 
@@ -94,4 +94,4 @@ Full guide: [DOCUMENTATION.md](DOCUMENTATION.md).
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-dompdf/LICENSE).

@@ -19,7 +19,7 @@ You point it at a PDF and get the text back: whole documents, single pages, page
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["pdf_to_text"] }
+rupirate = { version = "0.3", features = ["pdf_to_text"] }
 ```
 
 ```bash
@@ -32,7 +32,7 @@ Examples use the facade paths (`rupirate::pdf_to_text::`). If you installed the 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-pdf-to-text = "0.1.3"
+rupirate-pdf-to-text = "0.1.5"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -76,11 +76,11 @@ println!("{} pages", pdf.page_count());
 
 ## Configuration
 
-This crate has no environment variables, no config file, and no service provider. You configure everything through the `Pdf` methods. Passwords and size limits are passed per call, not stored anywhere. There is no size limit by default: call `from_path_limited` or `from_bytes_limited` when the input is untrusted. See [DOCUMENTATION.md](DOCUMENTATION.md) for the defaults.
+This crate has no environment variables, no config file, and no service provider. You configure everything through the `Pdf` methods. Passwords and size limits are passed per call, not stored anywhere. There is no size limit by default: call `from_path_limited` or `from_bytes_limited` when the input is untrusted. See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-pdf-to-text/DOCUMENTATION.md) for the defaults.
 
 ## Documentation
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-pdf-to-text/DOCUMENTATION.md) for the full guide.
 
 ## Limitations
 

@@ -18,7 +18,7 @@ You use it to resize, crop, watermark, and re-encode images in a Laravel Rust ap
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["image"] }
+rupirate = { version = "0.3", features = ["image"] }
 ```
 
 ```bash
@@ -31,7 +31,7 @@ Examples use the facade paths (`rupirate::image::`). If you installed the crate 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-image = "0.1.3"
+rupirate-image = "0.2.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -86,7 +86,7 @@ let png = manager.encode(&thumbnail, None)?; // None: configured default format
 
 ## Documentation
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-image/DOCUMENTATION.md) for the full guide.
 
 ## Limitations
 
@@ -97,4 +97,4 @@ See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-image/LICENSE).

@@ -25,7 +25,7 @@ Spatie or Laravel.
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["settings"] }
+rupirate = { version = "0.3", features = ["settings"] }
 ```
 
 ```bash
@@ -38,7 +38,7 @@ Examples use the facade paths (`rupirate::settings::`). If you installed the cra
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-settings = "0.1.3"
+rupirate-settings = "0.2.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -102,7 +102,7 @@ in-memory store: handy for tests, or for apps with no database
 
 ## Documentation
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-settings/DOCUMENTATION.md) for the full guide.
 
 ## Limitations
 

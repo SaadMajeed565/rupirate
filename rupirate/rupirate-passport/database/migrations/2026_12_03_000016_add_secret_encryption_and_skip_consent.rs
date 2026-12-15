@@ -1,4 +1,4 @@
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 /// The review-fixes program (2026-12-03): the columns for encrypted
 /// client secrets (AES-256-GCM, so `client_secret_jwt` can use the
@@ -10,7 +10,7 @@ use laravel::db::AnyTransaction;
 /// `client_secret_basic` / `client_secret_post`, and rotating the
 /// secret after enabling the encryption key stores it encrypted.
 /// Never edit an old migration — new columns only ever arrive here.
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .alter("oauth_clients", |table| {
             // Whether the `secret` column holds an encrypted secret

@@ -19,7 +19,7 @@ The crate renders a PDF with a headless Chromium or Chrome binary and gives you 
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["pdf"] }
+rupirate = { version = "0.3", features = ["pdf"] }
 ```
 
 ```bash
@@ -32,7 +32,7 @@ Examples use the facade paths (`rupirate::pdf::`). If you installed the crate di
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-pdf = "0.1.3"
+rupirate-pdf = "0.2.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -106,7 +106,7 @@ laravel pdf:make pdf.invoice --view --data '{"number": 42}' --output invoice.pdf
 
 ## Documentation
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide: views, headers and footers, metadata, disks, browser options, testing, and limitations.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-pdf/DOCUMENTATION.md) for the full guide: views, headers and footers, metadata, disks, browser options, testing, and limitations.
 
 ## Limitations
 

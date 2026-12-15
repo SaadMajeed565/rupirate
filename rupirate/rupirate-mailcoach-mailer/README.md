@@ -17,7 +17,7 @@ You send your application's mail through Mailcoach's transactional mail API, on 
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.2", features = ["mailcoach_mailer"] }
+rupirate = { version = "0.3", features = ["mailcoach_mailer"] }
 ```
 
 ```bash
@@ -30,7 +30,7 @@ Examples use the facade paths (`rupirate::mailcoach_mailer::`). If you installed
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-mailcoach-mailer = "0.1.3"
+rupirate-mailcoach-mailer = "0.2.1"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -87,7 +87,7 @@ mail::mailer("mailcoach")
 
 ## Documentation
 
-See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide: saved templates, replacements, attachments, queuing, failures, and the test command.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-mailcoach-mailer/DOCUMENTATION.md) for the full guide: saved templates, replacements, attachments, queuing, failures, and the test command.
 
 ## Limitations
 
@@ -98,4 +98,4 @@ See [DOCUMENTATION.md](DOCUMENTATION.md) for the full guide: saved templates, re
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-mailcoach-mailer/LICENSE).

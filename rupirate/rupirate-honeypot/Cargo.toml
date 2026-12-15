@@ -3,7 +3,7 @@ name = "rupirate-honeypot"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.1.3"
+version = "0.2.1"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
@@ -26,7 +26,7 @@ path = "src/lib.rs"
 # `minijinja` is on so the provider can register the `honeypot_fields`
 # template helper. It is a default feature of the framework, so this
 # changes nothing for applications that already render views.
-laravel-rust = { version = "0.2", default-features = false, features = ["minijinja"] }
+laravel-rust = { version = "0.3", default-features = false, features = ["minijinja"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 hmac = "0.12"
@@ -39,5 +39,5 @@ subtle = "2"
 getrandom = "0.4"
 
 [dev-dependencies]
-laravel-rust = { version = "0.2", default-features = false, features = ["minijinja"] }
+laravel-rust = { version = "0.3", default-features = false, features = ["minijinja"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
