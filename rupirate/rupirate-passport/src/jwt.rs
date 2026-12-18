@@ -22,7 +22,7 @@ use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use rsa::pkcs1::DecodeRsaPrivateKey;
 use rsa::pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey};
 use rsa::traits::PublicKeyParts;
-use rsa::{RsaPrivateKey, RsaPublicKey};
+use rsa::{PrivateKey, PublicKey};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -50,9 +50,9 @@ impl JwtKeys {
     /// Build from a parsed public key: derive `n`, `e`, the `kid`,
     /// and the public PEM. The private PEM is filled in by the caller
     /// (empty for a verification-only keypair, which never signs).
-    fn from_public_key(public: &RsaPublicKey, private_pem: String) -> Result<Self, PassportError> {
-        let n = URL_SAFE_NO_PAD.encode(public.n().to_bytes_be());
-        let e = URL_SAFE_NO_PAD.encode(public.e().to_bytes_be());
+    fn from_public_key(public: &PublicKey, private_pem: String) -> Result<Self, PassportError> {
+        let n = URL_SAFE_NO_PAD.encode(public.n_bytes());
+        let e = URL_SAFE_NO_PAD.encode(public.e_bytes());
         let public_pem = public
             .to_public_key_pem(rsa::pkcs8::LineEnding::LF)
             .map_err(|error| PassportError::Storage(format!("cannot encode public key: {error}")))?
@@ -67,18 +67,18 @@ impl JwtKeys {
     }
 }
 
-/// Generate a fresh RSA-2048 keypair. The `rsa` crate's RNG traits
-/// are `rand_core` 0.6, not the `rand` 0.9 traits, so the OS RNG
-/// comes from `rsa`'s own re-exported `rand_core` — no separate
-/// `rand` dependency is needed for this.
+/// Generate a fresh RSA-2048 keypair. `rsa` 0.10 key generation
+/// takes a `rand_core` 0.10 `TryCryptoRng`; `getrandom`'s `SysRng`
+/// (the `sys_rng` feature) is exactly that, backed by the OS RNG —
+/// no separate `rand` dependency is needed for this.
 pub(crate) fn generate_keypair() -> Result<JwtKeys, PassportError> {
-    let private = RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048)
+    let private = PrivateKey::new(&mut getrandom::SysRng, 2048)
         .map_err(|error| PassportError::Storage(format!("cannot generate RSA key: {error}")))?;
     let private_pem = private
         .to_pkcs8_pem(rsa::pkcs8::LineEnding::LF)
         .map_err(|error| PassportError::Storage(format!("cannot encode private key: {error}")))?
         .to_string();
-    JwtKeys::from_public_key(&RsaPublicKey::from(&private), private_pem)
+    JwtKeys::from_public_key(&PublicKey::from(&private), private_pem)
 }
 
 /// Load a keypair from configured PEMs. The private key must be a
@@ -92,17 +92,17 @@ pub(crate) fn load_keypair(private_pem: &str, public_pem: &str) -> Result<JwtKey
         // generation in this crate produce), then PKCS#1 (what
         // `openssl genrsa` produces and what older deployments
         // already have configured).
-        let private = RsaPrivateKey::from_pkcs8_pem(private_pem)
-            .or_else(|_| RsaPrivateKey::from_pkcs1_pem(private_pem))
+        let private = PrivateKey::from_pkcs8_pem(private_pem)
+            .or_else(|_| PrivateKey::from_pkcs1_pem(private_pem))
             .map_err(|error| {
                 PassportError::Storage(format!(
                     "jwt_private_key_pem is not a valid PKCS#8 or PKCS#1 PEM: {error}"
                 ))
             })?;
-        return JwtKeys::from_public_key(&RsaPublicKey::from(&private), private_pem.to_owned());
+        return JwtKeys::from_public_key(&PublicKey::from(&private), private_pem.to_owned());
     }
     if !public_pem.is_empty() {
-        let public = RsaPublicKey::from_public_key_pem(public_pem).map_err(|error| {
+        let public = PublicKey::from_public_key_pem(public_pem).map_err(|error| {
             PassportError::Storage(format!("jwt_public_key_pem is not a valid PEM: {error}"))
         })?;
         return JwtKeys::from_public_key(&public, String::new());

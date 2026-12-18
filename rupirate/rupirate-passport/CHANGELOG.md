@@ -1,5 +1,66 @@
 # Changelog
 
+## 0.4.0 — 2026-12-15
+
+Minor release: a new security feature, a new concept API, and a
+dependency major upgrade. The flat `Passport` methods keep working
+as deprecated aliases, so existing code compiles with warnings,
+not errors.
+
+### Added
+
+- Client-authentication lockout. Failed client authentication
+  (wrong, missing, or over-long secret, or a bad
+  `client_secret_jwt` / `private_key_jwt` signature) is counted
+  per client in the new `oauth_client_auth_lockouts` table. After
+  `PASSPORT_CLIENT_AUTH_MAX_FAILURES` failures (default 10) inside
+  `PASSPORT_CLIENT_AUTH_FAILURE_WINDOW_SECONDS` (default 900) the
+  client is locked out for `PASSPORT_CLIENT_AUTH_LOCKOUT_SECONDS`
+  (default 900), refused with the same `invalid_client` as a wrong
+  secret. A success clears the counter; unknown and revoked
+  clients are never counted. The lock and the operator unlock are
+  audited (`client_auth_locked`, `client_auth_unlocked`), and
+  `passport.clients().unlock_auth(id)` ends a lockout early. Set
+  `PASSPORT_CLIENT_AUTH_MAX_FAILURES=0` to disable it. Run
+  `migrate` after upgrading; until the table exists, client
+  authentication fails closed instead of skipping the lockout.
+- Concept API (`src/api.rs`): `passport.clients()`,
+  `passport.tokens()`, `passport.grants()`, `passport.users()`,
+  `passport.admin()`, `passport.audit()`, `passport.keys()`, and
+  `passport.registration()` — one class per concept instead of
+  every operation hanging off `Passport`. The flat methods are
+  deprecated aliases and will be removed in a future release.
+
+### Changed
+
+- `rsa` 0.9 to 0.10, which removes the RUSTSEC-2023-0071
+  (Marvin timing) advisory from the dependency graph. Key
+  generation now uses `getrandom`'s `SysRng`; generated keys,
+  PEM formats (PKCS#8 and PKCS#1), JWKS output, and `kid` values
+  are unchanged. `rsa` 0.10 needs Rust 1.87 or newer.
+- `PassportConfig` gained the three lockout fields. Code that
+  builds it with an exhaustive struct literal must add them (or
+  use `..Default::default()`).
+
+### Verified
+
+- PostgreSQL 16 live run (2026-12-15): the 13 refresh,
+  concurrent-exchange/refresh, and grace-0 reuse tests pass
+  against a real PostgreSQL server, so the atomic token claims
+  (rotation, one-winner concurrent exchange and refresh, family
+  revocation on reuse) are proven on PostgreSQL as well as
+  SQLite. The full suite still runs on SQLite; MySQL is untested.
+
+### Still not claimed
+
+- No OpenID conformance: the conformance suite has not been run
+  against this package.
+- No mTLS (RFC 8705): laravel-rust 0.3 still does not expose the
+  TLS peer certificate to handlers. No SAML2 bearer grant
+  (RFC 7522): no vetted XMLDSig dependency has been adopted yet.
+  Both remain documented-blocked in `src/mtls.rs` and
+  `src/saml.rs`, with the evidence refreshed against 0.3.
+
 ## 0.3.1 — 2026-12-09
 
 Docs only, no code changed. The DOCUMENTATION.md and LICENSE links are now absolute GitHub URLs so they work from crates.io.

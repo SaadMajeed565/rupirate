@@ -20,7 +20,7 @@ It is inspired by Spatie `spatie/opening-hours` for Laravel PHP and its Rust por
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["opening_hours"] }
+rupirate = { version = "0.4", features = ["opening_hours"] }
 ```
 
 ```bash
@@ -33,7 +33,7 @@ Examples use the facade paths (`rupirate::opening_hours::`). If you installed th
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-opening-hours = "0.1.5"
+rupirate-opening-hours = "0.2"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -76,7 +76,7 @@ This crate has no environment variables, no config file, and no service provider
 | --- | --- |
 | Range ends | Exclusive; range starts are inclusive |
 | Overnight spill | Off by default; enable with `.overflow(true)` |
-| Search horizon | 8 days, or 366 days when any exception is present; change with `.day_limit(n)` |
+| Search horizon | 8 days, or 366 days when any exception is present; change with `.day_limit(n)`, clamped at 3660 |
 | Timezone | None by default; naive times are wall times in the business timezone |
 | Overlapping ranges | An error, unless merging is enabled |
 | Exception ranges | At most 366 days; reversed ranges are an error |
@@ -89,7 +89,7 @@ See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupir
 
 - Fixed numeric offsets such as `-05:00` are not supported as a business timezone; use IANA names such as `Europe/Brussels`.
 - Recurring exceptions and filters are not included in schema.org export, and filters are not included in JSON definitions.
-- The `diff_*` methods walk one day at a time, so a span of years costs one iteration per day.
+- With exceptions or filters installed, the `diff_*` methods walk one day at a time; a plain weekly schedule counts whole weeks arithmetically.
 - A closing time that falls in a daylight-saving gap has no local form, so the `*_tz` close queries return `None` instead of guessing.
 
 ## License

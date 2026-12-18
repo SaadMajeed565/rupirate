@@ -52,6 +52,7 @@ impl Passport {
     /// `token_endpoint_url` is the full URL of the token endpoint
     /// the assertion was presented to; the assertion's `aud` must
     /// be that URL or its path (`{prefix}/token`).
+    #[deprecated(since = "0.4.0", note = "use `passport.clients().authenticate_jwt()` instead")]
     pub async fn authenticate_client_jwt(
         &self,
         assertion: &str,
@@ -160,12 +161,46 @@ impl Passport {
             log::warn!("passport: client assertion for revoked client {client_id}");
             return Err(invalid("the client is revoked"));
         }
+        // The same per-client lockout as secret authentication: a
+        // locked client is refused before its signature is even
+        // checked, with the same `invalid_client` as any other
+        // failure, so `client_secret_jwt` cannot be used to guess
+        // the secret around the lockout.
+        if self.client_auth_locked_until(client_id).await?.is_some() {
+            log::warn!(
+                "passport: client assertion refused for client {client_id} (locked out)"
+            );
+            self.record_audit(
+                "auth_failed",
+                Some(client_id),
+                None,
+                None,
+                serde_json::json!({"reason": "locked"}),
+            )
+            .await;
+            return Err(invalid("the client is locked out"));
+        }
         // Verify the signature against the client's registered keys
         // (private_key_jwt) or its secret hash (client_secret_jwt).
-        self.verify_client_signed_jwt(assertion, &client).await?;
+        // A bad signature counts toward the lockout exactly like a
+        // wrong secret; a malformed assertion rejected above does
+        // not, because it cannot be attributed to a client yet.
+        if let Err(error) = self.verify_client_signed_jwt(assertion, &client).await {
+            self.record_client_auth_failure(client_id).await?;
+            self.record_audit(
+                "auth_failed",
+                Some(client_id),
+                None,
+                None,
+                serde_json::json!({"reason": "assertion signature"}),
+            )
+            .await;
+            return Err(error);
+        }
         // Single use: claim the `jti` only after the signature
         // verifies, so a failed assertion is not burned.
         self.claim_client_assertion_jti(jti, exp).await?;
+        self.clear_client_auth_failures(client_id).await?;
         Ok(client)
     }
 

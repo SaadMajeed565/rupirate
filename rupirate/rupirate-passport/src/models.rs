@@ -551,6 +551,20 @@ pub(crate) struct DpopJtiRow {
     pub expires_at: i64,
 }
 
+/// A row of the `oauth_client_auth_lockouts` table: the
+/// failed-authentication counter for one confidential client.
+#[derive(Debug, db::FromRow)]
+pub(crate) struct ClientAuthLockoutRow {
+    #[allow(dead_code)]
+    pub client_id: i64,
+    pub failed_attempts: i64,
+    /// Read by the conditional `UPDATE` that restarts the window,
+    /// not by Rust code.
+    #[allow(dead_code)]
+    pub window_started_at: i64,
+    pub locked_until: Option<i64>,
+}
+
 /// A row of the `oauth_audit_log` table (step 13).
 #[derive(Debug, db::FromRow)]
 pub(crate) struct AuditLogRow {

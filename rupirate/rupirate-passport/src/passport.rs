@@ -24,7 +24,7 @@ use crate::dpop::DpopProof;
 use crate::models::{
     AccessToken, AccessTokenRow, AuditLogRow, AuthCodeRow, CibaRequestRow, Client, ClientRow, Cnf,
     ConsentRow, DeviceCodeResponse, DeviceCodeRow, ParRequestRow, RefreshTokenRow,
-    RegistrationTokenRow, TokenPair,
+    ClientAuthLockoutRow, RegistrationTokenRow, TokenPair,
 };
 
 /// The longest token, code, or verifier the server will hash or look
@@ -876,6 +876,11 @@ pub struct Passport {
     registration_requires_token: bool,
     registration_token: String,
     admin_api: bool,
+    /// Client-auth lockout thresholds (see `PassportConfig`):
+    /// `client_auth_max_failures` of 0 disables the lockout.
+    client_auth_max_failures: u32,
+    client_auth_failure_window_seconds: u64,
+    client_auth_lockout_seconds: u64,
     admin_token: String,
     /// The app's auth-context hook (see `set_auth_context_claims`).
     auth_context_claims: std::sync::RwLock<Option<AuthContextClaimsFn>>,
@@ -931,6 +936,9 @@ impl Passport {
             registration_requires_token: config.registration_requires_token,
             registration_token: config.registration_token,
             admin_api: config.admin_api,
+            client_auth_max_failures: config.client_auth_max_failures,
+            client_auth_failure_window_seconds: config.client_auth_failure_window_seconds,
+            client_auth_lockout_seconds: config.client_auth_lockout_seconds,
             admin_token: config.admin_token,
             auth_context_claims: std::sync::RwLock::new(None),
             ciba_authenticator: std::sync::RwLock::new(None),
@@ -944,6 +952,7 @@ impl Passport {
     /// is set. A flag without a token logs a warning once, at first
     /// check, and leaves the API off — an admin API with no token
     /// would be an open door.
+    #[deprecated(since = "0.4.0", note = "use `passport.admin().is_enabled()` instead")]
     pub fn admin_api_enabled(&self) -> bool {
         if self.admin_api && self.admin_token.is_empty() {
             log::warn!(
@@ -956,6 +965,7 @@ impl Passport {
 
     /// Whether `bearer` is the configured admin token (constant
     /// time), and the admin API is enabled.
+    #[deprecated(since = "0.4.0", note = "use `passport.admin().token_valid()` instead")]
     pub fn admin_token_valid(&self, bearer: Option<&str>) -> bool {
         if !self.admin_api_enabled() {
             return false;
@@ -967,12 +977,14 @@ impl Passport {
     }
 
     /// Whether dynamic registration requires a bearer token.
+    #[deprecated(since = "0.4.0", note = "use `passport.registration().requires_token()` instead")]
     pub fn registration_requires_token(&self) -> bool {
         self.registration_requires_token
     }
 
     /// Whether `bearer` is the configured registration token
     /// (constant time).
+    #[deprecated(since = "0.4.0", note = "use `passport.registration().token_valid()` instead")]
     pub fn registration_token_valid(&self, bearer: Option<&str>) -> bool {
         match bearer {
             Some(bearer) => constant_time_eq(bearer.as_bytes(), self.registration_token.as_bytes()),
@@ -1045,6 +1057,7 @@ impl Passport {
     /// The sector identifier is the client's
     /// `sector_identifier_uri` when set, else the host of the
     /// client's first redirect URI.
+    #[deprecated(since = "0.4.0", note = "use `passport.users().subject_for()` instead")]
     pub fn subject_for(&self, user_id: i64, client: &Client) -> String {
         if self.subject_type != "pairwise" {
             return user_id.to_string();
@@ -1612,6 +1625,7 @@ impl Passport {
     /// `PASSPORT_JWT_PRIVATE_KEY_PEM` to the new key and put the old
     /// key's public PEM in `PASSPORT_JWT_ADDITIONAL_PUBLIC_KEYS_PEM`,
     /// then restart (every instance, with the same values).
+    #[deprecated(since = "0.4.0", note = "use `passport.keys().add()` instead")]
     pub fn add_signing_key(&self, private_pem: &str) -> Result<String, PassportError> {
         let keys = crate::jwt::load_keypair(private_pem, "")?;
         let kid = keys.kid.clone();
@@ -1648,6 +1662,7 @@ impl Passport {
     /// since the store is rebuilt from config). Retire a key for
     /// real by removing its public PEM from
     /// `PASSPORT_JWT_ADDITIONAL_PUBLIC_KEYS_PEM` and restarting.
+    #[deprecated(since = "0.4.0", note = "use `passport.keys().retire()` instead")]
     pub fn retire_signing_key(&self, kid: &str) -> Result<bool, PassportError> {
         // Initialize the store from config first (see
         // `add_signing_key`): retiring before any JWT use must see
@@ -1671,12 +1686,14 @@ impl Passport {
     }
 
     /// The `kid` of the current signing key (the newest key).
+    #[deprecated(since = "0.4.0", note = "use `passport.keys().current_kid()` instead")]
     pub fn current_signing_kid(&self) -> Result<String, PassportError> {
         Ok(self.jwt_keys()?.kid.clone())
     }
 
     /// How many signing/verification keys are active (the signing
     /// key plus every additional public key).
+    #[deprecated(since = "0.4.0", note = "use `passport.keys().count()` instead")]
     pub fn signing_key_count(&self) -> Result<usize, PassportError> {
         Ok(self.jwt_all_keys()?.len())
     }
@@ -1804,6 +1821,7 @@ impl Passport {
 
     /// Whether this client must use PKCE, under the configured mode
     /// and its own per-client override.
+    #[deprecated(since = "0.4.0", note = "use `passport.clients().pkce_required_for()` instead")]
     pub fn pkce_required_for(&self, client: &Client) -> bool {
         client.pkce_required(&self.pkce_mode)
     }
@@ -1855,6 +1873,7 @@ impl Passport {
     /// client and its plaintext secret — the secret is shown once, at
     /// creation, and only its encrypted form (or hash, when no
     /// encryption key is configured) is stored.
+    #[deprecated(since = "0.4.0", note = "use `passport.clients().create()` instead")]
     pub async fn create_client(
         &self,
         name: &str,
@@ -1875,6 +1894,7 @@ impl Passport {
     /// Create a confidential client, with per-client configuration
     /// (token lifetimes, allowed scopes). The allowed scopes must
     /// each be a scope the server grants.
+    #[deprecated(since = "0.4.0", note = "use `passport.clients().create_with_options()` instead")]
     pub async fn create_client_with_options(
         &self,
         name: &str,
@@ -1953,6 +1973,7 @@ impl Passport {
     /// Create a public client (no secret — it authenticates with PKCE).
     /// New public clients are recorded PKCE-required, so the
     /// requirement survives a later server default change.
+    #[deprecated(since = "0.4.0", note = "use `passport.clients().create_public()` instead")]
     pub async fn create_public_client(
         &self,
         name: &str,
@@ -1970,6 +1991,7 @@ impl Passport {
 
     /// Create a public client, with per-client configuration (token
     /// lifetimes, allowed scopes).
+    #[deprecated(since = "0.4.0", note = "use `passport.clients().create_public_with_options()` instead")]
     pub async fn create_public_client_with_options(
         &self,
         name: &str,
@@ -2041,6 +2063,7 @@ impl Passport {
     /// revoked ones, so a management screen can show them. Clients
     /// created without an owner (`user_id` NULL) belong to no one
     /// and are never listed here.
+    #[deprecated(since = "0.4.0", note = "use `passport.clients().list()` instead")]
     pub async fn list_clients(&self, user_id: i64) -> laravel::Result<Vec<Client>> {
         let rows = db::table("oauth_clients")
             .filter(db::col("user_id").eq(user_id))
@@ -2058,6 +2081,7 @@ impl Passport {
     /// client does not exist.
     /// Per-client lifetimes and allowed scopes change through
     /// [`Passport::update_client_options`].
+    #[deprecated(since = "0.4.0", note = "use `passport.clients().update()` instead")]
     pub async fn update_client(
         &self,
         id: i64,
@@ -2095,6 +2119,7 @@ impl Passport {
     /// `allowed_scopes` list also means the server default (any
     /// server scope). Returns the updated client, or an error when
     /// the client does not exist.
+    #[deprecated(since = "0.4.0", note = "use `passport.clients().update_options()` instead")]
     pub async fn update_client_options(
         &self,
         id: i64,
@@ -2135,6 +2160,7 @@ impl Passport {
 
     /// Set a client's first-party consent flag directly. Only for
     /// apps you control and trust — see [`Client::skip_consent`].
+    #[deprecated(since = "0.4.0", note = "use `passport.clients().set_skip_consent()` instead")]
     pub async fn set_client_skip_consent(
         &self,
         id: i64,
@@ -2155,6 +2181,7 @@ impl Passport {
     /// the flag, a token only answers to the client it was issued
     /// to. Only for services you control and trust — see
     /// [`Client::resource_server`].
+    #[deprecated(since = "0.4.0", note = "use `passport.clients().set_resource_server()` instead")]
     pub async fn set_client_resource_server(
         &self,
         id: i64,
@@ -2176,6 +2203,7 @@ impl Passport {
     /// A public client has no secret to rotate. Rotating the secret
     /// does not invalidate the client's outstanding tokens: the
     /// secret authenticates the client, not the tokens.
+    #[deprecated(since = "0.4.0", note = "use `passport.clients().rotate_secret()` instead")]
     pub async fn rotate_client_secret(&self, id: i64) -> laravel::Result<String> {
         let Some(client) = self.find_client(id).await? else {
             return Err(laravel::Error::msg(format!("no client with ID {id}")));
@@ -2206,6 +2234,7 @@ impl Passport {
     }
 
     /// The client with this ID, or `None`.
+    #[deprecated(since = "0.4.0", note = "use `passport.clients().find()` instead")]
     pub async fn find_client(&self, id: i64) -> laravel::Result<Option<Client>> {
         Ok(self.find_client_row(id).await?.map(Client::from))
     }
@@ -2221,6 +2250,19 @@ impl Passport {
     /// revoked, and — when it has a secret — the secret must match.
     /// Public clients pass with no secret. An over-long secret is
     /// rejected before hashing (R-L5).
+    ///
+    /// Failed attempts by a confidential client are counted per
+    /// client (see `client_auth_max_failures` in the config): at
+    /// the configured maximum inside the failure window the client
+    /// is locked out for the configured lockout period, and every
+    /// authentication — even with the correct secret — is refused
+    /// with the same `InvalidClient` as a wrong secret, so the
+    /// response is not an oracle for "locked" versus "wrong" versus
+    /// "unknown". A success clears the counter. Unknown and revoked
+    /// clients are never counted: counting an unknown id would let
+    /// an attacker create unbounded rows (and lock an id before it
+    /// is ever issued), and a revoked client is already terminal.
+    #[deprecated(since = "0.4.0", note = "use `passport.clients().authenticate()` instead")]
     pub async fn authenticate_client(
         &self,
         id: i64,
@@ -2240,32 +2282,210 @@ impl Passport {
             return Err(PassportError::InvalidClient);
         }
         if let Some(stored) = row.secret.as_deref() {
-            let Some(secret) = secret else {
-                log::warn!("passport: client authentication failed for client {id} (no secret)");
+            // Fail closed: if the lockout state cannot be read
+            // (for example the lockout migration has not run), the
+            // authentication is refused as a storage error rather
+            // than silently skipping the lockout. Setting
+            // `PASSPORT_CLIENT_AUTH_MAX_FAILURES=0` disables the
+            // lockout and this read with it.
+            if self.client_auth_locked_until(id).await?.is_some() {
+                log::warn!(
+                    "passport: client authentication refused for client {id} (locked out)"
+                );
+                self.record_audit(
+                    "auth_failed",
+                    Some(id),
+                    None,
+                    None,
+                    serde_json::json!({"reason": "locked"}),
+                )
+                .await;
                 return Err(PassportError::InvalidClient);
+            }
+            let failure = match secret {
+                None => Some("no secret"),
+                Some(secret) if secret.len() > MAX_SECRET_LEN => Some("over-long secret"),
+                Some(secret) if !self.client_secret_matches(secret, stored) => {
+                    Some("secret mismatch")
+                }
+                Some(_) => None,
             };
-            if secret.len() > MAX_SECRET_LEN {
+            if let Some(reason) = failure {
                 log::warn!(
-                    "passport: client authentication failed for client {id} (over-long secret)"
+                    "passport: client authentication failed for client {id} ({reason})"
                 );
+                self.record_client_auth_failure(id).await?;
+                self.record_audit(
+                    "auth_failed",
+                    Some(id),
+                    None,
+                    None,
+                    serde_json::json!({"reason": reason}),
+                )
+                .await;
                 return Err(PassportError::InvalidClient);
             }
-            if !self.client_secret_matches(secret, stored) {
-                log::warn!(
-                    "passport: client authentication failed for client {id} (secret mismatch)"
-                );
-                self.record_audit("auth_failed", Some(id), None, None, serde_json::json!({}))
-                    .await;
-                return Err(PassportError::InvalidClient);
-            }
+            self.clear_client_auth_failures(id).await?;
         }
         Ok(Client::from(row))
+    }
+
+    /// Whether the client-auth lockout is enabled at all
+    /// (`client_auth_max_failures` above zero).
+    pub(crate) fn client_auth_lockout_enabled(&self) -> bool {
+        self.client_auth_max_failures > 0
+    }
+
+    /// When client `id`'s lockout ends (Unix seconds), or `None`
+    /// when the client is not locked out (including when the
+    /// lockout is disabled). This is the operator's view, exposed
+    /// as `passport.clients().auth_locked_until(id)`; the token
+    /// endpoint itself never reveals it.
+    pub(crate) async fn client_auth_locked_until(
+        &self,
+        id: i64,
+    ) -> Result<Option<i64>, PassportError> {
+        if !self.client_auth_lockout_enabled() {
+            return Ok(None);
+        }
+        let row = db::table("oauth_client_auth_lockouts")
+            .filter(db::col("client_id").eq(id))
+            .first::<ClientAuthLockoutRow>()
+            .await?;
+        Ok(row
+            .and_then(|row| row.locked_until)
+            .filter(|locked_until| *locked_until > now_unix()))
+    }
+
+    /// Count one failed client authentication for client `id`,
+    /// locking the client when the count reaches the configured
+    /// maximum inside the failure window. The increment is one
+    /// conditional `UPDATE`, so concurrent failures cannot lose
+    /// each other's counts; the lock is set with a second
+    /// conditional update so the `client_auth_locked` audit event
+    /// is recorded once, by the failure that crossed the line.
+    pub(crate) async fn record_client_auth_failure(
+        &self,
+        id: i64,
+    ) -> Result<(), PassportError> {
+        if !self.client_auth_lockout_enabled() {
+            return Ok(());
+        }
+        let now = now_unix();
+        let window = i64::try_from(self.client_auth_failure_window_seconds.max(1))
+            .unwrap_or(i64::MAX);
+        let cutoff = now.saturating_sub(window);
+        // Restart the window when the last one has expired, else
+        // increment. `CASE` is portable across SQLite, Postgres,
+        // and MySQL, unlike vendor upsert syntax.
+        let updated = laravel::db::query!(
+            "UPDATE oauth_client_auth_lockouts SET failed_attempts = CASE WHEN window_started_at <= {cutoff} THEN 1 ELSE failed_attempts + 1 END, window_started_at = CASE WHEN window_started_at <= {cutoff} THEN {now} ELSE window_started_at END WHERE client_id = {id}"
+        )
+        .update()
+        .await?;
+        if updated == 0 {
+            // First failure for this client. A concurrent first
+            // failure may win the insert; then this one counts
+            // through the update instead of failing.
+            let inserted = db::table("oauth_client_auth_lockouts")
+                .insert(db::values! {
+                    client_id: id,
+                    failed_attempts: 1,
+                    window_started_at: now,
+                    locked_until: Option::<i64>::None,
+                })
+                .await;
+            if inserted.is_err() {
+                laravel::db::query!(
+                    "UPDATE oauth_client_auth_lockouts SET failed_attempts = failed_attempts + 1 WHERE client_id = {id}"
+                )
+                .update()
+                .await?;
+            }
+        }
+        let Some(row) = db::table("oauth_client_auth_lockouts")
+            .filter(db::col("client_id").eq(id))
+            .first::<ClientAuthLockoutRow>()
+            .await?
+        else {
+            return Ok(());
+        };
+        if row.failed_attempts >= i64::from(self.client_auth_max_failures)
+            && row.locked_until.is_none_or(|until| until <= now)
+        {
+            let lockout = i64::try_from(self.client_auth_lockout_seconds).unwrap_or(i64::MAX);
+            let locked_until = now.saturating_add(lockout);
+            let locked = laravel::db::query!(
+                "UPDATE oauth_client_auth_lockouts SET locked_until = {locked_until} WHERE client_id = {id} AND (locked_until IS NULL OR locked_until <= {now})"
+            )
+            .update()
+            .await?;
+            if locked > 0 {
+                log::warn!(
+                    "passport: client {id} locked out after {} failed authentications, until {locked_until}",
+                    row.failed_attempts
+                );
+                self.record_audit(
+                    "client_auth_locked",
+                    Some(id),
+                    None,
+                    None,
+                    serde_json::json!({
+                        "failed_attempts": row.failed_attempts,
+                        "locked_until": locked_until,
+                    }),
+                )
+                .await;
+            }
+        }
+        Ok(())
+    }
+
+    /// Clear client `id`'s failure counter after a successful
+    /// authentication. Deleting the row (rather than zeroing it)
+    /// keeps the table to clients with recent failures only.
+    pub(crate) async fn clear_client_auth_failures(
+        &self,
+        id: i64,
+    ) -> Result<(), PassportError> {
+        if !self.client_auth_lockout_enabled() {
+            return Ok(());
+        }
+        laravel::db::query!("DELETE FROM oauth_client_auth_lockouts WHERE client_id = {id}")
+            .delete()
+            .await?;
+        Ok(())
+    }
+
+    /// End client `id`'s lockout now and clear its failure
+    /// counter: the operator's override, exposed as
+    /// `passport.clients().unlock_auth(id)`. Returns whether a
+    /// lockout row existed. Audited as `client_auth_unlocked` when
+    /// it clears one, so the trail shows who was let back in.
+    pub(crate) async fn unlock_client_auth(&self, id: i64) -> laravel::Result<bool> {
+        let deleted =
+            laravel::db::query!("DELETE FROM oauth_client_auth_lockouts WHERE client_id = {id}")
+                .delete()
+                .await?;
+        if deleted > 0 {
+            log::info!("passport: client {id} authentication lockout cleared by operator");
+            self.record_audit(
+                "client_auth_unlocked",
+                Some(id),
+                None,
+                None,
+                serde_json::json!({}),
+            )
+            .await;
+        }
+        Ok(deleted > 0)
     }
 
     /// Revoke a client — and all of its tokens and codes (A-L12).
     /// Revoking the client alone used to leave its outstanding tokens
     /// live until they expired; now the client's access tokens, their
     /// refresh tokens, and its authorization codes are revoked with it.
+    #[deprecated(since = "0.4.0", note = "use `passport.clients().revoke()` instead")]
     pub async fn revoke_client(&self, id: i64) -> laravel::Result<()> {
         let now = now_unix();
         db::table("oauth_clients")
@@ -2302,6 +2522,7 @@ impl Passport {
     /// Revoke every access and refresh token in a family. Returns how
     /// many rows were revoked. Used by reuse detection and offered to
     /// apps (e.g. "log out everywhere" for one OAuth client).
+    #[deprecated(since = "0.4.0", note = "use `passport.tokens().revoke_family()` instead")]
     pub async fn revoke_family(&self, family_id: &str) -> laravel::Result<u64> {
         let now = now_unix();
         let mut revoked = 0;
@@ -2328,6 +2549,7 @@ impl Passport {
     /// Revoke every token that acts for a user, across all families.
     /// For "user deleted / compromised account" flows; today the app
     /// would otherwise have to enumerate tokens it cannot enumerate.
+    #[deprecated(since = "0.4.0", note = "use `passport.users().revoke_all_tokens()` instead")]
     pub async fn revoke_all_for_user(&self, user_id: i64) -> laravel::Result<u64> {
         let now = now_unix();
         let mut revoked = 0;
@@ -2358,6 +2580,7 @@ impl Passport {
     /// Returns the plaintext code, once. The PKCE challenge method, when
     /// given, must be `S256` or `plain` — anything else is rejected
     /// here rather than silently treated as S256 at exchange (R-H5).
+    #[deprecated(since = "0.4.0", note = "use `passport.grants().create_auth_code()` instead")]
     pub async fn create_auth_code(
         &self,
         user_id: i64,
@@ -2387,6 +2610,7 @@ impl Passport {
     // already bundles the extensible part); bundling more would only
     // rename the call sites, so the lint is allowed here.
     #[allow(clippy::too_many_arguments)]
+    #[deprecated(since = "0.4.0", note = "use `passport.grants().create_auth_code_with_options()` instead")]
     pub async fn create_auth_code_with_options(
         &self,
         user_id: i64,
@@ -2470,6 +2694,7 @@ impl Passport {
     /// code for a token pair. Without a DPoP proof this is the
     /// ordinary bearer flow. The caller must have authenticated the
     /// client first: a revoked client is rejected with `InvalidClient`.
+    #[deprecated(since = "0.4.0", note = "use `passport.grants().exchange_code()` instead")]
     pub async fn exchange_code(
         &self,
         code: &str,
@@ -2488,6 +2713,7 @@ impl Passport {
     /// [`Passport::validate_dpop_proof`]); this method only binds.
     /// The caller must have authenticated the client first: a revoked
     /// client is rejected with `InvalidClient`.
+    #[deprecated(since = "0.4.0", note = "use `passport.grants().exchange_code_with_dpop()` instead")]
     pub async fn exchange_code_with_dpop(
         &self,
         code: &str,
@@ -2959,6 +3185,7 @@ impl Passport {
     /// for the client itself. Without a DPoP proof this is the
     /// ordinary bearer flow. The caller must have authenticated the
     /// client first: a revoked client is rejected with `InvalidClient`.
+    #[deprecated(since = "0.4.0", note = "use `passport.grants().client_credentials()` instead")]
     pub async fn client_credentials(
         &self,
         client: &Client,
@@ -2974,6 +3201,7 @@ impl Passport {
     /// validated (see [`Passport::validate_dpop_proof`]). The caller
     /// must have authenticated the client first: a revoked client is
     /// rejected with `InvalidClient`.
+    #[deprecated(since = "0.4.0", note = "use `passport.grants().client_credentials_with_dpop()` instead")]
     pub async fn client_credentials_with_dpop(
         &self,
         client: &Client,
@@ -2988,6 +3216,7 @@ impl Passport {
     /// optional rich authorization details / resource indicators
     /// (RFC 9396 / RFC 8707). The caller must have authenticated the
     /// client first: a revoked client is rejected with `InvalidClient`.
+    #[deprecated(since = "0.4.0", note = "use `passport.grants().client_credentials_with_dpop_and_details()` instead")]
     pub async fn client_credentials_with_dpop_and_details(
         &self,
         client: &Client,
@@ -3050,6 +3279,7 @@ impl Passport {
     /// client. Long-lived, and with no refresh token. The client must
     /// belong to the requesting user (A-L13): a client owned by
     /// another user cannot mint tokens for this one.
+    #[deprecated(since = "0.4.0", note = "use `passport.tokens().personal_access()` instead")]
     pub async fn personal_access_token(
         &self,
         user_id: i64,
@@ -3065,6 +3295,7 @@ impl Passport {
     /// (RFC 9449 §5): when `dpop` is given, the issued access token
     /// is bound to the proof's key. The proof must already be
     /// validated (see [`Passport::validate_dpop_proof`]).
+    #[deprecated(since = "0.4.0", note = "use `passport.tokens().personal_access_with_dpop()` instead")]
     pub async fn personal_access_token_with_dpop(
         &self,
         user_id: i64,
@@ -3156,6 +3387,7 @@ impl Passport {
     /// flow. Test-only: never call this from application code — a
     /// production route that mints tokens without authorization is
     /// an open door.
+    #[deprecated(since = "0.4.0", note = "use `passport.tokens().acting_as()` instead")]
     pub async fn acting_as(&self, user_id: i64, scopes: &[String]) -> laravel::Result<String> {
         self.validate_scopes(scopes)
             .map_err(|error| laravel::Error::msg(error.to_string()))?;
@@ -3204,6 +3436,7 @@ impl Passport {
     /// (5 seconds) between polls. The caller must have authenticated
     /// the client first: a revoked client is rejected with
     /// `InvalidClient`.
+    #[deprecated(since = "0.4.0", note = "use `passport.grants().request_device_code()` instead")]
     pub async fn request_device_code(
         &self,
         client: &Client,
@@ -3251,6 +3484,7 @@ impl Passport {
     /// (uppercased, dashes and spaces ignored), so `wdjb-mjht` and
     /// `WDJBMJHT` match. A decision is final — a code that is
     /// already approved or denied keeps its first decision.
+    #[deprecated(since = "0.4.0", note = "use `passport.grants().approve_device_code()` instead")]
     pub async fn approve_device_code(
         &self,
         user_code: &str,
@@ -3321,6 +3555,7 @@ impl Passport {
     /// that claims the code, so two concurrent polls cannot mint
     /// two pairs. The caller must have authenticated the client
     /// first: a revoked client is rejected with `InvalidClient`.
+    #[deprecated(since = "0.4.0", note = "use `passport.grants().poll_device_code()` instead")]
     pub async fn poll_device_code(
         &self,
         device_code: &str,
@@ -3335,6 +3570,7 @@ impl Passport {
     /// RFC 8707) for the issued pair. The caller must have
     /// authenticated the client first: a revoked client is rejected
     /// with `InvalidClient`.
+    #[deprecated(since = "0.4.0", note = "use `passport.grants().poll_device_code_with_options()` instead")]
     pub async fn poll_device_code_with_options(
         &self,
         device_code: &str,
@@ -3497,6 +3733,7 @@ impl Passport {
     /// single-use and expires after `par_request_seconds`; only its
     /// hash is stored. The caller must have authenticated the client
     /// first: a revoked client is rejected with `InvalidClient`.
+    #[deprecated(since = "0.4.0", note = "use `passport.grants().push_authorization_request()` instead")]
     pub async fn push_authorization_request(
         &self,
         client: &Client,
@@ -3593,6 +3830,7 @@ impl Passport {
     /// an unknown, expired, or already-used URI. The claim is the
     /// conditional delete: two concurrent resolves cannot both
     /// succeed, because only one delete removes the row.
+    #[deprecated(since = "0.4.0", note = "use `passport.grants().resolve_par_request()` instead")]
     pub async fn resolve_par_request(
         &self,
         request_uri: &str,
@@ -3640,6 +3878,7 @@ impl Passport {
     /// DPoP proof this is the ordinary bearer flow. The caller must
     /// have authenticated the client first: a revoked client is
     /// rejected with `InvalidClient`.
+    #[deprecated(since = "0.4.0", note = "use `passport.grants().refresh()` instead")]
     pub async fn refresh(
         &self,
         refresh_token: &str,
@@ -3658,6 +3897,7 @@ impl Passport {
     /// [`Passport::validate_dpop_proof`]). The caller must have
     /// authenticated the client first: a revoked client is rejected
     /// with `InvalidClient`.
+    #[deprecated(since = "0.4.0", note = "use `passport.grants().refresh_with_dpop()` instead")]
     pub async fn refresh_with_dpop(
         &self,
         refresh_token: &str,
@@ -3675,6 +3915,7 @@ impl Passport {
     /// rotated token's values carry over. The caller must have
     /// authenticated the client first: a revoked client is rejected
     /// with `InvalidClient`.
+    #[deprecated(since = "0.4.0", note = "use `passport.grants().refresh_with_dpop_and_details()` instead")]
     pub async fn refresh_with_dpop_and_details(
         &self,
         refresh_token: &str,
@@ -4019,6 +4260,7 @@ impl Passport {
     /// are rejected before hashing (R-L5). A JWT access token verifies
     /// by signature first, then by its row — so a revoked JWT is
     /// rejected exactly like a revoked opaque token.
+    #[deprecated(since = "0.4.0", note = "use `passport.tokens().validate()` instead")]
     pub async fn validate_token(&self, token: &str) -> laravel::Result<Option<AccessToken>> {
         let Some(row) = self.find_access_token_row(token).await? else {
             return Ok(None);
@@ -4035,6 +4277,7 @@ impl Passport {
 
     /// Revoke an access token, and the refresh tokens issued with it.
     /// Returns whether a token was there.
+    #[deprecated(since = "0.4.0", note = "use `passport.tokens().revoke()` instead")]
     pub async fn revoke_token(&self, token: &str) -> laravel::Result<bool> {
         let Some(row) = self.find_access_token_row(token).await? else {
             return Ok(false);
@@ -4068,6 +4311,7 @@ impl Passport {
     /// (R-M8). Revoking only the refresh token used to leave the
     /// access token live for up to an hour. Returns whether a token
     /// was there.
+    #[deprecated(since = "0.4.0", note = "use `passport.tokens().revoke_refresh()` instead")]
     pub async fn revoke_refresh_token(&self, token: &str) -> laravel::Result<bool> {
         if token.len() > MAX_CREDENTIAL_LEN {
             return Ok(false);
@@ -4116,6 +4360,7 @@ impl Passport {
     /// expired or already-revoked opaque token is still checked; a
     /// JWT whose signature or expiry fails reads as unknown at
     /// lookup, so it cannot be revoked either.
+    #[deprecated(since = "0.4.0", note = "use `passport.tokens().revoke_for_client()` instead")]
     pub async fn revoke_token_for_client(
         &self,
         token: &str,
@@ -4132,6 +4377,7 @@ impl Passport {
 
     /// Revoke a refresh token, but only when it belongs to `client_id`.
     /// Returns whether a token was revoked.
+    #[deprecated(since = "0.4.0", note = "use `passport.tokens().revoke_refresh_for_client()` instead")]
     pub async fn revoke_refresh_token_for_client(
         &self,
         token: &str,
@@ -4165,6 +4411,7 @@ impl Passport {
     /// reports `token_type: DPoP` and its binding as `cnf.jkt`
     /// (RFC 9449 §6.2), so a resource server can verify the binding
     /// without seeing the token's key.
+    #[deprecated(since = "0.4.0", note = "use `passport.tokens().introspect()` instead")]
     pub async fn introspect(&self, token: &str) -> laravel::Result<Introspection> {
         match self.validate_token(token).await? {
             Some(access) => {
@@ -4234,6 +4481,7 @@ impl Passport {
     /// with no resource is valid for no resource — it was issued
     /// before resources were in play, and presenting it for a named
     /// resource is a mismatch, not a match.
+    #[deprecated(since = "0.4.0", note = "use `passport.tokens().validate_for_resource()` instead")]
     pub async fn validate_token_for_resource(
         &self,
         token: &str,
@@ -4256,6 +4504,7 @@ impl Passport {
     /// Record an audit event. Best-effort: a failed insert is logged
     /// and never fails the operation it describes — the audit trail
     /// must not break token issuance.
+    #[deprecated(since = "0.4.0", note = "use `passport.audit().record()` instead")]
     pub async fn record_audit(
         &self,
         event: &str,
@@ -4285,6 +4534,7 @@ impl Passport {
     /// `limit` rows, skipping `offset` rows (page 2 of the admin
     /// API). The SQL limit covers `limit + offset`, so the skipped
     /// rows are still read, just not returned.
+    #[deprecated(since = "0.4.0", note = "use `passport.audit().list_paged()` instead")]
     pub async fn list_audit_events_paged(
         &self,
         filter: AuditFilter,
@@ -4331,6 +4581,7 @@ impl Passport {
 
     /// The audit events matching `filter`, newest first, at most
     /// `limit` rows.
+    #[deprecated(since = "0.4.0", note = "use `passport.audit().list()` instead")]
     pub async fn list_audit_events(
         &self,
         filter: AuditFilter,
@@ -4354,6 +4605,7 @@ impl Passport {
     // The nine parameters are the grant's inputs; bundling them
     // would only rename the call sites, so the lint is allowed here.
     #[allow(clippy::too_many_arguments)]
+    #[deprecated(since = "0.4.0", note = "use `passport.grants().exchange_token()` instead")]
     pub async fn exchange_token(
         &self,
         subject_token: &str,
@@ -4541,6 +4793,7 @@ impl Passport {
 
     /// Record that `user_id` consented to `scopes` for `client_id`,
     /// merging with any scopes already remembered.
+    #[deprecated(since = "0.4.0", note = "use `passport.users().grant_consent()` instead")]
     pub async fn grant_consent(
         &self,
         user_id: i64,
@@ -4582,6 +4835,7 @@ impl Passport {
 
     /// The scopes `user_id` already consented to for `client_id`,
     /// or an empty list when there is no remembered consent.
+    #[deprecated(since = "0.4.0", note = "use `passport.users().remembered_consent()` instead")]
     pub async fn remembered_consent(
         &self,
         user_id: i64,
@@ -4600,6 +4854,7 @@ impl Passport {
 
     /// Forget a user's consent for a client, so the next
     /// authorization shows the consent screen again.
+    #[deprecated(since = "0.4.0", note = "use `passport.users().revoke_consent()` instead")]
     pub async fn revoke_consent(&self, user_id: i64, client_id: i64) -> laravel::Result<()> {
         db::table("oauth_consents")
             .filter(db::col("user_id").eq(user_id))
@@ -4623,6 +4878,7 @@ impl Passport {
     /// (RFC 7523): either a JWKS URI or an inline JWKS document.
     /// At least one must be given; an inline JWKS must parse as a
     /// JSON object with a `keys` array. Returns the updated client.
+    #[deprecated(since = "0.4.0", note = "use `passport.clients().set_jwks()` instead")]
     pub async fn set_client_jwks(
         &self,
         id: i64,
@@ -4660,6 +4916,7 @@ impl Passport {
     /// Set a client's logout URIs (OIDC RP-Initiated Logout): the
     /// front-channel URI, the back-channel URI, and the post-logout
     /// redirect URIs. Each URI is validated like a redirect URI.
+    #[deprecated(since = "0.4.0", note = "use `passport.clients().set_logout_uris()` instead")]
     pub async fn set_client_logout_uris(
         &self,
         id: i64,
@@ -4699,6 +4956,7 @@ impl Passport {
 
     /// Set a client's sector identifier for pairwise subjects (OIDC
     /// Core §8.1). It must be a valid URI.
+    #[deprecated(since = "0.4.0", note = "use `passport.clients().set_sector_identifier()` instead")]
     pub async fn set_client_sector_identifier(
         &self,
         id: i64,
@@ -4723,6 +4981,7 @@ impl Passport {
     /// Revoke every token that acts for `user_id` for one client —
     /// the logout case (RP-initiated logout revokes the session's
     /// tokens for that client, not the user's tokens everywhere).
+    #[deprecated(since = "0.4.0", note = "use `passport.users().revoke_tokens_for_client()` instead")]
     pub async fn revoke_tokens_for_user_client(
         &self,
         user_id: i64,
@@ -4754,6 +5013,7 @@ impl Passport {
     /// takes. There is no `last_used` field: the server does not
     /// record token use (adding it would mean a write on every API
     /// call), so the app cannot show it.
+    #[deprecated(since = "0.4.0", note = "use `passport.users().list_tokens()` instead")]
     pub async fn list_user_tokens(&self, user_id: i64) -> laravel::Result<Vec<UserTokenSummary>> {
         let rows = db::table("oauth_access_tokens")
             .filter(db::col("user_id").eq(user_id))
@@ -4787,6 +5047,7 @@ impl Passport {
     /// [`Passport::list_user_tokens`]). Session auth only — no
     /// client credentials. Returns whether a token of this user was
     /// revoked; another user's token id reads as "not found".
+    #[deprecated(since = "0.4.0", note = "use `passport.users().revoke_token()` instead")]
     pub async fn revoke_user_token(&self, user_id: i64, token_id: &str) -> laravel::Result<bool> {
         if token_id.len() > MAX_JWT_LEN {
             return Ok(false);
@@ -4826,6 +5087,7 @@ impl Passport {
     /// behind `GET /oauth/authorized-apps`: one entry per client
     /// with live tokens for this user, with the scopes granted and
     /// when consent was recorded (when the consent row exists).
+    #[deprecated(since = "0.4.0", note = "use `passport.users().list_authorized_clients()` instead")]
     pub async fn list_authorized_clients(
         &self,
         user_id: i64,
@@ -4884,6 +5146,7 @@ impl Passport {
     /// client+user, and the remembered consent for the client (so
     /// the next authorize shows the consent screen again). Returns
     /// how many token rows were revoked.
+    #[deprecated(since = "0.4.0", note = "use `passport.users().revoke_authorized_app()` instead")]
     pub async fn revoke_authorized_app(
         &self,
         user_id: i64,
@@ -4909,6 +5172,7 @@ impl Passport {
     /// `iat`, `jti`, `sid` when given, and the backchannel-logout
     /// event. The caller POSTs it as `logout_token` to the client's
     /// `backchannel_logout_uri`.
+    #[deprecated(since = "0.4.0", note = "use `passport.users().backchannel_logout_token()` instead")]
     pub fn backchannel_logout_token(
         &self,
         client_id: i64,
@@ -4959,6 +5223,7 @@ impl Passport {
     /// Issue a `DPoP-Nonce` value: a random token the server
     /// remembers for 300 seconds. The client must include it as the
     /// `nonce` claim in its next DPoP proof.
+    #[deprecated(since = "0.4.0", note = "use `passport.tokens().issue_dpop_nonce()` instead")]
     pub async fn issue_dpop_nonce(&self) -> Result<String, PassportError> {
         let nonce = random_token(32)?;
         let id = hash_token(&nonce);
@@ -5001,6 +5266,7 @@ impl Passport {
     /// id, the secret (confidential clients only, shown once), and
     /// the registration access token (RFC 7592, shown once) that
     /// manages the client. The registration token is stored hashed.
+    #[deprecated(since = "0.4.0", note = "use `passport.registration().register()` instead")]
     pub async fn register_client(
         &self,
         params: ClientRegistration,
@@ -5165,6 +5431,7 @@ impl Passport {
 
     /// The client a registration access token (RFC 7592) belongs to,
     /// or `None` when the token is unknown.
+    #[deprecated(since = "0.4.0", note = "use `passport.registration().client_for_token()` instead")]
     pub async fn client_for_registration_token(
         &self,
         token: &str,
@@ -5185,6 +5452,7 @@ impl Passport {
     /// Update a dynamically registered client (RFC 7592): its name,
     /// redirect URIs, and auth method. The caller must already have
     /// checked the registration token.
+    #[deprecated(since = "0.4.0", note = "use `passport.registration().update()` instead")]
     pub async fn update_registered_client(
         &self,
         id: i64,
@@ -5214,6 +5482,7 @@ impl Passport {
     // The seven parameters are the update's inputs; bundling them
     // would only rename the call sites, so the lint is allowed here.
     #[allow(clippy::too_many_arguments)]
+    #[deprecated(since = "0.4.0", note = "use `passport.registration().update_with_options()` instead")]
     pub async fn update_registered_client_with_options(
         &self,
         id: i64,
@@ -5298,6 +5567,7 @@ impl Passport {
 
     /// Delete a dynamically registered client (RFC 7592): revoke it
     /// and its tokens, and delete its registration tokens.
+    #[deprecated(since = "0.4.0", note = "use `passport.registration().delete()` instead")]
     pub async fn delete_registered_client(&self, id: i64) -> laravel::Result<()> {
         self.revoke_client(id).await?;
         db::table("oauth_registration_tokens")
@@ -5319,6 +5589,7 @@ impl Passport {
     // The eight parameters are the request's inputs; bundling them
     // would only rename the call sites, so the lint is allowed here.
     #[allow(clippy::too_many_arguments)]
+    #[deprecated(since = "0.4.0", note = "use `passport.grants().create_ciba_request()` instead")]
     pub async fn create_ciba_request(
         &self,
         client: &Client,
@@ -5395,6 +5666,7 @@ impl Passport {
     /// The request is consumed when it issues tokens. The caller
     /// must have authenticated the client first: a revoked client is
     /// rejected with `InvalidClient`.
+    #[deprecated(since = "0.4.0", note = "use `passport.grants().poll_ciba()` instead")]
     pub async fn poll_ciba(
         &self,
         auth_req_id: &str,
@@ -5633,6 +5905,7 @@ impl Passport {
     /// tokens, revocations, the top 10 clients by tokens issued, and
     /// device-code approvals. Counts come from the audit trail (for
     /// events) and the token tables (for live state).
+    #[deprecated(since = "0.4.0", note = "use `passport.admin().stats()` instead")]
     pub async fn admin_stats(&self) -> laravel::Result<serde_json::Value> {
         let now = now_unix();
         let day_ago = now - 86_400;
@@ -5716,6 +5989,7 @@ impl Passport {
     /// are small in the deployments this API targets). Each token is
     /// JSON with its id, user, client, scopes, expiry, revocation
     /// state, and DPoP binding.
+    #[deprecated(since = "0.4.0", note = "use `passport.admin().tokens()` instead")]
     pub async fn admin_tokens(
         &self,
         client_id: Option<i64>,
@@ -5752,6 +6026,7 @@ impl Passport {
     }
 
     /// Every client, for the admin API, paginated.
+    #[deprecated(since = "0.4.0", note = "use `passport.admin().clients()` instead")]
     pub async fn admin_clients(&self, limit: u64, offset: u64) -> laravel::Result<Vec<Client>> {
         let rows = db::table("oauth_clients")
             .order_by("id")
@@ -5772,6 +6047,7 @@ impl Passport {
     /// unknown token instead of triggering family revocation.
     /// Deletes run in batches of 1000 so a large table does not hold
     /// locks for one long delete (A-L7).
+    #[deprecated(since = "0.4.0", note = "use `passport.admin().purge_expired()` instead")]
     pub async fn purge_expired(&self) -> laravel::Result<u64> {
         let now = now_unix();
         let mut removed = 0;
@@ -5800,6 +6076,17 @@ impl Passport {
         // they are the trail, not cache — and are never purged here.
         removed +=
             Self::delete_batch("oauth_client_assertion_jtis", PurgeFilter::Expired, now).await?;
+        // Lockout counters whose window and lock have both passed
+        // are dead weight; a live lock or a still-counting window
+        // is kept.
+        let lockout_cutoff = now.saturating_sub(
+            i64::try_from(self.client_auth_failure_window_seconds.max(1)).unwrap_or(i64::MAX),
+        );
+        removed += laravel::db::query!(
+            "DELETE FROM oauth_client_auth_lockouts WHERE window_started_at <= {lockout_cutoff} AND (locked_until IS NULL OR locked_until <= {now})"
+        )
+        .delete()
+        .await?;
         removed += Self::delete_batch("oauth_dpop_nonces", PurgeFilter::Expired, now).await?;
         removed += Self::delete_batch("oauth_ciba_requests", PurgeFilter::Expired, now).await?;
         Ok(removed)

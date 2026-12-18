@@ -624,3 +624,146 @@ fn search_methods_agree_with_minute_oracle() {
         assert_eq!(h.diff_in_open_minutes(a, b), count as f64, "diff {a}..{b}");
     }
 }
+
+// ------------------------------------------------- 0.2.0 hardening pass
+
+#[test]
+fn strict_time_and_date_parsing() {
+    // Signs, single-digit minutes, and inner whitespace are rejected.
+    for s in ["+9:00", "9:5", "09: 00", "09 :00", "009:00"] {
+        assert!(Time::parse(s).is_err(), "{s:?} should not parse");
+    }
+    assert!(Time::parse("9:05").is_ok());
+    // Signed or space-padded date parts in definitions are rejected.
+    for value in [
+        json!({"exceptions": {"+2026-12-25": []}}),
+        json!({"exceptions": {"2026-+12-25": []}}),
+        json!({"exceptions": {"12-+25": []}}),
+        json!({"monday": [{"hours": "09:00-12:00", "datas": 1}]}),
+        json!({"monday": {"hours": ["09:00-12:00"], "datas": 1}}),
+    ] {
+        assert!(
+            OpeningHours::create(value.clone()).is_err(),
+            "{value} should not create a schedule"
+        );
+    }
+}
+
+#[test]
+fn structured_data_strictness_and_full_day_round_trip() {
+    for value in [
+        json!([{"dayOfWeek": "Monday", "opens": "08:00:99", "closes": "12:00"}]),
+        json!([{"dayOfWeek": "Monday", "opens": "08:00:ab", "closes": "12:00"}]),
+        json!([{"dayOfWeek": "Monday", "opens": "08:00:00:00", "closes": "12:00"}]),
+        json!([{"dayOfWeek": "Monday", "opens": 8, "closes": "12:00"}]),
+        json!([{"dayOfWeek": "Monday", "opens": "08:00", "closes": "12:00", "validFrom": 20261225}]),
+    ] {
+        assert!(
+            OpeningHours::create_from_structured_data(value.clone()).is_err(),
+            "{value} should not import"
+        );
+    }
+    // Duplicate weekdays in one specification are one weekday.
+    let h = OpeningHours::create_from_structured_data(json!([{
+        "dayOfWeek": ["Monday", "Monday"],
+        "opens": "08:00", "closes": "12:00"
+    }]))
+    .unwrap();
+    assert!(h.is_open_at(at(2026, 12, 7, 10, 0)));
+    // A full-day 00:00-00:00 schedule survives structured export/import:
+    // it exports as closing at 24:00, not as the closed-all-day form.
+    let full = OpeningHours::builder()
+        .monday("00:00-00:00")
+        .unwrap()
+        .build();
+    let exported = full.as_structured_data();
+    assert_eq!(exported[0]["closes"], json!("24:00"));
+    let back = OpeningHours::create_from_structured_data(exported).unwrap();
+    assert!(back.is_open_at(at(2026, 12, 7, 10, 0)));
+}
+
+#[test]
+fn day_limit_is_clamped() {
+    let mut h = shop();
+    h.set_day_limit(usize::MAX);
+    assert_eq!(h.day_limit(), OpeningHours::MAX_DAY_LIMIT);
+    // The clamped search still terminates and finds the next opening.
+    assert_eq!(
+        h.next_open_at(at(2026, 12, 7, 7, 0)),
+        Some(at(2026, 12, 7, 9, 0))
+    );
+    let built = OpeningHours::builder().day_limit(usize::MAX).build();
+    assert_eq!(built.day_limit(), OpeningHours::MAX_DAY_LIMIT);
+}
+
+#[test]
+fn schedule_is_send_and_sync() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<OpeningHours>();
+    let h = OpeningHours::builder()
+        .monday("09:00-17:00")
+        .unwrap()
+        .filter(|_| None)
+        .build();
+    let shared = std::sync::Arc::new(h);
+    let clone = std::sync::Arc::clone(&shared);
+    let handle = std::thread::spawn(move || clone.is_open_at(at(2026, 12, 7, 10, 0)));
+    assert!(handle.join().unwrap());
+}
+
+#[test]
+fn diff_weekly_arithmetic_matches_the_walk() {
+    // Monday 09:00-17:00 plus a Sunday overnight range that spills
+    // across the week boundary into Monday.
+    let h = OpeningHours::builder()
+        .overflow(true)
+        .monday("09:00-17:00")
+        .unwrap()
+        .sunday("22:00-02:00")
+        .unwrap()
+        .build();
+    // One week Monday 00:00 to Monday 00:00: spill 2h + Monday 8h +
+    // Sunday evening 2h = 12h.
+    assert_eq!(
+        h.diff_in_open_hours(at(2026, 12, 7, 0, 0), at(2026, 12, 14, 0, 0)),
+        12.0
+    );
+    // 52 whole weeks through the arithmetic path.
+    assert_eq!(
+        h.diff_in_open_hours(at(2026, 12, 7, 0, 0), at(2027, 12, 6, 0, 0)),
+        52.0 * 12.0
+    );
+    // A long span with partial head and tail, checked against a
+    // brute-force minute count.
+    let start = at(2026, 12, 9, 6, 30);
+    let end = at(2027, 3, 31, 18, 45);
+    let mut minutes = 0u64;
+    let mut cursor = start;
+    while cursor < end {
+        if h.is_open_at(cursor) {
+            minutes += 1;
+        }
+        cursor += Duration::minutes(1);
+    }
+    assert_eq!(h.diff_in_open_minutes(start, end), minutes as f64);
+    // A century of a plain weekday schedule stays exact and fast.
+    let weekdays = OpeningHours::builder()
+        .weekdays(
+            &[
+                Weekday::Mon,
+                Weekday::Tue,
+                Weekday::Wed,
+                Weekday::Thu,
+                Weekday::Fri,
+            ],
+            &["09:00-17:00"],
+        )
+        .unwrap()
+        .build();
+    // 2026-12-07 is a Monday; 100 years of weeks is not a whole number
+    // of weeks, so compare two spans 52 weeks apart instead.
+    let a = weekdays.diff_in_open_hours(at(2026, 12, 7, 0, 0), at(2126, 12, 7, 0, 0));
+    let b = weekdays.diff_in_open_hours(at(2027, 12, 6, 0, 0), at(2127, 12, 6, 0, 0));
+    assert_eq!(a, b);
+    assert!(a > 200_000.0);
+}

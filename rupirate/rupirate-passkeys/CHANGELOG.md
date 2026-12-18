@@ -1,0 +1,9 @@
+# Changelog
+
+All notable changes to `rupirate-passkeys` will be documented in this file.
+
+## 0.1.0 - 2026-12-15
+
+- First release. WebAuthn passkeys for Laravel Rust: registration and authentication ceremonies with discoverable credentials, user verification required by default, attestation `none`, and ES256 and Ed25519 credentials.
+- Session-bound, expiring, single-use challenges; exact origin and RP ID validation configured fail-closed at boot; signature-counter clone detection.
+- Credential management rules (global uniqueness, per-account limits, naming), an opaque random user handle, audit event types, and an in-memory store for tests. Composes with the framework session guard; no routes or user table ship with the package.

@@ -32,6 +32,13 @@
 //! | `POST /oauth/revoke` | Revoke a token (RFC 7009) |
 //! | `POST /oauth/introspect` | Token introspection (RFC 7662) |
 //!
+//! Day-to-day work goes through the concept classes on the
+//! `Passport` service: `passport.clients()`, `passport.tokens()`,
+//! `passport.grants()`, `passport.users()`, `passport.admin()`,
+//! `passport.audit()`, `passport.keys()`, and
+//! `passport.registration()` (see `src/api.rs`). The old flat
+//! methods on `Passport` are deprecated aliases for those classes.
+//!
 //! Protect an API route with the middleware, and read the token in the
 //! handler:
 //!
@@ -62,25 +69,36 @@
 //! without breaking a `verify-only` build, where the framework is
 //! not a dependency at all.
 
+/// The concept API: `Clients`, `Tokens`, `Grants`, `Users`,
+/// `Admin`, `Audit`, `SigningKeys`, and `Registration`, reached
+/// from `Passport` (for example `passport.clients().create(...)`).
 #[cfg(feature = "server")]
+pub mod api;
+#[cfg(feature = "server")]
+#[allow(deprecated)]
 pub mod client_auth;
 #[cfg(feature = "server")]
+#[allow(deprecated)]
 pub mod commands;
 #[cfg(feature = "server")]
 pub mod config;
 #[cfg(feature = "server")]
+#[allow(deprecated)]
 pub mod dpop;
 #[cfg(feature = "server")]
+#[allow(deprecated)]
 pub mod http;
 #[cfg(feature = "server")]
 pub mod jwt;
 #[cfg(feature = "server")]
+#[allow(deprecated)]
 pub mod middleware;
 #[cfg(feature = "server")]
 pub mod models;
 #[cfg(feature = "server")]
 pub mod mtls;
 #[cfg(feature = "server")]
+#[allow(deprecated)]
 pub mod passport;
 #[cfg(feature = "server")]
 pub mod provider;
@@ -96,8 +114,11 @@ pub mod verify;
 // into the core files. Tests that only need the public API live in
 // `tests/` instead.
 #[cfg(all(test, feature = "server"))]
+#[allow(deprecated)]
 mod tests;
 
+#[cfg(feature = "server")]
+pub use api::{Admin, Audit, Clients, Grants, Registration, SigningKeys, Tokens, Users};
 #[cfg(feature = "server")]
 pub use config::PassportConfig;
 #[cfg(feature = "server")]

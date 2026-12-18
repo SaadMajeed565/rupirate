@@ -2,19 +2,25 @@
 //!
 //! This module exists to record, in code, why mTLS is not
 //! implemented — not to fake it. The check the task required was
-//! done first: the laravel-rust framework (0.1.4) does not expose
-//! the TLS peer certificate to handlers. Its HTTP server is built on
+//! done first, and re-done against the installed laravel-rust 0.4
+//! source on 2026-12-17: the framework still does not expose the
+//! TLS peer certificate to handlers. Its HTTP server is built on
 //! axum, and the only connection information a handler can read is
 //! the socket address, via `ConnectInfo<SocketAddr>` in the request
-//! extensions (`laravel-rust-http`'s `Request` exposes no
-//! `peer_certificate`, `client_certificate`, or TLS extension at
-//! all — a search of the framework source for `peer_cert`,
-//! `client_cert`, and `certificate` finds only the Reverb server's
-//! own TLS certificate configuration, which is the certificate the
-//! server proves its identity with, not a client's). There is no
-//! `tls_client_auth` configuration, no mTLS listener option, and no
-//! way for a handler — or middleware — to learn which certificate a
-//! client presented, or whether it presented one.
+//! extensions (`laravel-rust-http` 0.4.0 reads exactly that in
+//! `http/request.rs` and `http/middleware/proxies.rs`, and its
+//! `Request` exposes no `peer_certificate`, `client_certificate`,
+//! or TLS extension at all). A search of every laravel-rust 0.4.0
+//! crate for `peer_cert`, `client_cert`, `certificate`, and
+//! `tls_client` finds only: the Reverb server's own TLS certificate
+//! configuration (the certificate the server proves its identity
+//! with, not a client's), the database config's `ssl_client_cert`
+//! (the certificate this app presents to Postgres/MySQL as a
+//! client — outbound, not inbound), and the HTTP client's reqwest
+//! transport configuration. There is no `tls_client_auth`
+//! configuration, no mTLS listener option, and no way for a handler
+//! — or middleware — to learn which certificate a client
+//! presented, or whether it presented one.
 //!
 //! Without the peer certificate, neither part of RFC 8705 can be
 //! built honestly:

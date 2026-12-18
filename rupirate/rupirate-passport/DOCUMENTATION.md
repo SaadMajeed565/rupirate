@@ -86,7 +86,7 @@ The flow goes like this. Server 2 sends the user to Server 1. The user signs in 
 
 Passport never sees a user's password. Users sign in through Server 1's own login page, and Passport only ever sees the session that login made. There is no password grant and no implicit grant, by design.
 
-The service lives in `src/passport.rs`. The `Passport` struct is what your code calls. The provider lives in `src/provider.rs`. The config struct lives in `src/config.rs`.
+The service lives in `src/passport.rs`, and the concept classes live in `src/api.rs`. `Passport` is the server: configuration, hooks, and scope and metadata questions. Everything that acts on one concept lives on that concept's class, reached from `Passport`: `passport.clients()` for client management and client authentication, `passport.tokens()` for issuing, validating, and revoking tokens, `passport.grants()` for the OAuth grants, `passport.users()` for a user's tokens, authorized clients, and consent, `passport.admin()` for statistics and purging, `passport.audit()` for the audit trail, `passport.keys()` for signing keys, and `passport.registration()` for dynamic client registration. Each class is a borrowed view of the same service, so you resolve `Passport` once and call the concept you mean. The old flat methods on `Passport` (`create_client`, `revoke_token`, `admin_stats`, and friends) still work, but they are deprecated aliases for the concept classes and will be removed in a future release. The provider lives in `src/provider.rs`. The config struct lives in `src/config.rs`.
 
 ## Installation
 
@@ -95,7 +95,7 @@ The service lives in `src/passport.rs`. The `Passport` struct is what your code 
 Add the crate to your app's `Cargo.toml` through the rupirate facade (recommended - one dependency, enable only what you need):
 
 ```toml
-rupirate = { version = "0.3", features = ["passport"] }
+rupirate = { version = "0.4", features = ["passport"] }
 ```
 
 ```bash
@@ -109,7 +109,7 @@ Or install the crate directly from crates.io:
 
 ```toml
 [dependencies]
-rupirate-passport = "0.3.1"
+rupirate-passport = "0.4.0"
 ```
 
 Or, from a local checkout of <https://github.com/SaadMajeed565/rupirate>, use the path dependency:
@@ -224,7 +224,8 @@ use rupirate::passport::Passport;
 
 pub async fn issue(passport: Inject<Passport>) -> laravel::Result<String> {
     let pair = passport
-        .personal_access_token(42, 1, "api", &[])
+        .tokens()
+        .personal_access(42, 1, "api", &[])
         .await
         .map_err(|error| laravel::Error::msg(error.to_string()))?;
     Ok(pair.access_token)
@@ -462,7 +463,7 @@ The `name` and `email` come from your app's UserInfo hook. See [Hooks](#hooks). 
 
 ## Refresh Tokens
 
-The refresh logic lives in `src/passport.rs` (`Passport::refresh`). An access token lasts 60 minutes. A refresh token lasts 14 days and gets you a new pair without making the user sign in again.
+The refresh logic lives in `src/passport.rs` (`passport.grants().refresh()`). An access token lasts 60 minutes. A refresh token lasts 14 days and gets you a new pair without making the user sign in again.
 
 ```console
 $ curl -X POST https://auth.example.com/oauth/token \
@@ -490,18 +491,18 @@ There is a 10-second grace window (`PASSPORT_REFRESH_REUSE_GRACE_SECONDS`) for t
 To kill every token for a user, all clients, all sessions:
 
 ```rust
-passport.revoke_all_for_user(42).await?;
+passport.users().revoke_all_tokens(42).await?;
 ```
 
 To kill one family, one login:
 
 ```rust
-passport.revoke_family("family-id").await?;
+passport.tokens().revoke_family("family-id").await?;
 ```
 
 ## Personal Access Tokens
 
-The method lives in `src/passport.rs` (`Passport::personal_access_token`). A personal access token is a long-lived token, one year by default, tied to a user, with no refresh token. Use it when a user needs a token for themselves without the whole redirect dance, for a script, a CLI, or a tool they run.
+The method lives in `src/passport.rs` (`passport.tokens().personal_access()`). A personal access token is a long-lived token, one year by default, tied to a user, with no refresh token. Use it when a user needs a token for themselves without the whole redirect dance, for a script, a CLI, or a tool they run.
 
 ```rust
 let pair = passport
@@ -530,7 +531,7 @@ Your API sees it like any other token, with `user_id` set to `42`. A personal ac
 
 ## Client Credentials
 
-The method lives in `src/passport.rs` (`Passport::client_credentials`). This is the client credentials grant. Use it when a background worker or another service calls your API and there is no user involved. The client proves itself with its own secret and gets a token for itself.
+The method lives in `src/passport.rs` (`passport.grants().client_credentials()`). This is the client credentials grant. Use it when a background worker or another service calls your API and there is no user involved. The client proves itself with its own secret and gets a token for itself.
 
 A client for this flow needs no redirect URIs:
 
@@ -572,7 +573,7 @@ You can limit which scopes a client may ask for with its `allowed_scopes` (see [
 
 ## Device Flow
 
-The device logic lives in `src/passport.rs` (`Passport::request_device_code`, `approve_device_code`, `poll_device_code`). The verification page is the view in `resources/views/device.html`, and the done page is `resources/views/device_done.html`. Use this flow for a CLI, a smart TV, or an IoT device, anything with no browser or no keyboard. The device shows a code, and the user signs in on their phone or computer to approve it.
+The device logic lives in `src/passport.rs` (`passport.grants().request_device_code()`, `approve_device_code()`, `poll_device_code()`). The verification page is the view in `resources/views/device.html`, and the done page is `resources/views/device_done.html`. Use this flow for a CLI, a smart TV, or an IoT device, anything with no browser or no keyboard. The device shows a code, and the user signs in on their phone or computer to approve it.
 
 Ask for a device code:
 
@@ -610,7 +611,7 @@ The user opens the verification URI, signs in, and types in the `user_code`. The
 
 ## Pushed Authorization Requests and DPoP
 
-PAR and DPoP live in `src/passport.rs` (`Passport::push_authorization_request`, `resolve_par_request`) and `src/dpop.rs` (`Passport::validate_dpop_proof`). Use them for a high-security third-party app. PAR (Pushed Authorization Requests, RFC 9126) sends the authorize parameters to the server first, over an authenticated back-channel, so they never show up in the browser URL. DPoP (RFC 9449) binds the access token to a key the client holds, so a stolen token cannot be used from another device.
+PAR and DPoP live in `src/passport.rs` (`passport.grants().push_authorization_request()`, `resolve_par_request()`) and `src/dpop.rs` (`passport.tokens().validate_dpop_proof()`). Use them for a high-security third-party app. PAR (Pushed Authorization Requests, RFC 9126) sends the authorize parameters to the server first, over an authenticated back-channel, so they never show up in the browser URL. DPoP (RFC 9449) binds the access token to a key the client holds, so a stolen token cannot be used from another device.
 
 ### Push the request
 
@@ -762,7 +763,7 @@ A DPoP-bound token sent as a plain `Bearer` token gets a 401. You can bind an au
 
 ## Token Exchange
 
-The method lives in `src/passport.rs` (`Passport::exchange_token`). Use token exchange (RFC 8693) when one service has a token and needs a token for another service, acting for the same user. Say your API calls a downstream service and hands it a token scoped to that service.
+The method lives in `src/passport.rs` (`passport.grants().exchange_token()`). Use token exchange (RFC 8693) when one service has a token and needs a token for another service, acting for the same user. Say your API calls a downstream service and hands it a token scoped to that service.
 
 ```console
 $ curl -X POST https://auth.example.com/oauth/token \
@@ -900,7 +901,7 @@ By default, every client sees the same `sub` for a user. For privacy, you can gi
 PASSPORT_SUBJECT_TYPE=pairwise
 ```
 
-The pairwise `sub` is `base64url(SHA-256(issuer | sector | user_id))`. The sector is the client's `sector_identifier_uri` when set, else the host of the client's first redirect URI. The same user gets a different `sub` in each sector and the same `sub` for every client in one sector. The method is `Passport::subject_for` in `src/passport.rs`.
+The pairwise `sub` is `base64url(SHA-256(issuer | sector | user_id))`. The sector is the client's `sector_identifier_uri` when set, else the host of the client's first redirect URI. The same user gets a different `sub` in each sector and the same `sub` for every client in one sector. The method is `passport.users().subject_for()` in `src/passport.rs`.
 
 ### Step-up auth
 
@@ -1076,10 +1077,10 @@ let (client, secret) = passport
 ### List and update
 
 ```rust
-let clients = passport.list_clients(42).await?;
-let client = passport.find_client(1).await?; // None if there is no client 1
+let clients = passport.clients().list(42).await?;
+let client = passport.clients().find(1).await?; // None if there is no client 1
 
-passport.update_client(1, Some("Web App".into()), None).await?;
+passport.clients().update(1, Some("Web App".into()), None).await?;
 ```
 
 `list_clients` reads the client's rows out of `oauth_clients`. `update_client` changes the name and redirect URIs on the row. To change per-client settings, token lifetimes or allowed scopes, use `update_client_options`:
@@ -1105,7 +1106,7 @@ passport
 ### Rotate a secret
 
 ```rust
-let new_secret = passport.rotate_client_secret(1).await?;
+let new_secret = passport.clients().rotate_secret(1).await?;
 ```
 
 The old secret stops working right away. The hash on the client's row in `oauth_clients` is replaced. Show the new secret once and store it.
@@ -1307,7 +1308,7 @@ A resource server that only validates tokens, with no database and no server cod
 
 ```toml
 [dependencies]
-rupirate-passport = { version = "0.3", default-features = false, features = ["verify-only"] }
+rupirate-passport = { version = "0.4.0", default-features = false, features = ["verify-only"] }
 ```
 
 ```rust
@@ -1338,7 +1339,7 @@ The verifier checks the signature, `exp`, and (when configured) `iss` and `aud`.
 
 ### JWT client auth
 
-The client auth code lives in `src/client_auth.rs` (`Passport::authenticate_client_jwt`). A confidential client can prove itself at the token endpoint with a signed JWT instead of a secret. Two methods work:
+The client auth code lives in `src/client_auth.rs` (`passport.clients().authenticate_jwt()`). A confidential client can prove itself at the token endpoint with a signed JWT instead of a secret. Two methods work:
 
 - **`private_key_jwt`**: the client signs a JWT with its private key (RS256 or ES256). The server checks it against the client's registered JWKS (`jwks_uri` or inline `jwks`). This is the one to use.
 - **`client_secret_jwt`**: the client signs a JWT with its secret as the HMAC key (HS256).
@@ -1378,8 +1379,8 @@ The rotation methods live in `src/passport.rs` (`add_signing_key`, `retire_signi
 ```rust
 // 1. Add the new key. It becomes the current signing key at once, and its
 // kid appears in the JWKS. The old key stays in the JWKS too.
-let new_kid = passport.add_signing_key(NEW_PRIVATE_PEM)?;
-let current = passport.current_signing_kid()?;
+let new_kid = passport.keys().add(NEW_PRIVATE_PEM)?;
+let current = passport.keys().current_kid()?;
 assert_eq!(current, new_kid);
 
 // 2. Wait until every token the old key signed has expired. Access tokens
@@ -1388,7 +1389,7 @@ assert_eq!(current, new_kid);
 // here.
 
 // 3. Retire the old key. Tokens signed with it stop verifying.
-let retired = passport.retire_signing_key(OLD_KID)?;
+let retired = passport.keys().retire(OLD_KID)?;
 ```
 
 You cannot retire the last key. The server must always have a signing key. Signing keys accept PKCS#8 and PKCS#1 PEMs.
@@ -1442,7 +1443,7 @@ There are four hooks:
 
 ## Testing
 
-The test helper lives in `src/passport.rs` (`Passport::acting_as`). Use `acting_as` to test a protected route. It mints a real token for a user and returns the token string:
+The test helper lives in `src/passport.rs` (`passport.tokens().acting_as()`). Use `passport.tokens().acting_as()` to test a protected route. It mints a real token for a user and returns the token string:
 
 ```rust
 let token = passport
@@ -1496,7 +1497,7 @@ Always use PKCE. It is required for public clients and a good idea for confident
 > When a user changes their password, revoke all their tokens. A stolen refresh token survives a password change unless you kill it:
 >
 > ```rust
-> passport.revoke_all_for_user(42).await?;
+> passport.users().revoke_all_tokens(42).await?;
 > ```
 
 > [!NOTE]
@@ -1510,6 +1511,8 @@ Secrets and tokens are compared in constant time, so an attacker cannot tell the
 
 Rate limiting is keyed by the client IP address. No client id is in the key, so different clients behind one IP share a bucket, and one client from different IPs gets separate buckets. The token, revoke, introspect, device-code, PAR, register, and CIBA routes are throttled at `token_rate_limit_per_minute` (60 by default), and they share one counter. A stolen client id cannot be brute-forced without limit. Over the limit, the server answers 429 with a `Retry-After` header.
 
+Failed client authentication is also counted per client, so guessing spread over many IP addresses still runs into a wall. After `client_auth_max_failures` failures (10 by default) inside `client_auth_failure_window_seconds` (900), the client is locked out for `client_auth_lockout_seconds` (900): every authentication for that client is refused with the same `invalid_client` error as a wrong secret, including one with the correct secret, so the response does not reveal whether the client is locked, the secret is wrong, or the client does not exist. Wrong, missing, and over-long secrets count, and so do bad `client_secret_jwt` and `private_key_jwt` signatures; unknown and revoked clients are never counted. A successful authentication clears the counter. The lock is recorded in the audit trail as `client_auth_locked`. An operator can end a lockout early with `passport.clients().unlock_auth(id)`, and check one with `passport.clients().auth_locked_until(id)`. Set `PASSPORT_CLIENT_AUTH_MAX_FAILURES=0` to disable the lockout. One trade-off to know: anyone who knows a client id can lock that client out by failing on purpose, so a locked client is a denial-of-service lever against that one client. The default threshold and lockout period keep that window small, and the audit trail shows when it happens. If the lockout table cannot be read (for example you upgraded but have not run `migrate` yet), client authentication fails closed with a server error instead of skipping the lockout.
+
 Refresh-token reuse revokes the family. If a refresh token shows up twice, every token from that login is revoked. That is by design, see [Refresh Tokens](#refresh-tokens). Replaying an authorization code does the same to the pair the code issued.
 
 The atomic exchange and rotation are enforced in the database, with conditional updates. Gate registration and the admin API. Dynamic registration is open by default. If you do not want strangers making clients, set `registration_requires_token`. The admin API needs both `admin_api=true` and an `admin_token`, or it stays off.
@@ -1521,7 +1524,7 @@ Run behind a reverse proxy with the real client IP. Rate limiting and the audit 
 - HTTPS everywhere, with HSTS.
 - `PASSPORT_ISSUER` set to your real base URL.
 - `PASSPORT_JWT_PRIVATE_KEY_PEM` set to a key you control. Keep the key out of the repository. Rotate it on a schedule, see [Key Rotation](#key-rotation).
-- When a user changes their password, revoke all their tokens with `revoke_all_for_user`, see [Security](#security).
+- When a user changes their password, revoke all their tokens with `passport.users().revoke_all_tokens`, see [Security](#security).
 - Reverse proxy forwards the real client IP.
 - `laravel passport:purge` on a schedule (daily is enough). It deletes expired rows from `oauth_access_tokens`, `oauth_refresh_tokens`, `oauth_auth_codes`, `oauth_device_codes`, and the rest.
 - Dynamic registration gated (`registration_requires_token`), or the registration routes turned off.
@@ -1700,7 +1703,7 @@ If you used `laravel/passport` in PHP, the ideas map like this:
 | `Passport::actingAs($user, $scopes)` | `acting_as(user_id, scopes)` (test-only) |
 | `Passport::routes()` | `routes = true` in config |
 | `Passport::hashClientSecrets()` | Secrets are hashed by default, AES-256-GCM-encrypted when `PASSPORT_SECRET_ENCRYPTION_KEY` is set |
-| `HasApiTokens` trait | `personal_access_token()` on the service |
+| `HasApiTokens` trait | `passport.tokens().personal_access()` |
 | `CheckClientCredentials` middleware | `authenticate_with_passport` |
 | `CheckScopes` middleware | `require_passport_scope()` |
 | `artisan passport:client` | `laravel passport:client` |
@@ -1745,15 +1748,18 @@ The config struct lives in `src/config.rs`. Every setting is an env var. Change 
 | `registration_token` | `PASSPORT_REGISTRATION_TOKEN` | empty | Bearer token gating dynamic registration when the above is `true` |
 | `admin_api` | `PASSPORT_ADMIN_API` | `false` | Whether the admin API (`{prefix}/admin/*`) is enabled; it also needs `admin_token` |
 | `admin_token` | `PASSPORT_ADMIN_TOKEN` | empty | Bearer token gating the admin API |
+| `client_auth_max_failures` | `PASSPORT_CLIENT_AUTH_MAX_FAILURES` | `10` | Failed client authentications in the window before the client is locked out; `0` disables the lockout (see [Security](#security)) |
+| `client_auth_failure_window_seconds` | `PASSPORT_CLIENT_AUTH_FAILURE_WINDOW_SECONDS` | `900` | Window, in seconds, over which client-auth failures are counted |
+| `client_auth_lockout_seconds` | `PASSPORT_CLIENT_AUTH_LOCKOUT_SECONDS` | `900` | How long, in seconds, a locked-out client stays locked |
 
 ## Limitations
 
 - This package has never run in a real app. It is tested, not proven in production.
 - Passport has not been validated against the OpenID conformance suite, so no conformance is claimed.
-- No mTLS (RFC 8705). The framework does not expose the TLS peer certificate to handlers, so there is no certificate to check. The reason is recorded in code in `src/mtls.rs`. The `oauth_clients.tls_client_auth_subject_dn` column is reserved for the day the framework exposes it, and it is not read today.
-- No SAML2 bearer grant (RFC 7522). No XML canonicalization or XMLDSig crate is available in the registry this workspace builds from, and hand-rolled canonicalization risks accepting forgeries. The reason is recorded in code in `src/saml.rs`.
+- No mTLS (RFC 8705). The framework does not expose the TLS peer certificate to handlers (re-verified against the installed laravel-rust 0.4 source on 2026-12-17: handlers can read only `ConnectInfo<SocketAddr>`), so there is no certificate to check. The reason is recorded in code in `src/mtls.rs`. The `oauth_clients.tls_client_auth_subject_dn` column is reserved for the day the framework exposes it, and it is not read today.
+- No SAML2 bearer grant (RFC 7522). Pure-Rust XML canonicalization and XMLDSig crates now exist, but none has been vetted and adopted as a dependency, and hand-rolled canonicalization risks accepting forgeries. The reason is recorded in code in `src/saml.rs`.
 - No password grant and no implicit grant, by design.
-- The migrations are verified on SQLite only. Other databases have not been run live.
+- The full suite runs on SQLite. On PostgreSQL 16 the refresh, concurrent-exchange/refresh, and grace-0 reuse tests pass live (13 tests, 2026-12-15), so the atomic token claims are proven there; the rest of the suite has not been run on PostgreSQL, and MySQL has not been run live.
 - The verify-only client (`src/verify.rs`) does not check revocation locally. A revoked JWT still verifies until it expires, so call introspection when revocation must be fresh.
 - Dynamic registration is open by default. Anyone may register a client unless you gate it with `PASSPORT_REGISTRATION_REQUIRES_TOKEN`.
 - The admin API is read-only. There is no endpoint to create, revoke, or disable a client through it.

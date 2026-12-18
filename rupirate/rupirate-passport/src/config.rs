@@ -199,6 +199,35 @@ pub struct PassportConfig {
     /// The bearer token that gates the admin API. Empty by default.
     #[env("PASSPORT_ADMIN_TOKEN", default = "")]
     pub admin_token: String,
+
+    /// How many failed client-authentication attempts (wrong,
+    /// missing, or over-long secret, or a bad `client_secret_jwt` /
+    /// `private_key_jwt` signature) one client may make
+    /// inside the failure window before it is locked out. The
+    /// lockout is per client, so it holds against guessing spread
+    /// over many IP addresses, where the per-IP token throttle does
+    /// not. `0` disables the lockout entirely (and the lockout table
+    /// is never read, so an app that has not run the lockout
+    /// migration yet can set `0` until it does).
+    #[env("PASSPORT_CLIENT_AUTH_MAX_FAILURES", default = 10)]
+    pub client_auth_max_failures: u32,
+
+    /// The window, in seconds, over which failed client
+    /// authentication attempts are counted. Failures older than the
+    /// window stop counting: the counter restarts at the next
+    /// failure. A successful authentication clears the counter at
+    /// once.
+    #[env("PASSPORT_CLIENT_AUTH_FAILURE_WINDOW_SECONDS", default = 900)]
+    pub client_auth_failure_window_seconds: u64,
+
+    /// How long, in seconds, a client stays locked out once it
+    /// reaches `client_auth_max_failures`. While locked, every
+    /// authentication for that client is refused with the same
+    /// `invalid_client` error as a wrong secret, including one with
+    /// the correct secret. An operator can end a lockout early with
+    /// `passport.clients().unlock_auth(id)`.
+    #[env("PASSPORT_CLIENT_AUTH_LOCKOUT_SECONDS", default = 900)]
+    pub client_auth_lockout_seconds: u64,
 }
 
 impl PassportConfig {

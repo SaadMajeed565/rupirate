@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.0] - 2026-12-15
+
+- The single-file crate is split by concept: `src/time.rs` (`Time`, `TimeRange`, `OpeningHoursForDay`, `SearchOptions`), `src/schedule.rs` (`OpeningHours`), `src/builder.rs`, `src/definition.rs` (JSON definitions), `src/structured_data.rs` (schema.org), and `src/error.rs`. Public paths are unchanged.
+- Breaking: filters must now be `Send + Sync`, so `OpeningHours` is `Send + Sync` and can be shared between threads. `OpeningHoursFilter` names the boxed filter type.
+- Breaking: `OpeningHoursError` is now `#[non_exhaustive]`; match it with a wildcard arm.
+- Breaking (stricter parsing): `Time::parse` rejects signs, single-digit minutes, and inner whitespace; definition dates reject signed or space-padded parts; unknown keys inside JSON day/range objects are errors; structured-data times reject invalid seconds (`"08:00:99"`), and a non-string `opens`/`closes`/`validFrom`/`validThrough` is an error instead of being treated as missing.
+- The search horizon is clamped at `OpeningHours::MAX_DAY_LIMIT` (3660 days), so a huge `day_limit` cannot make a search walk the calendar for effectively ever.
+- `diff_*` on a plain weekly schedule counts whole weeks arithmetically instead of walking every day, and the day-walking form no longer builds an interval list.
+- Structured-data export writes a full-day `00:00-00:00` range as closing at `24:00`, so it round-trips as a full day instead of importing back as closed. A weekday listed twice in one specification counts once.
+- Added `TimeRange::is_full_day`, `OpeningHoursForDay::ranges` and `is_full_day`, and `SearchOptions::new` / `with_cap` / `with_search_until`.
+- Docs: the README documentation link no longer has a doubled `rupirate/` path segment, and the install snippets say 0.2.
+
 ## [0.1.5] - 2026-12-09
 
 - Docs only: DOCUMENTATION.md and LICENSE links in the README and DOCUMENTATION.md are now absolute GitHub URLs so they work from crates.io. No code changes.

@@ -346,10 +346,25 @@ async fn resolve_jar(passport: &Passport, request_jwt: &str) -> Result<Authorize
     if client.revoked {
         return Err("the client is revoked".to_string());
     }
-    let claims = passport
-        .verify_client_signed_jwt(request_jwt, &client)
+    // A locked-out client cannot authenticate by any method,
+    // including a signed request object; and a bad request-object
+    // signature counts toward the lockout, so the HS256 form
+    // cannot be used to guess the secret around it.
+    if passport
+        .client_auth_locked_until(client_id)
         .await
-        .map_err(|_| "the request object's signature does not verify".to_string())?;
+        .map_err(|_| "the client could not be loaded".to_string())?
+        .is_some()
+    {
+        return Err("the client is locked out".to_string());
+    }
+    let claims = match passport.verify_client_signed_jwt(request_jwt, &client).await {
+        Ok(claims) => claims,
+        Err(_) => {
+            let _ = passport.record_client_auth_failure(client_id).await;
+            return Err("the request object's signature does not verify".to_string());
+        }
+    };
     let claim_client_id = claim_str(&claims, "client_id").unwrap_or_else(|| iss.clone());
     if claim_client_id != iss {
         return Err("the request object's client_id does not match its iss".to_string());
