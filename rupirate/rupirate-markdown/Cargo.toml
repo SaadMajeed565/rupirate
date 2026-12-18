@@ -7,13 +7,15 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
-description = "Markdown to HTML rendering, for Laravel Rust. A port of spatie/laravel-markdown."
-keywords = ["laravel", "laravel-rust"]
+description = "Markdown to safe HTML for Laravel Rust: GitHub-flavored Markdown, heading anchors, front matter, sanitized raw HTML, and a .md view engine."
+keywords = ["laravel", "laravel-rust", "markdown", "commonmark"]
 # What ships in the published crate. `tests/` is not shipped: consumers
 # do not run this crate's tests.
 include = [
     "src/**/*",
+    "resources/**/*",
     "README.md",
+    "DOCUMENTATION.md",
     "CHANGELOG.md",
     "LICENSE",
 ]
@@ -23,12 +25,20 @@ name = "rupirate_markdown"
 path = "src/lib.rs"
 
 [dependencies]
-laravel-rust = { version = "0.1", default-features = false }
+# `minijinja` is on so the provider can register the `markdown`
+# template filter. It is a default feature of the framework, so this
+# changes nothing for applications that already render views.
+laravel-rust = { version = "0.4", default-features = false, features = ["minijinja"] }
+# pulldown-cmark is the maintained CommonMark parser; the HTML writer
+# is this crate's own so heading anchors, link policy, and URL
+# filtering are exact. ammonia (html5ever-based) sanitizes raw HTML
+# and runs as a defense-in-depth pass over the generated HTML.
+pulldown-cmark = { version = "0.13", default-features = false }
+ammonia = "4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-pulldown-cmark = "0.13"
 
 [dev-dependencies]
-proptest = "1"
-laravel-rust = { version = "0.1", default-features = false }
+laravel-rust = { version = "0.4", default-features = false, features = ["minijinja"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+serde = { version = "1", features = ["derive"] }

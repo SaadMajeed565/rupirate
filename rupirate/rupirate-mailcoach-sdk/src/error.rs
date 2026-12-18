@@ -1,4 +1,4 @@
-//! Typed errors for the Mailcoach SDK.
+//! Typed errors for the Mailcoach client.
 //!
 //! Every fallible client method returns [`Error`]. API failures keep their
 //! status, classification, message, field validation errors, original body
@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::time::{Duration, SystemTime};
 
-/// Everything that can go wrong in a Mailcoach SDK call.
+/// Everything that can go wrong in a Mailcoach API call.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
     /// The client was built with a bad token, endpoint, or timeout.
@@ -40,13 +40,17 @@ pub enum Error {
     /// A UUID or other identifier contained characters that would escape its
     /// URL segment (`/`, `?`, `#`, whitespace, control characters) or was
     /// empty. No request was sent.
-    #[error("invalid Mailcoach identifier {0:?}: identifiers must be non-empty and contain no '/', '?', '#', whitespace, or control characters")]
+    // The identifier itself is not echoed: a caller who passes the
+    // wrong string (a token, an email) should not find it in logs.
+    #[error("invalid Mailcoach identifier: identifiers must be non-empty, at most 255 bytes, and contain no '/', '\\', '?', '#', '%', whitespace, or control characters, and must not be '.' or '..'")]
     InvalidIdentifier(String),
 
     /// A pagination link or custom-endpoint URI points outside the configured
     /// API origin or API path. No request was sent, so no credentials leak.
+    // The URL itself is not echoed: a hostile link can carry
+    // credentials or a query token.
     #[error(
-        "unsafe Mailcoach API URL {0:?}: links must stay inside the configured API origin and path"
+        "unsafe Mailcoach API URL: links must stay inside the configured API origin and path, with no embedded credentials"
     )]
     InvalidApiUrl(String),
 
@@ -79,18 +83,20 @@ pub enum ConfigError {
     )]
     InvalidToken,
 
-    /// No API base URL was supplied.
-    #[error("Mailcoach API URL is not configured (MAILCOACH_URL)")]
+    /// No API base URL was supplied in any of its forms.
+    #[error("Mailcoach API URL is not configured (MAILCOACH_URL, MAILCOACH_API_BASE_URL, or MAILCOACH_DOMAIN)")]
     MissingEndpoint,
 
     /// The URL is not a usable API base: not an absolute http(s) URL, no
     /// host, embedded credentials, or a query string or fragment.
-    #[error("Mailcoach API URL is invalid: expected an absolute http(s) URL with a host and no credentials, query, or fragment, got {0:?}")]
-    InvalidEndpoint(String),
+    // The rejected value is not kept: the usual reason for rejection
+    // is embedded credentials, which must not land in logs.
+    #[error("Mailcoach API URL is invalid: expected an absolute http(s) URL with a host and no credentials, query, or fragment (MAILCOACH_URL or MAILCOACH_API_BASE_URL), or a bare domain host (MAILCOACH_DOMAIN)")]
+    InvalidEndpoint,
 
     /// The timeout was zero. Use `Mailcoach::new` (30-second default) or a
     /// positive timeout instead.
-    #[error("Mailcoach timeout must be greater than zero")]
+    #[error("Mailcoach timeout must be greater than zero (MAILCOACH_TIMEOUT_SECONDS)")]
     InvalidTimeout,
 }
 
@@ -162,9 +168,13 @@ impl RetryAfter {
     /// Parse a `Retry-After` header value. Numbers become seconds; anything
     /// else is kept as a date string.
     pub fn parse(raw: &str) -> Self {
-        match raw.trim().parse::<u64>() {
+        let raw = raw.trim();
+        match raw.parse::<u64>() {
             Ok(seconds) => Self::Seconds(seconds),
-            Err(_) => Self::Date(raw.trim().to_string()),
+            // An HTTP date is short. Anything longer is not a date;
+            // keep only a bounded prefix so a hostile header cannot
+            // bloat the error.
+            Err(_) => Self::Date(raw.chars().take(64).collect()),
         }
     }
 
@@ -209,14 +219,16 @@ impl ApiError {
     /// Build from a non-2xx framework response, parsing its body leniently.
     pub(crate) fn from_response(response: &laravel::http::client::Response) -> Self {
         let status = response.status().as_u16();
-        let body = response.text().into_owned();
+        // Cap the stored body: an error page can be arbitrarily large,
+        // and it rides along in every log line that prints the error.
+        let body: String = response.text().chars().take(64 * 1024).collect();
         let retry_after = response.header("retry-after").map(RetryAfter::parse);
         let parsed: Option<serde_json::Value> = serde_json::from_str(&body).ok();
         let message = parsed
             .as_ref()
             .and_then(|json| json.get("message"))
             .and_then(|message| message.as_str())
-            .map(str::to_string)
+            .map(clean_message)
             .filter(|message| !message.is_empty())
             .unwrap_or_else(|| {
                 response
@@ -235,9 +247,10 @@ impl ApiError {
                 let messages = match value {
                     serde_json::Value::Array(items) => items
                         .iter()
-                        .filter_map(|item| item.as_str().map(str::to_string))
+                        .take(20)
+                        .filter_map(|item| item.as_str().map(clean_message))
                         .collect(),
-                    serde_json::Value::String(text) => vec![text.clone()],
+                    serde_json::Value::String(text) => vec![clean_message(text)],
                     _ => Vec::new(),
                 };
                 if !messages.is_empty() {
@@ -245,6 +258,7 @@ impl ApiError {
                 }
             }
         }
+        let errors: HashMap<String, Vec<String>> = errors.into_iter().take(50).collect();
         Self {
             status,
             kind: ApiErrorKind::from_status(status),
@@ -253,6 +267,33 @@ impl ApiError {
             retry_after,
             body,
         }
+    }
+}
+
+impl ApiError {
+    /// The readable one-line summary: the server message with its field
+    /// validation errors appended (`message; field: error, error`),
+    /// fields sorted for determinism and the whole line capped at 500
+    /// characters so server text cannot flood logs. This is the text
+    /// the `mailer` feature's transport attaches as error context.
+    #[cfg(feature = "mailer")]
+    pub(crate) fn summary(&self) -> String {
+        let mut text = self.message.clone();
+        if !self.errors.is_empty() {
+            let mut fields: Vec<String> = self
+                .errors
+                .iter()
+                .map(|(field, messages)| format!("{field}: {}", messages.join(", ")))
+                .collect();
+            fields.sort();
+            text.push_str("; ");
+            text.push_str(&fields.join("; "));
+        }
+        text.chars()
+            .take(500)
+            .collect::<String>()
+            .trim()
+            .to_string()
     }
 }
 
@@ -314,5 +355,19 @@ impl fmt::Display for DecodeError {
 
 impl std::error::Error for DecodeError {}
 
-/// How long a request may take in total. The default is 30 seconds.
-pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a request or mail send may take in total by default:
+/// 30 seconds.
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Bound and clean server-supplied text before it reaches `Display`
+/// and logs: at most 500 characters, control characters (newlines
+/// included) become spaces so a hostile endpoint cannot forge log
+/// lines.
+fn clean_message(raw: &str) -> String {
+    raw.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(500)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}

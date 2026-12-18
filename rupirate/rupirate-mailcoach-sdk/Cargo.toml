@@ -3,17 +3,18 @@ name = "rupirate-mailcoach-sdk"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.2.1"
+version = "0.4.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
-description = "Mailcoach API client for Laravel Rust. A port of spatie/mailcoach-sdk-php."
+description = "Mailcoach API client and mail transport for Laravel Rust."
 keywords = ["laravel", "laravel-rust"]
 # What ships in the published crate. `tests/` is not shipped: consumers
 # do not run this crate's tests.
 include = [
     "src/**/*",
     "README.md",
+    "DOCUMENTATION.md",
     "CHANGELOG.md",
     "LICENSE",
 ]
@@ -22,8 +23,16 @@ include = [
 name = "rupirate_mailcoach_sdk"
 path = "src/lib.rs"
 
+[features]
+# The API client. A plain install compiles no mail-transport code.
+default = []
+# The `mailcoach` framework mail transport (formerly the separate
+# rupirate-mailcoach-mailer crate): MailcoachTransport, MailcoachOptions,
+# the send-test command, and the provider's mailer registration.
+mailer = ["dep:base64"]
+
 [dependencies]
-laravel-rust = { version = "0.3", default-features = false }
+laravel-rust = { version = "0.4", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Endpoint normalization, pagination-link safety, filter encoding.
@@ -32,7 +41,10 @@ url = "2"
 thiserror = "2"
 # Parse Retry-After HTTP-date form.
 httpdate = "1"
+# Base64-encode attachment bytes for the transactional-mail payload
+# (mailer feature only).
+base64 = { version = "0.22", optional = true }
 
 [dev-dependencies]
-laravel-rust = { version = "0.3", default-features = false }
+laravel-rust = { version = "0.4", default-features = false }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

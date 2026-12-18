@@ -12,12 +12,13 @@ The library stores one `media` row per attached file, generates image conversion
 - Per-collection disks, collection rules, custom properties, UUIDs, and ordering.
 - Add media from a URL, base64 data, or a disk path, with an SSRF guard on URL fetches.
 - Events for add, delete, and regeneration, plus custom URL, path, and file-name generators.
+- Concept classes for each job: builder, adder, collection query, URLs, files, editor (copy and move), and conversion regenerator.
 
 ## Installation
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["medialibrary"] }
+rupirate = { version = "0.4", features = ["medialibrary"] }
 ```
 
 ```bash
@@ -30,7 +31,7 @@ Examples use the facade paths (`rupirate::medialibrary::`). If you installed the
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-medialibrary = "0.3.1"
+rupirate-medialibrary = "0.4.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -64,17 +65,23 @@ use rupirate::medialibrary::MediaLibrary;
 let library = app.resolve::<MediaLibrary>().await;
 
 let media = library
-    .add_media("post", post_id, "images", "hero", "hero.jpg", &bytes, Some("image/jpeg"))
+    .adder("post", post_id)
+    .collection("images")
+    .file_name("hero.jpg")
+    .mime_type("image/jpeg")
+    .add_bytes(&bytes)
     .await?;
 
-let thumb_url = library.url(&media, Some("thumb"));
-let original_url = library.url(&media, None);
+let thumb_url = library.urls().conversion(&media, "thumb");
+let original_url = library.urls().original(&media);
 
-let images = library.media_for("post", post_id, "images").await?;
-let first = library.first_media("post", post_id, "images").await?;
-let bytes = library.read(&media, Some("thumb"))?;
-library.delete_media(media.id).await?;
+let images = library.media("post", post_id, "images").all().await?;
+let first = library.media("post", post_id, "images").first().await?;
+let bytes = library.files().read_conversion(&media, "thumb")?;
+library.editor().delete(media.id).await?;
 ```
+
+Each concept has its own class, reached from the library: `adder` adds, `media` queries one collection, `urls` builds URLs, `files` reads stored files, `editor` copies, moves, and deletes rows, `conversion_regenerator` rebuilds conversions, and `MediaLibrary::builder` configures a library. The flat `add_media` / `media_for` / `url` methods remain as deprecated shims: existing code compiles with warnings that name the concept-class replacement.
 
 **Note:** Authorization is your app's job. The library performs no ownership checks, so check the caller owns the model before you expose add, read, or delete.
 
@@ -86,7 +93,7 @@ library.delete_media(media.id).await?;
 | `MEDIA_URL_PREFIX` | `/storage/media` | URL prefix files are served from |
 | `MEDIA_DISK` | `local` | Disk name recorded on each media row |
 | `MEDIA_MAX_FILE_BYTES` | `20971520` | Maximum accepted upload size in bytes |
-| `MEDIA_LIST_LIMIT` | `1000` | Maximum rows `media_for` returns in one call |
+| `MEDIA_LIST_LIMIT` | `1000` | Maximum rows one collection query returns in one call |
 
 ## Documentation
 

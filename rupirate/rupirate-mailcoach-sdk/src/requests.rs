@@ -92,6 +92,27 @@ impl CreateSubscriber {
         self.strict = Some(strict);
         self
     }
+
+    /// Check the required fields before sending: a plausible email,
+    /// bounded tags and attributes. The client accepts any serializable
+    /// body, so it cannot run this for you; call it when building the
+    /// body from untrusted input.
+    pub fn validate(&self) -> Result<(), crate::Error> {
+        if !self.email.contains('@')
+            || self
+                .email
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control() || c == ',')
+        {
+            return Err(crate::Error::InvalidIdentifier(self.email.clone()));
+        }
+        if self.tags.len() > 100 || self.extra_attributes.len() > 100 {
+            return Err(crate::Error::InvalidIdentifier(
+                "tags and extra_attributes hold at most 100 entries each".to_string(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// A typed request body for creating a campaign draft.
@@ -145,5 +166,46 @@ impl CreateCampaign {
     pub fn field(mut self, name: impl Into<String>, value: Value) -> Self {
         self.fields.insert(name.into(), value);
         self
+    }
+
+    pub fn subject(mut self, subject: impl Into<String>) -> Self {
+        self.subject = Some(subject.into());
+        self
+    }
+
+    pub fn from_email(mut self, from_email: impl Into<String>) -> Self {
+        self.from_email = Some(from_email.into());
+        self
+    }
+
+    pub fn from_name(mut self, from_name: impl Into<String>) -> Self {
+        self.from_name = Some(from_name.into());
+        self
+    }
+
+    pub fn template_uuid(mut self, template_uuid: impl Into<String>) -> Self {
+        self.template_uuid = Some(template_uuid.into());
+        self
+    }
+
+    pub fn html(mut self, html: impl Into<String>) -> Self {
+        self.html = Some(html.into());
+        self
+    }
+
+    /// Check the required fields before sending. See
+    /// [`CreateSubscriber::validate`] for why this is yours to call.
+    pub fn validate(&self) -> Result<(), crate::Error> {
+        if self.name.trim().is_empty() || self.email_list_uuid.trim().is_empty() {
+            return Err(crate::Error::InvalidIdentifier(
+                "campaign name and email_list_uuid are required".to_string(),
+            ));
+        }
+        if self.fields.len() > 100 {
+            return Err(crate::Error::InvalidIdentifier(
+                "fields hold at most 100 entries".to_string(),
+            ));
+        }
+        Ok(())
     }
 }

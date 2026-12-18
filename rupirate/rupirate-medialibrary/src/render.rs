@@ -12,7 +12,38 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+
+/// Largest rendered preview read back into memory. A crafted PDF
+/// page or video frame at huge dimensions must not expand into an
+/// unbounded PNG read; the decode step caps at 64 MiB as well.
+const MAX_RENDER_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Read a rendered PNG with a size cap, refusing a symlinked scratch
+/// file (a pre-planted link must not redirect the read, and the
+/// renderer must not have written through it either — see
+/// `render_preview`), and delete it afterwards either way.
+fn read_rendered(png_path: &Path) -> Option<Vec<u8>> {
+    let is_symlink = png_path
+        .symlink_metadata()
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false);
+    if is_symlink {
+        let _ = std::fs::remove_file(png_path);
+        return None;
+    }
+    let too_large = std::fs::metadata(png_path)
+        .map(|m| m.len() > MAX_RENDER_BYTES)
+        .unwrap_or(true);
+    if too_large {
+        let _ = std::fs::remove_file(png_path);
+        return None;
+    }
+    let bytes = std::fs::read(png_path).ok();
+    let _ = std::fs::remove_file(png_path);
+    bytes
+}
 
 /// How long a render may run before it is killed.
 const RENDER_TIMEOUT: Duration = Duration::from_secs(30);
@@ -50,8 +81,10 @@ fn render_pdf_first_page(pdf_path: &Path, scratch_prefix: &Path) -> Option<Vec<u
         .arg("-f")
         .arg("1")
         .arg("-singlefile")
-        .arg("-r")
-        .arg("150")
+        // Cap the rendered size: a PDF page can declare enormous
+        // dimensions, and at a fixed DPI that is an enormous PNG.
+        .arg("-scale-to")
+        .arg("1920")
         .arg(pdf_path)
         .arg(scratch_prefix)
         .stdin(Stdio::null())
@@ -64,9 +97,7 @@ fn render_pdf_first_page(pdf_path: &Path, scratch_prefix: &Path) -> Option<Vec<u
         return None;
     }
     let png_path = scratch_prefix.with_extension("png");
-    let bytes = std::fs::read(&png_path).ok()?;
-    let _ = std::fs::remove_file(&png_path);
-    Some(bytes)
+    read_rendered(&png_path)
 }
 
 /// Render one frame of a video file to PNG bytes (one second in, or
@@ -75,6 +106,13 @@ fn render_pdf_first_page(pdf_path: &Path, scratch_prefix: &Path) -> Option<Vec<u
 fn render_video_frame(video_path: &Path, png_path: &Path) -> Option<Vec<u8>> {
     for seek in ["1", "0"] {
         let mut child = Command::new("ffmpeg")
+            // The input is one local file: playlists and segment
+            // references inside a crafted container must not turn
+            // the renderer into a network or file reader.
+            .arg("-protocol_whitelist")
+            .arg("file")
+            .arg("-threads")
+            .arg("1")
             .arg("-y")
             .arg("-v")
             .arg("error")
@@ -84,6 +122,9 @@ fn render_video_frame(video_path: &Path, png_path: &Path) -> Option<Vec<u8>> {
             .arg(video_path)
             .arg("-frames:v")
             .arg("1")
+            // Cap the frame size like the PDF path.
+            .arg("-vf")
+            .arg("scale='min(1920,iw)':-2")
             .arg(png_path)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -92,8 +133,7 @@ fn render_video_frame(video_path: &Path, png_path: &Path) -> Option<Vec<u8>> {
             .ok()?;
         let status = run_with_timeout(&mut child)?;
         if status.success() {
-            if let Ok(bytes) = std::fs::read(png_path) {
-                let _ = std::fs::remove_file(png_path);
+            if let Some(bytes) = read_rendered(png_path) {
                 if !bytes.is_empty() {
                     return Some(bytes);
                 }
@@ -111,19 +151,91 @@ fn render_video_frame(video_path: &Path, png_path: &Path) -> Option<Vec<u8>> {
 /// is not renderable, the renderer binary is missing, or the render
 /// fails.
 pub fn render_preview(source_path: &Path, mime: &str, scratch_prefix: &Path) -> Option<Vec<u8>> {
-    let lower = mime.to_ascii_lowercase();
-    if lower == "application/pdf" {
-        render_pdf_first_page(source_path, scratch_prefix)
-    } else if lower.starts_with("video/") {
-        let png_path = scratch_prefix.with_extension("png");
-        render_video_frame(source_path, &png_path)
+    // Judge the type itself, not its parameters
+    // (`application/pdf; name=x.pdf` is still a PDF).
+    let base = mime
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    // Absolute paths only: a relative path starting with `-` would
+    // be parsed as a renderer flag, and a relative source resolves
+    // against whatever the process working directory happens to be.
+    let source_path = source_path.canonicalize().ok()?;
+    let scratch_prefix = absolute_scratch_prefix(scratch_prefix);
+    // Refuse a pre-planted symlink at the scratch output: both
+    // renderers write that path, and writing through a link would
+    // overwrite the link's target.
+    let png_path = scratch_prefix.with_extension("png");
+    if png_path
+        .symlink_metadata()
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    if base == "application/pdf" {
+        render_pdf_first_page(&source_path, &scratch_prefix)
+    } else if base.starts_with("video/") {
+        render_video_frame(&source_path, &png_path)
     } else {
         None
     }
 }
 
+/// Make a scratch prefix absolute by canonicalizing its parent
+/// directory (the media directory, which exists by render time).
+/// Falls back to the path as given when the parent cannot be
+/// canonicalized.
+fn absolute_scratch_prefix(scratch_prefix: &Path) -> PathBuf {
+    let Some(parent) = scratch_prefix.parent() else {
+        return scratch_prefix.to_path_buf();
+    };
+    let Some(name) = scratch_prefix.file_name() else {
+        return scratch_prefix.to_path_buf();
+    };
+    match parent.canonicalize() {
+        Ok(parent) => parent.join(name),
+        Err(_) => scratch_prefix.to_path_buf(),
+    }
+}
+
 /// The scratch prefix for a render inside `media_dir`: a dot-prefixed
-/// name, so it never collides with a stored file.
+/// name, so it never collides with a stored file, unique per call
+/// (process id + counter) so concurrent renders of the same media
+/// cannot overwrite or delete each other's scratch file.
 pub fn scratch_prefix_for(media_dir: &Path, media_id: i64) -> PathBuf {
-    media_dir.join(format!(".render-{media_id}"))
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    media_dir.join(format!(".render-{media_id}-{}-{n}", std::process::id()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scratch_prefixes_are_unique_per_call() {
+        let dir = Path::new("/tmp/media/1");
+        assert_ne!(scratch_prefix_for(dir, 1), scratch_prefix_for(dir, 1));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_scratch_output_is_refused() {
+        let base =
+            std::env::temp_dir().join(format!("rupirate-render-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let source = base.join("report.pdf");
+        std::fs::write(&source, b"%PDF-1.4 fake").unwrap();
+        let victim = base.join("victim.txt");
+        std::fs::write(&victim, b"keep me").unwrap();
+        let scratch = base.join(".render-1");
+        std::os::unix::fs::symlink(&victim, scratch.with_extension("png")).unwrap();
+        assert!(render_preview(&source, "application/pdf", &scratch).is_none());
+        assert_eq!(std::fs::read(&victim).unwrap(), b"keep me");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

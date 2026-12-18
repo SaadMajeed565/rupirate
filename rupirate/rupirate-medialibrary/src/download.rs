@@ -36,10 +36,24 @@ fn is_non_public_ip(ip: IpAddr) -> bool {
                 || ip.is_link_local()
                 || ip.is_multicast()
                 || ip.is_unspecified()
-                // Reserved 240.0.0.0/4 and benchmarking 198.18.0.0/15
-                // (no stable std helpers for these yet).
+                // Reserved 240.0.0.0/4, benchmarking 198.18.0.0/15,
+                // CGNAT shared address space 100.64.0.0/10, the
+                // documentation TEST-NETs, and 192.0.0.0/24 (IETF
+                // protocol assignments) are not public destinations
+                // either (no stable std helpers for these yet).
                 || o[0] >= 240
+                // 0.0.0.0/8 ("this host"): 0.0.0.1 and friends route
+                // to the local host on several stacks, not just the
+                // unspecified 0.0.0.0 the std check catches.
+                || o[0] == 0
+                // 192.88.99.0/24, the deprecated 6to4 relay anycast.
+                || (o[0] == 192 && o[1] == 88 && o[2] == 99)
                 || (o[0] == 198 && (18..=19).contains(&o[1]))
+                || (o[0] == 100 && (64..=127).contains(&o[1]))
+                || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+                || (o[0] == 192 && o[1] == 0 && o[2] == 2)
+                || (o[0] == 198 && o[1] == 51 && o[2] == 100)
+                || (o[0] == 203 && o[1] == 0 && o[2] == 113)
         }
         IpAddr::V6(ip) => {
             // Loopback, multicast, and unspecified are non-public
@@ -66,10 +80,60 @@ fn is_non_public_ip(ip: IpAddr) -> bool {
                 );
                 return is_non_public_ip(IpAddr::V4(v4));
             }
+            // NAT64 (64:ff9b::/96 and the local-use 64:ff9b:1::/48)
+            // and 6to4 (2002::/16) embed an IPv4 address; judge the
+            // embedded address, or 64:ff9b::a9fe:a9fe reaches the
+            // cloud metadata address through a translator.
+            if segments[..6] == [0x0064, 0xff9b, 0, 0, 0, 0]
+                || segments[..3] == [0x0064, 0xff9b, 0x0001]
+            {
+                let v4 = Ipv4Addr::new(
+                    (segments[6] >> 8) as u8,
+                    (segments[6] & 0xff) as u8,
+                    (segments[7] >> 8) as u8,
+                    (segments[7] & 0xff) as u8,
+                );
+                return is_non_public_ip(IpAddr::V4(v4));
+            }
+            if segments[0] == 0x2002 {
+                let v4 = Ipv4Addr::new(
+                    (segments[1] >> 8) as u8,
+                    (segments[1] & 0xff) as u8,
+                    (segments[2] >> 8) as u8,
+                    (segments[2] & 0xff) as u8,
+                );
+                return is_non_public_ip(IpAddr::V4(v4));
+            }
+            // Teredo (2001::/32) embeds the server IPv4 in segments
+            // 1-2; judge it like the NAT64/6to4 embeddings above.
+            if segments[0] == 0x2001 && segments[1] == 0 {
+                let v4 = Ipv4Addr::new(
+                    (segments[2] >> 8) as u8,
+                    (segments[2] & 0xff) as u8,
+                    (segments[3] >> 8) as u8,
+                    (segments[3] & 0xff) as u8,
+                );
+                return is_non_public_ip(IpAddr::V4(v4));
+            }
+            // Discard-only 100::/64, benchmarking 2001:2::/48,
+            // ORCHID 2001:10::/28 and ORCHIDv2 2001:20::/28, and
+            // SRv6 SIDs 5f00::/16 are not public destinations.
+            if (segments[0] == 0x0100 && segments[1] == 0 && segments[2] == 0 && segments[3] == 0)
+                || (segments[0] == 0x2001 && segments[1] == 0x0002)
+                || (segments[0] == 0x2001 && (segments[1] & 0xfff0) == 0x0010)
+                || (segments[0] == 0x2001 && (segments[1] & 0xfff0) == 0x0020)
+                || segments[0] == 0x5f00
+            {
+                return true;
+            }
             // Unique-local fc00::/7.
             (segments[0] & 0xfe00) == 0xfc00
-                // Link-local fe80::/10.
+                // Link-local fe80::/10 and deprecated site-local
+                // fec0::/10.
                 || (segments[0] & 0xffc0) == 0xfe80
+                || (segments[0] & 0xffc0) == 0xfec0
+                // Documentation 2001:db8::/32.
+                || (segments[0] == 0x2001 && segments[1] == 0x0db8)
         }
     }
 }
@@ -150,12 +214,24 @@ pub async fn fetch_url(
     max_bytes: u64,
     allow_private_hosts: bool,
 ) -> laravel::Result<FetchedFile> {
-    let parsed =
-        Url::parse(url).map_err(|e| laravel::Error::msg(format!("invalid URL {url}: {e}")))?;
+    // Error messages name the origin only, never the full URL: a
+    // caller-supplied URL can carry credentials or a signed query
+    // string, and errors get logged and returned to clients.
+    let parsed = Url::parse(url).map_err(|e| laravel::Error::msg(format!("invalid URL: {e}")))?;
+    let origin = redacted_origin(&parsed);
+    // The scheme check always runs. Allowing private hosts opts out
+    // of the address guard for a trusted intranet source; it must
+    // not also turn the fetcher into a file:// or gopher:// client.
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(laravel::Error::msg(format!(
+            "refusing to fetch {origin}: unsupported scheme {}",
+            parsed.scheme()
+        )));
+    }
     if !allow_private_hosts {
         if let Some(reason) = host_block_reason(&parsed) {
             return Err(laravel::Error::msg(format!(
-                "refusing to fetch {url}: {reason}"
+                "refusing to fetch {origin}: {reason}"
             )));
         }
     }
@@ -176,10 +252,12 @@ pub async fn fetch_url(
         })
         .stream()
         .await
-        .map_err(|e| laravel::Error::msg(format!("failed to fetch {url}: {e}")))?;
+        // The client error is not echoed: reqwest-style errors embed
+        // the full URL, credentials and signed query included.
+        .map_err(|_| laravel::Error::msg(format!("failed to fetch {origin}")))?;
     if !response.successful() {
         return Err(laravel::Error::msg(format!(
-            "fetching {url} returned HTTP {}",
+            "fetching {origin} returned HTTP {}",
             response.status()
         )));
     }
@@ -187,8 +265,7 @@ pub async fn fetch_url(
     let mut bytes: Vec<u8> = Vec::new();
     let mut chunks = response.chunks();
     while let Some(chunk) = chunks.next().await {
-        let chunk =
-            chunk.map_err(|e| laravel::Error::msg(format!("failed to fetch {url}: {e}")))?;
+        let chunk = chunk.map_err(|_| laravel::Error::msg(format!("failed to fetch {origin}")))?;
         if bytes.len() as u64 + chunk.len() as u64 > max_bytes {
             return Err(laravel::Error::msg(format!(
                 "downloaded file exceeds the {max_bytes} byte limit"
@@ -201,6 +278,17 @@ pub async fn fetch_url(
         content_type,
         file_name,
     })
+}
+
+/// `scheme://host[:port]` for error messages, with userinfo, path,
+/// and query stripped so credentials and signed URLs never leak
+/// into logs or client-facing errors.
+fn redacted_origin(url: &Url) -> String {
+    match (url.host_str(), url.port()) {
+        (Some(host), Some(port)) => format!("{}://{}:{}", url.scheme(), host, port),
+        (Some(host), None) => format!("{}://{}", url.scheme(), host),
+        (None, _) => format!("{}://", url.scheme()),
+    }
 }
 
 /// The file name taken from a URL's path: its last segment, or
@@ -279,6 +367,22 @@ mod tests {
         // Non-HTTP schemes are rejected.
         assert!(host_block_reason(&Url::parse("file:///etc/passwd").unwrap()).is_some());
         assert!(host_block_reason(&Url::parse("gopher://example.com/x").unwrap()).is_some());
+        // CGNAT, documentation, NAT64-embedded, and 6to4-embedded
+        // private addresses are non-public too.
+        assert!(host_block_reason(&Url::parse("http://100.64.0.1/x").unwrap()).is_some());
+        assert!(host_block_reason(&Url::parse("http://192.0.2.1/x").unwrap()).is_some());
+        assert!(host_block_reason(&Url::parse("http://[64:ff9b::a9fe:a9fe]/x").unwrap()).is_some());
+        assert!(host_block_reason(&Url::parse("http://[2002:7f00:1::]/x").unwrap()).is_some());
+        assert!(host_block_reason(&Url::parse("http://[2001:db8::1]/x").unwrap()).is_some());
+        // 0.0.0.0/8 and Teredo/discard/benchmarking embeddings.
+        assert!(host_block_reason(&Url::parse("http://0.0.0.1/x").unwrap()).is_some());
+        assert!(host_block_reason(&Url::parse("http://[2001:0:7f00:1::]/x").unwrap()).is_some());
+        assert!(host_block_reason(&Url::parse("http://[100::1]/x").unwrap()).is_some());
+        assert!(host_block_reason(&Url::parse("http://[2001:2::1]/x").unwrap()).is_some());
+        assert!(host_block_reason(&Url::parse("http://[5f00::1]/x").unwrap()).is_some());
+        // Errors never echo credentials or query strings.
+        let secret = Url::parse("https://user:pass@example.com/a?token=abc").unwrap();
+        assert_eq!(redacted_origin(&secret), "https://example.com");
         // Unresolvable names fail closed.
         assert!(host_block_reason(&Url::parse("http://nonexistent.invalid/x").unwrap()).is_some());
     }

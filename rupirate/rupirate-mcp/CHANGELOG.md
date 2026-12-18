@@ -1,0 +1,11 @@
+# Changelog
+
+All notable changes to `rupirate-mcp` will be documented in this file.
+
+## 0.1.0 - 2026-12-15
+
+- First release. Model Context Protocol server for Laravel Rust, the counterpart of `laravel/mcp`: tools, resources, and prompts as separate registries with typed tool arguments, over stdio (`mcp:serve`) and Streamable HTTP (`POST /mcp`) on the framework's routing, throttle, body limit, and console. Protocol revisions 2025-06-18, 2025-03-26, and 2024-11-05.
+- Input schemas are advertised to clients and enforced on every call, with per-item scopes filtering lists and calls so forbidden items are indistinguishable from missing ones.
+- Fail-closed HTTP authentication: bearer tokens or a custom authenticator, anonymous access only by explicit opt-in, sessions bound to their principal, origin checking, and a stateless mode.
+- Hostile-caller bounds: message and result size caps, JSON depth and node caps, batch caps, rate and concurrency limits, handler timeouts with abort, and panic isolation. Internal errors never leak detail.
+- `McpClient` in-memory test client and `mcp:list` command.

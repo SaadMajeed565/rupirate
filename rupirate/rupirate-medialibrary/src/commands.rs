@@ -9,7 +9,7 @@ pub async fn regenerate(
     console: &mut Console,
     library: Inject<MediaLibrary>,
 ) -> laravel::Result<()> {
-    let count = library.regenerate_conversions().await?;
+    let count = library.conversion_regenerator().all().await?;
     console.line(format!("Regenerated {count} conversions."));
     Ok(())
 }
@@ -41,7 +41,7 @@ impl ClearMedia {
                 "refusing to delete all media without --force: run `media:clear --force` to confirm",
             ));
         }
-        let count = library.clear_all().await?;
+        let count = library.editor().clear_all().await?;
         console.line(format!("Deleted {count} media files."));
         Ok(())
     }

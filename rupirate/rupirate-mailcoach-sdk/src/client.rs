@@ -10,7 +10,7 @@
 //! use rupirate_mailcoach_sdk::{ListOptions, Mailcoach};
 //!
 //! let mailcoach = Mailcoach::new("token", "https://my-app.mailcoach.app/api");
-//! let lists = mailcoach.email_lists(&ListOptions::default()).await?;
+//! let lists = mailcoach.lists_api().all(&ListOptions::default()).await?;
 //! ```
 //!
 //! The base URL may omit the `/api` suffix; it is appended when missing.
@@ -32,10 +32,15 @@ use url::Url;
 
 use crate::error::{ApiError, ConfigError, DecodeError, Error, DEFAULT_TIMEOUT};
 use crate::options::ListOptions;
-use crate::resources::{
-    AutomationMail, Campaign, CampaignBounce, CampaignClick, CampaignOpen, CampaignUnsubscribe,
-    EmailList, Paginated, Subscriber, Tag, Template, TransactionalMail, TransactionalMailTemplate,
-};
+/// The longest request timeout honored; larger values clamp to this.
+pub const MAX_TIMEOUT: Duration = Duration::from_secs(600);
+/// Largest API response body parsed as JSON. List pages and campaign
+/// HTML fit comfortably; anything larger is not an API answer.
+const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+/// Most items accepted in one tag/subscriber/email list argument.
+const MAX_LIST_ITEMS: usize = 1000;
+
+use crate::resources::Paginated;
 
 /// A client for the Mailcoach API.
 ///
@@ -89,6 +94,9 @@ impl Mailcoach {
         if timeout.is_zero() {
             return Err(ConfigError::InvalidTimeout.into());
         }
+        // Clamp absurd timeouts so a misconfiguration cannot hang a
+        // worker for hours on one request.
+        let timeout = timeout.min(MAX_TIMEOUT);
         let base_url = Self::normalize_endpoint(&base_url.into())?;
         Ok(Self {
             token,
@@ -128,19 +136,18 @@ impl Mailcoach {
             return Err(ConfigError::MissingEndpoint);
         }
         let stripped = trimmed.trim_end_matches('/');
-        let mut url =
-            Url::parse(stripped).map_err(|_| ConfigError::InvalidEndpoint(raw.to_string()))?;
+        let mut url = Url::parse(stripped).map_err(|_| ConfigError::InvalidEndpoint)?;
         if url.scheme() != "http" && url.scheme() != "https" {
-            return Err(ConfigError::InvalidEndpoint(raw.to_string()));
+            return Err(ConfigError::InvalidEndpoint);
         }
         if url.host_str().is_none() {
-            return Err(ConfigError::InvalidEndpoint(raw.to_string()));
+            return Err(ConfigError::InvalidEndpoint);
         }
         if !url.username().is_empty() || url.password().is_some() {
-            return Err(ConfigError::InvalidEndpoint(raw.to_string()));
+            return Err(ConfigError::InvalidEndpoint);
         }
         if url.query().is_some() || url.fragment().is_some() {
-            return Err(ConfigError::InvalidEndpoint(raw.to_string()));
+            return Err(ConfigError::InvalidEndpoint);
         }
         let path = url.path().trim_end_matches('/').to_string();
         if path.is_empty() {
@@ -149,6 +156,85 @@ impl Mailcoach {
             url.set_path(&format!("{path}/api"));
         }
         Ok(url.to_string().trim_end_matches('/').to_string())
+    }
+
+    /// Normalize a configured bare domain to a host (with port when one
+    /// was named). A scheme prefix and any path, query, or fragment are
+    /// stripped; the host is validated by parsing it as an HTTPS URL and
+    /// returned punycoded when needed. This is the legacy
+    /// `MAILCOACH_DOMAIN` form, kept working through 0.4.x.
+    pub(crate) fn normalize_domain(raw: &str) -> Result<String, ConfigError> {
+        let trimmed = raw.trim().to_ascii_lowercase();
+        let without_scheme = trimmed
+            .strip_prefix("https://")
+            .or_else(|| trimmed.strip_prefix("http://"))
+            .unwrap_or(&trimmed);
+        let host = without_scheme
+            .split(['/', '?', '#'])
+            .next()
+            .unwrap_or("")
+            .trim_end_matches('/');
+        if host.is_empty()
+            || host.chars().any(|c| c.is_whitespace() || c.is_control())
+            || host.contains('@')
+        {
+            return Err(ConfigError::InvalidEndpoint);
+        }
+        let url =
+            Url::parse(&format!("https://{host}")).map_err(|_| ConfigError::InvalidEndpoint)?;
+        let Some(parsed_host) = url.host_str() else {
+            return Err(ConfigError::InvalidEndpoint);
+        };
+        Ok(match url.port() {
+            Some(port) => format!("{parsed_host}:{port}"),
+            None => parsed_host.to_string(),
+        })
+    }
+
+    /// Resolve the one API base URL from the three configuration forms,
+    /// in precedence order: `api_base_url` (legacy
+    /// `MAILCOACH_API_BASE_URL`, path prefix kept, `/api` appended only
+    /// when missing) over `url` (`MAILCOACH_URL`) over `domain` (legacy
+    /// bare `MAILCOACH_DOMAIN` host, served over HTTPS). Empty and
+    /// whitespace-only values count as unset.
+    pub(crate) fn resolve_endpoint(
+        url: &str,
+        domain: &str,
+        api_base_url: &str,
+    ) -> Result<String, ConfigError> {
+        if !api_base_url.trim().is_empty() {
+            Self::normalize_endpoint(api_base_url)
+        } else if !url.trim().is_empty() {
+            Self::normalize_endpoint(url)
+        } else if !domain.trim().is_empty() {
+            let host = Self::normalize_domain(domain)?;
+            Self::normalize_endpoint(&format!("https://{host}"))
+        } else {
+            Err(ConfigError::MissingEndpoint)
+        }
+    }
+
+    /// Build a client from the unified configuration parts, validating
+    /// token, timeout, and endpoint eagerly (in that order). The single
+    /// construction path behind the provider and the mail transport.
+    pub(crate) fn try_new_from_parts(
+        token: &str,
+        url: &str,
+        domain: &str,
+        api_base_url: &str,
+        timeout: Duration,
+    ) -> Result<Self, Error> {
+        Self::check_token(token)?;
+        if timeout.is_zero() {
+            return Err(ConfigError::InvalidTimeout.into());
+        }
+        let timeout = timeout.min(MAX_TIMEOUT);
+        let base_url = Self::resolve_endpoint(url, domain, api_base_url)?;
+        Ok(Self {
+            token: token.to_string(),
+            base_url,
+            timeout,
+        })
     }
 
     fn check_token(token: &str) -> Result<(), ConfigError> {
@@ -170,19 +256,59 @@ impl Mailcoach {
     /// Reject identifiers that would escape their URL segment. A UUID
     /// containing `/`, `\`, `?`, `#`, whitespace, or control characters
     /// could reach a different endpoint than the caller intended.
-    fn check_id(id: &str) -> Result<(), Error> {
+    pub(crate) fn check_id(id: &str) -> Result<(), Error> {
+        // `%` is rejected too: `%2e%2e` and `%2f` are dot-segments and
+        // slashes once a server or proxy decodes them, and a bare
+        // `..` segment is normalized away by URL parsing, escaping
+        // the API path.
         if id.is_empty()
-            || id
-                .chars()
-                .any(|c| matches!(c, '/' | '\\' | '?' | '#') || c.is_whitespace() || c.is_control())
+            || id.len() > 255
+            || id == "."
+            || id == ".."
+            || id.chars().any(|c| {
+                matches!(c, '/' | '\\' | '?' | '#' | '%') || c.is_whitespace() || c.is_control()
+            })
         {
             return Err(Error::InvalidIdentifier(id.to_string()));
         }
         Ok(())
     }
 
+    /// Validate a list argument (tags, subscriber UUIDs): non-empty,
+    /// bounded, every entry a plausible name or identifier.
+    pub(crate) fn check_items(items: &[&str], what: &str) -> Result<(), Error> {
+        if items.is_empty() || items.len() > MAX_LIST_ITEMS {
+            return Err(Error::InvalidIdentifier(format!(
+                "{what} must hold between 1 and {MAX_LIST_ITEMS} entries"
+            )));
+        }
+        for item in items {
+            if item.is_empty() || item.len() > 255 || item.chars().any(|c| c.is_control()) {
+                return Err(Error::InvalidIdentifier(item.to_string()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Validate email arguments that are joined or sent as one value:
+    /// a comma or whitespace inside one address would smuggle extra
+    /// recipients into the joined field.
+    pub(crate) fn check_emails(emails: &[&str]) -> Result<(), Error> {
+        Self::check_items(emails, "emails")?;
+        for email in emails {
+            if !email.contains('@')
+                || email
+                    .chars()
+                    .any(|c| c == ',' || c.is_whitespace() || c.is_control())
+            {
+                return Err(Error::InvalidIdentifier(email.to_string()));
+            }
+        }
+        Ok(())
+    }
+
     /// Join validated path segments with `/`.
-    fn path(&self, segments: &[&str]) -> Result<String, Error> {
+    pub(crate) fn path(&self, segments: &[&str]) -> Result<String, Error> {
         for segment in segments {
             Self::check_id(segment)?;
         }
@@ -233,7 +359,7 @@ impl Mailcoach {
     }
 
     /// Fail on a non-2xx response with a typed [`ApiError`].
-    fn check(response: Response) -> Result<Response, Error> {
+    pub(crate) fn check(response: Response) -> Result<Response, Error> {
         if response.successful() {
             Ok(response)
         } else {
@@ -245,6 +371,14 @@ impl Mailcoach {
     /// the [`DecodeError`] when the body is not JSON.
     fn response_json(response: Response) -> Result<(Value, String, u16), Error> {
         let response = Self::check(response)?;
+        if response.bytes().len() > MAX_RESPONSE_BYTES {
+            return Err(Error::Decode(DecodeError::new(
+                "",
+                response.status().as_u16(),
+                "JSON value",
+                "response body is larger than 16 MiB".to_string(),
+            )));
+        }
         let status = response.status().as_u16();
         let url = response.url().split('?').next().unwrap_or("").to_string();
         let text = response.text();
@@ -302,14 +436,14 @@ impl Mailcoach {
         })
     }
 
-    async fn fetch_one<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
+    pub(crate) async fn fetch_one<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
         let url = self.url(path)?;
         let response = self.send_request(client::get(url)).await?;
         let (value, url, status) = Self::response_json(response)?;
         Self::extract_single(value, &url, status)
     }
 
-    async fn fetch_page<T: DeserializeOwned>(
+    pub(crate) async fn fetch_page<T: DeserializeOwned>(
         &self,
         path: &str,
         options: &ListOptions,
@@ -326,7 +460,7 @@ impl Mailcoach {
         Self::extract_page(value, &url, status)
     }
 
-    async fn mutate_one<T: DeserializeOwned>(
+    pub(crate) async fn mutate_one<T: DeserializeOwned>(
         &self,
         method: &str,
         path: &str,
@@ -344,7 +478,12 @@ impl Mailcoach {
 
     /// Send a request whose success body is ignored. The API may answer
     /// these actions with an empty body, so nothing is decoded.
-    async fn act(&self, method: &str, path: &str, body: Option<Value>) -> Result<(), Error> {
+    pub(crate) async fn act(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<(), Error> {
         let url = self.url(path)?;
         let mut request = Self::builder(method, url)?;
         if let Some(body) = body {
@@ -353,6 +492,17 @@ impl Mailcoach {
         let response = self.send_request(request).await?;
         Self::check(response)?;
         Ok(())
+    }
+
+    /// Post one transactional-mail payload and return the raw response,
+    /// success or not. The one send primitive behind
+    /// `transactional_api().send(..)` (which maps non-2xx to a typed
+    /// [`ApiError`]) and the `mailer` feature's transport (which needs
+    /// the message UUID, the 204/empty-body distinction, and the
+    /// framework HTTP error as its source for queue classification).
+    pub(crate) async fn post_transactional(&self, payload: Value) -> Result<Response, Error> {
+        let url = self.url("transactional-mails/send")?;
+        self.send_request(client::post(url).json(payload)).await
     }
 
     /// Resolve a pagination link or custom-endpoint URI. Relative and
@@ -365,6 +515,9 @@ impl Mailcoach {
         let joined = base
             .join(link)
             .map_err(|_| Error::InvalidApiUrl(link.to_string()))?;
+        if !joined.username().is_empty() || joined.password().is_some() {
+            return Err(Error::InvalidApiUrl(link.to_string()));
+        }
         if joined.scheme() != base.scheme()
             || joined.host_str() != base.host_str()
             || joined.port_or_known_default() != base.port_or_known_default()
@@ -377,6 +530,49 @@ impl Mailcoach {
             return Err(Error::InvalidApiUrl(link.to_string()));
         }
         Ok(joined.to_string())
+    }
+
+    // -- Concept accessors ------------------------------------------------
+    //
+    // The one resource vocabulary: these accessors group every resource
+    // operation by concept, so call sites read
+    // `mailcoach.subscribers_api().find_by_email(..)` and each resource's
+    // surface is one small type. Construction, custom-endpoint verbs, and
+    // pagination stay on `Mailcoach` itself.
+
+    /// Email lists and their tags.
+    pub fn lists_api(&self) -> crate::concepts::Lists<'_> {
+        crate::concepts::Lists::new(self)
+    }
+
+    /// Subscribers of email lists.
+    pub fn subscribers_api(&self) -> crate::concepts::Subscribers<'_> {
+        crate::concepts::Subscribers::new(self)
+    }
+
+    /// Campaigns and their statistics.
+    pub fn campaigns_api(&self) -> crate::concepts::Campaigns<'_> {
+        crate::concepts::Campaigns::new(self)
+    }
+
+    /// Saved templates.
+    pub fn templates_api(&self) -> crate::concepts::Templates<'_> {
+        crate::concepts::Templates::new(self)
+    }
+
+    /// Automation mails.
+    pub fn automation_mails_api(&self) -> crate::concepts::AutomationMails<'_> {
+        crate::concepts::AutomationMails::new(self)
+    }
+
+    /// Automations (webhook-triggered flows).
+    pub fn automations_api(&self) -> crate::concepts::Automations<'_> {
+        crate::concepts::Automations::new(self)
+    }
+
+    /// Transactional mails and their templates.
+    pub fn transactional_api(&self) -> crate::concepts::Transactional<'_> {
+        crate::concepts::Transactional::new(self)
     }
 
     // -- Custom endpoints -------------------------------------------------
@@ -398,6 +594,14 @@ impl Mailcoach {
         }
         let response = self.send_request(request).await?;
         let response = Self::check(response)?;
+        if response.bytes().len() > MAX_RESPONSE_BYTES {
+            return Err(Error::Decode(DecodeError::new(
+                "",
+                response.status().as_u16(),
+                "JSON value",
+                "response body is larger than 16 MiB".to_string(),
+            )));
+        }
         let text = response.text();
         if text.is_empty() {
             return Ok(Value::String(String::new()));
@@ -467,493 +671,11 @@ impl Mailcoach {
         let (value, url, status) = Self::response_json(response)?;
         Ok(Some(Self::extract_page(value, &url, status)?))
     }
-
-    // -- Email lists ------------------------------------------------------
-
-    /// All email lists.
-    pub async fn email_lists(&self, options: &ListOptions) -> Result<Paginated<EmailList>, Error> {
-        self.fetch_page("email-lists", options).await
-    }
-
-    /// One email list by UUID.
-    pub async fn email_list(&self, uuid: &str) -> Result<EmailList, Error> {
-        self.fetch_one(&self.path(&["email-lists", uuid])?).await
-    }
-
-    /// Create an email list. `fields` needs at least `{"name": "..."}`.
-    /// Accepts a JSON value or any serializable value.
-    pub async fn create_email_list(&self, fields: impl Serialize) -> Result<EmailList, Error> {
-        self.mutate_one("POST", "email-lists", Some(to_value(fields)?))
-            .await
-    }
-
-    /// Update an email list by UUID.
-    pub async fn update_email_list(
-        &self,
-        uuid: &str,
-        fields: impl Serialize,
-    ) -> Result<EmailList, Error> {
-        self.mutate_one(
-            "PUT",
-            &self.path(&["email-lists", uuid])?,
-            Some(to_value(fields)?),
-        )
-        .await
-    }
-
-    /// Delete an email list by UUID.
-    pub async fn delete_email_list(&self, uuid: &str) -> Result<(), Error> {
-        self.act("DELETE", &self.path(&["email-lists", uuid])?, None)
-            .await
-    }
-
-    /// Unsubscribe an address from a list by email, without knowing the
-    /// subscriber UUID.
-    pub async fn unsubscribe_email(&self, list_uuid: &str, email: &str) -> Result<(), Error> {
-        self.act(
-            "POST",
-            &self.path(&["email-lists", list_uuid, "unsubscribe"])?,
-            Some(serde_json::json!({ "email": email })),
-        )
-        .await
-    }
-
-    // -- List tags --------------------------------------------------------
-
-    /// All tags of an email list.
-    pub async fn email_list_tags(
-        &self,
-        list_uuid: &str,
-        options: &ListOptions,
-    ) -> Result<Paginated<Tag>, Error> {
-        self.fetch_page(&self.path(&["email-lists", list_uuid, "tags"])?, options)
-            .await
-    }
-
-    /// One tag of an email list by UUID.
-    pub async fn email_list_tag(&self, list_uuid: &str, tag_uuid: &str) -> Result<Tag, Error> {
-        self.fetch_one(&self.path(&["email-lists", list_uuid, "tags", tag_uuid])?)
-            .await
-    }
-
-    /// Create a tag on an email list. `fields` needs at least
-    /// `{"name": "..."}`.
-    pub async fn add_tag_to_email_list(
-        &self,
-        list_uuid: &str,
-        fields: impl Serialize,
-    ) -> Result<Tag, Error> {
-        self.mutate_one(
-            "POST",
-            &self.path(&["email-lists", list_uuid, "tags"])?,
-            Some(to_value(fields)?),
-        )
-        .await
-    }
-
-    /// Update a tag on an email list by UUID.
-    pub async fn update_tag_on_email_list(
-        &self,
-        list_uuid: &str,
-        tag_uuid: &str,
-        fields: impl Serialize,
-    ) -> Result<Tag, Error> {
-        self.mutate_one(
-            "PUT",
-            &self.path(&["email-lists", list_uuid, "tags", tag_uuid])?,
-            Some(to_value(fields)?),
-        )
-        .await
-    }
-
-    /// Delete a tag from an email list by UUID.
-    pub async fn delete_tag_from_email_list(
-        &self,
-        list_uuid: &str,
-        tag_uuid: &str,
-    ) -> Result<(), Error> {
-        self.act(
-            "DELETE",
-            &self.path(&["email-lists", list_uuid, "tags", tag_uuid])?,
-            None,
-        )
-        .await
-    }
-
-    // -- Subscribers ------------------------------------------------------
-
-    /// All subscribers of an email list.
-    pub async fn subscribers(
-        &self,
-        list_uuid: &str,
-        options: &ListOptions,
-    ) -> Result<Paginated<Subscriber>, Error> {
-        self.fetch_page(
-            &self.path(&["email-lists", list_uuid, "subscribers"])?,
-            options,
-        )
-        .await
-    }
-
-    /// One subscriber by UUID.
-    pub async fn subscriber(&self, uuid: &str) -> Result<Subscriber, Error> {
-        self.fetch_one(&self.path(&["subscribers", uuid])?).await
-    }
-
-    /// Find a subscriber on a list by email address. Returns `None` only
-    /// when the list has no subscriber with that address; authentication,
-    /// validation, and connection failures are still errors. The email is
-    /// URL-encoded once, so `+` in the address stays `%2B`.
-    pub async fn find_by_email(
-        &self,
-        list_uuid: &str,
-        email: &str,
-    ) -> Result<Option<Subscriber>, Error> {
-        let options = ListOptions::default().filter("email", email);
-        let page = self.subscribers(list_uuid, &options).await?;
-        Ok(page.data.into_iter().next())
-    }
-
-    /// Subscribe (or update) an address on a list. `fields` needs at least
-    /// `{"email": "..."}`; [`CreateSubscriber`](crate::CreateSubscriber)
-    /// is the typed shape.
-    pub async fn create_subscriber(
-        &self,
-        list_uuid: &str,
-        fields: impl Serialize,
-    ) -> Result<Subscriber, Error> {
-        self.mutate_one(
-            "POST",
-            &self.path(&["email-lists", list_uuid, "subscribers"])?,
-            Some(to_value(fields)?),
-        )
-        .await
-    }
-
-    /// Update a subscriber by UUID.
-    pub async fn update_subscriber(
-        &self,
-        uuid: &str,
-        fields: impl Serialize,
-    ) -> Result<Subscriber, Error> {
-        self.mutate_one(
-            "PATCH",
-            &self.path(&["subscribers", uuid])?,
-            Some(to_value(fields)?),
-        )
-        .await
-    }
-
-    /// Confirm a subscriber by UUID. The API may answer with an empty
-    /// body; the result is `()` either way.
-    pub async fn confirm_subscriber(&self, uuid: &str) -> Result<(), Error> {
-        self.act("POST", &self.path(&["subscribers", uuid, "confirm"])?, None)
-            .await
-    }
-
-    /// Unsubscribe a subscriber by UUID.
-    pub async fn unsubscribe_subscriber(&self, uuid: &str) -> Result<(), Error> {
-        self.act(
-            "POST",
-            &self.path(&["subscribers", uuid, "unsubscribe"])?,
-            None,
-        )
-        .await
-    }
-
-    /// Resubscribe a subscriber by UUID.
-    pub async fn resubscribe_subscriber(&self, uuid: &str) -> Result<(), Error> {
-        self.act(
-            "POST",
-            &self.path(&["subscribers", uuid, "resubscribe"])?,
-            None,
-        )
-        .await
-    }
-
-    /// Resend the confirmation mail to a subscriber by UUID.
-    pub async fn resend_confirmation(&self, uuid: &str) -> Result<(), Error> {
-        self.act(
-            "POST",
-            &self.path(&["subscribers", uuid, "resend-confirmation"])?,
-            None,
-        )
-        .await
-    }
-
-    /// Delete a subscriber by UUID.
-    pub async fn delete_subscriber(&self, uuid: &str) -> Result<(), Error> {
-        self.act("DELETE", &self.path(&["subscribers", uuid])?, None)
-            .await
-    }
-
-    /// Add tags to a subscriber, keeping the tags it already has.
-    pub async fn add_tags(&self, uuid: &str, tags: &[&str]) -> Result<(), Error> {
-        self.act(
-            "POST",
-            &self.path(&["subscribers", uuid, "tags"])?,
-            Some(serde_json::json!({ "tags": tags })),
-        )
-        .await
-    }
-
-    /// Remove tags from a subscriber, leaving its other tags alone.
-    pub async fn remove_tags(&self, uuid: &str, tags: &[&str]) -> Result<(), Error> {
-        self.act(
-            "DELETE",
-            &self.path(&["subscribers", uuid, "tags"])?,
-            Some(serde_json::json!({ "tags": tags })),
-        )
-        .await
-    }
-
-    // -- Campaigns --------------------------------------------------------
-
-    /// All campaigns.
-    pub async fn campaigns(&self, options: &ListOptions) -> Result<Paginated<Campaign>, Error> {
-        self.fetch_page("campaigns", options).await
-    }
-
-    /// One campaign by UUID.
-    pub async fn campaign(&self, uuid: &str) -> Result<Campaign, Error> {
-        self.fetch_one(&self.path(&["campaigns", uuid])?).await
-    }
-
-    /// Create a campaign draft. `fields` needs at least
-    /// `{"email_list_uuid": "...", "name": "..."}`;
-    /// [`CreateCampaign`](crate::CreateCampaign) is the typed shape.
-    pub async fn create_campaign(&self, fields: impl Serialize) -> Result<Campaign, Error> {
-        self.mutate_one("POST", "campaigns", Some(to_value(fields)?))
-            .await
-    }
-
-    /// Update a campaign draft by UUID.
-    pub async fn update_campaign(
-        &self,
-        uuid: &str,
-        fields: impl Serialize,
-    ) -> Result<Campaign, Error> {
-        self.mutate_one(
-            "PUT",
-            &self.path(&["campaigns", uuid])?,
-            Some(to_value(fields)?),
-        )
-        .await
-    }
-
-    /// Delete a campaign by UUID.
-    pub async fn delete_campaign(&self, uuid: &str) -> Result<(), Error> {
-        self.act("DELETE", &self.path(&["campaigns", uuid])?, None)
-            .await
-    }
-
-    /// Send a test of a campaign to one or more email addresses. Several
-    /// addresses are sent as one comma-separated `email` value, as the API
-    /// expects.
-    pub async fn send_test_campaign(&self, uuid: &str, emails: &[&str]) -> Result<(), Error> {
-        self.act(
-            "POST",
-            &self.path(&["campaigns", uuid, "send-test"])?,
-            Some(serde_json::json!({ "email": emails.join(",") })),
-        )
-        .await
-    }
-
-    /// Send a campaign to its real audience.
-    pub async fn send_campaign(&self, uuid: &str) -> Result<(), Error> {
-        self.act("POST", &self.path(&["campaigns", uuid, "send"])?, None)
-            .await
-    }
-
-    /// Opens of a campaign, grouped per subscriber.
-    pub async fn campaign_opens(
-        &self,
-        uuid: &str,
-        options: &ListOptions,
-    ) -> Result<Paginated<CampaignOpen>, Error> {
-        self.fetch_page(&self.path(&["campaigns", uuid, "opens"])?, options)
-            .await
-    }
-
-    /// Clicks of a campaign, grouped per URL.
-    pub async fn campaign_clicks(
-        &self,
-        uuid: &str,
-        options: &ListOptions,
-    ) -> Result<Paginated<CampaignClick>, Error> {
-        self.fetch_page(&self.path(&["campaigns", uuid, "clicks"])?, options)
-            .await
-    }
-
-    /// Unsubscribes caused by a campaign.
-    pub async fn campaign_unsubscribes(
-        &self,
-        uuid: &str,
-        options: &ListOptions,
-    ) -> Result<Paginated<CampaignUnsubscribe>, Error> {
-        self.fetch_page(&self.path(&["campaigns", uuid, "unsubscribes"])?, options)
-            .await
-    }
-
-    /// Bounces caused by a campaign.
-    pub async fn campaign_bounces(
-        &self,
-        uuid: &str,
-        options: &ListOptions,
-    ) -> Result<Paginated<CampaignBounce>, Error> {
-        self.fetch_page(&self.path(&["campaigns", uuid, "bounces"])?, options)
-            .await
-    }
-
-    // -- Templates --------------------------------------------------------
-
-    /// All templates.
-    pub async fn templates(&self, options: &ListOptions) -> Result<Paginated<Template>, Error> {
-        self.fetch_page("templates", options).await
-    }
-
-    /// One template by UUID.
-    pub async fn template(&self, uuid: &str) -> Result<Template, Error> {
-        self.fetch_one(&self.path(&["templates", uuid])?).await
-    }
-
-    /// Create a template. `fields` needs at least `{"name": "..."}`.
-    pub async fn create_template(&self, fields: impl Serialize) -> Result<Template, Error> {
-        self.mutate_one("POST", "templates", Some(to_value(fields)?))
-            .await
-    }
-
-    /// Update a template by UUID.
-    pub async fn update_template(
-        &self,
-        uuid: &str,
-        fields: impl Serialize,
-    ) -> Result<Template, Error> {
-        self.mutate_one(
-            "PUT",
-            &self.path(&["templates", uuid])?,
-            Some(to_value(fields)?),
-        )
-        .await
-    }
-
-    /// Delete a template by UUID.
-    pub async fn delete_template(&self, uuid: &str) -> Result<(), Error> {
-        self.act("DELETE", &self.path(&["templates", uuid])?, None)
-            .await
-    }
-
-    // -- Automation mails -------------------------------------------------
-
-    /// All automation mails.
-    pub async fn automation_mails(
-        &self,
-        options: &ListOptions,
-    ) -> Result<Paginated<AutomationMail>, Error> {
-        self.fetch_page("automation-mails", options).await
-    }
-
-    /// One automation mail by UUID.
-    pub async fn automation_mail(&self, uuid: &str) -> Result<AutomationMail, Error> {
-        self.fetch_one(&self.path(&["automation-mails", uuid])?)
-            .await
-    }
-
-    /// Create an automation mail. `fields` needs at least
-    /// `{"name": "..."}`.
-    pub async fn create_automation_mail(
-        &self,
-        fields: impl Serialize,
-    ) -> Result<AutomationMail, Error> {
-        self.mutate_one("POST", "automation-mails", Some(to_value(fields)?))
-            .await
-    }
-
-    /// Update an automation mail by UUID.
-    pub async fn update_automation_mail(
-        &self,
-        uuid: &str,
-        fields: impl Serialize,
-    ) -> Result<AutomationMail, Error> {
-        self.mutate_one(
-            "PUT",
-            &self.path(&["automation-mails", uuid])?,
-            Some(to_value(fields)?),
-        )
-        .await
-    }
-
-    /// Delete an automation mail by UUID.
-    pub async fn delete_automation_mail(&self, uuid: &str) -> Result<(), Error> {
-        self.act("DELETE", &self.path(&["automation-mails", uuid])?, None)
-            .await
-    }
-
-    // -- Automations ------------------------------------------------------
-
-    /// Trigger an automation for the given subscriber UUIDs. The
-    /// automation must have a webhook trigger configured in Mailcoach.
-    pub async fn trigger_automation(
-        &self,
-        uuid: &str,
-        subscriber_uuids: &[&str],
-    ) -> Result<(), Error> {
-        self.act(
-            "POST",
-            &self.path(&["automations", uuid, "trigger"])?,
-            Some(serde_json::json!({ "subscribers": subscriber_uuids })),
-        )
-        .await
-    }
-
-    // -- Transactional mails ----------------------------------------------
-
-    /// All sent transactional mails (log items).
-    pub async fn transactional_mails(
-        &self,
-        options: &ListOptions,
-    ) -> Result<Paginated<TransactionalMail>, Error> {
-        self.fetch_page("transactional-mails", options).await
-    }
-
-    /// One sent transactional mail by UUID.
-    pub async fn transactional_mail(&self, uuid: &str) -> Result<TransactionalMail, Error> {
-        self.fetch_one(&self.path(&["transactional-mails", uuid])?)
-            .await
-    }
-
-    /// All transactional mail templates.
-    pub async fn transactional_mail_templates(
-        &self,
-        options: &ListOptions,
-    ) -> Result<Paginated<TransactionalMailTemplate>, Error> {
-        self.fetch_page("transactional-mails/templates", options)
-            .await
-    }
-
-    /// One transactional mail template by UUID.
-    pub async fn transactional_mail_template(
-        &self,
-        uuid: &str,
-    ) -> Result<TransactionalMailTemplate, Error> {
-        self.fetch_one(&self.path(&["transactional-mails", "templates", uuid])?)
-            .await
-    }
-
-    /// Send a transactional mail. `fields` needs at least
-    /// `{"mail_name": "...", "from": "...", "to": "..."}`; optional fields
-    /// are `subject`, `cc`, `bcc`, `reply_to`, `replacements`,
-    /// `attachments` (base64 content), `fake`, and `store`. A `false`
-    /// option is sent unchanged, not omitted. The response body is ignored.
-    pub async fn send_transaction_mail(&self, fields: impl Serialize) -> Result<(), Error> {
-        self.act("POST", "transactional-mails/send", Some(to_value(fields)?))
-            .await
-    }
 }
 
 /// Serialize a request body to JSON, failing on values serde_json cannot
 /// represent (non-string map keys, non-finite floats).
-fn to_value(fields: impl Serialize) -> Result<Value, Error> {
+pub(crate) fn to_value(fields: impl Serialize) -> Result<Value, Error> {
     serde_json::to_value(fields).map_err(|error| {
         Error::Decode(DecodeError::new(
             "",
@@ -967,4 +689,53 @@ fn to_value(fields: impl Serialize) -> Result<Value, Error> {
 /// First line of a message, for short error details.
 fn first_line(message: &str) -> String {
     message.lines().next().unwrap_or("").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_endpoint_precedence_and_legacy_forms() {
+        // api_base_url beats url beats domain.
+        assert_eq!(
+            Mailcoach::resolve_endpoint(
+                "https://url.example/api",
+                "domain.example",
+                "https://base.example/mailcoach"
+            )
+            .unwrap(),
+            "https://base.example/mailcoach/api"
+        );
+        assert_eq!(
+            Mailcoach::resolve_endpoint("https://url.example", "domain.example", "  ").unwrap(),
+            "https://url.example/api"
+        );
+        // Bare domain: scheme/path stripped, HTTPS assumed, port kept.
+        assert_eq!(
+            Mailcoach::resolve_endpoint("", "https://My-App.Mailcoach.App/api/", "").unwrap(),
+            "https://my-app.mailcoach.app/api"
+        );
+        assert_eq!(
+            Mailcoach::resolve_endpoint("", "internal.example:8080", "").unwrap(),
+            "https://internal.example:8080/api"
+        );
+        // An api_base_url already ending in /api is not doubled.
+        assert_eq!(
+            Mailcoach::resolve_endpoint("", "", "https://example.com/mailcoach/api/").unwrap(),
+            "https://example.com/mailcoach/api"
+        );
+        assert!(matches!(
+            Mailcoach::resolve_endpoint("", "", ""),
+            Err(ConfigError::MissingEndpoint)
+        ));
+        assert!(matches!(
+            Mailcoach::resolve_endpoint("", "not a host", ""),
+            Err(ConfigError::InvalidEndpoint)
+        ));
+        assert!(matches!(
+            Mailcoach::resolve_endpoint("", "", "https://user:pass@example.com"),
+            Err(ConfigError::InvalidEndpoint)
+        ));
+    }
 }

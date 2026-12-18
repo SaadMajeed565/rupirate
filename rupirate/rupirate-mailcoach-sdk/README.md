@@ -1,23 +1,24 @@
 # rupirate-mailcoach-sdk
 
-Mailcoach API client for Laravel Rust.
+Mailcoach API client and mail transport for Laravel Rust.
 
-You manage email lists, subscribers, campaigns, templates, automation mails, and transactional mail through the Mailcoach REST API, on Mailcoach Cloud or self-hosted Mailcoach v6+. It is inspired by Spatie `spatie/mailcoach-sdk-php` and Spatie's official Rust SDK, rebuilt natively in Rust. It is not affiliated with Spatie or Mailcoach.
+You manage email lists, subscribers, campaigns, templates, automation mails, and transactional mail through the Mailcoach REST API, on Mailcoach Cloud or self-hosted Mailcoach v6+. With the `mailer` feature, the same crate also sends your application's mail through Mailcoach's transactional mail API as a `mailcoach` mail transport — one package, one configuration, one provider for one Mailcoach account. It is inspired by Spatie `spatie/mailcoach-sdk-php`, `spatie/laravel-mailcoach-mailer`, and Spatie's official Rust SDK and mailer, rebuilt natively in Rust. It is not affiliated with Spatie or Mailcoach.
 
 ## Features
 
-- Email lists, subscribers, campaigns, templates, automation mails, and transactional mail, in the shape of the upstream SDKs.
+- Email lists, subscribers, campaigns, templates, automation mails, and transactional mail, grouped behind concept accessors (`lists_api()`, `subscribers_api()`, `campaigns_api()`, `templates_api()`, `automation_mails_api()`, `automations_api()`, `transactional_api()`) — one name for every operation.
 - Typed errors: status, kind, message, field validation errors, and `Retry-After` stay attached to every failure.
 - Pagination with `next_page` and `previous_page`; links outside the API origin or path are rejected before credentials are sent.
 - List options: page, page size, sort, and `filter[name]` filters, URL-encoded once.
 - `find_by_email`, `unsubscribe_email`, `resend_confirmation`, campaign statistics (opens, clicks, unsubscribes, bounces), and custom endpoints.
+- With `features = ["mailer"]`: a `mailcoach` mail transport for `POST /api/transactional-mails/send`, with saved-template options (`mail_name`, `replacements`, `fake`, `store`, `mailer`), attachments base64-encoded with a combined 25 MiB limit, inline images keeping their content ID, and the `mailcoach-mailer:send-test` command.
 - 30-second total timeout, no redirects, no retries; the token never appears in `Debug` output or error messages.
 
 ## Installation
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["mailcoach_sdk"] }
+rupirate = { version = "0.4", features = ["mailcoach_sdk"] }
 ```
 
 ```bash
@@ -25,70 +26,110 @@ rupirate = { version = "0.3", features = ["mailcoach_sdk"] }
 cargo add rupirate --features mailcoach_sdk
 ```
 
-Examples use the facade paths (`rupirate::mailcoach_sdk::`). If you installed the crate directly, use `rupirate_mailcoach_sdk::` instead.
-
 ```toml
-# Or install the crate directly:
+# Or install the crate directly. Add the mailer feature for the
+# `mailcoach` mail transport; a plain install is the API client only.
 [dependencies]
-rupirate-mailcoach-sdk = "0.2.1"
+rupirate-mailcoach-sdk = { version = "0.4.0", features = ["mailer"] }
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
 ```toml
 [dependencies]
-rupirate-mailcoach-sdk = { path = "../rupirate-mailcoach-sdk" }
+rupirate-mailcoach-sdk = { path = "../rupirate-mailcoach-sdk", features = ["mailer"] }
 ```
+
+Examples use the direct crate paths (`rupirate_mailcoach_sdk::`). If you installed through the facade, use `rupirate::mailcoach_sdk::` instead.
 
 Register the provider:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::mailcoach_sdk::MailcoachSdkServiceProvider);
+    providers.add(rupirate_mailcoach_sdk::MailcoachServiceProvider);
 })
 ```
 
 ## Quick Start
 
-The examples below use the rupirate facade, the recommended way to use this package.
-
 ```rust
-use rupirate::mailcoach_sdk::{CreateSubscriber, ListOptions, Mailcoach};
+use rupirate_mailcoach_sdk::{CreateSubscriber, ListOptions, Mailcoach};
 
 let mailcoach = app.resolve::<Mailcoach>().await;
 
-let lists = mailcoach.email_lists(&ListOptions::default()).await?;
+let lists = mailcoach.lists_api().all(&ListOptions::default()).await?;
 let subscriber = mailcoach
-    .create_subscriber("list-uuid", CreateSubscriber::new("john@example.com"))
+    .subscribers_api()
+    .create("list-uuid", CreateSubscriber::new("john@example.com"))
     .await?;
 let campaign = mailcoach
-    .create_campaign(serde_json::json!({
+    .campaigns_api()
+    .create(serde_json::json!({
         "email_list_uuid": "list-uuid",
         "name": "November newsletter",
     }))
     .await?;
-mailcoach.send_test_campaign(&campaign.uuid, &["john@example.com"]).await?;
-mailcoach.send_campaign(&campaign.uuid).await?;
+mailcoach.campaigns_api().send_test(&campaign.uuid, &["john@example.com"]).await?;
+mailcoach.campaigns_api().send(&campaign.uuid).await?;
 ```
 
+With the `mailer` feature, send application mail through Mailcoach with the ordinary mail API:
+
+```rust
+use laravel::mail::{self, Mailable, Message};
+use rupirate_mailcoach_sdk::MailcoachOptions;
+
+struct OrderShipped { order_id: u64 }
+
+impl Mailable for OrderShipped {
+    fn build(&self) -> laravel::Result<Message> {
+        Ok(Message::new().with(
+            MailcoachOptions::new("order-shipped")
+                .replacement("first_name", "Jane")
+                .replacement("order", serde_json::json!({"number": self.order_id})),
+        ))
+    }
+}
+
+mail::mailer("mailcoach")
+    .to("jane@example.com")
+    .send(OrderShipped { order_id: 42 })
+    .await?;
+```
+
+**Note:** make `mailcoach` the default mailer with `MAIL_MAILER=mailcoach`, and then plain `mail::to(..).send(..)` uses it.
+
 ## Configuration
+
+One section (`MailcoachConfig`) serves the API client and the mail transport.
 
 | Env | Default | Meaning |
 |---|---|---|
 | `MAILCOACH_URL` | _(empty)_ | Mailcoach API base URL; `/api` is appended when missing |
 | `MAILCOACH_API_TOKEN` | _(empty)_ | Mailcoach API token |
-| `MAILCOACH_TIMEOUT_SECONDS` | `30` | Total timeout per request, in seconds; zero is rejected |
+| `MAILCOACH_TIMEOUT_SECONDS` | `30` | Total timeout per request/send, in seconds; zero is rejected |
+| `MAILCOACH_DOMAIN` | _(empty)_ | Deprecated legacy form: bare domain, e.g. `my-app.mailcoach.app` |
+| `MAILCOACH_API_BASE_URL` | _(empty)_ | Deprecated legacy form: full base URL of a self-hosted Mailcoach |
+
+Endpoint precedence is `MAILCOACH_API_BASE_URL` over `MAILCOACH_URL` over `MAILCOACH_DOMAIN`, so existing SDK and mailer deployments keep working unchanged. The two legacy forms are removed in 0.5.0; prefer `MAILCOACH_URL`.
+
+## Migrating from 0.3.0
+
+- The flat resource methods on `Mailcoach` are removed; use the concept accessors (`mailcoach.email_lists(..)` → `mailcoach.lists_api().all(..)`, `mailcoach.send_campaign(..)` → `mailcoach.campaigns_api().send(..)`, `mailcoach.send_transaction_mail(..)` → `mailcoach.transactional_api().send(..)`). Construction, custom-endpoint verbs (`get`/`post`/`put`/`patch`/`delete`/`request`), and pagination stay on `Mailcoach`.
+- `MailcoachSdkConfig` → `MailcoachConfig` and `MailcoachSdkServiceProvider` → `MailcoachServiceProvider` (the old names remain as deprecated aliases for this release).
+- From `rupirate-mailcoach-mailer`: depend on this crate with `features = ["mailer"]`, register `MailcoachServiceProvider` instead of `MailcoachMailerServiceProvider`, and import `MailcoachOptions` / `MailcoachTransport` from `rupirate_mailcoach_sdk`. Environment variables are unchanged. The deprecated nine-argument `build_payload` is gone; use `build_payload_from` with `PayloadParts`.
 
 ## Documentation
 
-See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-mailcoach-sdk/DOCUMENTATION.md) for the full guide: every method, list options, error handling, and custom endpoints.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-mailcoach-sdk/DOCUMENTATION.md) for the full guide: every method, list options, error handling, custom endpoints, the mail transport, and migration.
 
 ## Limitations
 
-- The SDK never retries: a timed-out write has an unknown server-side outcome, so retrying could double-send.
+- The client and transport never retry: a timed-out write/send has an unknown server-side outcome, so retrying could double-send.
 - Action calls (`confirm`, `unsubscribe`, tag changes, sends) return `()`; the API may answer them with an empty body.
 - Webhooks, segments, suppressions, and subscriber imports are not typed methods; use the custom `get`, `post`, `put`, `patch`, and `delete` endpoints for them.
 - Responses are decoded strictly: a 2xx body that is not JSON of the expected type fails with a `Decode` error.
+- The mail transport rejects custom headers and tags instead of dropping them silently; Mailcoach's transactional endpoint has no fields for them.
 
 ## License
 

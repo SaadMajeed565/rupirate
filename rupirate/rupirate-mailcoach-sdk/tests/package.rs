@@ -2,20 +2,46 @@ use laravel::http::client;
 use laravel::Application;
 use rupirate_mailcoach_sdk::{
     ApiErrorKind, CreateCampaign, CreateSubscriber, Error, ListOptions, Mailcoach,
-    MailcoachSdkServiceProvider, Paginated, RetryAfter, Subscriber,
+    MailcoachServiceProvider, Paginated, RetryAfter, Subscriber,
 };
 use serde_json::{json, Value};
 use std::time::Duration;
 
 /// Minimal test application: testing env, Mailcoach credentials, and
-/// the SDK provider.
+/// the provider.
 fn create() -> Application {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_env("MAILCOACH_URL", "https://my-app.mailcoach.app/api")
         .with_env("MAILCOACH_API_TOKEN", "test-token")
         .with_providers(|providers| {
-            providers.add(MailcoachSdkServiceProvider);
+            providers.add(MailcoachServiceProvider);
+        })
+        .create()
+}
+
+/// Legacy mailer-style configuration: bare domain only, no URL.
+fn create_domain_only() -> Application {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_env("MAILCOACH_DOMAIN", "my-app.mailcoach.app")
+        .with_env("MAILCOACH_API_TOKEN", "test-token")
+        .with_providers(|providers| {
+            providers.add(MailcoachServiceProvider);
+        })
+        .create()
+}
+
+/// All three endpoint forms set: api_base_url wins over url over domain.
+fn create_all_endpoint_forms() -> Application {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_env("MAILCOACH_URL", "https://url.example/api")
+        .with_env("MAILCOACH_DOMAIN", "domain.example")
+        .with_env("MAILCOACH_API_BASE_URL", "https://base.example/mailcoach")
+        .with_env("MAILCOACH_API_TOKEN", "test-token")
+        .with_providers(|providers| {
+            providers.add(MailcoachServiceProvider);
         })
         .create()
 }
@@ -63,7 +89,7 @@ async fn email_lists_are_paginated(app: Application) {
     );
 
     let mailcoach = app.resolve::<Mailcoach>().await;
-    let lists = mailcoach.email_lists(&options()).await.unwrap();
+    let lists = mailcoach.lists_api().all(&options()).await.unwrap();
     assert_eq!(lists.data.len(), 2);
     assert_eq!(lists.data[0].name, "Newsletter");
     assert_eq!(lists.data[0].active_subscribers_count, 42);
@@ -102,7 +128,8 @@ async fn create_and_fetch_subscriber(app: Application) {
 
     let mailcoach = app.resolve::<Mailcoach>().await;
     let subscriber = mailcoach
-        .create_subscriber(
+        .subscribers_api()
+        .create(
             "list-1",
             CreateSubscriber::new("john@example.com").first_name("John"),
         )
@@ -117,7 +144,7 @@ async fn create_and_fetch_subscriber(app: Application) {
     // Unknown fields survive in `extra`.
     assert_eq!(subscriber.extra.get("future_field"), Some(&json!("kept")));
 
-    let fetched = mailcoach.subscriber("sub-1").await.unwrap();
+    let fetched = mailcoach.subscribers_api().get("sub-1").await.unwrap();
     assert_eq!(fetched.uuid, "sub-1");
 }
 
@@ -130,7 +157,8 @@ async fn create_subscriber_body_keeps_false_options(app: Application) {
 
     let mailcoach = app.resolve::<Mailcoach>().await;
     mailcoach
-        .create_subscriber(
+        .subscribers_api()
+        .create(
             "list-1",
             CreateSubscriber::new("j@example.com")
                 .tag("news")
@@ -173,7 +201,8 @@ async fn campaign_lifecycle(app: Application) {
 
     let mailcoach = app.resolve::<Mailcoach>().await;
     let campaign = mailcoach
-        .create_campaign(CreateCampaign {
+        .campaigns_api()
+        .create(CreateCampaign {
             subject: Some("News from us".into()),
             ..CreateCampaign::new("November newsletter", "list-1")
         })
@@ -186,11 +215,12 @@ async fn campaign_lifecycle(app: Application) {
 
     // Test-send to several addresses joins them with a comma.
     mailcoach
-        .send_test_campaign("camp-1", &["john@example.com", "jane@example.com"])
+        .campaigns_api()
+        .send_test("camp-1", &["john@example.com", "jane@example.com"])
         .await
         .unwrap();
-    mailcoach.send_campaign("camp-1").await.unwrap();
-    mailcoach.delete_campaign("camp-1").await.unwrap();
+    mailcoach.campaigns_api().send("camp-1").await.unwrap();
+    mailcoach.campaigns_api().delete("camp-1").await.unwrap();
 
     let requests = sent(&http);
     assert_eq!(requests.len(), 4);
@@ -223,18 +253,40 @@ async fn action_endpoints_accept_empty_bodies(app: Application) {
     );
 
     let mailcoach = app.resolve::<Mailcoach>().await;
-    mailcoach.confirm_subscriber("sub-1").await.unwrap();
-    mailcoach.unsubscribe_subscriber("sub-1").await.unwrap();
-    mailcoach.resubscribe_subscriber("sub-1").await.unwrap();
-    mailcoach.resend_confirmation("sub-1").await.unwrap();
-    mailcoach.add_tags("sub-1", &["a"]).await.unwrap();
-    mailcoach.remove_tags("sub-1", &["a"]).await.unwrap();
+    mailcoach.subscribers_api().confirm("sub-1").await.unwrap();
     mailcoach
+        .subscribers_api()
+        .unsubscribe("sub-1")
+        .await
+        .unwrap();
+    mailcoach
+        .subscribers_api()
+        .resubscribe("sub-1")
+        .await
+        .unwrap();
+    mailcoach
+        .subscribers_api()
+        .resend_confirmation("sub-1")
+        .await
+        .unwrap();
+    mailcoach
+        .subscribers_api()
+        .add_tags("sub-1", &["a"])
+        .await
+        .unwrap();
+    mailcoach
+        .subscribers_api()
+        .remove_tags("sub-1", &["a"])
+        .await
+        .unwrap();
+    mailcoach
+        .lists_api()
         .unsubscribe_email("list-1", "john@example.com")
         .await
         .unwrap();
     mailcoach
-        .trigger_automation("auto-1", &["sub-1"])
+        .automations_api()
+        .trigger("auto-1", &["sub-1"])
         .await
         .unwrap();
 }
@@ -247,8 +299,16 @@ async fn tags_use_the_documented_endpoints(app: Application) {
     );
 
     let mailcoach = app.resolve::<Mailcoach>().await;
-    mailcoach.add_tags("sub-1", &["foo", "bar"]).await.unwrap();
-    mailcoach.remove_tags("sub-1", &["foo"]).await.unwrap();
+    mailcoach
+        .subscribers_api()
+        .add_tags("sub-1", &["foo", "bar"])
+        .await
+        .unwrap();
+    mailcoach
+        .subscribers_api()
+        .remove_tags("sub-1", &["foo"])
+        .await
+        .unwrap();
 
     let requests = sent(&http);
     assert_eq!(requests.len(), 2);
@@ -276,6 +336,7 @@ async fn find_by_email_encodes_plus_and_returns_none_when_empty(app: Application
 
     let mailcoach = app.resolve::<Mailcoach>().await;
     let found = mailcoach
+        .subscribers_api()
         .find_by_email("list-1", "john+news@example.com")
         .await
         .unwrap();
@@ -312,20 +373,22 @@ async fn templates_crud(app: Application) {
 
     let mailcoach = app.resolve::<Mailcoach>().await;
     let template = mailcoach
-        .create_template(json!({ "name": "Receipt", "html": "<p>hi</p>" }))
+        .templates_api()
+        .create(json!({ "name": "Receipt", "html": "<p>hi</p>" }))
         .await
         .unwrap();
     assert_eq!(template.name, "Receipt");
     assert_eq!(template.html.as_deref(), Some("<p>hi</p>"));
-    let fetched = mailcoach.template("tpl-1").await.unwrap();
+    let fetched = mailcoach.templates_api().get("tpl-1").await.unwrap();
     assert_eq!(fetched.uuid, "tpl-1");
     mailcoach
-        .update_template("tpl-1", json!({ "name": "Receipt v2" }))
+        .templates_api()
+        .update("tpl-1", json!({ "name": "Receipt v2" }))
         .await
         .unwrap();
-    let listed = mailcoach.templates(&options()).await.unwrap();
+    let listed = mailcoach.templates_api().all(&options()).await.unwrap();
     assert_eq!(listed.data.len(), 1);
-    mailcoach.delete_template("tpl-1").await.unwrap();
+    mailcoach.templates_api().delete("tpl-1").await.unwrap();
 
     let requests = sent(&http);
     assert_eq!(requests[0].0, "POST");
@@ -370,20 +433,30 @@ async fn automation_mails_crud(app: Application) {
 
     let mailcoach = app.resolve::<Mailcoach>().await;
     let mail = mailcoach
-        .create_automation_mail(json!({ "name": "Welcome" }))
+        .automation_mails_api()
+        .create(json!({ "name": "Welcome" }))
         .await
         .unwrap();
     assert_eq!(mail.name.as_deref(), Some("Welcome"));
     assert_eq!(mail.open_count, 3);
     assert_eq!(mail.open_rate, 0.25);
     mailcoach
-        .update_automation_mail("am-1", json!({ "subject": "Welcome!" }))
+        .automation_mails_api()
+        .update("am-1", json!({ "subject": "Welcome!" }))
         .await
         .unwrap();
-    mailcoach.automation_mail("am-1").await.unwrap();
-    let listed = mailcoach.automation_mails(&options()).await.unwrap();
+    mailcoach.automation_mails_api().get("am-1").await.unwrap();
+    let listed = mailcoach
+        .automation_mails_api()
+        .all(&options())
+        .await
+        .unwrap();
     assert_eq!(listed.data.len(), 1);
-    mailcoach.delete_automation_mail("am-1").await.unwrap();
+    mailcoach
+        .automation_mails_api()
+        .delete("am-1")
+        .await
+        .unwrap();
 
     let requests = sent(&http);
     assert_eq!(
@@ -442,7 +515,8 @@ async fn transactional_mails(app: Application) {
 
     let mailcoach = app.resolve::<Mailcoach>().await;
     mailcoach
-        .send_transaction_mail(json!({
+        .transactional_api()
+        .send(json!({
             "mail_name": "receipt",
             "from": "sender@example.com",
             "to": "reader@example.com",
@@ -451,12 +525,13 @@ async fn transactional_mails(app: Application) {
         }))
         .await
         .unwrap();
-    let mail = mailcoach.transactional_mail("tm-1").await.unwrap();
+    let mail = mailcoach.transactional_api().get("tm-1").await.unwrap();
     assert_eq!(mail.subject, "Receipt");
-    let listed = mailcoach.transactional_mails(&options()).await.unwrap();
+    let listed = mailcoach.transactional_api().all(&options()).await.unwrap();
     assert_eq!(listed.data.len(), 1);
     let templates = mailcoach
-        .transactional_mail_templates(&options())
+        .transactional_api()
+        .templates(&options())
         .await
         .unwrap();
     assert_eq!(templates.data.len(), 1);
@@ -487,23 +562,27 @@ async fn campaign_statistics(app: Application) {
 
     let mailcoach = app.resolve::<Mailcoach>().await;
     let opens = mailcoach
-        .campaign_opens("camp-1", &options())
+        .campaigns_api()
+        .opens("camp-1", &options())
         .await
         .unwrap();
     assert_eq!(opens.data.len(), 1);
     let clicks = mailcoach
-        .campaign_clicks("camp-1", &options())
+        .campaigns_api()
+        .clicks("camp-1", &options())
         .await
         .unwrap();
     assert_eq!(clicks.data[0].click_count, 5);
     assert_eq!(clicks.data[0].unique_click_count, 4);
     let unsubs = mailcoach
-        .campaign_unsubscribes("camp-1", &options())
+        .campaigns_api()
+        .unsubscribes("camp-1", &options())
         .await
         .unwrap();
     assert_eq!(unsubs.data.len(), 1);
     let bounces = mailcoach
-        .campaign_bounces("camp-1", &options())
+        .campaigns_api()
+        .bounces("camp-1", &options())
         .await
         .unwrap();
     assert_eq!(bounces.data.len(), 1);
@@ -531,21 +610,25 @@ async fn list_tags_crud(app: Application) {
 
     let mailcoach = app.resolve::<Mailcoach>().await;
     let tag = mailcoach
-        .add_tag_to_email_list("list-1", json!({ "name": "vip" }))
+        .lists_api()
+        .add_tag("list-1", json!({ "name": "vip" }))
         .await
         .unwrap();
     assert_eq!(tag.name, "vip");
     mailcoach
-        .update_tag_on_email_list("list-1", "tag-1", json!({ "name": "vip2" }))
+        .lists_api()
+        .update_tag("list-1", "tag-1", json!({ "name": "vip2" }))
         .await
         .unwrap();
-    mailcoach.email_list_tag("list-1", "tag-1").await.unwrap();
+    mailcoach.lists_api().tag("list-1", "tag-1").await.unwrap();
     mailcoach
-        .email_list_tags("list-1", &options())
+        .lists_api()
+        .tags("list-1", &options())
         .await
         .unwrap();
     mailcoach
-        .delete_tag_from_email_list("list-1", "tag-1")
+        .lists_api()
+        .delete_tag("list-1", "tag-1")
         .await
         .unwrap();
 
@@ -576,7 +659,7 @@ async fn next_and_previous_pages_follow_links(app: Application) {
     );
 
     let mailcoach = app.resolve::<Mailcoach>().await;
-    let page = mailcoach.email_lists(&options()).await.unwrap();
+    let page = mailcoach.lists_api().all(&options()).await.unwrap();
     let next = mailcoach.next_page(&page).await.unwrap();
     assert!(next.is_some());
     let prev = mailcoach.previous_page(&page).await.unwrap();
@@ -601,7 +684,7 @@ async fn next_page_with_relative_link_resolves_against_api_base(app: Application
     );
 
     let mailcoach = app.resolve::<Mailcoach>().await;
-    let page = mailcoach.email_lists(&options()).await.unwrap();
+    let page = mailcoach.lists_api().all(&options()).await.unwrap();
     let next = mailcoach.next_page(&page).await.unwrap();
     assert!(next.is_some());
 
@@ -625,7 +708,7 @@ async fn next_page_rejects_off_origin_link_without_sending_credentials(app: Appl
     );
 
     let mailcoach = app.resolve::<Mailcoach>().await;
-    let page = mailcoach.email_lists(&options()).await.unwrap();
+    let page = mailcoach.lists_api().all(&options()).await.unwrap();
     let error = mailcoach.next_page(&page).await.unwrap_err();
     assert!(matches!(error, Error::InvalidApiUrl(_)));
     assert!(!error.to_string().contains("test-token"));
@@ -645,7 +728,7 @@ async fn api_errors_are_typed(app: Application) {
     );
 
     let mailcoach = app.resolve::<Mailcoach>().await;
-    let error = mailcoach.email_list("missing").await.unwrap_err();
+    let error = mailcoach.lists_api().get("missing").await.unwrap_err();
     match &error {
         Error::Api(api) => {
             assert_eq!(api.status, 404);
@@ -670,7 +753,8 @@ async fn validation_errors_keep_field_errors(app: Application) {
 
     let mailcoach = app.resolve::<Mailcoach>().await;
     let error = mailcoach
-        .create_subscriber("list-1", json!({}))
+        .subscribers_api()
+        .create("list-1", json!({}))
         .await
         .unwrap_err();
     match &error {
@@ -696,7 +780,7 @@ async fn rate_limit_keeps_retry_after(app: Application) {
     );
 
     let mailcoach = app.resolve::<Mailcoach>().await;
-    let error = mailcoach.email_lists(&options()).await.unwrap_err();
+    let error = mailcoach.lists_api().all(&options()).await.unwrap_err();
     match &error {
         Error::Api(api) => {
             assert_eq!(api.kind, ApiErrorKind::RateLimited);
@@ -725,12 +809,12 @@ async fn unauthorized_and_server_errors_are_typed(app: Application) {
     );
 
     let mailcoach = app.resolve::<Mailcoach>().await;
-    let error = mailcoach.email_lists(&options()).await.unwrap_err();
+    let error = mailcoach.lists_api().all(&options()).await.unwrap_err();
     assert!(matches!(
         error,
         Error::Api(ref api) if api.kind == ApiErrorKind::Unauthorized
     ));
-    let error = mailcoach.email_lists(&options()).await.unwrap_err();
+    let error = mailcoach.lists_api().all(&options()).await.unwrap_err();
     match &error {
         Error::Api(api) => {
             assert_eq!(api.status, 500);
@@ -749,7 +833,7 @@ async fn malformed_json_is_a_decode_error(app: Application) {
     );
 
     let mailcoach = app.resolve::<Mailcoach>().await;
-    let error = mailcoach.email_lists(&options()).await.unwrap_err();
+    let error = mailcoach.lists_api().all(&options()).await.unwrap_err();
     assert!(matches!(error, Error::Decode(_)));
 }
 
@@ -790,7 +874,7 @@ async fn requests_send_bearer_token_and_accept_json(app: Application) {
     );
 
     let mailcoach = app.resolve::<Mailcoach>().await;
-    mailcoach.email_lists(&options()).await.unwrap();
+    mailcoach.lists_api().all(&options()).await.unwrap();
 
     let request = &http.sent()[0];
     assert_eq!(request.header("authorization"), Some("Bearer test-token"));
@@ -808,7 +892,7 @@ async fn redirect_responses_are_errors_not_followed(app: Application) {
     );
 
     let mailcoach = app.resolve::<Mailcoach>().await;
-    let error = mailcoach.email_lists(&options()).await.unwrap_err();
+    let error = mailcoach.lists_api().all(&options()).await.unwrap_err();
     match &error {
         Error::Api(api) => {
             assert_eq!(api.status, 301);
@@ -967,7 +1051,7 @@ fn subscriber_status_helpers() {
 async fn identifier_validation_rejects_escaping_uuids() {
     let client = Mailcoach::new("token", "https://my-app.mailcoach.app/api");
     for bad in ["", "a/b", "a\\b", "a?b", "a#b", "a b", "../admin"] {
-        let error = client.email_list(bad).await.unwrap_err();
+        let error = client.lists_api().get(bad).await.unwrap_err();
         assert!(
             matches!(error, Error::InvalidIdentifier(_)),
             "{bad:?} gave {error:?}"
@@ -979,8 +1063,21 @@ async fn identifier_validation_rejects_escaping_uuids() {
 async fn missing_token_fails_before_any_request() {
     let client = Mailcoach::new("", "https://my-app.mailcoach.app/api");
     let error = client
-        .email_lists(&ListOptions::default())
+        .lists_api()
+        .all(&ListOptions::default())
         .await
         .unwrap_err();
     assert!(matches!(error, Error::Config(_)));
+}
+
+#[laravel::test(app = create_domain_only)]
+async fn legacy_domain_config_builds_the_client(app: Application) {
+    let mailcoach = app.resolve::<Mailcoach>().await;
+    assert_eq!(mailcoach.endpoint(), "https://my-app.mailcoach.app/api/");
+}
+
+#[laravel::test(app = create_all_endpoint_forms)]
+async fn endpoint_precedence_is_api_base_url_over_url_over_domain(app: Application) {
+    let mailcoach = app.resolve::<Mailcoach>().await;
+    assert_eq!(mailcoach.endpoint(), "https://base.example/mailcoach/api/");
 }

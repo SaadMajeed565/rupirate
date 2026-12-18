@@ -4,6 +4,7 @@
 //! add-from variants, events, clear-by-collection, generators,
 //! per-model conversions, the optimizer hook, and the five new-issue
 //! fixes.
+#![allow(deprecated)] // the deprecated flat shims stay covered by these tests
 
 use std::io::Cursor;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};

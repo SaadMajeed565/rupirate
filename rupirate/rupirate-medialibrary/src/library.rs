@@ -78,8 +78,27 @@ fn read_under_root(root: &Path, path: &Path) -> std::io::Result<Vec<u8>> {
             "media path escapes disk root",
         ));
     }
-    std::fs::read(path)
+    // Bounded read: a file replaced on disk with something huge
+    // (corruption, a planted file) must not be loaded whole. The
+    // cap is generous: originals are capped at upload and
+    // conversions are pixel-capped, so a legitimate file is far
+    // under it.
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(MAX_READ_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_READ_BYTES {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "media file exceeds the read limit",
+        ));
+    }
+    Ok(bytes)
 }
+
+/// Largest stored file `read` loads into memory (64 MiB).
+const MAX_READ_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Write `bytes` to a brand-new file, refusing to follow a symlink at
 /// the destination: `create_new` fails when the path already exists,
@@ -125,6 +144,82 @@ fn write_file_no_symlink(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::write(path, bytes)
 }
 
+/// Remove one media directory, refusing anything that is not a real
+/// directory strictly under `root`. A custom `PathGenerator` that
+/// returns a path outside its root (or the root itself) must fail
+/// the delete instead of recursively removing whatever it pointed
+/// at — the docs promise custom paths stay under their disk root,
+/// and deletion is where breaking that promise does damage. A
+/// symlinked directory is unlinked itself, never followed.
+fn remove_dir_under_root(root: &Path, dir: &Path) -> std::io::Result<()> {
+    let metadata = match dir.symlink_metadata() {
+        Ok(metadata) => metadata,
+        Err(_) => return Ok(()),
+    };
+    if metadata.file_type().is_symlink() {
+        return std::fs::remove_file(dir);
+    }
+    if !metadata.is_dir() {
+        // A regular file where a media directory belongs is corrupt
+        // state, not something to silently unlink: fail, leave the
+        // row, and let a retry succeed once it is cleared.
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "media path is not a directory",
+        ));
+    }
+    let root_canon = disk_root(root)?;
+    let dir_canon = dir.canonicalize()?;
+    if dir_canon == root_canon || !dir_canon.starts_with(&root_canon) {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "refusing to remove a media directory outside its disk root",
+        ));
+    }
+    std::fs::remove_dir_all(dir)
+}
+
+/// Move one media directory between disk roots, refusing a source
+/// or destination outside its root and refusing to overwrite an
+/// existing destination. A missing source is not an error (the row
+/// may have no files yet); a symlinked source is refused, since
+/// renaming a link would move the link, not the files.
+fn move_dir_under_roots(
+    old_root: &Path,
+    old_dir: &Path,
+    new_root: &Path,
+    new_dir: &Path,
+) -> std::io::Result<()> {
+    let metadata = match old_dir.symlink_metadata() {
+        Ok(metadata) => metadata,
+        Err(_) => return Ok(()),
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "refusing to move a media path that is not a real directory",
+        ));
+    }
+    let old_root_canon = disk_root(old_root)?;
+    let old_canon = old_dir.canonicalize()?;
+    if old_canon == old_root_canon || !old_canon.starts_with(&old_root_canon) {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "refusing to move a media directory outside its disk root",
+        ));
+    }
+    if new_dir.symlink_metadata().is_ok() {
+        return Err(Error::new(
+            ErrorKind::AlreadyExists,
+            "media destination directory already exists",
+        ));
+    }
+    if let Some(parent) = new_dir.parent() {
+        ensure_media_subdirectory(new_root, parent)?;
+    }
+    std::fs::rename(old_dir, new_dir)
+}
+
 /// Maximum length of a metadata string (`model_type`, `collection`,
 /// `name`): 255 characters, matching the column convention other
 /// crates use (L2).
@@ -138,6 +233,81 @@ const MAX_FILE_NAME_BYTES: usize = 255;
 /// loaded into memory in one `SELECT *` (issue a).
 const PAGE_SIZE: i64 = 500;
 
+/// Largest custom-properties JSON document stored on one media row.
+/// Properties are metadata (alt text, credit), not a document store;
+/// an unbounded value bloats every row read.
+const MAX_CUSTOM_PROPERTIES_BYTES: usize = 64 * 1024;
+
+/// Largest number of ids one `reorder` call accepts.
+const MAX_REORDER_IDS: usize = 10_000;
+
+/// Largest page `media_for_paged` returns in one call, whatever
+/// limit the caller asks for. Page further with `offset`.
+const MAX_PAGE_LIMIT: u32 = 10_000;
+
+/// Largest number of conversions generated for one media, whether
+/// configured on the library or carried by a queued job payload.
+/// Each conversion is a full image encode; an unbounded list is a
+/// CPU denial of service.
+const MAX_CONVERSIONS: usize = 100;
+
+/// Reject an empty or control-bearing identity string (`model_type`,
+/// `collection`). These name the owner and the group; an empty one
+/// silently merges unrelated media into one bucket.
+fn validate_identity(label: &str, value: &str) -> laravel::Result<()> {
+    if value.trim().is_empty() {
+        return Err(laravel::Error::msg(format!(
+            "media {label} must not be empty"
+        )));
+    }
+    if value.chars().any(|c| c.is_control()) {
+        return Err(laravel::Error::msg(format!(
+            "media {label} must not contain control characters"
+        )));
+    }
+    Ok(())
+}
+
+/// Reject a custom-properties document larger than the cap.
+fn validate_custom_properties(properties: &serde_json::Value) -> laravel::Result<()> {
+    // Iterative walk: a deeply nested document must be refused
+    // before serialization recurses over it, and every key (not
+    // just top-level ones) is capped and control-free, since keys
+    // are copied into responses and logs.
+    let mut stack: Vec<(&serde_json::Value, usize)> = vec![(properties, 0)];
+    while let Some((value, depth)) = stack.pop() {
+        if depth > 32 {
+            return Err(laravel::Error::msg(
+                "media custom properties are nested too deeply",
+            ));
+        }
+        match value {
+            serde_json::Value::Object(map) => {
+                for (key, child) in map {
+                    if key.chars().count() > MAX_METADATA_CHARS
+                        || key.chars().any(|c| c.is_control())
+                    {
+                        return Err(laravel::Error::msg("media custom property key is invalid"));
+                    }
+                    stack.push((child, depth + 1));
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for child in items {
+                    stack.push((child, depth + 1));
+                }
+            }
+            _ => {}
+        }
+    }
+    if properties.to_string().len() > MAX_CUSTOM_PROPERTIES_BYTES {
+        return Err(laravel::Error::msg(format!(
+            "media custom properties exceed {MAX_CUSTOM_PROPERTIES_BYTES} bytes"
+        )));
+    }
+    Ok(())
+}
+
 /// The result of re-generating conversions: how many conversions were
 /// (re)generated, and which media were skipped with why.
 #[derive(Debug, Clone, Default)]
@@ -149,6 +319,12 @@ pub struct RegenerateReport {
     pub skipped: usize,
     /// `(media id, reason)` for every skipped media.
     pub failures: Vec<(i64, String)>,
+}
+
+/// One `media` id, for cursor sweeps that need nothing else.
+#[derive(laravel::db::FromRow)]
+struct MediaIdRow {
+    id: i64,
 }
 
 /// What one variant-generation pass wrote: the conversion names and
@@ -209,6 +385,7 @@ pub struct MediaLibrary {
     allow_private_hosts: bool,
 }
 
+#[allow(deprecated)] // the flat methods are the engine the concept classes delegate to
 impl MediaLibrary {
     pub fn new(config: &MediaLibraryConfig) -> Self {
         Self {
@@ -236,12 +413,17 @@ impl MediaLibrary {
     /// dropped (the first wins) and empty names are dropped (L4): two
     /// conversions with the same name would silently overwrite each
     /// other on disk and in the `conversions` JSON.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `MediaLibrary::builder(&config).conversions(...)`"
+    )]
     pub fn with_conversions(mut self, conversions: Vec<Conversion>) -> Self {
         let mut seen = std::collections::HashSet::new();
         self.conversions = conversions
             .into_iter()
-            .filter(|c| !c.name.trim().is_empty())
+            .filter(|c| !c.name.trim().is_empty() && c.name.chars().count() <= MAX_METADATA_CHARS)
             .filter(|c| seen.insert(c.name.clone()))
+            .take(MAX_CONVERSIONS)
             .collect();
         self
     }
@@ -253,6 +435,10 @@ impl MediaLibrary {
     /// Store conversions under a separate disk root instead of under
     /// the media's own disk (upstream's `conversions_disk`). When
     /// unset, conversions live under the media's disk root.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `MediaLibrary::builder(&config).conversions_disk(...)`"
+    )]
     pub fn with_conversions_disk(mut self, root: impl Into<PathBuf>) -> Self {
         self.conversions_root = Some(root.into());
         self
@@ -266,6 +452,10 @@ impl MediaLibrary {
     /// Store one collection's files under its own disk root (upstream's
     /// per-collection disks). Rows in that collection record
     /// `disk = "collection:<name>"`.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `MediaLibrary::builder(&config).collection_disk(...)`"
+    )]
     pub fn with_collection_disk(
         mut self,
         collection: impl Into<String>,
@@ -282,12 +472,20 @@ impl MediaLibrary {
 
     /// Register collection rules (single-file, accepted MIME types,
     /// fallback URL), replacing any previously registered set.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `MediaLibrary::builder(&config).collections(...)`"
+    )]
     pub fn with_collections(mut self, collections: Vec<Collection>) -> Self {
         self.collections = collections;
         self
     }
 
     /// Register (or replace) the rules for one collection.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `MediaLibrary::builder(&config).collection(...)`"
+    )]
     pub fn with_collection(mut self, collection: Collection) -> Self {
         self.collections.retain(|c| c.name != collection.name);
         self.collections.push(collection);
@@ -303,6 +501,10 @@ impl MediaLibrary {
     /// (upstream's per-model conversions). It replaces the global set
     /// for that pair entirely; see [`MediaLibrary::conversions_for`]
     /// for the precedence.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `MediaLibrary::builder(&config).conversions_for(...)`"
+    )]
     pub fn with_conversions_for(
         mut self,
         model_type: impl Into<String>,
@@ -314,8 +516,9 @@ impl MediaLibrary {
         let mut seen = std::collections::HashSet::new();
         let conversions: Vec<Conversion> = conversions
             .into_iter()
-            .filter(|c| !c.name.trim().is_empty())
+            .filter(|c| !c.name.trim().is_empty() && c.name.chars().count() <= MAX_METADATA_CHARS)
             .filter(|c| seen.insert(c.name.clone()))
+            .take(MAX_CONVERSIONS)
             .collect();
         self.model_conversions
             .retain(|(m, c, _)| !(m == &model_type && c == &collection));
@@ -348,10 +551,18 @@ impl MediaLibrary {
     /// Generate responsive width variants for images at these widths
     /// (e.g. `[320, 640, 1024]`). Widths at or above the original are
     /// skipped (no upscaling). Empty by default: no variants.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `MediaLibrary::builder(&config).responsive_widths(...)`"
+    )]
     pub fn with_responsive_widths(mut self, widths: Vec<u32>) -> Self {
-        let mut widths: Vec<u32> = widths.into_iter().filter(|w| *w > 0).collect();
+        let mut widths: Vec<u32> = widths
+            .into_iter()
+            .filter(|w| *w > 0 && *w <= crate::media::MAX_CONVERSION_DIMENSION)
+            .collect();
         widths.sort_unstable();
         widths.dedup();
+        widths.truncate(32);
         self.responsive_widths = widths;
         self
     }
@@ -362,12 +573,20 @@ impl MediaLibrary {
     }
 
     /// Replace the URL generator (default: `<prefix>/<id>/<file>`).
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `MediaLibrary::builder(&config).url_generator(...)`"
+    )]
     pub fn with_url_generator<G: UrlGenerator + 'static>(mut self, generator: G) -> Self {
         self.url_generator = Arc::new(generator);
         self
     }
 
     /// Replace the path generator (default: `<root>/<id>/`).
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `MediaLibrary::builder(&config).path_generator(...)`"
+    )]
     pub fn with_path_generator<G: PathGenerator + 'static>(mut self, generator: G) -> Self {
         self.path_generator = Arc::new(generator);
         self
@@ -375,6 +594,10 @@ impl MediaLibrary {
 
     /// Replace the file-name generator (default: the stored file name,
     /// `{conversion}-{stem}.{ext}` for conversions).
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `MediaLibrary::builder(&config).file_name_generator(...)`"
+    )]
     pub fn with_file_name_generator<G: FileNameGenerator + 'static>(
         mut self,
         generator: G,
@@ -388,6 +611,10 @@ impl MediaLibrary {
     /// dependency: wire the workspace's `rupirate-image-optimizer`
     /// crate into this hook from the application. When unset, bytes
     /// are stored as generated.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `MediaLibrary::builder(&config).image_optimizer(...)`"
+    )]
     pub fn with_image_optimizer<F: Fn(&[u8]) -> Vec<u8> + Send + Sync + 'static>(
         mut self,
         optimizer: F,
@@ -399,6 +626,10 @@ impl MediaLibrary {
     /// Allow `add_media_from_url` to fetch private / loopback hosts.
     /// Default `false` (the SSRF guard). Only enable for a source the
     /// application trusts, or for tests against a local server.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `MediaLibrary::builder(&config).allow_private_url_hosts(...)`"
+    )]
     pub fn with_url_fetch_allow_private_hosts(mut self, allow: bool) -> Self {
         self.allow_private_hosts = allow;
         self
@@ -457,22 +688,22 @@ impl MediaLibrary {
     /// directory under the conversions root is removed too when the
     /// conversions live on a separate disk.
     fn remove_media_dirs(&self, media: &Media) -> std::io::Result<()> {
+        let media_root = self.media_root_for_collection(&media.collection_name);
+        let conversions_root = self.conversions_root_for_collection(&media.collection_name);
         let mut dirs = vec![
-            self.conversions_dir_for_media(media),
-            self.media_dir_for_media(media),
-            self.path_generator.media_dir(
-                self.conversions_root_for_collection(&media.collection_name),
-                media.id,
+            (self.conversions_dir_for_media(media), conversions_root),
+            (self.media_dir_for_media(media), media_root),
+            (
+                self.path_generator.media_dir(conversions_root, media.id),
+                conversions_root,
             ),
         ];
         // Deepest first, so a conversions directory inside a per-id
         // directory is removed before its parent.
-        dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
+        dirs.sort_by_key(|(d, _)| std::cmp::Reverse(d.components().count()));
         dirs.dedup();
-        for dir in dirs {
-            if dir.exists() {
-                std::fs::remove_dir_all(&dir)?;
-            }
+        for (dir, root) in dirs {
+            remove_dir_under_root(root, &dir)?;
         }
         Ok(())
     }
@@ -510,11 +741,15 @@ impl MediaLibrary {
     fn conversion_file_name_for(&self, media: &Media, name: &str) -> String {
         let conversions = self.conversions_for(&media.model_type, &media.collection_name);
         match conversions.iter().find(|c| c.name == name) {
-            Some(conversion) => self.file_name_generator.conversion_file_name(
+            // A file-name generator returns a file name, not a path:
+            // sanitize its output to one segment so a generator
+            // (custom, or fed a poisoned row) cannot escape the
+            // conversions directory.
+            Some(conversion) => sanitize_file_name(&self.file_name_generator.conversion_file_name(
                 conversion,
                 &media.file_name,
                 media.mime_type.as_deref(),
-            ),
+            )),
             None => format!(
                 "{}-{}",
                 sanitize_file_name(name),
@@ -623,10 +858,11 @@ impl MediaLibrary {
                 continue;
             };
             let out = self.apply_optimizer(&out);
-            let path = conversions_dir.join(
-                self.file_name_generator
+            let path = conversions_dir.join(sanitize_file_name(
+                &self
+                    .file_name_generator
                     .conversion_file_name(conversion, file_name, mime),
-            );
+            ));
             let written = if options.overwrite {
                 write_file_no_symlink(&path, &out).is_ok()
             } else {
@@ -645,7 +881,7 @@ impl MediaLibrary {
                     continue;
                 };
                 let out = self.apply_optimizer(&out);
-                let name = responsive_file_name(width, file_name, mime);
+                let name = sanitize_file_name(&responsive_file_name(width, file_name, mime));
                 let path = conversions_dir.join(&name);
                 let written = if options.overwrite {
                     write_file_no_symlink(&path, &out).is_ok()
@@ -667,13 +903,18 @@ impl MediaLibrary {
     /// caller is already handling an error. Files go first, so a
     /// failure cannot leave files with no row behind on a retry.
     async fn rollback_media(&self, id: i64, collection: &str) {
-        let dir = self.media_dir_for(collection, id);
-        let conversions_dir = self.conversions_dir_for(collection, id);
-        let conv_per_id = self
-            .path_generator
-            .media_dir(self.conversions_root_for_collection(collection), id);
-        for d in [conversions_dir, dir, conv_per_id] {
-            let _ = std::fs::remove_dir_all(d);
+        let media_root = self.media_root_for_collection(collection);
+        let conversions_root = self.conversions_root_for_collection(collection);
+        let dirs = [
+            (self.conversions_dir_for(collection, id), conversions_root),
+            (self.media_dir_for(collection, id), media_root),
+            (
+                self.path_generator.media_dir(conversions_root, id),
+                conversions_root,
+            ),
+        ];
+        for (dir, root) in dirs {
+            let _ = remove_dir_under_root(root, &dir);
         }
         let _ = db::query!("DELETE FROM media WHERE id = {id}")
             .delete()
@@ -692,6 +933,10 @@ impl MediaLibrary {
     /// public `add_media` API, so the too-many-arguments lint is
     /// allowed here by design.
     #[allow(clippy::too_many_arguments)]
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `library.adder(model_type, model_id).collection(...).add_bytes(...)`"
+    )]
     pub async fn add_media(
         &self,
         model_type: &str,
@@ -711,6 +956,10 @@ impl MediaLibrary {
     /// Attach a file with arbitrary JSON custom properties (alt text,
     /// uploaded-by, ...). Otherwise identical to [`MediaLibrary::add_media`].
     #[allow(clippy::too_many_arguments)]
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `library.adder(model_type, model_id).custom_properties(...).add_bytes(...)`"
+    )]
     pub async fn add_media_with_properties(
         &self,
         model_type: &str,
@@ -753,6 +1002,13 @@ impl MediaLibrary {
                 self.max_file_bytes
             )));
         }
+        validate_identity("model_type", model_type)?;
+        validate_identity("collection", collection)?;
+        if name.chars().any(|c| c.is_control()) {
+            return Err(laravel::Error::msg(
+                "media name must not contain control characters",
+            ));
+        }
         for (label, value) in [
             ("model_type", model_type),
             ("collection", collection),
@@ -763,6 +1019,9 @@ impl MediaLibrary {
                     "media {label} exceeds {MAX_METADATA_CHARS} characters"
                 )));
             }
+        }
+        if let Some(properties) = &custom_properties {
+            validate_custom_properties(properties)?;
         }
         // SECURITY (Phase 3): the stored file name is joined onto the
         // media directory — sanitize it to one segment first, so a
@@ -805,7 +1064,7 @@ impl MediaLibrary {
         // The on-disk name of the original comes from the file-name
         // generator (default: the stored file name); the database
         // keeps the sanitized input name.
-        let stored_file_name = self.file_name_generator.file_name(&media);
+        let stored_file_name = sanitize_file_name(&self.file_name_generator.file_name(&media));
 
         let dir = self.media_dir_for(collection, id);
         let disk_root = self.media_root_for_collection(collection);
@@ -869,16 +1128,33 @@ impl MediaLibrary {
             .collection_def(collection)
             .is_some_and(|c| c.single_file)
         {
-            if let Ok(others) = self.media_for(model_type, model_id, collection).await {
-                for other in others {
-                    if other.id != id {
-                        if let Err(e) = self.delete_media(other.id).await {
-                            log::warn!(
-                                "medialibrary: single-file collection {collection}: could not remove old media {}: {e}",
-                                other.id
-                            );
-                        }
+            // Sweep by id cursor, not `media_for`: a collection that
+            // somehow holds more than the list limit of old media
+            // must still end with exactly the new one.
+            let mut after = 0i64;
+            loop {
+                let limit = PAGE_SIZE;
+                let page = db::query!(
+                    "SELECT id FROM media WHERE model_type = {model_type} AND model_id = {model_id} AND collection_name = {collection} AND id != {id} AND id > {after} ORDER BY id LIMIT {limit}"
+                )
+                .select_as::<MediaIdRow>()
+                .await;
+                let Ok(page) = page else { break };
+                if page.is_empty() {
+                    break;
+                }
+                let page_len = page.len();
+                for row in page {
+                    after = row.id;
+                    if let Err(e) = self.delete_media(row.id).await {
+                        log::warn!(
+                            "medialibrary: single-file collection {collection}: could not remove old media {}: {e}",
+                            row.id
+                        );
                     }
+                }
+                if page_len < PAGE_SIZE as usize {
+                    break;
                 }
             }
         }
@@ -926,6 +1202,10 @@ impl MediaLibrary {
     /// unless `with_url_fetch_allow_private_hosts` was set, the
     /// download is capped at `MEDIA_MAX_FILE_BYTES`, and the request
     /// times out after 10 seconds (30 seconds total with redirects).
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `library.adder(model_type, model_id).add_from_url(...)`"
+    )]
     pub async fn add_media_from_url(
         &self,
         model_type: &str,
@@ -934,9 +1214,28 @@ impl MediaLibrary {
         name: &str,
         url: &str,
     ) -> laravel::Result<Media> {
+        self.add_from_url_inner(model_type, model_id, collection, name, url, None, None)
+            .await
+    }
+
+    /// `add_media_from_url` with a file-name override and custom
+    /// properties, for the `MediaAdder` builder.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn add_from_url_inner(
+        &self,
+        model_type: &str,
+        model_id: i64,
+        collection: &str,
+        name: &str,
+        url: &str,
+        file_name_override: Option<&str>,
+        custom_properties: Option<serde_json::Value>,
+    ) -> laravel::Result<Media> {
         let fetched = fetch_url(url, self.max_file_bytes, self.allow_private_hosts).await?;
-        let file_name =
-            file_name_with_extension(&fetched.file_name, fetched.content_type.as_deref());
+        let file_name = match file_name_override {
+            Some(file_name) => file_name.to_string(),
+            None => file_name_with_extension(&fetched.file_name, fetched.content_type.as_deref()),
+        };
         self.add_media_inner(
             model_type,
             model_id,
@@ -945,7 +1244,7 @@ impl MediaLibrary {
             &file_name,
             &fetched.bytes,
             fetched.content_type.as_deref(),
-            None,
+            custom_properties,
         )
         .await
     }
@@ -956,6 +1255,10 @@ impl MediaLibrary {
     /// mirror the `add_media` family, so the too-many-arguments lint
     /// is allowed here by design.
     #[allow(clippy::too_many_arguments)]
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `library.adder(model_type, model_id).add_from_base64(...)`"
+    )]
     pub async fn add_media_from_base64(
         &self,
         model_type: &str,
@@ -966,10 +1269,37 @@ impl MediaLibrary {
         data: &str,
         mime_type: Option<&str>,
     ) -> laravel::Result<Media> {
-        let (bytes, data_mime) = decode_base64_data(data)?;
+        self.add_from_base64_inner(
+            model_type, model_id, collection, name, file_name, data, mime_type, None,
+        )
+        .await
+    }
+
+    /// `add_media_from_base64` with custom properties, for the
+    /// `MediaAdder` builder.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn add_from_base64_inner(
+        &self,
+        model_type: &str,
+        model_id: i64,
+        collection: &str,
+        name: &str,
+        file_name: &str,
+        data: &str,
+        mime_type: Option<&str>,
+        custom_properties: Option<serde_json::Value>,
+    ) -> laravel::Result<Media> {
+        let (bytes, data_mime) = decode_base64_data(data, self.max_file_bytes)?;
         let mime = data_mime.as_deref().or(mime_type);
         self.add_media_inner(
-            model_type, model_id, collection, name, file_name, &bytes, mime, None,
+            model_type,
+            model_id,
+            collection,
+            name,
+            file_name,
+            &bytes,
+            mime,
+            custom_properties,
         )
         .await
     }
@@ -978,6 +1308,10 @@ impl MediaLibrary {
     /// by the application, not user input). The file name comes from
     /// the path; the bytes go through the same MIME sniffing and size
     /// limits as `add_media`.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `library.adder(model_type, model_id).add_from_disk(...)`"
+    )]
     pub async fn add_media_from_disk(
         &self,
         model_type: &str,
@@ -987,25 +1321,90 @@ impl MediaLibrary {
         path: &Path,
         mime_type: Option<&str>,
     ) -> laravel::Result<Media> {
-        let bytes = std::fs::read(path)
+        self.add_from_disk_inner(
+            model_type, model_id, collection, name, path, mime_type, None, None,
+        )
+        .await
+    }
+
+    /// `add_media_from_disk` with a file-name override and custom
+    /// properties, for the `MediaAdder` builder. The file is read
+    /// with the size cap applied during the read: a multi-gigabyte
+    /// file at a trusted path must be rejected, not loaded into
+    /// memory first and measured afterwards.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn add_from_disk_inner(
+        &self,
+        model_type: &str,
+        model_id: i64,
+        collection: &str,
+        name: &str,
+        path: &Path,
+        mime_type: Option<&str>,
+        file_name_override: Option<&str>,
+        custom_properties: Option<serde_json::Value>,
+    ) -> laravel::Result<Media> {
+        use std::io::Read as _;
+        let file = std::fs::File::open(path)
             .map_err(|e| laravel::Error::msg(format!("could not read {}: {e}", path.display())))?;
-        let file_name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "file".to_string());
+        if let Ok(metadata) = file.metadata() {
+            if !metadata.is_file() {
+                return Err(laravel::Error::msg(format!(
+                    "could not read {}: not a regular file",
+                    path.display()
+                )));
+            }
+            if metadata.len() > self.max_file_bytes {
+                return Err(laravel::Error::msg(format!(
+                    "media file exceeds the {} byte limit",
+                    self.max_file_bytes
+                )));
+            }
+        }
+        let mut bytes = Vec::new();
+        file.take(self.max_file_bytes.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(|e| laravel::Error::msg(format!("could not read {}: {e}", path.display())))?;
+        if bytes.len() as u64 > self.max_file_bytes {
+            return Err(laravel::Error::msg(format!(
+                "media file exceeds the {} byte limit",
+                self.max_file_bytes
+            )));
+        }
+        let file_name = match file_name_override {
+            Some(file_name) => file_name.to_string(),
+            None => path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "file".to_string()),
+        };
         self.add_media_inner(
-            model_type, model_id, collection, name, &file_name, &bytes, mime_type, None,
+            model_type,
+            model_id,
+            collection,
+            name,
+            &file_name,
+            &bytes,
+            mime_type,
+            custom_properties,
         )
         .await
     }
 
     /// Replace a media's custom properties wholesale. Returns whether
     /// a row was updated.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `library.editor().set_custom_properties(...)`"
+    )]
     pub async fn set_custom_properties(
         &self,
         media_id: i64,
         properties: Option<serde_json::Value>,
     ) -> laravel::Result<bool> {
+        if let Some(properties) = &properties {
+            validate_custom_properties(properties)?;
+        }
         let json = properties.as_ref().map(|v| v.to_string());
         let now = laravel::now().timestamp();
         let updated = db::query!(
@@ -1019,12 +1418,24 @@ impl MediaLibrary {
     /// Set one custom property, merging it into the existing JSON
     /// object (a non-object value is replaced by an object holding
     /// just this key). Returns whether a row was updated.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `library.editor().update_custom_property(...)`"
+    )]
     pub async fn update_custom_property(
         &self,
         media_id: i64,
         key: &str,
         value: serde_json::Value,
     ) -> laravel::Result<bool> {
+        if key.chars().count() > MAX_METADATA_CHARS {
+            return Err(laravel::Error::msg(format!(
+                "media custom property key exceeds {MAX_METADATA_CHARS} characters"
+            )));
+        }
+        // Read-modify-write: concurrent updates to different keys
+        // can overwrite each other (last writer wins). The merged
+        // document is size-capped by `set_custom_properties`.
         let Some(media) = self.find(media_id).await? else {
             return Ok(false);
         };
@@ -1040,6 +1451,7 @@ impl MediaLibrary {
 
     /// Set a media's sort position (`order_column`). Returns whether a
     /// row was updated.
+    #[deprecated(since = "0.4.0", note = "use `library.editor().set_order(...)`")]
     pub async fn set_order(&self, media_id: i64, order: i64) -> laravel::Result<bool> {
         let now = laravel::now().timestamp();
         let updated = db::query!(
@@ -1054,6 +1466,10 @@ impl MediaLibrary {
     /// order, position 0 first. Ids that do not belong to this
     /// model + collection are ignored. Returns how many rows were
     /// updated.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `library.media(model_type, model_id, collection).reorder(...)`"
+    )]
     pub async fn reorder(
         &self,
         model_type: &str,
@@ -1061,21 +1477,41 @@ impl MediaLibrary {
         collection: &str,
         ids: &[i64],
     ) -> laravel::Result<usize> {
-        let now = laravel::now().timestamp();
-        let mut updated = 0usize;
-        for (position, id) in ids.iter().enumerate() {
-            let position = position as i64;
-            let n = db::query!("UPDATE media SET order_column = {position}, updated_at = {now} WHERE id = {id} AND model_type = {model_type} AND model_id = {model_id} AND collection_name = {collection}")
-                .update()
-                .await?;
-            updated += n as usize;
+        if ids.len() > MAX_REORDER_IDS {
+            return Err(laravel::Error::msg(format!(
+                "media reorder accepts at most {MAX_REORDER_IDS} ids"
+            )));
         }
-        Ok(updated)
+        // Duplicate ids keep their first position; without this the
+        // last occurrence silently wins and the count double-counts.
+        let mut seen = std::collections::HashSet::new();
+        let ids: Vec<i64> = ids.iter().copied().filter(|id| seen.insert(*id)).collect();
+        let now = laravel::now().timestamp();
+        let model_type = model_type.to_string();
+        let collection = collection.to_string();
+        // One transaction: a failure halfway must not leave a
+        // half-applied ordering behind.
+        db::transaction(async |tx| {
+            let mut updated = 0usize;
+            for (position, id) in ids.iter().enumerate() {
+                let position = position as i64;
+                let n = db::query!(tx, "UPDATE media SET order_column = {position}, updated_at = {now} WHERE id = {id} AND model_type = {model_type} AND model_id = {model_id} AND collection_name = {collection}")
+                    .update()
+                    .await?;
+                updated += n as usize;
+            }
+            Ok(updated)
+        })
+        .await
     }
 
     /// All media of a model in a collection, in insertion order, capped
     /// at the configured list limit (`MEDIA_LIST_LIMIT`, default 1000).
     /// Use `media_for_paged` for more rows (L3).
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `library.media(model_type, model_id, collection).all()`"
+    )]
     pub async fn media_for(
         &self,
         model_type: &str,
@@ -1088,6 +1524,10 @@ impl MediaLibrary {
 
     /// All media of a model in a collection, in insertion order, capped
     /// at `limit` rows.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `library.media(model_type, model_id, collection).limited(...)`"
+    )]
     pub async fn media_for_limited(
         &self,
         model_type: &str,
@@ -1101,6 +1541,10 @@ impl MediaLibrary {
 
     /// One page of a model's media in a collection (`limit` rows
     /// starting at `offset`), in insertion order.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `library.media(model_type, model_id, collection).paged(...)`"
+    )]
     pub async fn media_for_paged(
         &self,
         model_type: &str,
@@ -1109,7 +1553,10 @@ impl MediaLibrary {
         limit: u32,
         offset: u32,
     ) -> laravel::Result<Vec<Media>> {
-        let limit = limit as i64;
+        // Cap the page whatever the caller asks for: `limit` is
+        // often request input, and an unbounded page loads the
+        // whole collection into memory.
+        let limit = limit.min(MAX_PAGE_LIMIT) as i64;
         let offset = offset as i64;
         db::query!(
             "SELECT id, uuid, model_type, model_id, collection_name, name, file_name, mime_type, disk, size, conversions, custom_properties, responsive_images, order_column, created_at, updated_at FROM media WHERE model_type = {model_type} AND model_id = {model_id} AND collection_name = {collection} ORDER BY order_column, id LIMIT {limit} OFFSET {offset}"
@@ -1119,6 +1566,10 @@ impl MediaLibrary {
     }
 
     /// The first media of a model in a collection, if any.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `library.media(model_type, model_id, collection).first()`"
+    )]
     pub async fn first_media(
         &self,
         model_type: &str,
@@ -1133,6 +1584,7 @@ impl MediaLibrary {
     }
 
     /// One media row by id.
+    #[deprecated(since = "0.4.0", note = "use `library.editor().find(...)`")]
     pub async fn find(&self, id: i64) -> laravel::Result<Option<Media>> {
         db::query!("SELECT id, uuid, model_type, model_id, collection_name, name, file_name, mime_type, disk, size, conversions, custom_properties, responsive_images, order_column, created_at, updated_at FROM media WHERE id = {id}")
             .select_one_as()
@@ -1141,6 +1593,7 @@ impl MediaLibrary {
 
     /// One media row by UUID (`None` when the row has no UUID — rows
     /// created before the 2026-12-06 migration have none).
+    #[deprecated(since = "0.4.0", note = "use `library.editor().find_by_uuid(...)`")]
     pub async fn find_by_uuid(&self, uuid: &str) -> laravel::Result<Option<Media>> {
         db::query!("SELECT id, uuid, model_type, model_id, collection_name, name, file_name, mime_type, disk, size, conversions, custom_properties, responsive_images, order_column, created_at, updated_at FROM media WHERE uuid = {uuid}")
             .select_one_as()
@@ -1150,6 +1603,7 @@ impl MediaLibrary {
     /// Delete a media row and its files from disk. Returns whether a row
     /// was deleted. Files are removed first, so a failure leaves the
     /// row and a retry works (issue c).
+    #[deprecated(since = "0.4.0", note = "use `library.editor().delete(...)`")]
     pub async fn delete_media(&self, id: i64) -> laravel::Result<bool> {
         let Some(media) = self.find(id).await? else {
             return Ok(false);
@@ -1169,6 +1623,10 @@ impl MediaLibrary {
     /// Only the directories of rows in that collection are removed
     /// (the H1-safe clear semantics). Returns the number of rows
     /// removed.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `library.media(model_type, model_id, collection).clear()`"
+    )]
     pub async fn clear_collection(
         &self,
         model_type: &str,
@@ -1195,16 +1653,19 @@ impl MediaLibrary {
             }
             for media in &page {
                 let id = media.id;
-                removed += db::query!("DELETE FROM media WHERE id = {id}")
+                let deleted = db::query!("DELETE FROM media WHERE id = {id}")
                     .delete()
                     .await? as i64;
-                self.emit(
-                    MediaDeleted {
-                        media: media.clone(),
-                    },
-                    "MediaDeleted",
-                )
-                .await;
+                removed += deleted;
+                if deleted > 0 {
+                    self.emit(
+                        MediaDeleted {
+                            media: media.clone(),
+                        },
+                        "MediaDeleted",
+                    )
+                    .await;
+                }
             }
             if page_len < PAGE_SIZE as usize {
                 break;
@@ -1218,6 +1679,7 @@ impl MediaLibrary {
     /// inject a query string or fragment into the URL. The conversion
     /// file name's extension matches the output bytes (a JPEG
     /// original's thumbnail links to `.jpg`).
+    #[deprecated(since = "0.4.0", note = "use `library.urls().url(...)`")]
     pub fn url(&self, media: &Media, conversion: Option<&str>) -> String {
         match conversion {
             Some(name) => {
@@ -1227,7 +1689,7 @@ impl MediaLibrary {
                     .url(&self.url_prefix, media, &file_name, Some(&name))
             }
             None => {
-                let file_name = self.file_name_generator.file_name(media);
+                let file_name = sanitize_file_name(&self.file_name_generator.file_name(media));
                 self.url_generator
                     .url(&self.url_prefix, media, &file_name, None)
             }
@@ -1235,6 +1697,7 @@ impl MediaLibrary {
     }
 
     /// The fallback URL registered for a collection, if any.
+    #[deprecated(since = "0.4.0", note = "use `library.urls().fallback(...)`")]
     pub fn fallback_url(&self, collection: &str) -> Option<&str> {
         self.collection_def(collection)
             .and_then(|c| c.fallback_url.as_deref())
@@ -1243,6 +1706,10 @@ impl MediaLibrary {
     /// The URL of the first media of a model in a collection, or the
     /// collection's fallback URL when the model has no media there
     /// (`None` when there is neither).
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `library.media(model_type, model_id, collection).url_or_fallback()`"
+    )]
     pub async fn url_or_fallback(
         &self,
         model_type: &str,
@@ -1258,6 +1725,7 @@ impl MediaLibrary {
     /// The `srcset` value for a media's responsive variants
     /// (`"<url> 320w, <url> 640w"`), or `None` when no variants were
     /// generated.
+    #[deprecated(since = "0.4.0", note = "use `library.urls().responsive_srcset(...)`")]
     pub fn responsive_srcset(&self, media: &Media) -> Option<String> {
         let widths = media.responsive_widths();
         if widths.is_empty() {
@@ -1274,12 +1742,13 @@ impl MediaLibrary {
 
     /// The URL of one responsive variant. Falls back to the original's
     /// URL when no variant was generated at that width.
+    #[deprecated(since = "0.4.0", note = "use `library.urls().responsive(...)`")]
     pub fn responsive_url(&self, media: &Media, width: u32) -> String {
         match media.responsive_file(width) {
             Some(file_name) => self.url_generator.url(
                 &self.url_prefix,
                 media,
-                file_name,
+                &sanitize_file_name(file_name),
                 Some(&format!("responsive-{width}w")),
             ),
             None => self.url(media, None),
@@ -1287,6 +1756,7 @@ impl MediaLibrary {
     }
 
     /// Read a stored file's bytes (original or conversion).
+    #[deprecated(since = "0.4.0", note = "use `library.files().read(...)`")]
     pub fn read(&self, media: &Media, conversion: Option<&str>) -> std::io::Result<Vec<u8>> {
         match conversion {
             Some(name) => {
@@ -1299,7 +1769,7 @@ impl MediaLibrary {
                 )
             }
             None => {
-                let file_name = self.file_name_generator.file_name(media);
+                let file_name = sanitize_file_name(&self.file_name_generator.file_name(media));
                 let path = self.media_dir_for_media(media).join(&file_name);
                 read_under_root(
                     self.media_root_for_collection(&media.collection_name),
@@ -1318,6 +1788,7 @@ impl MediaLibrary {
     /// deleted before the rows, so a failure leaves the rows untouched
     /// and a re-run can finish the job. The table is swept by id
     /// cursor in pages of 500, never loaded in one query (issue a).
+    #[deprecated(since = "0.4.0", note = "use `library.editor().clear_all()`")]
     pub async fn clear_all(&self) -> laravel::Result<i64> {
         if self
             .root
@@ -1344,9 +1815,23 @@ impl MediaLibrary {
             }
             for media in &page {
                 let id = media.id;
-                removed += db::query!("DELETE FROM media WHERE id = {id}")
+                let deleted = db::query!("DELETE FROM media WHERE id = {id}")
                     .delete()
                     .await? as i64;
+                removed += deleted;
+                // Same event as `delete_media` and
+                // `clear_collection`: listeners cleaning up derived
+                // data must hear about every deletion, however it
+                // was triggered.
+                if deleted > 0 {
+                    self.emit(
+                        MediaDeleted {
+                            media: media.clone(),
+                        },
+                        "MediaDeleted",
+                    )
+                    .await;
+                }
             }
             if page_len < PAGE_SIZE as usize {
                 break;
@@ -1382,7 +1867,9 @@ impl MediaLibrary {
             .read(media, None)
             .map_err(|e| format!("original file could not be read: {e}"))?;
         let media_dir = self.media_dir_for_media(media);
-        let original_path = media_dir.join(self.file_name_generator.file_name(media));
+        let original_path = media_dir.join(sanitize_file_name(
+            &self.file_name_generator.file_name(media),
+        ));
         let source = self
             .source_image(
                 &bytes,
@@ -1468,6 +1955,10 @@ impl MediaLibrary {
     /// original, skipping media that cannot be regenerated and
     /// reporting them instead of aborting the run (M3). The table is
     /// swept by id cursor in pages of 500 (issue a).
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `library.conversion_regenerator().report()`"
+    )]
     pub async fn regenerate_conversions_report(&self) -> laravel::Result<RegenerateReport> {
         let mut report = RegenerateReport::default();
         let mut after = 0i64;
@@ -1510,6 +2001,7 @@ impl MediaLibrary {
     /// Re-generate conversions for every stored image from its original.
     /// Returns the number of conversions (re)generated, or an error
     /// summarising the media that were skipped (M3).
+    #[deprecated(since = "0.4.0", note = "use `library.conversion_regenerator().all()`")]
     pub async fn regenerate_conversions(&self) -> laravel::Result<usize> {
         let report = self.regenerate_conversions_report().await?;
         if report.skipped == 0 {
@@ -1531,11 +2023,20 @@ impl MediaLibrary {
     /// conversion job calls this). Returns how many conversions were
     /// written. The stored conversion list gains the new names; other
     /// names are left alone.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `library.conversion_regenerator().for_media(...)`"
+    )]
     pub async fn regenerate_conversions_for_media(
         &self,
         id: i64,
         names: &[String],
     ) -> laravel::Result<usize> {
+        if names.len() > MAX_CONVERSIONS {
+            return Err(laravel::Error::msg(format!(
+                "at most {MAX_CONVERSIONS} conversions can be regenerated at once"
+            )));
+        }
         let Some(media) = self.find(id).await? else {
             return Err(laravel::Error::msg(format!("media {id} not found")));
         };
@@ -1552,11 +2053,45 @@ impl MediaLibrary {
     /// payload). Returns how many conversions were written. The
     /// stored conversion list gains the new names; other names are
     /// left alone.
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `library.conversion_regenerator().with(...)`"
+    )]
     pub async fn regenerate_conversions_with(
         &self,
         id: i64,
         conversions: &[Conversion],
     ) -> laravel::Result<usize> {
+        // The definitions can come from a queue payload: cap the
+        // list before any image work starts.
+        if conversions.len() > MAX_CONVERSIONS {
+            return Err(laravel::Error::msg(format!(
+                "at most {MAX_CONVERSIONS} conversions can be regenerated at once"
+            )));
+        }
+        // The definitions can come from a queue payload, so every
+        // unbounded field in one is capped before image work: the
+        // name (it becomes a file name), the collection list, and
+        // the watermark bytes (decoded per conversion).
+        for conversion in conversions {
+            if conversion.name.trim().is_empty()
+                || conversion.name.chars().count() > MAX_METADATA_CHARS
+                || conversion.name.chars().any(|c| c.is_control())
+                || conversion.collections.len() > 100
+                || conversion
+                    .collections
+                    .iter()
+                    .any(|c| c.chars().count() > MAX_METADATA_CHARS)
+                || conversion
+                    .watermark
+                    .as_ref()
+                    .is_some_and(|w| w.image.len() > crate::media::MAX_WATERMARK_BYTES)
+            {
+                return Err(laravel::Error::msg(
+                    "conversion definition in the regeneration request is invalid",
+                ));
+            }
+        }
         let Some(media) = self.find(id).await? else {
             return Err(laravel::Error::msg(format!("media {id} not found")));
         };
@@ -1566,12 +2101,268 @@ impl MediaLibrary {
             .map_err(laravel::Error::msg)?;
         Ok(written.len())
     }
+    // -- Concept entry points -------------------------------------
+    //
+    // `MediaLibrary` is the entry point, not the whole API. Each
+    // concept has its own class, reached from here: building a
+    // configured library, adding media, querying one collection,
+    // building URLs, reading files, editing rows, and regenerating
+    // conversions. The flat methods above remain as deprecated shims for
+    // compatibility; new code should use the concept classes,
+    // which keep each call's arguments together and discoverable.
+
+    /// Start building a configured library from `config`:
+    /// `MediaLibrary::builder(&config).conversions(vec![...]).build()`.
+    pub fn builder(config: &MediaLibraryConfig) -> crate::builder::MediaLibraryBuilder {
+        crate::builder::MediaLibraryBuilder::new(config)
+    }
+
+    /// Start adding a file to a model:
+    /// `library.adder("post", 42).collection("images").add_bytes(&bytes).await`.
+    pub fn adder(
+        &self,
+        model_type: impl Into<String>,
+        model_id: i64,
+    ) -> crate::adder::MediaAdder<'_> {
+        crate::adder::MediaAdder::new(self, model_type.into(), model_id)
+    }
+
+    /// Query one model's media in one collection:
+    /// `library.media("post", 42, "images").all().await`.
+    pub fn media(
+        &self,
+        model_type: impl Into<String>,
+        model_id: i64,
+        collection: impl Into<String>,
+    ) -> crate::query::MediaQuery<'_> {
+        crate::query::MediaQuery::new(self, model_type.into(), model_id, collection.into())
+    }
+
+    /// Build public URLs for media and their conversions.
+    pub fn urls(&self) -> crate::urls::MediaUrls<'_> {
+        crate::urls::MediaUrls::new(self)
+    }
+
+    /// Read stored files (and resolve their paths) from disk.
+    pub fn files(&self) -> crate::files::MediaFiles<'_> {
+        crate::files::MediaFiles::new(self)
+    }
+
+    /// Edit existing media rows: find, copy, move, reorder inputs,
+    /// custom properties, delete, clear.
+    pub fn editor(&self) -> crate::editor::MediaEditor<'_> {
+        crate::editor::MediaEditor::new(self)
+    }
+
+    /// Regenerate image conversions from stored originals.
+    pub fn conversion_regenerator(&self) -> crate::regenerator::ConversionRegenerator<'_> {
+        crate::regenerator::ConversionRegenerator::new(self)
+    }
+
+    /// How many media a model has in a collection.
+    pub(crate) async fn count_media(
+        &self,
+        model_type: &str,
+        model_id: i64,
+        collection: &str,
+    ) -> laravel::Result<i64> {
+        let count = db::query!(
+            "SELECT COUNT(*) FROM media WHERE model_type = {model_type} AND model_id = {model_id} AND collection_name = {collection}"
+        )
+        .scalar::<i64>()
+        .await?
+        .unwrap_or(0);
+        Ok(count.max(0))
+    }
+
+    /// The on-disk path of a media file or one of its conversions.
+    pub(crate) fn path_for(&self, media: &Media, conversion: Option<&str>) -> PathBuf {
+        match conversion {
+            Some(name) => {
+                let name = sanitize_file_name(name);
+                let file_name = self.conversion_file_name_for(media, &name);
+                self.conversions_dir_for_media(media).join(file_name)
+            }
+            None => {
+                let file_name = sanitize_file_name(&self.file_name_generator.file_name(media));
+                self.media_dir_for_media(media).join(file_name)
+            }
+        }
+    }
+
+    /// Copy a media to another model (or another collection of the
+    /// same model), like upstream's `copyMedia`. The copy is a new
+    /// row with a new UUID; name, file name, MIME type, and custom
+    /// properties carry over, and conversions are generated fresh
+    /// under the target collection's rules. Returns `None` when the
+    /// source media does not exist.
+    pub(crate) async fn copy_media_to(
+        &self,
+        id: i64,
+        model_type: &str,
+        model_id: i64,
+        collection: &str,
+    ) -> laravel::Result<Option<Media>> {
+        let Some(source) = self.find(id).await? else {
+            return Ok(None);
+        };
+        let bytes = self
+            .read(&source, None)
+            .map_err(|e| laravel::Error::msg(format!("original file could not be read: {e}")))?;
+        let copied = self
+            .add_media_inner(
+                model_type,
+                model_id,
+                collection,
+                &source.name,
+                &source.file_name,
+                &bytes,
+                source.mime_type.as_deref(),
+                source.custom_properties.clone(),
+            )
+            .await?;
+        Ok(Some(copied))
+    }
+
+    /// Move a media to another model (or another collection), like
+    /// upstream's `moveMedia`. The row keeps its id and UUID; when
+    /// the target collection lives on a different disk root, the
+    /// files move with it. Returns `None` when the media does not
+    /// exist.
+    pub(crate) async fn move_media_to(
+        &self,
+        id: i64,
+        model_type: &str,
+        model_id: i64,
+        collection: &str,
+    ) -> laravel::Result<Option<Media>> {
+        validate_identity("model_type", model_type)?;
+        validate_identity("collection", collection)?;
+        for (label, value) in [("model_type", model_type), ("collection", collection)] {
+            if value.chars().count() > MAX_METADATA_CHARS {
+                return Err(laravel::Error::msg(format!(
+                    "media {label} exceeds {MAX_METADATA_CHARS} characters"
+                )));
+            }
+        }
+        let Some(media) = self.find(id).await? else {
+            return Ok(None);
+        };
+        if media.model_type == model_type
+            && media.model_id == model_id
+            && media.collection_name == collection
+        {
+            return Ok(Some(media));
+        }
+        if let Some(def) = self.collection_def(collection) {
+            if !def.accepts(media.mime_type.as_deref()) {
+                return Err(laravel::Error::msg(format!(
+                    "MIME type {} is not accepted in collection {collection}",
+                    media.mime_type.as_deref().unwrap_or("unknown")
+                )));
+            }
+        }
+        // Move the directories first, then the row; if the row
+        // update fails, move them back so row and files agree.
+        let old_media_dir = self.media_dir_for_media(&media);
+        let new_media_dir = self.media_dir_for(collection, id);
+        let old_conversions_dir = self.conversions_dir_for_media(&media);
+        let new_conversions_dir = self.conversions_dir_for(collection, id);
+        let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let move_result = (|| -> std::io::Result<()> {
+            if old_media_dir != new_media_dir {
+                move_dir_under_roots(
+                    self.media_root_for_collection(&media.collection_name),
+                    &old_media_dir,
+                    self.media_root_for_collection(collection),
+                    &new_media_dir,
+                )?;
+                moved.push((old_media_dir.clone(), new_media_dir.clone()));
+            }
+            // Conversions inside the media directory already moved
+            // with it; only a conversions directory elsewhere (a
+            // separate conversions disk) needs its own move.
+            let conversions_moved_with_media = old_conversions_dir.starts_with(&old_media_dir)
+                && new_conversions_dir.starts_with(&new_media_dir);
+            if old_conversions_dir != new_conversions_dir && !conversions_moved_with_media {
+                move_dir_under_roots(
+                    self.conversions_root_for_collection(&media.collection_name),
+                    &old_conversions_dir,
+                    self.conversions_root_for_collection(collection),
+                    &new_conversions_dir,
+                )?;
+                moved.push((old_conversions_dir.clone(), new_conversions_dir.clone()));
+            }
+            Ok(())
+        })();
+        if let Err(error) = move_result {
+            for (from, to) in moved.iter().rev() {
+                let _ = std::fs::rename(to, from);
+            }
+            return Err(laravel::Error::msg(error.to_string()));
+        }
+        let disk = self.disk_name_for_collection(collection);
+        let now = laravel::now().timestamp();
+        let updated = db::query!(
+            "UPDATE media SET model_type = {model_type}, model_id = {model_id}, collection_name = {collection}, disk = {disk}, updated_at = {now} WHERE id = {id}"
+        )
+        .update()
+        .await;
+        match updated {
+            Ok(0) => {
+                for (from, to) in moved.iter().rev() {
+                    let _ = std::fs::rename(to, from);
+                }
+                return Ok(None);
+            }
+            Ok(_) => {}
+            Err(error) => {
+                for (from, to) in moved.iter().rev() {
+                    let _ = std::fs::rename(to, from);
+                }
+                return Err(error);
+            }
+        }
+        // A single-file target collection keeps only the moved media.
+        if self
+            .collection_def(collection)
+            .is_some_and(|c| c.single_file)
+        {
+            let mut after = 0i64;
+            loop {
+                let limit = PAGE_SIZE;
+                let page = db::query!(
+                    "SELECT id FROM media WHERE model_type = {model_type} AND model_id = {model_id} AND collection_name = {collection} AND id != {id} AND id > {after} ORDER BY id LIMIT {limit}"
+                )
+                .select_as::<MediaIdRow>()
+                .await;
+                let Ok(page) = page else { break };
+                if page.is_empty() {
+                    break;
+                }
+                let page_len = page.len();
+                for row in page {
+                    after = row.id;
+                    if let Err(e) = self.delete_media(row.id).await {
+                        log::warn!(
+                            "medialibrary: single-file collection {collection}: could not remove old media {}: {e}",
+                            row.id
+                        );
+                    }
+                }
+                if page_len < PAGE_SIZE as usize {
+                    break;
+                }
+            }
+        }
+        self.find(id).await
+    }
 }
 
 /// Decode base64 data: raw base64, or a data URI
 /// (`data:image/png;base64,...` — the URI's MIME type is returned
 /// alongside the bytes). Whitespace in the payload is ignored.
-fn decode_base64_data(data: &str) -> laravel::Result<(Vec<u8>, Option<String>)> {
+fn decode_base64_data(data: &str, max_bytes: u64) -> laravel::Result<(Vec<u8>, Option<String>)> {
     use base64::Engine as _;
     let (payload, mime) = if let Some(rest) = data.trim_start().strip_prefix("data:") {
         let Some((header, payload)) = rest.split_once(',') else {
@@ -1586,6 +2377,17 @@ fn decode_base64_data(data: &str) -> laravel::Result<(Vec<u8>, Option<String>)> 
     } else {
         (data, None)
     };
+    // Reject before decoding: base64 expands by 4/3, so a payload
+    // longer than that for `max_bytes` cannot decode to an accepted
+    // file. Counting first means a hostile multi-gigabyte string is
+    // refused without allocating its decoded form.
+    let payload_chars = payload.chars().filter(|c| !c.is_whitespace()).count() as u64;
+    let max_encoded = max_bytes.saturating_add(2) / 3 * 4;
+    if payload_chars > max_encoded {
+        return Err(laravel::Error::msg(format!(
+            "media file exceeds the {max_bytes} byte limit"
+        )));
+    }
     let cleaned: String = payload.chars().filter(|c| !c.is_whitespace()).collect();
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(&cleaned)
@@ -1638,14 +2440,14 @@ mod tests {
 
     #[test]
     fn base64_data_decodes_raw_and_data_uri() {
-        let (bytes, mime) = decode_base64_data("aGVsbG8=").unwrap();
+        let (bytes, mime) = decode_base64_data("aGVsbG8=", 1024).unwrap();
         assert_eq!(bytes, b"hello");
         assert!(mime.is_none());
-        let (bytes, mime) = decode_base64_data("data:image/png;base64,aGVsbG8=").unwrap();
+        let (bytes, mime) = decode_base64_data("data:image/png;base64,aGVsbG8=", 1024).unwrap();
         assert_eq!(bytes, b"hello");
         assert_eq!(mime.as_deref(), Some("image/png"));
-        assert!(decode_base64_data("!!!").is_err());
-        assert!(decode_base64_data("data:image/png;base64").is_err());
+        assert!(decode_base64_data("!!!", 1024).is_err());
+        assert!(decode_base64_data("data:image/png;base64", 1024).is_err());
     }
 
     #[test]

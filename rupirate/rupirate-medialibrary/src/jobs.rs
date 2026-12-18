@@ -169,7 +169,8 @@ impl GenerateMediaConversions {
     async fn handle(self, media: Inject<MediaLibrary>) -> laravel::Result<()> {
         let conversions: Vec<Conversion> = self.conversions.iter().map(Conversion::from).collect();
         media
-            .regenerate_conversions_with(self.media_id, &conversions)
+            .conversion_regenerator()
+            .with(self.media_id, &conversions)
             .await?;
         Ok(())
     }

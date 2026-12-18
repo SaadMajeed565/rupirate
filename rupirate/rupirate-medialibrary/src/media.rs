@@ -150,12 +150,56 @@ pub struct Conversion {
     pub collections: Vec<String>,
 }
 
+/// Largest conversion dimension (width or height) the library will
+/// generate. Matches the decode cap, so a conversion can never ask
+/// for an image larger than one the library would accept as input;
+/// larger requests are clamped instead of allocating unboundedly.
+pub const MAX_CONVERSION_DIMENSION: u32 = 8_192;
+
+/// Largest sharpen/blur sigma honoured. Larger (or non-finite)
+/// values are clamped: an unbounded Gaussian kernel is a CPU and
+/// memory denial of service, not an image effect.
+pub const MAX_EFFECT_SIGMA: f32 = 100.0;
+
+/// Largest conversion output, in pixels (4096 x 4096). The
+/// per-dimension cap alone allows 8192 x 8192 = 67M pixels, and a
+/// hundred such conversions is a CPU and memory denial of service;
+/// larger boxes are scaled down proportionally to this budget.
+pub const MAX_CONVERSION_PIXELS: u64 = 16_777_216;
+
+/// Largest watermark image honoured, in bytes. A watermark is
+/// decoded for every conversion that uses it, and a queued
+/// conversion carries it in the job payload.
+pub const MAX_WATERMARK_BYTES: usize = 8 * 1024 * 1024;
+
+/// Scale a width/height box down to the pixel budget, preserving
+/// the aspect ratio.
+fn cap_pixel_budget(width: u32, height: u32) -> (u32, u32) {
+    let pixels = width as u64 * height as u64;
+    if pixels <= MAX_CONVERSION_PIXELS {
+        return (width, height);
+    }
+    let scale = (MAX_CONVERSION_PIXELS as f64 / pixels as f64).sqrt();
+    (
+        ((width as f64 * scale) as u32).max(1),
+        ((height as f64 * scale) as u32).max(1),
+    )
+}
+
+fn clamp_sigma(sigma: f32) -> f32 {
+    if sigma.is_finite() {
+        sigma.clamp(0.0, MAX_EFFECT_SIGMA)
+    } else {
+        0.0
+    }
+}
+
 impl Conversion {
     pub fn new(name: impl Into<String>, width: u32, height: u32) -> Self {
         Self {
             name: name.into(),
-            width: width.max(1),
-            height: height.max(1),
+            width: width.clamp(1, MAX_CONVERSION_DIMENSION),
+            height: height.clamp(1, MAX_CONVERSION_DIMENSION),
             fit: ConversionFit::default(),
             format: None,
             quality: None,
@@ -195,13 +239,13 @@ impl Conversion {
 
     /// Sharpen the image (unsharp-mask sigma, e.g. `1.0`).
     pub fn sharpen(mut self, amount: f32) -> Self {
-        self.sharpen = Some(amount.max(0.0));
+        self.sharpen = Some(clamp_sigma(amount));
         self
     }
 
     /// Blur the image (Gaussian sigma, e.g. `2.0`).
     pub fn blur(mut self, sigma: f32) -> Self {
-        self.blur = Some(sigma.max(0.0));
+        self.blur = Some(clamp_sigma(sigma));
         self
     }
 
@@ -556,10 +600,56 @@ pub fn resolve_mime_type(claimed: Option<&str>, bytes: &[u8]) -> Result<Option<S
     let Some(claimed) = claimed.map(str::trim).filter(|c| !c.is_empty()) else {
         return Ok(detected);
     };
+    // A claim is stored and may be copied into a Content-Type header
+    // by the application: cap it and refuse control characters, so a
+    // claim can never smuggle a header line or bloat the row.
+    if claimed.chars().count() > 255 || claimed.chars().any(|c| c.is_control()) {
+        return Err("claimed MIME type is invalid".to_string());
+    }
+    // HTML and SVG claims are only honoured when the bytes actually
+    // sniff as that type. Text that merely contains markup later in
+    // the file sniffs as plain text; storing it as text/html (or
+    // image/svg+xml) would serve attacker markup under an active
+    // content type.
+    let claimed_base = claimed
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let active_claim = mime_family(claimed) == MimeFamily::Html
+        || claimed_base == "image/svg+xml"
+        || claimed_base == "image/svg";
     let Some(detected) = detected.as_deref() else {
+        if active_claim {
+            return Err(format!(
+                "media content does not match the claimed MIME type: claimed `{claimed}`, detected `unknown`"
+            ));
+        }
         return Ok(Some(claimed.to_string()));
     };
     if detected == "text/plain" {
+        // Markup that does not open the file still sniffs as plain
+        // text, but a browser serving it under an image type can
+        // sniff it back to active SVG/HTML. An image claim over
+        // bytes carrying active markup early in the file is
+        // refused; the same bytes claimed as text stay text.
+        if mime_family(claimed) == MimeFamily::Image {
+            let head = &bytes[..bytes.len().min(4096)];
+            if ascii_contains_ci(head, "<svg")
+                || ascii_contains_ci(head, "<script")
+                || ascii_contains_ci(head, "<html")
+            {
+                return Err(format!(
+                    "media content does not match the claimed MIME type: claimed `{claimed}`, detected `{detected}`"
+                ));
+            }
+        }
+        if active_claim {
+            return Err(format!(
+                "media content does not match the claimed MIME type: claimed `{claimed}`, detected `{detected}`"
+            ));
+        }
         return Ok(Some(claimed.to_string()));
     }
     if mime_family(claimed) == mime_family(detected) {
@@ -623,6 +713,9 @@ fn encode_image(
 /// scaled down when it is larger than the base image, and its alpha
 /// channel is multiplied by the configured opacity.
 fn apply_watermark(base: &mut image::DynamicImage, watermark: &Watermark) -> Result<(), String> {
+    if watermark.image.len() > MAX_WATERMARK_BYTES {
+        return Err("watermark image exceeds the size limit".to_string());
+    }
     let overlay = decode_image(&watermark.image)?;
     let mut rgba = overlay.to_rgba8();
     // Scale the watermark down to at most the base image's size.
@@ -634,7 +727,11 @@ fn apply_watermark(base: &mut image::DynamicImage, watermark: &Watermark) -> Res
         let height = ((rgba.height() as f32 * scale).round() as u32).max(1);
         rgba = image::imageops::resize(&rgba, width, height, image::imageops::FilterType::Triangle);
     }
-    let opacity = watermark.opacity.clamp(0.0, 1.0);
+    let opacity = if watermark.opacity.is_finite() {
+        watermark.opacity.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     for pixel in rgba.pixels_mut() {
         pixel.0[3] = ((pixel.0[3] as f32) * opacity) as u8;
     }
@@ -667,8 +764,12 @@ pub fn generate_conversion_from_image_with_mime(
     conversion: &Conversion,
     original_mime: Option<&str>,
 ) -> Result<Vec<u8>, String> {
-    let width = conversion.width.max(1);
-    let height = conversion.height.max(1);
+    // Clamp again here: the fields are public, so a caller (or a
+    // hostile queue payload) can bypass `Conversion::new`.
+    let (width, height) = cap_pixel_budget(
+        conversion.width.clamp(1, MAX_CONVERSION_DIMENSION),
+        conversion.height.clamp(1, MAX_CONVERSION_DIMENSION),
+    );
     let mut img = match conversion.fit {
         ConversionFit::Fit => img.thumbnail(width, height),
         ConversionFit::Crop => {
@@ -679,10 +780,10 @@ pub fn generate_conversion_from_image_with_mime(
         }
     };
     if let Some(amount) = conversion.sharpen {
-        img = img.unsharpen(amount, 0);
+        img = img.unsharpen(clamp_sigma(amount), 0);
     }
     if let Some(sigma) = conversion.blur {
-        img = img.blur(sigma);
+        img = img.blur(clamp_sigma(sigma));
     }
     if conversion.grayscale {
         img = img.grayscale();
@@ -735,6 +836,7 @@ pub fn generate_responsive_variant(
     }
     let ratio = width as f64 / img.width() as f64;
     let height = ((img.height() as f64 * ratio).round() as u32).max(1);
+    let (width, height) = cap_pixel_budget(width, height);
     let resized = img.resize_exact(width, height, image::imageops::FilterType::Triangle);
     let format = original_mime
         .and_then(mime_to_image_format)
@@ -763,11 +865,15 @@ pub fn default_conversions() -> Vec<Conversion> {
 /// footgun when the app copies `mime_type` into `Content-Type`.
 pub fn is_image_mime(mime_type: Option<&str>) -> bool {
     mime_type.is_some_and(|m| {
-        let lower = m.to_ascii_lowercase();
-        if !lower.starts_with("image/") {
-            return false;
-        }
-        !matches!(lower.as_str(), "image/svg+xml" | "image/svg")
+        // Judge the type itself, not its parameters:
+        // `image/svg+xml; charset=utf-8` is still SVG.
+        let base = m
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        base.starts_with("image/") && !matches!(base.as_str(), "image/svg+xml" | "image/svg")
     })
 }
 
@@ -777,8 +883,13 @@ pub fn is_image_mime(mime_type: Option<&str>) -> bool {
 /// missing the media simply gets no conversions.
 pub fn is_renderable_mime(mime_type: Option<&str>) -> bool {
     mime_type.is_some_and(|m| {
-        let lower = m.to_ascii_lowercase();
-        lower == "application/pdf" || lower.starts_with("video/")
+        let base = m
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        base == "application/pdf" || base.starts_with("video/")
     })
 }
 
@@ -1167,6 +1278,69 @@ mod tests {
         assert!(is_renderable_mime(Some("application/pdf")));
         assert!(is_renderable_mime(Some("video/mp4")));
         assert!(!is_renderable_mime(Some("image/png")));
+    }
+
+    #[test]
+    fn conversion_dimensions_and_sigmas_are_clamped() {
+        let huge = Conversion::new("huge", u32::MAX, u32::MAX)
+            .blur(f32::INFINITY)
+            .sharpen(f32::NAN);
+        assert_eq!(huge.width, MAX_CONVERSION_DIMENSION);
+        assert_eq!(huge.height, MAX_CONVERSION_DIMENSION);
+        assert_eq!(huge.blur, Some(0.0));
+        assert_eq!(huge.sharpen, Some(0.0));
+        // Public fields can bypass the builder; generation clamps too
+        // and still produces a bounded image.
+        let mut bypass = Conversion::new("exact", 10, 10).exact();
+        bypass.width = u32::MAX;
+        bypass.height = 10;
+        bypass.blur = Some(f32::INFINITY);
+        let img = decode_image(&png_bytes(4, 4)).unwrap();
+        let out =
+            generate_conversion_from_image_with_mime(&img, &bypass, Some("image/png")).unwrap();
+        let decoded = image::load_from_memory(&out).unwrap();
+        assert_eq!(decoded.width(), MAX_CONVERSION_DIMENSION);
+        assert_eq!(decoded.height(), 10);
+        // The pixel budget caps an 8192x8192 box at 4096x4096.
+        assert_eq!(cap_pixel_budget(8192, 8192), (4096, 4096));
+        assert_eq!(cap_pixel_budget(100, 50), (100, 50));
+    }
+
+    #[test]
+    fn active_mime_claims_need_matching_content() {
+        // Markup later in a text file sniffs as plain text; it must
+        // not be stored as HTML or SVG.
+        assert!(resolve_mime_type(Some("text/html"), b"hello <script>alert(1)</script>").is_err());
+        assert!(resolve_mime_type(Some("image/svg+xml"), b"hello <svg onload=alert(1)>").is_err());
+        // Opaque binary claimed as HTML is refused too.
+        assert!(resolve_mime_type(Some("text/html"), &[0x00, 0x01, 0x02]).is_err());
+        // Real HTML claimed as HTML still works.
+        assert_eq!(
+            resolve_mime_type(Some("text/html"), b"<html><body>x</body></html>")
+                .unwrap()
+                .as_deref(),
+            Some("text/html")
+        );
+        // Oversized or control-bearing claims are refused outright.
+        let long = format!("image/{}", "x".repeat(300));
+        assert!(resolve_mime_type(Some(&long), &png_bytes(4, 4)).is_err());
+        assert!(resolve_mime_type(Some("image/png\r\nX-Injected: 1"), &png_bytes(4, 4)).is_err());
+        // Active markup later in a text file claimed as an image is
+        // refused (browser content sniffing), but claimed as text
+        // it stays text.
+        assert!(resolve_mime_type(Some("image/png"), b"hello <svg onload=alert(1)>").is_err());
+        assert!(
+            resolve_mime_type(Some("image/png"), b"<!--x--><script>alert(1)</script>").is_err()
+        );
+        assert_eq!(
+            resolve_mime_type(Some("text/plain"), b"hello <svg onload=alert(1)>")
+                .unwrap()
+                .as_deref(),
+            Some("text/plain")
+        );
+        // SVG with parameters is still SVG, never a convertible image.
+        assert!(!is_image_mime(Some("image/svg+xml; charset=utf-8")));
+        assert!(is_renderable_mime(Some("application/pdf; name=x.pdf")));
     }
 
     #[test]

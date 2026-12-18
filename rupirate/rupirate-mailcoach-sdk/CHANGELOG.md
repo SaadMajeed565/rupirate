@@ -2,6 +2,20 @@
 
 All notable changes to `rupirate-mailcoach-sdk` will be documented in this file.
 
+## 0.4.0 — 2026-12-18
+
+- Merge: `rupirate-mailcoach-mailer` is merged into this crate behind the non-default `mailer` feature (`features = ["mailer"]`): the `mailcoach` mail transport (`MailcoachTransport`), `MailcoachOptions`, `PayloadParts`/`build_payload_from`/`format_address`, the attachment/address/replacement caps, and the `mailcoach-mailer:send-test` command. One package, one configuration section, one provider, one HTTP core for one Mailcoach account; a plain install compiles no mail-transport code and adds no dependencies. The transport sends through the same internal client primitive as `transactional_api().send(..)`, keeping its message-UUID/204 semantics and queue error classification (framework HTTP error as source, readable server message as context).
+- Breaking: the 50 flat resource methods on `Mailcoach` are removed. The concept accessors (`lists_api()`, `subscribers_api()`, `campaigns_api()`, `templates_api()`, `automation_mails_api()`, `automations_api()`, `transactional_api()`) are the one method vocabulary; construction, custom-endpoint verbs, and pagination stay on `Mailcoach`. See the migration table in DOCUMENTATION.md.
+- Breaking: `MailcoachSdkConfig` is renamed `MailcoachConfig` and `MailcoachSdkServiceProvider` is renamed `MailcoachServiceProvider` (old names kept as deprecated aliases for this release, removed in 0.5.0). The unified config also reads the legacy mailer endpoint forms: endpoint precedence is `MAILCOACH_API_BASE_URL` over `MAILCOACH_URL` over `MAILCOACH_DOMAIN`, so existing SDK and mailer deployments keep working unchanged; the legacy forms are deprecated and removed in 0.5.0. `MailcoachMailerConfig`/`MailcoachMailerServiceProvider` do not carry over — register `MailcoachServiceProvider` and import the mailer types from this crate.
+- Breaking (mailer migrants): the deprecated nine-argument `build_payload` is not carried over; use `build_payload_from` with `PayloadParts`. An `api_base_url` already ending in `/api` is no longer doubled to `/api/api`.
+- New: `DEFAULT_TIMEOUT` is public (the one 30-second default for client and transport; `MAX_TIMEOUT` remains the 600-second clamp). Config error messages name all three endpoint settings and the timeout setting.
+
+## 0.3.0 — 2026-12-15
+
+- Quality sweep. Breaking: `ConfigError::InvalidEndpoint` no longer carries the rejected URL (it usually contains the embedded credentials that caused the rejection); error `Display` no longer echoes identifiers or unsafe URLs.
+- New: concept accessors grouping the flat upstream-shaped methods by resource — `lists_api()`, `subscribers_api()`, `campaigns_api()`, `templates_api()`, `automation_mails_api()`, `automations_api()`, `transactional_api()` — plus `CreateSubscriber::validate`, `CreateCampaign::validate` and its missing builder setters, `MAX_TIMEOUT` (600s clamp).
+- Security: identifiers reject `%`, `.`, and `..` (encoded traversal) and cap at 255 bytes; pagination/custom links with embedded credentials are refused; tag/subscriber/email list arguments are validated (a comma in a test-send address can no longer smuggle extra recipients); API error bodies/messages are capped and control-stripped; responses over 16 MiB are rejected; `ListOptions` clamps page/per_page and drops empty sorts/filters; config redacts the token in `Debug`.
+
 ## 0.2.1 — 2026-12-09
 
 - Docs only: DOCUMENTATION.md and LICENSE links in README.md and DOCUMENTATION.md are now absolute GitHub URLs so they work from crates.io.

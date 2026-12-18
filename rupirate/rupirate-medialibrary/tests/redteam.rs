@@ -5,6 +5,7 @@
 //! audit asserted dangerous behaviour and the test passed, the test
 //! now asserts the fixed behaviour. A test that FAILS here proves the
 //! fix regressed or never landed.
+#![allow(deprecated)] // the deprecated flat shims stay covered by these tests
 
 use std::io::Cursor;
 use std::os::unix::fs::symlink;

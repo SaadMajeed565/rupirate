@@ -27,6 +27,7 @@
   - [From Disk](#from-disk)
 - [Events](#events)
 - [Clearing by Collection](#clearing-by-collection)
+- [Copying and Moving](#copying-and-moving)
 - [Custom Generators](#custom-generators)
   - [URL Generator](#url-generator)
   - [Path Generator](#path-generator)
@@ -50,13 +51,27 @@ The core concepts are short:
 - A conversion is a named manipulation of an image, such as a thumbnail. Conversions are stored beside the original and served by URL.
 - A disk root is the directory media files live under. A URL prefix is the public path your app serves that directory from.
 
+`MediaLibrary` is the entry point, not the whole API. Each concept has its own class, reached from the library:
+
+| Concept | Class | Entry point |
+|---|---|---|
+| Configuring a library | `MediaLibraryBuilder` in `src/builder.rs` | `MediaLibrary::builder(&config)` |
+| Adding a file | `MediaAdder` in `src/adder.rs` | `library.adder("post", 42)` |
+| Querying one collection | `MediaQuery` in `src/query.rs` | `library.media("post", 42, "images")` |
+| Building URLs | `MediaUrls` in `src/urls.rs` | `library.urls()` |
+| Reading stored files | `MediaFiles` in `src/files.rs` | `library.files()` |
+| Editing rows (copy, move, delete) | `MediaEditor` in `src/editor.rs` | `library.editor()` |
+| Regenerating conversions | `ConversionRegenerator` in `src/regenerator.rs` | `library.conversion_regenerator()` |
+
+The flat methods on `MediaLibrary` (`add_media`, `media_for`, `url`, `read`, `delete_media`, and the `with_*` builders) remain as deprecated shims and do the same work, so existing code compiles with warnings that name the replacement. New code uses the concept classes, which keep each call's arguments together instead of repeating the model, collection, and `Option` arguments on every call.
+
 The running example in this guide is a `Post` model. The post has id `42`, its images live in the `images` collection, and its main image is a file named `hero`. Every section uses the same names, so you can follow one post from attach to delete.
 
 ## Installation
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["medialibrary"] }
+rupirate = { version = "0.4", features = ["medialibrary"] }
 ```
 
 ```bash
@@ -69,7 +84,7 @@ Examples use the facade paths (`rupirate::medialibrary::`). If you installed the
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-medialibrary = "0.3.1"
+rupirate-medialibrary = "0.4.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -116,7 +131,11 @@ let post_id = 42;
 let bytes = std::fs::read("hero.jpg")?;
 
 let media = library
-    .add_media("post", post_id, "images", "hero", "hero.jpg", &bytes, Some("image/jpeg"))
+    .adder("post", post_id)
+    .collection("images")
+    .file_name("hero.jpg")
+    .mime_type("image/jpeg")
+    .add_bytes(&bytes)
     .await?;
 ```
 
@@ -125,60 +144,72 @@ The call stores `hero.jpg` under `<disk root>/1/` (the media id is `1` here) and
 You serve the files by URL or read their bytes back:
 
 ```rust
-let thumb_url = library.url(&media, Some("thumb"));
-let original_url = library.url(&media, None);
-let thumb_bytes = library.read(&media, Some("thumb"))?;
+let thumb_url = library.urls().conversion(&media, "thumb");
+let original_url = library.urls().original(&media);
+let thumb_bytes = library.files().read_conversion(&media, "thumb")?;
 ```
 
-`url` returns `/storage/media/1/conversions/thumb-hero.jpg` for the thumbnail and `/storage/media/1/hero.jpg` for the original. Your app serves the disk root at the configured URL prefix, for example through the `public` disk or a route that calls `read`.
+`conversion` returns `/storage/media/1/conversions/thumb-hero.jpg` for the thumbnail and `/storage/media/1/hero.jpg` for the original. Your app serves the disk root at the configured URL prefix, for example through the `public` disk or a route that calls `read`.
 
 ## Attaching Files
 
-`add_media` is the main entry point in `src/library.rs`. It takes the model type, the model id, the collection, a display name without an extension, the stored file name with an extension, the file bytes, and the claimed MIME type.
+Adding is the `MediaAdder` builder in `src/adder.rs`. You name the owner once, set the collection, display name, stored file name, claimed MIME type, and custom properties as steps, and finish with the source. The name defaults to the file name's stem, the collection to `default`, and the MIME type to the sniffed type.
 
 ```rust
 let media = library
-    .add_media("post", post_id, "images", "hero", "hero.jpg", &bytes, Some("image/jpeg"))
+    .adder("post", post_id)
+    .collection("images")
+    .name("hero")
+    .file_name("hero.jpg")
+    .mime_type("image/jpeg")
+    .property("alt", serde_json::json!("The post hero image"))
+    .add_bytes(&bytes)
     .await?;
 ```
 
+The flat `add_media(model_type, model_id, collection, name, file_name, bytes, mime_type)` call in `src/library.rs` remains as a deprecated shim and stores the same row.
+
 The attach is atomic. The row is inserted first, then the file and its conversions are written. Any failure in the disk phase deletes the row and removes the media directory, so a failed attach never leaves a row or a file behind.
 
-The library checks the bytes before it stores anything. It sniffs the content type from the bytes and compares it with the claimed MIME type. A claim in a different family than the content is rejected, so HTML claimed as an image and an image claimed as HTML both fail. A claim in the same family is kept, and no claim stores the sniffed type. Plain text is the fallback bucket, so any text claim is kept for text bytes.
+The library checks the bytes before it stores anything. It sniffs the content type from the bytes and compares it with the claimed MIME type. A claim in a different family than the content is rejected, so HTML claimed as an image and an image claimed as HTML both fail. A claim in the same family is kept, and no claim stores the sniffed type. Plain text is the fallback bucket, so a text claim is kept for text bytes, but an HTML or SVG claim is only honoured when the bytes actually sniff as that type. Markup later in a text file must not be stored under an active content type. A claimed MIME type longer than 255 characters, or holding control characters, is rejected.
 
-Size and metadata have hard caps. Files larger than `MEDIA_MAX_FILE_BYTES` (20 MiB by default) are rejected before anything is written. The `model_type`, `collection`, and `name` strings are capped at 255 characters, and the file name is capped at 255 bytes. A file name is also sanitized to a single path segment, so a `../` in the name cannot escape the media directory.
+Size and metadata have hard caps. Files larger than `MEDIA_MAX_FILE_BYTES` (20 MiB by default) are rejected before anything is written. The `model_type`, `collection`, and `name` strings are capped at 255 characters, the file name is capped at 255 bytes, and an empty `model_type` or `collection` is rejected. Custom properties are capped at 64 KiB of JSON. A file name is also sanitized to a single path segment, so a `../` in the name cannot escape the media directory.
 
-There is one failure mode to know. When the bytes sniff as an image type but cannot be decoded, the attach fails and nothing is stored. When the bytes sniff as non-image text but were claimed as an image, the attach succeeds with no conversions, which is the historical behaviour for text spoofed as an image.
+There is one failure mode to know. When the bytes sniff as an image type but cannot be decoded, the attach fails and nothing is stored. When the bytes sniff as non-image text but were claimed as an image, the attach succeeds with no conversions, which is the historical behaviour for text spoofed as an image. Claimed as HTML or SVG, the same bytes are rejected instead.
 
 > [!WARNING]
 > Authorization is your app's job. The library performs no ownership checks, so any holder of a `MediaLibrary` can read or delete any model's media by id. Check the caller owns the model before you expose add, read, or delete, for example by wrapping your upload handlers in the framework's `Authenticated` guard.
 
 ### Listing and Reading
 
-List a model's media in a collection with `media_for`, and take the first one with `first_media`. Both methods live in `src/library.rs`.
+Query one collection with `MediaQuery` in `src/query.rs`. You bind the model and collection once, then list, count, reorder, or clear without repeating them.
 
 ```rust
-let images = library.media_for("post", post_id, "images").await?;
-let first = library.first_media("post", post_id, "images").await?;
+let images = library.media("post", post_id, "images");
+let all = images.all().await?;
+let first = images.first().await?;
+let count = images.count().await?;
+let has_any = images.has_any().await?;
 ```
 
-`media_for` returns rows ordered by `order_column`, then by id, and it is capped at `MEDIA_LIST_LIMIT` (1000 by default). Use `media_for_limited(limit)` for a different cap, or `media_for_paged(limit, offset)` to page through more rows. `first_media` uses `LIMIT 1` and returns `None` when the collection is empty.
+`all` returns rows ordered by `order_column`, then by id, and it is capped at `MEDIA_LIST_LIMIT` (1000 by default). Use `limited(limit)` for a different cap, or `paged(limit, offset)` to page through more rows. A page is capped at 10000 rows whatever limit you ask for, so a request-supplied limit cannot load a whole collection into memory. `first` uses `LIMIT 1` and returns `None` when the collection is empty. The flat `media_for`, `media_for_limited`, `media_for_paged`, and `first_media` methods remain as deprecated shims.
 
-Read a stored file with `read`, and build its URL with `url`. Pass `None` for the original and `Some("thumb")` for a conversion.
+Read a stored file with `MediaFiles` in `src/files.rs`, and build its URL with `MediaUrls` in `src/urls.rs`. Each has an original form and a conversion form, so no `Option` argument decides which file you mean.
 
 ```rust
-let bytes = library.read(&media, Some("thumb"))?;
-let url = library.url(&media, Some("thumb"));
+let bytes = library.files().read_conversion(&media, "thumb")?;
+let url = library.urls().conversion(&media, "thumb");
+let path = library.files().conversion_path(&media, "thumb");
 ```
 
 File names in URLs are percent-encoded, so a space, `?`, or `#` in a file name cannot inject a query string or a fragment into the URL. The conversion file name's extension matches the output bytes, so a JPEG original's thumbnail links to `thumb-hero.jpg`, not `thumb-hero.png`.
 
 ### Deleting
 
-Delete one media row and its files with `delete_media` in `src/library.rs`.
+Delete one media row and its files with the editor in `src/editor.rs`.
 
 ```rust
-let deleted = library.delete_media(media.id).await?;
+let deleted = library.editor().delete(media.id).await?;
 ```
 
 The method returns `false` when no row with that id exists. Files are removed before the row, so a failure leaves the row in place and a retry works. Deleting also fires the `MediaDeleted` event, which the [Events](#events) section covers.
@@ -187,7 +218,7 @@ The method returns `false` when no row with that id exists. Files are removed be
 
 A conversion is a manipulation chain applied to an image, defined by the `Conversion` struct in `src/media.rs`. The library generates conversions for every image it attaches, and it stores the conversion names on the `media` row in the `conversions` JSON column.
 
-The default conversions are `thumb` at 150x150 and `preview` at 800x800. Replace them with `with_conversions` on a library built directly from a config:
+The default conversions are `thumb` at 150x150 and `preview` at 800x800. Replace them with the builder in `src/builder.rs` on a library built directly from a config. The `with_*` methods on `MediaLibrary` do the same thing and remain as deprecated shims:
 
 ```rust
 use rupirate::medialibrary::{Conversion, MediaLibrary, MediaLibraryConfig};
@@ -199,11 +230,12 @@ let config = MediaLibraryConfig {
     max_file_bytes: 20_971_520,
     list_limit: 1000,
 };
-let library = MediaLibrary::new(&config)
-    .with_conversions(vec![Conversion::new("card", 600, 400)]);
+let library = MediaLibrary::builder(&config)
+    .conversions(vec![Conversion::new("card", 600, 400)])
+    .build();
 ```
 
-Duplicate conversion names are dropped, with the first one winning, and empty names are dropped. Two conversions with the same name would silently overwrite each other on disk and in the `conversions` JSON, so the library refuses to keep both.
+Duplicate conversion names are dropped, with the first one winning, and empty or over-long names are dropped. At most 100 conversions are kept per set, conversion dimensions are clamped to 8192 pixels per side and 16.7 megapixels in total, sharpen and blur sigmas are clamped to 100, and watermark images are capped at 8 MiB, so a conversion definition cannot request unbounded image work. Two conversions with the same name would silently overwrite each other on disk and in the `conversions` JSON, so the library refuses to keep both.
 
 > [!NOTE]
 > `MediaLibraryConfig` is an exhaustive struct literal. When you build one by hand, you must set every field, including `list_limit`.
@@ -278,16 +310,16 @@ The positions are `TopLeft`, `TopRight`, `BottomLeft`, `BottomRight`, and `Cente
 
 ### Regenerating Conversions
 
-Regenerate conversions from the stored originals with `regenerate_conversions` in `src/library.rs`. The method sweeps the whole `media` table by id cursor in pages of 500, so it never loads the table in one query.
+Regenerate conversions from the stored originals with `ConversionRegenerator` in `src/regenerator.rs`. The sweep walks the whole `media` table by id cursor in pages of 500, so it never loads the table in one query.
 
 ```rust
-let count = library.regenerate_conversions().await?;
+let count = library.conversion_regenerator().all().await?;
 ```
 
-The method returns the number of conversions regenerated. Bad media are skipped instead of aborting the run, and the returned error summarizes them when any were skipped. Use `regenerate_conversions_report` when you want the detail instead of the error:
+The method returns the number of conversions regenerated. Bad media are skipped instead of aborting the run, and the returned error summarizes them when any were skipped. Use `report` when you want the detail instead of the error:
 
 ```rust
-let report = library.regenerate_conversions_report().await?;
+let report = library.conversion_regenerator().report().await?;
 let failed: Vec<(i64, String)> = report.failures;
 ```
 
@@ -295,14 +327,14 @@ The report is a `RegenerateReport` with `regenerated`, `skipped`, and `failures`
 
 ## Queued Conversions
 
-Mark a conversion with `queued()` and the library generates it on the framework queue instead of synchronously in `add_media`. The job and its payload live in `src/jobs.rs`, and the dispatch lives in `src/library.rs`.
+Mark a conversion with `queued()` and the library generates it on the framework queue instead of synchronously when media is added. The job and its payload live in `src/jobs.rs`, and the dispatch lives in `src/library.rs`.
 
 ```rust
 let conversions = vec![
     Conversion::new("thumb", 150, 150),
     Conversion::new("large", 1600, 1600).queued(),
 ];
-let library = MediaLibrary::new(&config).with_conversions(conversions);
+let library = MediaLibrary::builder(&config).conversions(conversions).build();
 ```
 
 When you attach the post's hero image with this setup, `thumb` is generated at once and `large` is not. The attach dispatches a `GenerateMediaConversions` job, and the worker regenerates `large` when it runs the job. The media row lists only the conversions generated so far, and it gains `large` when the job completes.
@@ -321,7 +353,7 @@ let job = GenerateMediaConversions {
 laravel::queue::dispatch(job).await?;
 ```
 
-The job calls `regenerate_conversions_with(id, conversions)` on the library, which regenerates the given conversions and merges their names into the stored list. Use `regenerate_conversions_for_media(id, names)` for the names-only form, which resolves the names against the library's current conversion set instead.
+The job calls `conversion_regenerator().with(id, conversions)`, which regenerates the given conversions and merges their names into the stored list. Use `conversion_regenerator().for_media(id, names)` for the names-only form, which resolves the names against the library's current conversion set instead. At most 100 conversions are regenerated in one call, so a hostile queue payload cannot queue unbounded image work.
 
 A dispatch failure is logged, not fatal. The attach still succeeds, and the conversions can be generated later with `media:regenerate`. Queued conversions need a running queue worker and the framework queue configured, and the database queue driver needs its `jobs` table. Responsive variants are always generated synchronously, even when every conversion is queued.
 
@@ -330,23 +362,23 @@ A dispatch failure is logged, not fatal. The attach still succeeds, and the conv
 Responsive variants are scaled copies of an image at fixed widths, stored beside the conversions and recorded on the `media` row. The generation lives in `src/media.rs` and `src/library.rs`.
 
 ```rust
-let library = MediaLibrary::new(&config).with_responsive_widths(vec![320, 640, 1024]);
+let library = MediaLibrary::builder(&config).responsive_widths(vec![320, 640, 1024]).build();
 ```
 
 When you attach the post's hero image with this setup, the library generates one variant per width. Each variant is named `responsive-{width}w-{stem}.{ext}`, for example `responsive-320w-hero.jpg`, and its extension matches the output bytes in the original format. The widths are recorded in the `responsive_images` JSON column as a map from width to file name, such as `{"320": "responsive-320w-hero.jpg"}`.
 
-Widths at or above the original width are skipped, so variants never upscale. A width of zero is dropped from the configured list. Variants are generated synchronously on attach and on regeneration, even when every conversion is queued.
+Widths at or above the original width are skipped, so variants never upscale. A width of zero, or above 8192, is dropped from the configured list, and at most 32 widths are kept. Variants are generated synchronously on attach and on regeneration, even when every conversion is queued.
 
 Read the variants back with the `Media` helpers in `src/media.rs`, and build a `srcset` with the library methods in `src/library.rs`:
 
 ```rust
 let widths = media.responsive_widths();
 let file = media.responsive_file(320);
-let srcset = library.responsive_srcset(&media);
-let url = library.responsive_url(&media, 320);
+let srcset = library.urls().responsive_srcset(&media);
+let url = library.urls().responsive(&media, 320);
 ```
 
-`responsive_widths` returns the generated widths in ascending order, and `responsive_file` returns the stored file name for one width, or `None` when no variant was generated at that width. `responsive_srcset` returns a string such as `"<url> 320w, <url> 640w"`, or `None` when no variants exist. `responsive_url` falls back to the original's URL when no variant was generated at the requested width.
+`responsive_widths` returns the generated widths in ascending order, and `responsive_file` returns the stored file name for one width, or `None` when no variant was generated at that width. `responsive_srcset` on `MediaUrls` returns a string such as `"<url> 320w, <url> 640w"`, or `None` when no variants exist. `responsive` falls back to the original's URL when no variant was generated at the requested width.
 
 ## PDF and Video Previews
 
@@ -354,7 +386,11 @@ PDFs and videos get conversions too, through a rendered preview frame. The rende
 
 ```rust
 let media = library
-    .add_media("post", post_id, "downloads", "report", "report.pdf", &bytes, Some("application/pdf"))
+    .adder("post", post_id)
+    .collection("downloads")
+    .file_name("report.pdf")
+    .mime_type("application/pdf")
+    .add_bytes(&bytes)
     .await?;
 ```
 
@@ -370,12 +406,13 @@ The renderers are runtime dependencies. When `pdftoppm` or `ffmpeg` is missing, 
 Files live under a disk root, and the library can split storage across roots. The disk configuration lives in `src/library.rs`.
 
 ```rust
-let library = MediaLibrary::new(&config)
-    .with_collection_disk("images", "/var/media/images")
-    .with_conversions_disk("/var/media/conversions");
+let library = MediaLibrary::builder(&config)
+    .collection_disk("images", "/var/media/images")
+    .conversions_disk("/var/media/conversions")
+    .build();
 ```
 
-`with_collection_disk` stores one collection's files under its own root. Rows in that collection record `disk = "collection:images"`, not a path. `with_conversions_disk` stores every conversion under a separate root instead of under the media's own disk. When no conversions disk is set, conversions live under the media's disk root.
+`collection_disk` stores one collection's files under its own root. Rows in that collection record `disk = "collection:images"`, not a path. `conversions_disk` stores every conversion under a separate root instead of under the media's own disk. When no conversions disk is set, conversions live under the media's disk root.
 
 The default layout is `<root>/<media id>/` for the original and `<root>/<media id>/conversions/` for its conversions. Reading, URLs, deletion, clearing, and regeneration all resolve both roots from the row, so a media keeps working after you move its collection to another disk in configuration, as long as the files are under the new root.
 
@@ -383,20 +420,22 @@ The `disk` column on the row records where the file lives. It holds the configur
 
 ## Collections
 
-A collection carries rules for one named group of a model's media. The rules live in `src/collections.rs` and they are enforced in `add_media`.
+A collection carries rules for one named group of a model's media. The rules live in `src/collections.rs` and they are enforced when media is added.
 
 ```rust
 use rupirate::medialibrary::Collection;
 
-let library = MediaLibrary::new(&config).with_collections(vec![
-    Collection::new("images")
-        .single_file()
-        .accepts_mime_types(["image/*"])
-        .fallback_url("https://example.com/placeholder.jpg"),
-]);
+let library = MediaLibrary::builder(&config)
+    .collections(vec![
+        Collection::new("images")
+            .single_file()
+            .accepts_mime_types(["image/*"])
+            .fallback_url("https://example.com/placeholder.jpg"),
+    ])
+    .build();
 ```
 
-Register a set with `with_collections`, or one collection with `with_collection`, which replaces any earlier rules for that name. A collection you never register behaves exactly as before: any file, any MIME type, and no fallback URL.
+Register a set with `collections`, or one collection with `collection`, which replaces any earlier rules for that name. A collection you never register behaves exactly as before: any file, any MIME type, and no fallback URL.
 
 Each rule does one thing:
 
@@ -408,11 +447,11 @@ Each rule does one thing:
 
 For the post's `images` collection above, uploading a second hero image stores the new file first, then removes the old media best-effort. A failure to remove the old media is logged, not fatal, so the new upload still succeeds. An upload with a non-image MIME type is rejected before anything is stored. A collection with an empty allow-list accepts every MIME type, including an unknown one, while a collection with a non-empty allow-list rejects an unknown MIME type.
 
-Read the fallback URL back with `fallback_url`, or take the first media's URL with the fallback built in:
+Read the fallback URL back from `MediaUrls`, or take the first media's URL with the fallback built in:
 
 ```rust
-let fallback = library.fallback_url("images");
-let url = library.url_or_fallback("post", post_id, "images").await?;
+let fallback = library.urls().fallback("images");
+let url = library.media("post", post_id, "images").url_or_fallback().await?;
 ```
 
 `url_or_fallback` returns the first media's URL when the post has media in the collection, the fallback URL when it has none, and `None` when there is neither. It returns the original's URL, never a conversion's URL.
@@ -423,35 +462,32 @@ Custom properties are arbitrary JSON metadata on a media row, such as alt text o
 
 ```rust
 let media = library
-    .add_media_with_properties(
-        "post",
-        post_id,
-        "images",
-        "hero",
-        "hero.jpg",
-        &bytes,
-        Some("image/jpeg"),
-        serde_json::json!({"alt": "The post hero image", "credit": "Ada"}),
-    )
+    .adder("post", post_id)
+    .collection("images")
+    .file_name("hero.jpg")
+    .mime_type("image/jpeg")
+    .custom_properties(serde_json::json!({"alt": "The post hero image", "credit": "Ada"}))
+    .add_bytes(&bytes)
     .await?;
 ```
 
-`add_media_with_properties` is identical to `add_media` except for the extra properties argument. The 7-argument `add_media` signature is unchanged. Read one property back with the `Media` helper:
+Set the whole document with `custom_properties`, or merge one key at a time with `property(key, value)`. The document is capped at 64 KiB of JSON. The flat `add_media_with_properties` call remains as a deprecated shim. Read one property back with the `Media` helper:
 
 ```rust
 let alt = media.custom_property("alt").and_then(|value| value.as_str());
 ```
 
-`custom_property` returns `None` when the key is absent, or when the stored properties are not a JSON object. Replace the whole properties object with `set_custom_properties`, or merge one key into it with `update_custom_property`:
+`custom_property` returns `None` when the key is absent, or when the stored properties are not a JSON object. Replace the whole properties object with the editor's `set_custom_properties`, or merge one key into it with `update_custom_property`:
 
 ```rust
 library
+    .editor()
     .update_custom_property(media.id, "alt", serde_json::json!("A new caption"))
     .await?;
-library.set_custom_properties(media.id, None).await?;
+library.editor().set_custom_properties(media.id, None).await?;
 ```
 
-`update_custom_property` merges into the existing JSON object, and it replaces a non-object value with an object holding just the new key. Both methods return whether a row was updated, and both bump `updated_at`.
+`update_custom_property` merges into the existing JSON object, and it replaces a non-object value with an object holding just the new key. Both methods return whether a row was updated, and both bump `updated_at`. A property key is capped at 255 characters, and concurrent updates to different keys are last-writer-wins.
 
 ## UUIDs
 
@@ -459,42 +495,45 @@ Every media row gets a UUID v4 on insert, stored in the nullable `uuid` column. 
 
 ```rust
 let uuid = media.uuid.as_deref();
-let found = library.find_by_uuid(uuid.unwrap()).await?;
+let found = library.editor().find_by_uuid(uuid.unwrap()).await?;
 ```
 
 `find_by_uuid` looks a row up by its UUID and returns `None` when no row matches. Rows created before the 2026-12-06 migration keep `uuid` as `None`, and they read back fine. There is no backfill for those rows, so old media stays addressable by id only. New rows always get a UUID, and the column is indexed.
 
 ## Ordering
 
-Order a model's media in a collection with `set_order` and `reorder` in `src/library.rs`. Both methods bump `updated_at`.
+Order a model's media in a collection with the editor's `set_order` and the query's `reorder`. Both methods bump `updated_at`.
 
 ```rust
-library.set_order(media.id, 2).await?;
+library.editor().set_order(media.id, 2).await?;
 
-let updated = library.reorder("post", post_id, "images", &[second_id, first_id]).await?;
+let updated = library.media("post", post_id, "images").reorder(&[second_id, first_id]).await?;
 ```
 
-`set_order` sets one media's `order_column` and returns whether a row was updated. `reorder` takes the media ids in the new order, with position 0 first, and it writes each id's position into `order_column`. Ids that do not belong to this model and collection are ignored, and the method returns how many rows were updated.
+`set_order` sets one media's `order_column` and returns whether a row was updated. `reorder` takes the media ids in the new order, with position 0 first, and it writes each id's position into `order_column` in one transaction. Ids that do not belong to this model and collection are ignored, duplicate ids keep their first position, at most 10000 ids are accepted, and the method returns how many rows were updated.
 
-`media_for` returns rows ordered by `order_column`, then by id, so the order you set is the order you read back. A fresh row starts at `order_column` 0, which keeps insertion order until you reorder.
+Listing returns rows ordered by `order_column`, then by id, so the order you set is the order you read back. A fresh row starts at `order_column` 0, which keeps insertion order until you reorder.
 
 ## Adding from a URL, Base64, or Disk
 
-Three methods in `src/library.rs` attach a file from somewhere other than bytes you already hold. Each one runs the same MIME sniffing and size limits as `add_media`.
+Three adder finishes attach a file from somewhere other than bytes you already hold, and `add_string` attaches text directly. Each one runs the same MIME sniffing and size limits as `add_bytes`, and custom properties set on the adder apply to every source. The flat `add_media_from_url`, `add_media_from_base64`, and `add_media_from_disk` methods remain as deprecated shims.
 
 ### From a URL
 
-Fetch a remote file with `add_media_from_url`. The fetching and its guard live in `src/download.rs`.
+Fetch a remote file with `add_from_url`. The fetching and its guard live in `src/download.rs`.
 
 ```rust
 let media = library
-    .add_media_from_url("post", post_id, "images", "hero", "https://example.com/hero.jpg")
+    .adder("post", post_id)
+    .collection("images")
+    .name("hero")
+    .add_from_url("https://example.com/hero.jpg")
     .await?;
 ```
 
 The file name comes from the URL path, and an extension is added from the MIME type when the path has none. The MIME type comes from the response `Content-Type`, and it is verified against the bytes exactly as in `add_media`. Non-2xx responses are rejected, the download is capped at `MEDIA_MAX_FILE_BYTES`, and the request times out after 10 seconds, with 30 seconds total including redirects.
 
-Only `http` and `https` URLs are accepted. The host must resolve to public addresses only, so loopback, RFC-1918, link-local, and cloud-metadata addresses are rejected before any connection is attempted, and every redirect hop is re-checked with the same guard. Unresolvable names fail closed.
+Only `http` and `https` URLs are accepted, including when private hosts are allowed. The host must resolve to public addresses only, so loopback, RFC-1918, link-local, CGNAT, documentation, NAT64-embedded, 6to4-embedded, and cloud-metadata addresses are rejected before any connection is attempted, and every redirect hop is re-checked with the same guard. Unresolvable names fail closed. Error messages name the origin only, never credentials or a signed query string from the URL.
 
 > [!WARNING]
 > DNS is resolved twice, once for the guard and once by the HTTP client, so a rebinding between the check and the fetch is theoretically possible. The guard raises the bar the same way the crawler's guard does, but it does not close the TOCTOU window. Only fetch URLs your app trusts, and never let an untrusted caller choose the URL without your own allow-list on top.
@@ -502,34 +541,42 @@ Only `http` and `https` URLs are accepted. The host must resolve to public addre
 Allow private hosts explicitly when you need them, for a trusted intranet source or for tests against a local server:
 
 ```rust
-let library = MediaLibrary::new(&config).with_url_fetch_allow_private_hosts(true);
+let library = MediaLibrary::builder(&config).allow_private_url_hosts(true).build();
 ```
 
 The opt-in disables the guard for every fetch on that library, so keep it off in production unless the source is trusted.
 
 ### From Base64
 
-Attach base64 data with `add_media_from_base64`, in `src/library.rs`.
+Attach base64 data with `add_from_base64`.
 
 ```rust
 let media = library
-    .add_media_from_base64("post", post_id, "images", "hero", "hero.png", &data, Some("image/png"))
+    .adder("post", post_id)
+    .collection("images")
+    .file_name("hero.png")
+    .mime_type("image/png")
+    .add_from_base64(&data)
     .await?;
 ```
 
-The data may be raw base64, or a data URI such as `data:image/png;base64,...`. The MIME type in the URI wins over the `mime_type` argument when both are given. Whitespace in the payload is ignored, and invalid base64 is rejected.
+The data may be raw base64, or a data URI such as `data:image/png;base64,...`. The MIME type in the URI wins over the adder's when both are given. Whitespace in the payload is ignored, invalid base64 is rejected, and a payload that cannot decode under the size cap is rejected before decoding, so its decoded form is never allocated.
 
 ### From Disk
 
-Attach a file already on disk with `add_media_from_disk`, in `src/library.rs`.
+Attach a file already on disk with `add_from_disk`.
 
 ```rust
 let media = library
-    .add_media_from_disk("post", post_id, "images", "hero", std::path::Path::new("/tmp/hero.jpg"), Some("image/jpeg"))
+    .adder("post", post_id)
+    .collection("images")
+    .name("hero")
+    .mime_type("image/jpeg")
+    .add_from_disk(std::path::Path::new("/tmp/hero.jpg"))
     .await?;
 ```
 
-The file name comes from the path, and the bytes go through the same MIME sniffing and size limits as `add_media`. The path is a trusted path supplied by the application, not user input, so never pass a user-supplied path straight through.
+The file name comes from the path unless the adder sets one, and the bytes go through the same MIME sniffing and size limits as `add_bytes`. The size cap is applied during the read, so an oversized file is rejected instead of being loaded into memory first. The path is a trusted path supplied by the application, not user input, so never pass a user-supplied path straight through.
 
 ## Events
 
@@ -561,15 +608,26 @@ Dispatch is best-effort. A listener failure is logged and the media operation co
 
 ## Clearing by Collection
 
-Delete every media of one model in one collection with `clear_collection` in `src/library.rs`.
+Delete every media of one model in one collection with the query's `clear` in `src/query.rs`.
 
 ```rust
-let removed = library.clear_collection("post", post_id, "images").await?;
+let removed = library.media("post", post_id, "images").clear().await?;
 ```
 
 The method returns the number of rows removed. It sweeps the collection by id cursor in pages of 500, so it never loads the rows in one query. Files are removed before their rows, and each deletion fires a `MediaDeleted` event. Only the directories of rows in that collection are removed. Other collections of the same post are untouched, and unrelated files in the disk root are left alone.
 
-Clearing a collection that is already empty removes nothing and returns 0. To delete everything, use `clear_all` or the `media:clear` command, covered in [Commands](#commands).
+Clearing a collection that is already empty removes nothing and returns 0. To delete everything, use `library.editor().clear_all()` or the `media:clear` command, covered in [Commands](#commands). Both fire a `MediaDeleted` event per row removed.
+
+## Copying and Moving
+
+Copy or move a media to another model or collection with the editor in `src/editor.rs`, like upstream's `copyMedia` and `moveMedia`.
+
+```rust
+let copy = library.editor().copy_to(media.id, "page", 9, "images").await?;
+let moved = library.editor().move_to(media.id, "post", post_id, "archive").await?;
+```
+
+A copy is a new row with a new UUID. Its name, file name, MIME type, and custom properties carry over, and its conversions are generated fresh under the target collection's rules. A move keeps the row's id and UUID, and when the target collection lives on a different disk root the files move with it. Both return `None` when the source media does not exist, and both honour the target collection's accepted MIME types and single-file rule.
 
 ## Custom Generators
 
@@ -577,9 +635,9 @@ Three traits in `src/generators.rs` control how files are named, laid out, and s
 
 | Trait | Builder | Default behaviour |
 |---|---|---|
-| `UrlGenerator` | `with_url_generator` | `<prefix>/<id>/<file>`, and `<prefix>/<id>/conversions/<file>` for conversions |
-| `PathGenerator` | `with_path_generator` | `<root>/<id>/` for the original, `<root>/<id>/conversions/` for conversions |
-| `FileNameGenerator` | `with_file_name_generator` | The stored file name for the original, `{conversion}-{stem}.{ext}` for conversions |
+| `UrlGenerator` | `url_generator` | `<prefix>/<id>/<file>`, and `<prefix>/<id>/conversions/<file>` for conversions |
+| `PathGenerator` | `path_generator` | `<root>/<id>/` for the original, `<root>/<id>/conversions/` for conversions |
+| `FileNameGenerator` | `file_name_generator` | The stored file name for the original, `{conversion}-{stem}.{ext}` for conversions |
 
 The crate ships a `Default*` implementation of each trait, and the defaults reproduce the historical layout exactly. A custom implementation must be `Send + Sync`, and the builder takes ownership of it.
 
@@ -598,7 +656,7 @@ impl UrlGenerator for CdnUrlGenerator {
     }
 }
 
-let library = MediaLibrary::new(&config).with_url_generator(CdnUrlGenerator);
+let library = MediaLibrary::builder(&config).url_generator(CdnUrlGenerator).build();
 ```
 
 The URL generator does not percent-encode the file name itself. The default generator percent-encodes it, so a custom generator that builds URLs from the raw file name must encode it when the name can hold spaces or `?` and `#`.
@@ -623,10 +681,10 @@ impl PathGenerator for NestedPathGenerator {
     }
 }
 
-let library = MediaLibrary::new(&config).with_path_generator(NestedPathGenerator);
+let library = MediaLibrary::builder(&config).path_generator(NestedPathGenerator).build();
 ```
 
-Custom paths must stay under their disk root. The library refuses a media directory that escapes the root, so a generator that returns an absolute path or a path with `..` segments fails the operation instead of writing outside the disk.
+Custom paths must stay under their disk root. The library refuses a media directory that escapes the root on write, read, move, and delete, so a generator that returns an absolute path or a path with `..` segments fails the operation instead of writing or deleting outside the disk. A file-name generator returns a file name, not a path: its output is sanitized to one segment before it is joined onto a directory.
 
 ### File-Name Generator
 
@@ -652,7 +710,7 @@ impl FileNameGenerator for PrefixedFileNameGenerator {
     }
 }
 
-let library = MediaLibrary::new(&config).with_file_name_generator(PrefixedFileNameGenerator);
+let library = MediaLibrary::builder(&config).file_name_generator(PrefixedFileNameGenerator).build();
 ```
 
 The file-name generator also names the stored original, so a custom generator changes the on-disk name of every file it attaches. The database keeps the sanitized input name, and `read` and `url` resolve the stored name through the generator.
@@ -662,14 +720,12 @@ The file-name generator also names the stored original, so a custom generator ch
 Conversions can differ per model type and per collection. The registration and the precedence live in `src/library.rs`, and the per-conversion filter lives in `src/media.rs`.
 
 ```rust
-let library = MediaLibrary::new(&config).with_conversions_for(
-    "post",
-    "images",
-    vec![Conversion::new("banner", 1200, 400)],
-);
+let library = MediaLibrary::builder(&config)
+    .conversions_for("post", "images", vec![Conversion::new("banner", 1200, 400)])
+    .build();
 ```
 
-`with_conversions_for` registers a conversion set for one model type and collection, and it replaces the global set for that pair entirely. `conversions_for` returns the set that applies to a model and collection, in this precedence:
+`conversions_for` on the builder registers a conversion set for one model type and collection, and it replaces the global set for that pair entirely. `conversions_for` returns the set that applies to a model and collection, in this precedence:
 
 1. An exact `(model_type, collection)` registration wins entirely.
 2. Otherwise the global conversions whose collection list is empty or contains the collection.
@@ -681,17 +737,17 @@ let conversions = vec![
     Conversion::new("thumb", 150, 150),
     Conversion::new("banner", 1200, 400).perform_on_collections(["images"]),
 ];
-let library = MediaLibrary::new(&config).with_conversions(conversions);
+let library = MediaLibrary::builder(&config).conversions(conversions).build();
 ```
 
 Here `thumb` runs for every collection, and `banner` runs only for `images`. `url` and `read` resolve conversion names through the same applicable set, so a per-collection conversion's format-aware extension works in its URLs too.
 
 ## Image Optimizer Hook
 
-Pass a hook with `with_image_optimizer` in `src/library.rs` to optimize every generated conversion and every responsive variant. The hook takes bytes in and returns optimized bytes out, and it runs after generation and before the bytes are written to disk. It never touches the stored original.
+Pass a hook with `image_optimizer` on the builder to optimize every generated conversion and every responsive variant. The hook takes bytes in and returns optimized bytes out, and it runs after generation and before the bytes are written to disk. It never touches the stored original.
 
 ```rust
-let library = MediaLibrary::new(&config).with_image_optimizer(|bytes| bytes.to_vec());
+let library = MediaLibrary::builder(&config).image_optimizer(|bytes| bytes.to_vec()).build();
 ```
 
 The hook is a plain closure, and the crate takes no dependency on any optimizer package. Wire the workspace's `rupirate-image-optimizer` crate into it from your application. That crate's `OptimizerChain::optimize` works on a file path, not on bytes, so the closure must round-trip through a temp file. It also picks its tool by file extension, while the hook receives bytes only, so the closure must detect the format itself first:
@@ -712,9 +768,11 @@ fn extension_for(bytes: &[u8]) -> &'static str {
 }
 
 let chain = OptimizerChain::new();
-let library = MediaLibrary::new(&config).with_image_optimizer(move |bytes| {
+let counter = std::sync::atomic::AtomicU64::new(0);
+let library = MediaLibrary::builder(&config).image_optimizer(move |bytes| {
+    let n = counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let path = std::env::temp_dir().join(format!(
-        "medialibrary-optimize-{}.{}",
+        "medialibrary-optimize-{}-{n}.{}",
         std::process::id(),
         extension_for(bytes)
     ));
@@ -725,7 +783,7 @@ let library = MediaLibrary::new(&config).with_image_optimizer(move |bytes| {
         Ok(_) => std::fs::read(&path).unwrap_or_else(|_| bytes.to_vec()),
         Err(_) => bytes.to_vec(),
     }
-});
+}).build();
 ```
 
 `OptimizerChain::new` resolves the optimizer binaries (`jpegoptim`, `pngquant`, `gifsicle`, `svgo`) from `PATH`. A tool that is not installed is skipped and the bytes pass through unchanged, so the hook never fails an attach for a missing binary. Return the original bytes whenever optimization fails, and use a unique temp file per call when conversions run concurrently.
@@ -765,11 +823,11 @@ Configuration lives in `src/config.rs` as `MediaLibraryConfig`, read from the en
 | `MEDIA_URL_PREFIX` | `/storage/media` | URL prefix media files are served from |
 | `MEDIA_DISK` | `local` | Disk name recorded on each media row |
 | `MEDIA_MAX_FILE_BYTES` | `20971520` | Maximum accepted upload size in bytes |
-| `MEDIA_LIST_LIMIT` | `1000` | Maximum rows `media_for` returns in one call |
+| `MEDIA_LIST_LIMIT` | `1000` | Maximum rows a collection listing returns in one call |
 
 A relative `MEDIA_DISK_ROOT` resolves against the application base path when the provider builds the library. A library built directly with `MediaLibrary::new` keeps the path verbatim, so it is relative to the process working directory instead. Absolute roots are used as-is in both cases.
 
-Every behaviour added in 0.2.0 is a builder method on `MediaLibrary`, `Conversion`, or `Collection`, not an env var. No new env vars were added in 0.2.0.
+Behaviour beyond the env vars is configured on `MediaLibraryBuilder`, `Conversion`, or `Collection`, not through env vars.
 
 ## Limitations
 
@@ -780,7 +838,8 @@ Every behaviour added in 0.2.0 is a builder method on `MediaLibrary`, `Conversio
 - The SSRF guard resolves DNS twice, once for the guard and once by the HTTP client, so a rebinding between the check and the fetch is theoretically possible.
 - Symlink checks on read are check-then-use. A local attacker able to swap a path between the check and the read already has filesystem write access.
 - Rows created before the 2026-12-06 migration keep `uuid` as `None`. There is no backfill, so old media stays addressable by id only.
-- Conversion decoding rejects images larger than 8192 pixels on a side or expanding past 64 MiB in memory.
+- Conversion decoding rejects images larger than 8192 pixels on a side or expanding past 64 MiB in memory. Conversion dimensions and effect sigmas are clamped to the same spirit, and custom properties are capped at 64 KiB of JSON.
+- `read` returns the whole file as bytes. There is no streaming read, so serve large originals from `files().original_path(...)` instead of loading them.
 
 ## License
 
