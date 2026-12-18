@@ -1,0 +1,27 @@
+[package]
+name = "rupirate-horizon"
+# Final deprecation release only. Not a workspace member; the empty
+# [workspace] table keeps it standalone inside the rupirate checkout
+# so it can be published on its own. Publish order: the survivor
+# crate first, then this release, then facade 0.5.0.
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/SaadMajeed565/rupirate"
+description = "Deprecated: queue monitoring merged into rupirate-pulse 0.2 as its queues feature. This crate only re-exports it."
+keywords = ["queues", "monitoring", "deprecated"]
+include = [
+    "src/**/*",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+]
+
+[workspace]
+
+[lib]
+name = "rupirate_horizon"
+path = "src/lib.rs"
+
+[dependencies]
+rupirate-pulse = { version = "0.2", path = "../../rupirate-pulse", default-features = false, features = ["queues"] }

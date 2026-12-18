@@ -1,0 +1,27 @@
+[package]
+name = "rupirate-og-image"
+# Final deprecation release only. Not a workspace member; the empty
+# [workspace] table keeps it standalone inside the rupirate checkout
+# so it can be published on its own. Publish order: the survivor
+# crate first, then this release, then facade 0.5.0.
+version = "0.4.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/SaadMajeed565/rupirate"
+description = "Deprecated: Open Graph images merged into rupirate-image 0.5 as its og feature. This crate only re-exports it."
+keywords = ["image", "opengraph", "deprecated"]
+include = [
+    "src/**/*",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+]
+
+[workspace]
+
+[lib]
+name = "rupirate_og_image"
+path = "src/lib.rs"
+
+[dependencies]
+rupirate-image = { version = "0.5", path = "../../rupirate-image", default-features = false, features = ["og", "laravel"] }

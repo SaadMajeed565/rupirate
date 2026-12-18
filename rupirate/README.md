@@ -45,10 +45,9 @@ not started; the user picks the order):
 - **rupirate-excel** — spreadsheet import/export (maatwebsite/excel)
 - **rupirate-passport** — full OAuth2 server (laravel/passport)
 - **rupirate-cashier** — Stripe/Paddle subscriptions (laravel/cashier)
-- **rupirate-image** — image manipulation (intervention/image; Spatie Image already ported — differentiate or contribute there)
+- **rupirate-image** — fluent image manipulation, framework-free core with an opt-in Laravel Rust provider (intervention/image and Spatie Image shapes in one crate)
 - **rupirate-scramble** — auto OpenAPI docs (dedoc/scramble)
 - **rupirate-tenancy** — multi-tenancy (stancl/tenancy)
-- **rupirate-dompdf** — PDF from HTML, no browser (barryvdh/laravel-dompdf)
 - **rupirate-settings** — typed DB-backed settings (spatie/laravel-settings)
 - **rupirate-sanctum** — API-token auth (laravel/sanctum; check Laravel Rust's built-in auth first)
 
@@ -62,19 +61,16 @@ Laravel Rust family:
 - **rupirate-analytics** — analytics (Spatie Analytics)
 - **rupirate-backup** — app + DB backup (Spatie Backup)
 - **rupirate-feed** — RSS/Atom/JSON feeds (Spatie Feed)
-- **rupirate-honeypot** — spam protection (Spatie Honeypot)
-- **rupirate-mailcoach-mailer** — transactional mail (Spatie Mailcoach Mailer)
 - **rupirate-mailcoach-sdk** — Mailcoach API client (Spatie Mailcoach SDK)
-- **rupirate-og-image** — Open Graph images (Spatie OG Image)
-- **rupirate-pdf** — PDF via Chrome/Browsershot (Spatie PDF)
+- **rupirate-pdf** — PDF from HTML via Chrome or printpdf engine features (Spatie PDF + barryvdh/laravel-dompdf, merged)
 - **rupirate-response-cache** — full-page response cache (Spatie Response Cache)
 - **rupirate-site-search** — site search (Spatie Site Search)
 - **rupirate-sitemap** — XML sitemaps (Spatie Sitemap)
 - **rupirate-suspicious-login** — suspicious-login detection (Spatie Suspicious Login)
 
 Framework-agnostic Rust crates (plain Rust libraries, not Laravel packages):
-- **rupirate-browsershot**, **rupirate-crawler**, **rupirate-db-dumper**, **rupirate-holidays**, **rupirate-image-optimizer**, **rupirate-opening-hours**, **rupirate-pdf-to-text**, **rupirate-period**, **rupirate-robots-txt**, **rupirate-simple-excel**, **rupirate-spreadsheet-ods**, **rupirate-ssl-certificate**
-- **rupirate-spatie-image** — image manipulation (Spatie Image; named this way because `rupirate-image` is already the Intervention Image plan above)
+- **rupirate-browsershot**, **rupirate-crawler**, **rupirate-db-dumper**, **rupirate-holidays**, **rupirate-opening-hours**, **rupirate-pdf-to-text**, **rupirate-period**, **rupirate-robots-txt**, **rupirate-ssl-certificate**
+- One package for one purpose (unified-merge program, facade 0.5.0): 57 packages + facade. The 11 merged-away crates (socialite-providers, mailcoach-mailer, spreadsheet-ods, webhook-client, webhook-server, dompdf, horizon, honeypot, translatable, image-optimizer, og-image) live under `deprecation/` as final deprecation releases, not workspace members; yank after the ~90-day grace window on the user's word.
 
 ## Rules (from the Laravel Rust docs)
 

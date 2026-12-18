@@ -175,3 +175,17 @@ added: the build uses only `laravel-rust`, `serde`, `serde_json`, and
 - Events were proven with listeners in the test harness only.
 - NOT published to crates.io and NOT pushed to GitHub in this task,
   per the program plan (one GitHub snapshot push at the very end).
+
+## Phase A finisher pass, 0.2.2 (2026-12-15, local only)
+
+Partial work re-audited and finished: `Settings::from_store` /
+`try_new` / `with_cache`, Redis store behind the `redis` feature
+(facade `settings-redis`), key/value caps, validate-before-write
+batches, group-migrator parity, migrator encrypted-value refusal,
+cache generation recheck. Finisher fixes: the partial tree did not
+compile (DynStore ambiguity and lifetimes, cache guard across an
+await); live Redis test made opt-in. Tests: 27 unit + 17 package +
+8 doc, plus the redis-feature suite (live test no-op without
+`SETTINGS_TEST_REDIS_URL`), green in an isolated copy; facade
+features compile. Redis never tested live. Not published, not
+pushed, no commit.

@@ -1,0 +1,36 @@
+[package]
+name = "rupirate-spatie-image"
+# Deprecation release only: this crate is a re-export shim over
+# `rupirate-image` 0.4, which merged the Spatie-style
+# image-manipulation API into its one `Image` type. It is not a
+# workspace member; the empty [workspace] table below keeps it
+# standalone inside the rupirate checkout so it can be published on
+# its own.
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/SaadMajeed565/rupirate"
+description = "Deprecated: Spatie-style image manipulation moved to rupirate-image 0.4. This crate only re-exports it."
+keywords = ["image", "resize", "watermark", "deprecated"]
+# What ships in the published crate.
+include = [
+    "src/**/*",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+]
+
+[workspace]
+
+[lib]
+name = "rupirate_spatie_image"
+path = "src/lib.rs"
+
+[dependencies]
+# No `laravel` feature: a plain rupirate-image install is
+# framework-free, like this crate always was. The pin stays on
+# image 0.4: 0.5 unified the vocabulary, so re-exporting it would
+# just re-export the breakage. No new release is prepared for this
+# crate; it goes straight to yank after the grace window. No path:
+# the local image is 0.5.0 now, so this resolves from crates.io.
+rupirate-image = { version = "0.4", default-features = false }

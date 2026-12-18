@@ -6,9 +6,10 @@
 # see `cargo license`) is permissive; there is no GPL/AGPL anywhere.
 # Only the OR-alternatives below are copyleft-adjacent, and each has a
 # permissive choice alongside it:
-# - MPL-2.0 reaches the tree only via printpdf/kuchiki -> rupirate-dompdf.
-#   It is compatible with MIT distribution, but that crate's README must
-#   carry a third-party-licence disclosure note (see QA-REPORT §6).
+# - MPL-2.0 reached the tree only via printpdf/kuchiki -> rupirate-dompdf;
+#   kuchiki left the tree with printpdf 0.13 (2026-12-15), so the entry
+#   below may now warn as unused-allowed. It stays until a licenses run
+#   confirms nothing else uses it.
 # - LGPL-2.1-or-later appears only as one arm of an
 #   "Apache-2.0 OR LGPL-2.1-or-later OR MIT" choice; the MIT/Apache-2.0
 #   arm always satisfies the requirement.
@@ -18,18 +19,32 @@
 # checked it is compatible with MIT distribution.
 #
 # Phase 0.5 W2 (2026-12-03): strengthened beyond licenses. The advisories
-# section is explicit (was implicit defaults) and NO advisory is ignored:
-# `cargo deny check` currently FAILS on three open advisories (see below)
-# and that failure is the signal, not noise — do not silence it with an
-# ignore entry. Fix the crates instead:
-# - RUSTSEC-2026-0628 (calamine 0.38.0, high DoS) — fix: upgrade to
-#   calamine >= 0.39.0 (rupirate-excel, rupirate-simple-excel).
-# - RUSTSEC-2026-0187 (lopdf 0.35.0, high stack overflow) — fix: upgrade
-#   to lopdf >= 0.42.0, via printpdf (rupirate-dompdf). No fixed printpdf
-#   release may exist yet; check before upgrading.
-# - RUSTSEC-2026-0543 (chrono 0.4.45, unmaintained, no fix available) —
-#   fix: migrate off chrono (deferred follow-up from Phase 0.5).
-# Until those land, `cargo deny check` and the CI deny step stay red.
+# section is explicit (was implicit defaults) and NO advisory is ignored.
+# Phase A (2026-12-15) cleared every vulnerability by upgrade, not by
+# ignore: calamine 0.38 -> 0.40 (RUSTSEC-2026-0628, rupirate-excel +
+# rupirate-excel including its simple module), printpdf 0.8 -> 0.13 moving lopdf 0.35 -> 0.47
+# (RUSTSEC-2026-0187, rupirate-dompdf; rupirate-pdf-to-text already had
+# lopdf 0.42), dev-dependency zip 2 -> 9 (six zip advisories,
+# rupirate-excel), rsa -> 0.10 (RUSTSEC-2023-0071, rupirate-passport).
+# `cargo audit` was green at that point (0 vulnerabilities, 15 allowed
+# warnings). It is NOT green now: re-run 2026-12-17 found 1 vulnerability,
+# RUSTSEC-2025-0132 (maxminddb 0.24.0 via rupirate-geoip, fixed in
+# maxminddb >= 0.27), plus 15 allowed warnings. That vulnerability is
+# deliberately NOT ignored here; it needs a geoip dependency upgrade,
+# and until then `cargo deny check advisories` and `cargo audit` stay
+# red on it alone (see PRE-SHIP-CHRONO-CASHIER-SHIPPLAN.md).
+#
+# Pre-ship hardening (2026-12-17) supersedes the earlier "do not silence
+# chrono" stance for exactly two advisories: RUSTSEC-2026-0543 (chrono
+# 0.4.45) and RUSTSEC-2026-0555 (chrono-tz 0.10.4), both unmaintained,
+# no fixed upgrade exists. The narrow ignores below carry the reason
+# and a review date of 2027-03-17. Migrating is breaking for the
+# consumers whose public API exposes chrono types (rupirate-period,
+# rupirate-holidays, rupirate-opening-hours), so it is a coordinated
+# post-ship release, not a pre-ship patch. On or before 2027-03-17 the
+# migration must be scheduled or these ignores re-approved with a new
+# date; they must not become permanent by inertia. No other advisory
+# is ignored.
 
 [advisories]
 # Any vulnerability / unsoundness / unmaintained crate fails the check.
@@ -42,17 +57,29 @@
 # unmaintained/unsound crates with no fixed upgrade available (kuchiki,
 # paste, proc-macro-error, fxhash, ttf-parser x2, rustybuzz, rand 0.7.3
 # unsound) — unactionable noise that would keep CI red forever. The
-# "workspace" scope still catches the actionable one: chrono 0.4.45
-# (direct dep of 7 crates) is unmaintained, and its migration is the
-# deferred follow-up. Vulnerabilities are still checked for ALL crates
-# regardless of this scope (calamine + lopdf below are transitive).
+# "workspace" scope still catches direct unmaintained/unsound deps.
+# Verified from manifests 2026-12-17: chrono 0.4 is a direct dep of
+# 6 crates (rupirate-analytics, rupirate-backup, rupirate-feed,
+# rupirate-holidays, rupirate-opening-hours, rupirate-period) and
+# chrono-tz 0.10 of 1 (rupirate-opening-hours). A 7th workspace crate,
+# rupirate-pdf-to-text, reaches chrono only transitively via lopdf.
+# Vulnerabilities are still checked for ALL crates regardless of scope.
 unmaintained = "workspace"
 unsound = "workspace"
 # Notices and yanked crates warn only: yanked is warn because a yanked
 # transitive dep we cannot bump yet must not block unrelated work, and
 # notices are informational by definition.
 yanked = "warn"
-# Deliberately no `ignore` entries (see header).
+# Exactly two ignores, both unmaintained (not vulnerabilities), both
+# with no fixed upgrade. Review by 2027-03-17: schedule the chrono
+# migration (breaking for period/holidays/opening-hours public API)
+# or re-approve with a new date. See header and
+# PRE-SHIP-CHRONO-CASHIER-SHIPPLAN.md. Do not add further ignores
+# without the same reason-plus-review-date treatment.
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.45 unmaintained, no fixed upgrade; direct dep of analytics/backup/feed/holidays/opening-hours/period; migration is breaking (public chrono types) and deferred post-ship; review by 2027-03-17" },
+    { id = "RUSTSEC-2026-0555", reason = "chrono-tz 0.10.4 unmaintained, no fixed upgrade; direct dep of opening-hours only; migrates with chrono; review by 2027-03-17" },
+]
 
 [bans]
 # Duplicate versions of the same crate warn (55 warnings at present, all

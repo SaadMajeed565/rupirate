@@ -1,66 +1,107 @@
-# rupirate-spatie-image — Completion Report
+# rupirate-spatie-image — completion report (Phase A batch D, 2026-12-15)
 
-Date: 2026-12-08. Package #16 in the Phase 2 publish program.
-Upstream: Spatie `spatie/image` v3. Version: 0.1.0 (first publish).
-Local commit: see the commit SHA at the end of this report.
+Version 0.1.5 -> 0.2.0 (local only, not published/pushed). Facade
+constraint updated 0.1 -> 0.2 in `rupirate/Cargo.toml`. Partial work
+from two earlier attempts was found in the tree, re-read line by
+line, verified, and completed; it was not trusted blind.
 
-## Verdict
+## API before/after
 
-- Production ready: YES. 56 tests pass, 0 failures; clippy 0 warnings; `cargo fmt --check` clean; `cargo publish --dry-run` passes; testbed builds with `cargo check`.
-- Rich featured: YES. Every upstream v3 manipulation is built except the five documented as genuinely blocked or belonging elsewhere (arbitrary-angle rotation, text, optimize, AVIF, animated frames). See the features report.
-- Clean docs: YES. README is 89 lines (spec: 80-150), DOCUMENTATION.md is 580 lines in the Laravel-docs style, 0 em-dashes, 0 testbed mentions, install snippets say 0.1.0, and every code example was checked against the real API.
+- Before: one 2145-line `src/lib.rs` god-file; identical
+  `CropPosition` and `AlignPosition` enums; encode failures
+  flattened into `InvalidArgument` strings; `DOCUMENTATION.md`
+  missing from the publish include list.
+- After: concept modules (`core`, `transform`, `effects`,
+  `watermark`, `encode`, `format`, `position`, `error`, `limits`,
+  `orientation`), no public path moved. One `Position` concept
+  (`CropPosition`/`AlignPosition` deprecated aliases), `Orientation`,
+  `Fit`/`Position`/`BorderType`/`Format` Display+FromStr,
+  `Format::quality`/`with_quality`/`Default`, `Limits::new` +
+  `with_max_*` builders, `WatermarkOptions::width`/`height`
+  builders. New operations: `rotate_by`, `hue`, `saturation`,
+  `opacity`, `flatten`, `trim`, `fill`, `draw_rectangle`,
+  `draw_circle`, `draw_line`, `draw_pixel`, `data_uri`,
+  `base64_raw`, `try_new`, `try_solid`, `aspect_ratio`,
+  `is_landscape`/`is_portrait`/`is_square`, `jpeg_quality`,
+  `output_format`, `background_color`, `inner`, `orient`,
+  `orientation_of`, `source_path`, `save_in_place`. Every public
+  transform/effect/watermark method now has a doc comment.
+- Breaking: `ImageError` is `#[non_exhaustive]` and encode failures
+  are the new `ImageError::Encoding { source }`; a zero-sided
+  `crop` is now an `InvalidArgument` error; a `Limits` cap of `0`
+  means no cap everywhere (previously a hand-built `0` rejected
+  everything or clamped to 1), so `Limits::no_limits()` holds
+  zeroes. Deprecated aliases keep the old type names working.
 
-## What the crate was
+## Defects fixed
 
-A 13-operation thin wrapper: load, from_bytes, resize (stretch), width_to, height_to, fit (Max only), strict crop, blur, grayscale, quarter-turn rotate, flips, brightness, contrast, x/y watermark, save by extension. No limits, no EXIF, no TIFF/ICO, no pixelate/sepia/border/pad/focal/dpr, no format or base64 API, no docs beyond a 40-line README, no DOCUMENTATION.md, no CHANGELOG content beyond "Initial release".
+- Cover/focal intermediate allocation: `Fit::Crop` and
+  `focal_crop` upscaled the whole image before cropping (a wide
+  strip to a square allocated far more than source or target).
+  They now crop the source first and resize the crop.
+- `load_unlimited` trusted the file extension (`image::open`);
+  it now sniffs content like `load`.
+- Pixel cap bypass when a header could not be read or understated
+  the size: decoded size is checked again after decoding.
+- Watermark width-only/height-only resize computed the other side
+  without clamping; both sides are clamped now.
+- `Format::detect` false positives: the `image` crate's guesser
+  trusts the two-byte BMP magic, so text starting with `BM`
+  detected as BMP (proved by a failing test in this pass). BMP
+  detection now validates reserved bytes, DIB header size, and
+  data offset.
+- `Limits::clamp_dimensions` denial of service: the pixel-cap
+  correction decremented one pixel at a time, so
+  `clamp_dimensions(u32::MAX, 1)` iterated ~555M times. It now
+  shrinks the longer side analytically (regression test).
+- Extreme `draw_rectangle`/`draw_circle` coordinates overflowed
+  `i64` arithmetic; they saturate, and circle distance is
+  computed in `i128`. `draw_line` clipping moved from `f64`
+  Liang-Barsky (which lost segments at extreme coordinates to
+  rounding) to exact `i128` rationals.
+- Saves are atomic: encode first, temp file in the same
+  directory (`create_new`), rename over the target, existing
+  permissions kept, a symlink at the target is replaced not
+  followed.
+- NaN focal point means centre (was the edge); oversized border
+  shrinks to the largest fitting size; oversized watermark
+  padding clamps inside the image.
 
-## What was built
+## Features
 
-- `src/limits.rs`: `Limits` (16384 px per side, 100,000,000 pixels), header-first checks, `clamp_dimensions`, `no_limits`.
-- `src/orientation.rs`: bounds-checked EXIF orientation parser (JPEG APP1 + bare TIFF, both byte orders, SHORT/LONG tags) with truncated-input tests.
-- `src/lib.rs`: rewritten from 460 lines to about 2000 lines with tests. New public API: `Format` + `format`/`encode`/`to_bytes`/`base64`, `Fit` + `fit_mode`, `CropPosition` + `crop_position`, `manual_crop`, `focal_crop` + `focal_crop_zoom`, `background`, `border` + `border_with_type` + `BorderType`, `sharpen`, `pixelate`, `sepia`, `invert`, `greyscale`, `gamma`, `colorize`, `flip_both`, `rotate_degrees`, `scale`/`dpr`, `new`/`solid`, `dimensions`/`try_pixel`/`rgba8_bytes`, `dimensions_of`/`format_of`, `exif_orientation`/`apply_orientation`, `load_with_limits`/`load_unlimited`/`load_oriented`, `from_bytes_with_limits`/`from_bytes_unlimited`/`from_bytes_oriented`, `AlignPosition` + `WatermarkOptions` + `watermark_position`/`watermark_with_options`, `ImageError::TooLarge`.
-- Security fixes, all proven live or by code proof: decompression bomb (64 KB PNG claiming 16000x8000 rejected from its header), whole-file read before the limit check (rewritten to stream), crop u32 overflow panic, NaN passthrough in blur/contrast, sharpen/blur sigma-0 panic in the image crate, save truncating the output file before encoding, zero-dimension panics via `from_dynamic`.
-- Docs: README rewritten to the two-file spec (89 lines), DOCUMENTATION.md written (580 lines, one running example throughout, source file names per section), CHANGELOG entry for 0.1.0.
-- New dependency: `base64 = "0.22"` only, for `base64()` data URIs; already in the workspace lockfile.
+- Rich-featured against upstream `spatie/image` v3 shape: six
+  fits, crop by position/coordinates/focal point with zoom,
+  watermark options, effects, arbitrary-angle rotation.
+- Blocked, documented in Limitations: text rendering (font
+  rasterizer dependency), `optimize()` (belongs to
+  `rupirate-image-optimizer`), AVIF (heavy encoder dependency),
+  animation frames beyond the first. Re-encoding strips
+  EXIF/ICC metadata; documented and tested as a privacy feature.
 
-## Backward compatibility
+## Overlap with rupirate-image
 
-Everything from the old API still exists with the same signatures and behaviour, except two behaviour changes that fix bugs: `load` / `from_bytes` now reject images over the default limits (previously unbounded), and `save` now encodes before writing instead of truncating first. `resize` keeps its stretch semantics. No signature was changed and no method was removed.
+Same limits and EXIF handling, different API shape; provider,
+config, and manager exist only in `rupirate-image`. Both docs
+state this honestly. Recommendation: keep both (user decision;
+not merged or deleted). The duplication of limits/EXIF code is
+the cost of both publishing standalone without the framework-free
+crate depending on the framework one. If that ever changes, a
+shared internal core crate is the clean merge path, not deleting
+either public API.
 
-## Evidence
+## Tests
 
-- Tests: 49 unit + 6 integration + 1 doctest = 56 passed, 0 failed. Before: 13 unit + 2 integration + 1 doctest = 16.
-- `cargo clippy -p rupirate-spatie-image --all-targets`: 0 warnings.
-- `cargo fmt -p rupirate-spatie-image -- --check`: clean.
-- `cargo publish -p rupirate-spatie-image --dry-run --allow-dirty`: passes (10 files packaged; the `--allow-dirty` flag is only because the tree is uncommitted at check time).
-- Testbed: `cargo check` in `~/workspace/rupirate-testbed` passes (it depends on this crate and uses `Image::load` / `save` in `src/http/handlers/uploads.rs`).
-- Red-team pass: hand-built decompression bomb through both the bytes and file APIs, garbage/truncated/empty input, truncated EXIF prefixes, crop overflow values, NaN/infinite floats, zero-dimension images through every op, failed ICO encode against an existing file, unwritable save path. All covered by tests.
-- Loop: three full re-reads. The second re-read found the whole-file read before the limit check and the zero-dimension panics; the third re-read found nothing left to fix.
+Verified in an isolated crate copy with a private target
+(workspace build lock was starved by other batches, then the VM
+hit its disk quota): 66 lib + 6 integration + 1 doctest passed,
+0 failed. `cargo clippy --all-targets` clean in the same copy.
+`cargo fmt` applied.
 
-## Framework-blocked gaps (documented, not faked)
+## Caveats
 
-Arbitrary-angle rotation (the `image` crate has no affine transform), text overlay (no bundled font), AVIF (heavy `avif` feature not enabled), animated frames (first frame only), EXIF/ICC preservation (the `image` crate drops them on round trip). `optimize()` is deliberately not built here; it belongs to `rupirate-image-optimizer`.
-
-## Honest caveats
-
-- This crate has never run in a real app. The audit was mine, not independent.
-- The design defaults in the features report are mine, not the user's: the limit values, the sharpen 0-100 to sigma mapping, focal points as 0.0-1.0, white as the default background, the 1 MiB EXIF prefix cap, JPEG quality reported as 85 by detection.
-- Database proofs do not apply: this crate has no database. SQLite-only proofs are not relevant here.
-- Redis was never tested live; nothing in this crate uses Redis.
-- The `Limits` and EXIF parser code is duplicated from `rupirate-image` (about 300 lines) because both crates publish standalone and this one must stay framework-free.
-- The testbed's `cargo check` passes, but its full test suite was not run in this task; only the crate's own suite and the testbed build were verified.
-- Nothing was published to crates.io and nothing was pushed to GitHub in this task, per the program plan (one GitHub snapshot push at the very end).
-
-## Files changed (local commit only)
-
-- `rupirate-spatie-image/src/lib.rs` (rewritten and extended)
-- `rupirate-spatie-image/src/limits.rs` (new)
-- `rupirate-spatie-image/src/orientation.rs` (new)
-- `rupirate-spatie-image/Cargo.toml` (added `base64 = "0.22"`)
-- `rupirate-spatie-image/README.md` (rewritten to spec)
-- `rupirate-spatie-image/DOCUMENTATION.md` (new)
-- `rupirate-spatie-image/CHANGELOG.md` (0.1.0 entry)
-- `rupirate-spatie-image/tests/manipulate.rs` (extended red-team coverage)
-- `SPATIE-IMAGE-FEATURES-REPORT.md` and `SPATIE-IMAGE-COMPLETION-REPORT.md` (this report)
-
-Local commit SHA: `f4be394ceb23bf927b92cec10a4632abfb8d00e6` (the code commit; this report's SHA line was fixed in a follow-up commit. `Cargo.lock` was left untouched in the working tree.)
+- Audit was my own, not independent; crate not run in a real app.
+- Facade check `cargo check -p rupirate --features
+  image,spatie_image` passes in the workspace.
+  `cargo publish --dry-run` was not run (VM disk quota and build
+  lock contention); include list and standalone
+  version/edition/license were verified by reading Cargo.toml.

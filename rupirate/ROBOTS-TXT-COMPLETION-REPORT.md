@@ -140,3 +140,52 @@ Spatie semantics there, so no change was made.
 - `7b8fa44` — rupirate-robots-txt 0.1.0: full loop, Spatie parity,
   meta/headers/checker, docs (13 files, crate + reports; Cargo.lock
   not included, per program convention).
+
+## Phase A sweep (2026-12-15, sweep batch F2)
+
+Version 0.1.5 to **0.2.0** (minor: behaviour changes below; local
+only, nothing published or pushed, no commit). Facade constraint
+`0.1` to `0.2`. Full detail in `ROBOTS-TXT-PHASE-A-REPORT.md`.
+
+Before/after API: three parse spellings per type with no canonical
+one became `parse`/`new` plus deprecated `create`; new concept types
+`Rule`/`RuleKind`, `AgentGroup`, `Decision` (`check`), shared
+`RobotsDirectives`; `crawl_delay_seconds`, `agents`/`groups`/
+`group_for`, `host`, `is_disallowed`; builder `try_*` methods with
+`BuildError`; strict `try_read_from_url`/`try_read_from_file`;
+`Robots::new`/`timeout`/`allow_local_files`/`may_follow_on_for` and
+agent-specific meta/header checks.
+
+Headline fixes: builder directive injection rejected; exact
+meta/header tokenizing (`none` expands, substrings do not block,
+repeated headers and meta tags merge most-restrictive); dot-segment,
+backslash, BOM, and percent-encoded (`/%61dmin`) spellings cannot
+bypass rules; `Robots` refuses local files by default; meta tags in
+scripts/titles ignored and entities decoded; linear parsing and
+near-linear glob matching on hostile documents.
+
+Framework overlap: installed laravel-rust 0.3 has only the `Robots`
+meta-tag enum for head rendering (`laravel-rust-http` head element);
+no robots.txt parsing or generation. This crate fills a real gap.
+
+Evidence: 68 tests passed, 1 ignored (44 unit incl. proptest, 9 phase_a, 6 robots, 8 txt, 1 doc), verified in an isolated copy of the four crates with a private target (`cargo test --offline -j 2`, workspace lock was contended by other batches); the same tree state is in `~/workspace/rupirate/`.
+
+Caveats: own audit, not independent; never run in a real app; HTTP
+fetching does not filter private-network destinations (documented
+warning, strict URL entry points exist); blocking API only.
+Needs from user: ship approval only.
+
+## Phase A finisher verification (sweep F2, 2026-12-15)
+
+Re-audited after the runtime restart and independently re-verified:
+68 tests passed, 1 ignored (44 unit incl. proptest, 9 phase_a,
+6 robots, 8 txt, 1 doc) in an isolated copy of the four F2 crates
+(`~/workspace/.tmpdir/f2-iso`, `cargo test --offline -j 2`), after
+the in-tree workspace run died on disk quota from other batches.
+`cargo fmt --check` clean, clippy `--all-targets` zero warnings,
+`cargo package --list` ships README/DOCUMENTATION/CHANGELOG/LICENSE
+and src only. Docs: 0 em-dashes, absolute DOCUMENTATION links,
+facade-first install, direct snippet 0.2.0, TOC anchors all resolve.
+Facade pin already `0.2`. No further code changes needed. Bump
+0.2.0 stands (minor, breaking behaviour called out in CHANGELOG).
+Nothing published or pushed.

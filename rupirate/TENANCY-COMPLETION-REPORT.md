@@ -253,3 +253,36 @@ migrations. All listed under Limitations in DOCUMENTATION.md.
   see the coordinator's report for verification.
 - GitHub: snapshot push of the tenancy files — see the coordinator's
   report for the head SHA.
+
+## 0.6.0 finisher pass (2026-12-15)
+
+Concept split finished and verified: `Tenancy` is the entry point
+(configuration plus accessors); `Tenants`, `TenantDomains`,
+`TenantDatabases`, `TenantContext`, `TenantQueue`, `TenantRedis`,
+`TenantCache`, `TenantStorage`, `TenantStore`, and `TenantSession`
+each own one concern, reached through `tenancy.tenants()` /
+`domains()` / `databases()` / `context()` / `queue()` / `redis()` /
+`cache()` / `storage()` / `store()` / `session(session)`. Every
+pre-0.6.0 method on `Tenancy` remains as a deprecated alias naming
+its replacement, so the split is not breaking. `Tenancy` and the
+concept classes are `Clone` over shared state.
+
+`TenantRedis` commands are built behind this crate's opt-in `redis`
+feature (facade: `tenancy-redis`), forwarding the framework's own
+`redis` feature; verified live against Redis and Postgres on
+2026-12-15 (see the live-proofs record), including the
+`TenantStore` Postgres placeholder fix. `tenants:rollback` remains
+blocked, re-verified against installed laravel-rust 0.3.0 source:
+migrations are forward-only, `Migration` holds one `Step`, no
+`down`, `Migrator` has no rollback.
+
+Finisher hostile fixes on top of the partial tree: SQLite
+confinement resolves symlinks and treats `#` as part of the file
+name (framework parser parity); unmatchable domain labels rejected;
+unknown `TENANCY_IDENTIFICATION` warns; `TenantStore` speaks the
+MySQL/MariaDB dialect (standard SQL, unit-tested, not live-proven);
+doubled `rupirate/rupirate-tenancy` segment removed from doc links.
+
+Nothing published or pushed; no commit. MySQL/MariaDB remain
+unproven live; the audit is Panda's own, not independent, and the
+crate has not run in a real application.

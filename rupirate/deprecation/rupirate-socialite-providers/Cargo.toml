@@ -1,0 +1,38 @@
+[package]
+name = "rupirate-socialite-providers"
+# Final deprecation release only. Not a workspace member; the empty
+# [workspace] table keeps it standalone inside the rupirate checkout
+# so it can be published on its own. Publish order: the survivor
+# crate first, then this release, then facade 0.5.0.
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/SaadMajeed565/rupirate"
+description = "Deprecated: extra social-login drivers merged into rupirate-socialite 0.4 as per-driver features. This crate only re-exports them."
+keywords = ["oauth", "socialite", "deprecated"]
+include = [
+    "src/**/*",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+]
+
+[workspace]
+
+[lib]
+name = "rupirate_socialite_providers"
+path = "src/lib.rs"
+
+[features]
+default = []
+discord = ["rupirate-socialite/discord"]
+gitlab = ["rupirate-socialite/gitlab"]
+linkedin = ["rupirate-socialite/linkedin"]
+spotify = ["rupirate-socialite/spotify"]
+twitch = ["rupirate-socialite/twitch"]
+bitbucket = ["rupirate-socialite/bitbucket"]
+
+[dependencies]
+# Driver-only: no routes, no Facebook unless asked. Each shim
+# feature forwards to the same-named rupirate-socialite feature.
+rupirate-socialite = { version = "0.4", path = "../../rupirate-socialite", default-features = false }

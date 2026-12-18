@@ -1,0 +1,26 @@
+[package]
+name = "rupirate-spreadsheet-ods"
+# Final deprecation release only. Not a workspace member; the empty
+# [workspace] table keeps it standalone inside the rupirate checkout
+# so it can be published on its own. Publish order: the survivor
+# crate first, then this release, then facade 0.5.0.
+version = "0.3.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/SaadMajeed565/rupirate"
+description = "Deprecated: ODS spreadsheet read/write merged into rupirate-excel 0.5, where ODS is always on."
+keywords = ["ods", "spreadsheet", "deprecated"]
+include = [
+    "src/**/*",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+]
+
+[workspace]
+
+[lib]
+name = "rupirate_spreadsheet_ods"
+path = "src/lib.rs"
+
+[dependencies]

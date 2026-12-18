@@ -160,3 +160,61 @@ now forgets the GET and HEAD entries.
 - This report: `~/workspace/rupirate/RESPONSE-CACHE-COMPLETION-REPORT.md`
 - Local commit: `67f1476` (code + reports; this SHA is recorded in a
   follow-up commit)
+
+## Phase A sweep (2026-12-15, sweep batch F2)
+
+Version 0.2.1 to **0.3.0** (minor: key/Vary identity changes make
+old entries miss once; local only, nothing published or pushed, no
+commit). Facade constraint `0.2` to `0.3`. Full detail in
+`RESPONSE-CACHE-PHASE-A-REPORT.md`.
+
+Before/after API: forget needed manual key rebuilding; no entry
+expiry stamp; conditional requests got the whole page;
+half-configured bypass header silently inactive. After:
+`forget_url`, `CachedResponse::is_cacheable`/`header`/`is_expired`/
+`strip_hop_by_hop`, `expires_at` stamps, `Age` on hits, `304` for
+matching `If-None-Match` with stored cache headers, config
+validation at boot.
+
+Headline fixes: cache-key spelling variants normalize (method/host
+case, default ports, trailing dot, dot segments, backslashes,
+percent-encoding, encoded tracking parameters); `Vary` values stored
+as length-prefixed SHA-256 hashes, never plaintext; hop-by-hop
+headers stripped at store and serve; `Cache-Control` field forms,
+whitespace around `=`, invalid deltas, and past/unparseable
+`Expires` never fall back to the week-long default; API-key/range/
+credential requests bypass; content-encoded responses without
+`Vary: Accept-Encoding` are not stored; Set-Cookie/private/no-store
+responses are never stored or served (proven by existing redteam
+tests); invalidation stamps are millisecond-granular and bounded,
+entries stamped at miss start so a forget during the handler wins;
+event URLs redacted; bypass comparison constant-time.
+
+Framework overlap: installed laravel-rust 0.3 has cache stores and
+a `CacheHeaders` middleware that only sets Cache-Control/ETag
+headers; no middleware stores and serves full-page responses. This
+crate fills a real gap and complements `CacheHeaders`.
+
+Evidence: 59 tests passed (13 unit, 30 package, 7 phase_a, 9 redteam), verified in an isolated copy of the four crates with a private target (`cargo test --offline -j 2`) on the framework test cache store.
+
+Caveats: own audit, not independent; never run in a real app; store
+is the framework cache (proofs on its test store, Redis not
+exercised live); no stale-while-revalidate, per-user caching, or
+stampede locking (documented); two `Vary` variants of one URL share
+one key slot and can thrash.
+Needs from user: ship approval only.
+
+## Phase A finisher verification (sweep F2, 2026-12-15)
+
+Re-audited after the runtime restart and independently re-verified:
+59 tests passed (13 unit, 30 package, 7 phase_a, 9 redteam;
+6 doc-tests ignored) in an isolated copy of the four F2 crates
+(`~/workspace/.tmpdir/f2-iso`, `cargo test --offline -j 2`), after
+the in-tree workspace run died on disk quota from other batches.
+Proofs run on the framework test cache store; Redis not exercised
+live. `cargo fmt --check` clean, clippy `--all-targets` zero
+warnings, `cargo package --list` clean. Docs: 0 em-dashes, absolute
+DOCUMENTATION links, facade-first install, direct snippet 0.3.0,
+TOC anchors all resolve. Facade pin already `0.3`. No further code
+changes needed. Bump 0.3.0 stands (minor; key/Vary identity changes
+called out in CHANGELOG). Nothing published or pushed.

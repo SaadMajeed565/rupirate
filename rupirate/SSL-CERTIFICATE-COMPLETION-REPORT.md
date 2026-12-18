@@ -107,3 +107,61 @@ compatible.
 - Redis was never tested live; this crate does not use Redis.
 - The live `example.com` fetch test is ignored by default and was
   not run in this loop.
+
+## Phase A sweep (2026-12-15, sweep batch F2)
+
+Version 0.1.5 to **0.2.0** (minor: SSRF guard changes default
+behaviour; local only, nothing published or pushed, no commit).
+Facade constraint `0.1` to `0.2`. Full detail in
+`SSL-CERTIFICATE-PHASE-A-REPORT.md`. Note: the prior worker left
+this crate not compiling (duplicate `Error` alias, private helper);
+that is fixed and verified in this sweep.
+
+Before/after API: one 1168-line `lib.rs` split into
+`certificate.rs`/`downloader.rs`/`host.rs`; canonical `Error`
+(`SslCertificateError` deprecated); `Validity`, `validity_at`,
+`is_valid_at`, `days_until_expiry_at`, `expires_within`;
+`CertificateChain` and `FetchReport`; key/extended-key usage, path
+length, key identifiers, OCSP/CA-issuer/CRL URLs; colon
+fingerprints; `add_ca_pem` (accumulates), `with_ca_file`,
+`server_name`, `with_alpn_protocols`,
+`dangerously_accept_any_certificate`.
+
+Headline fixes: SSRF guard refuses non-public resolved addresses by
+default, including NAT64/6to4/IPv4-compatible spellings, judged on
+the addresses actually connected to; overall DNS+connect+handshake
+timeout; non-https/backslash/port-0 refused; 1 MiB input caps and
+parser-panic containment; CN is fallback-only when SANs exist;
+expiry math saturates; control characters stripped from display
+fields.
+
+Framework overlap: installed laravel-rust 0.3 exposes no
+certificate inspection. This crate fills a real gap.
+
+Evidence: 32 tests passed, 1 ignored live-network test (15 unit, 11 cert incl. local openssl servers, 5 phase_a, 1 doc), verified in an isolated copy of the four crates with a private target (`cargo test --offline -j 2`); no live public fetch was run.
+
+Caveats: own audit, not independent; never run in a real app; live
+public fetch is an ignored test (local openssl server tests cover
+verified/unverified/private-CA/chain paths); no revocation checking
+(responder URLs exposed); IDNA names must be punycode; blocking API.
+Needs from user: ship approval only.
+
+## Phase A finisher verification (sweep F2, 2026-12-15)
+
+Re-audited after the runtime restart. One further hostile fix:
+connect attempts are capped at 16 resolved addresses inside one
+overall connect budget (read/write timeouts use the remaining
+budget), so a name resolving to many dead addresses cannot keep the
+detached fetch worker connecting at the full timeout each after the
+caller timed out. CHANGELOG updated in the same 0.2.0 entry.
+Independently re-verified: 32 tests passed, 1 ignored live-network
+test (15 unit, 11 cert incl. local openssl servers, 5 phase_a,
+1 doc) in an isolated copy of the four F2 crates
+(`~/workspace/.tmpdir/f2-iso`, `cargo test --offline -j 2`), after
+the in-tree workspace run died on disk quota from other batches.
+`cargo fmt --check` clean, clippy `--all-targets` zero warnings,
+`cargo package --list` clean. Docs: 0 em-dashes, absolute
+DOCUMENTATION links, facade-first install, direct snippet 0.2.0,
+TOC anchors all resolve. Facade pin already `0.2`. Bump 0.2.0
+stands. Nothing published or pushed. Caveat unchanged: no live
+public fetch was run; the live test stays ignored.

@@ -1,0 +1,27 @@
+[package]
+name = "rupirate-webhook-client"
+# Final deprecation release only. Not a workspace member; the empty
+# [workspace] table keeps it standalone inside the rupirate checkout
+# so it can be published on its own. Publish order: the survivor
+# crate first, then this release, then facade 0.5.0.
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/SaadMajeed565/rupirate"
+description = "Deprecated: receiving webhooks merged into rupirate-webhook 0.1 (receive side). This crate only re-exports it."
+keywords = ["webhook", "deprecated"]
+include = [
+    "src/**/*",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+]
+
+[workspace]
+
+[lib]
+name = "rupirate_webhook_client"
+path = "src/lib.rs"
+
+[dependencies]
+rupirate-webhook = { version = "0.1", path = "../../rupirate-webhook", default-features = false, features = ["receive", "laravel"] }
