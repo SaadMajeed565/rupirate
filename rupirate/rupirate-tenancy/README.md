@@ -6,12 +6,12 @@ Inspired by stancl/tenancy for Laravel PHP, rebuilt natively in Rust. Tenants li
 
 ## Features
 
-- Tenant identification by domain, subdomain, header, or path.
+- Tenant identification by domain, subdomain, header, or path, with tenant-aware routes and fail-closed identification for tenant-only pages.
 - Per-tenant database connections, switched by `run_as` or by middleware.
 - Central lookups that keep working inside `run_as`.
 - Multiple domains per tenant, derived database names, and create-and-migrate.
-- Tenant-aware routes and fail-closed identification for tenant-only pages.
-- Cache, storage, session, and key-value data scoped per tenant, with per-tenant cache flush and Redis key prefixing.
+- Cache, storage, session, Redis, and key-value data scoped per tenant, with per-tenant cache flush. Redis commands need the opt-in `redis` feature (facade: `tenancy-redis`).
+- One class per concept (`Tenants`, `TenantDomains`, `TenantDatabases`, `TenantContext`, `TenantQueue`, `TenantRedis`, ...), reached through accessors on `Tenancy`.
 - Automatic tenant queue dispatch, with a helper that re-enters the tenant inside jobs.
 - Lifecycle events and commands to list, create, delete, migrate, and seed tenants.
 
@@ -19,7 +19,7 @@ Inspired by stancl/tenancy for Laravel PHP, rebuilt natively in Rust. Tenants li
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["tenancy"] }
+rupirate = { version = "0.4", features = ["tenancy"] }
 ```
 
 ```bash
@@ -32,7 +32,7 @@ Examples use the facade paths (`rupirate::tenancy::`). If you installed the crat
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-tenancy = "0.5.1"
+rupirate-tenancy = "0.6.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -65,14 +65,15 @@ use rupirate::tenancy::Tenancy;
 let tenancy = resolve::<Tenancy>().await?;
 
 let tenant = tenancy
+    .tenants()
     .create("acme", "acme.example.com", "sqlite::memory:")
     .await?;
 
-tenancy.run_as(&tenant, async {
+tenancy.context().run_as(&tenant, async {
     // Model queries here use acme's database.
 }).await?;
 
-tenancy.forget(&tenant).await?;
+tenancy.context().forget(&tenant).await?;
 ```
 
 **Note:** `run_as` leaves the tenant current when it returns, so call `forget` before you create another tenant in the same task.
@@ -104,9 +105,9 @@ See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupir
 ## Limitations
 
 - No `tenants:rollback`: the framework has no migration rollback API and migrations have no down step.
-- No Redis wrapper: `redis_key` prefixes keys only, and no live Redis verification is possible on this VM.
-- The key-value store upsert uses `ON CONFLICT`, which works on SQLite and Postgres, not MySQL; cache flush is best-effort under concurrent writes.
-- Subprocess commands (`tenants:seed`, `create --migrate`) re-invoke the app binary and need a real app binary. Database proofs are SQLite only.
+- `TenantRedis` commands need the `redis` feature; key prefixing works without the feature. The commands are verified against a live Redis server (2026-12-15).
+- The key-value store speaks each driver's dialect (`ON CONFLICT` on SQLite/Postgres, `ON DUPLICATE KEY UPDATE` with a `VARCHAR(191)` key on MySQL/MariaDB, so store keys there are at most 191 characters); the MySQL/MariaDB dialect is not proven live. Cache flush is best-effort under concurrent writes.
+- Subprocess commands (`tenants:seed`, `create --migrate`) re-invoke the app binary and need a real app binary. Database proofs cover SQLite and Postgres; MySQL is not proven live.
 
 ## License
 

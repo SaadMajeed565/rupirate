@@ -3,7 +3,7 @@ name = "rupirate-tenancy"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.5.1"
+version = "0.6.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
@@ -27,8 +27,18 @@ include = [
 name = "rupirate_tenancy"
 path = "src/lib.rs"
 
+[features]
+default = []
+# TenantRedis command methods. Forwards the framework's own `redis`
+# feature: `laravel::redis` is compiled only under it, and this is
+# the clean way to reach it (the internal laravel-rust-redis crate is
+# not a public dependency). Off by default; key prefixing works
+# without it. Enabling it also enables the framework's cache/http/
+# queue Redis integrations in the application (feature unification).
+redis = ["laravel-rust/redis"]
+
 [dependencies]
-laravel-rust = { version = "0.3", default-features = false, features = ["database", "database-sqlite"] }
+laravel-rust = { version = "0.4", default-features = false, features = ["database", "database-sqlite"] }
 log = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -37,4 +47,4 @@ tracing = "0.1"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
-laravel-rust = { version = "0.3", default-features = false, features = ["database-sqlite"] }
+laravel-rust = { version = "0.4", default-features = false, features = ["database-sqlite"] }

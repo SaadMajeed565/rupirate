@@ -3,11 +3,11 @@ name = "rupirate"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.3.1"
+version = "0.5.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
-description = "The rupirate ecosystem for Laravel Rust: native Rust ports of the Laravel PHP packages."
+description = "The rupirate ecosystem for Laravel Rust: native Rust ports of the Laravel PHP packages, plus the `cargo rupirate` dependency manager."
 # What ships in the published crate. `tests/` is not shipped: consumers
 # do not run this crate's tests.
 include = [
@@ -18,91 +18,188 @@ include = [
     "LICENSE",
 ]
 
+# Docs.rs builds with every feature on, so every module is listed.
+# That includes `cli`; the command modules are documented too.
+[package.metadata.docs.rs]
+all-features = true
+
 [lib]
 name = "rupirate"
 
+# The dependency manager. `cargo install rupirate --features cli`
+# installs this binary; cargo then runs it as `cargo rupirate ...`.
+# Library users who never enable `cli` never compile it.
+[[bin]]
+name = "cargo-rupirate"
+path = "src/bin/cargo-rupirate.rs"
+required-features = ["cli"]
+
 # One optional dependency per package. The path keeps the workspace
 # coherent locally; the version is what publishing resolves from crates.io.
+# This list, the feature list below, the modules in src/lib.rs, and the
+# table in DOCUMENTATION.md are all checked against src/registry.rs by
+# tests/registry_drift.rs. Add packages there first.
 [dependencies]
-rupirate-activitylog = { version = "0.2", path = "../rupirate-activitylog", optional = true }
-rupirate-analytics = { version = "0.2", path = "../rupirate-analytics", optional = true }
-rupirate-backup = { version = "0.2", path = "../rupirate-backup", optional = true }
+rupirate-activitylog = { version = "0.3", path = "../rupirate-activitylog", optional = true }
+rupirate-analytics = { version = "0.3", path = "../rupirate-analytics", optional = true }
+rupirate-backup = { version = "0.3", path = "../rupirate-backup", optional = true }
 rupirate-browsershot = { version = "0.1", path = "../rupirate-browsershot", optional = true }
-rupirate-cashier = { version = "0.4", path = "../rupirate-cashier", optional = true }
-rupirate-crawler = { version = "0.1", path = "../rupirate-crawler", optional = true }
-rupirate-db-dumper = { version = "0.1", path = "../rupirate-db-dumper", optional = true }
-rupirate-dompdf = { version = "0.2", path = "../rupirate-dompdf", optional = true }
-rupirate-excel = { version = "0.2", path = "../rupirate-excel", optional = true }
-rupirate-feed = { version = "0.2", path = "../rupirate-feed", optional = true }
-rupirate-holidays = { version = "0.1", path = "../rupirate-holidays", optional = true }
-rupirate-honeypot = { version = "0.2", path = "../rupirate-honeypot", optional = true }
-rupirate-image = { version = "0.2", path = "../rupirate-image", optional = true }
-rupirate-image-optimizer = { version = "0.1", path = "../rupirate-image-optimizer", optional = true }
-rupirate-mailcoach-mailer = { version = "0.2", path = "../rupirate-mailcoach-mailer", optional = true }
-rupirate-mailcoach-sdk = { version = "0.2", path = "../rupirate-mailcoach-sdk", optional = true }
-rupirate-medialibrary = { version = "0.3", path = "../rupirate-medialibrary", optional = true }
-rupirate-og-image = { version = "0.2", path = "../rupirate-og-image", optional = true }
-rupirate-opening-hours = { version = "0.1", path = "../rupirate-opening-hours", optional = true }
-rupirate-passport = { version = "0.3", path = "../rupirate-passport", optional = true }
-rupirate-pdf = { version = "0.2", path = "../rupirate-pdf", optional = true }
-rupirate-pdf-to-text = { version = "0.1", path = "../rupirate-pdf-to-text", optional = true }
-rupirate-period = { version = "0.1", path = "../rupirate-period", optional = true }
-rupirate-permission = { version = "0.4", path = "../rupirate-permission", optional = true }
-rupirate-response-cache = { version = "0.2", path = "../rupirate-response-cache", optional = true }
-rupirate-robots-txt = { version = "0.1", path = "../rupirate-robots-txt", optional = true }
-rupirate-sanctum = { version = "0.4", path = "../rupirate-sanctum", optional = true }
-rupirate-scramble = { version = "0.2", path = "../rupirate-scramble", optional = true }
-rupirate-settings = { version = "0.2", path = "../rupirate-settings", optional = true }
-rupirate-simple-excel = { version = "0.1", path = "../rupirate-simple-excel", optional = true }
-rupirate-site-search = { version = "0.2", path = "../rupirate-site-search", optional = true }
-rupirate-sitemap = { version = "0.2", path = "../rupirate-sitemap", optional = true }
-rupirate-socialite = { version = "0.2.2", optional = true }
-rupirate-spatie-image = { version = "0.1", path = "../rupirate-spatie-image", optional = true }
-rupirate-spreadsheet-ods = { version = "0.1", path = "../rupirate-spreadsheet-ods", optional = true }
-rupirate-ssl-certificate = { version = "0.1", path = "../rupirate-ssl-certificate", optional = true }
-rupirate-suspicious-login = { version = "0.2", path = "../rupirate-suspicious-login", optional = true }
-rupirate-tenancy = { version = "0.5", path = "../rupirate-tenancy", optional = true }
+rupirate-captcha = { version = "0.2", path = "../rupirate-captcha", optional = true }
+rupirate-cashier = { version = "0.5", path = "../rupirate-cashier", optional = true, default-features = false, features = ["stripe"] }
+rupirate-codes = { version = "0.1", path = "../rupirate-codes", optional = true }
+rupirate-comments = { version = "0.1", path = "../rupirate-comments", optional = true }
+rupirate-crawler = { version = "0.2", path = "../rupirate-crawler", optional = true }
+rupirate-csp = { version = "0.1", path = "../rupirate-csp", optional = true }
+rupirate-db-dumper = { version = "0.2", path = "../rupirate-db-dumper", optional = true }
+rupirate-excel = { version = "0.5", path = "../rupirate-excel", optional = true, default-features = false }
+rupirate-feed = { version = "0.3", path = "../rupirate-feed", optional = true }
+rupirate-ffmpeg = { version = "0.1", path = "../rupirate-ffmpeg", optional = true }
+rupirate-fortify = { version = "0.1", path = "../rupirate-fortify", optional = true }
+rupirate-geoip = { version = "0.1", path = "../rupirate-geoip", optional = true }
+rupirate-health = { version = "0.1", path = "../rupirate-health", optional = true }
+rupirate-holidays = { version = "0.2", path = "../rupirate-holidays", optional = true }
+rupirate-image = { version = "0.5", path = "../rupirate-image", optional = true, default-features = false }
+rupirate-impersonate = { version = "0.1", path = "../rupirate-impersonate", optional = true }
+rupirate-localization = { version = "0.2", path = "../rupirate-localization", optional = true }
+rupirate-mailbox = { version = "0.1", path = "../rupirate-mailbox", optional = true }
+rupirate-mailcoach-sdk = { version = "0.4", path = "../rupirate-mailcoach-sdk", optional = true }
+rupirate-markdown = { version = "0.1", path = "../rupirate-markdown", optional = true }
+rupirate-mcp = { version = "0.1", path = "../rupirate-mcp", optional = true }
+rupirate-medialibrary = { version = "0.4", path = "../rupirate-medialibrary", optional = true }
+rupirate-model-states = { version = "0.1", path = "../rupirate-model-states", optional = true }
+rupirate-money = { version = "0.1", path = "../rupirate-money", optional = true }
+rupirate-nestedset = { version = "0.1", path = "../rupirate-nestedset", optional = true }
+rupirate-newsletter = { version = "0.1", path = "../rupirate-newsletter", optional = true }
+rupirate-opening-hours = { version = "0.2", path = "../rupirate-opening-hours", optional = true }
+rupirate-passkeys = { version = "0.1", path = "../rupirate-passkeys", optional = true }
+rupirate-passport = { version = "0.4", path = "../rupirate-passport", optional = true }
+rupirate-pdf = { version = "0.4", path = "../rupirate-pdf", optional = true }
+rupirate-pdf-to-text = { version = "0.2", path = "../rupirate-pdf-to-text", optional = true }
+rupirate-period = { version = "0.2", path = "../rupirate-period", optional = true }
+rupirate-permission = { version = "0.5", path = "../rupirate-permission", optional = true }
+rupirate-phone = { version = "0.1", path = "../rupirate-phone", optional = true }
+rupirate-pulse = { version = "0.2", path = "../rupirate-pulse", optional = true }
+rupirate-push-notifications = { version = "0.1", path = "../rupirate-push-notifications", optional = true }
+rupirate-query-builder = { version = "0.1", path = "../rupirate-query-builder", optional = true }
+rupirate-response-cache = { version = "0.3", path = "../rupirate-response-cache", optional = true }
+rupirate-robots-txt = { version = "0.2", path = "../rupirate-robots-txt", optional = true }
+rupirate-sanctum = { version = "0.5", path = "../rupirate-sanctum", optional = true }
+rupirate-scramble = { version = "0.3", path = "../rupirate-scramble", optional = true }
+rupirate-settings = { version = "0.3", path = "../rupirate-settings", optional = true }
+rupirate-site-search = { version = "0.3", path = "../rupirate-site-search", optional = true }
+rupirate-sitemap = { version = "0.3", path = "../rupirate-sitemap", optional = true }
+rupirate-sluggable = { version = "0.1", path = "../rupirate-sluggable", optional = true }
+rupirate-smtp = { version = "0.1", path = "../rupirate-smtp", optional = true }
+rupirate-socialite = { version = "0.4", path = "../rupirate-socialite", optional = true }
+rupirate-sortable = { version = "0.1", path = "../rupirate-sortable", optional = true }
+rupirate-ssl-certificate = { version = "0.2", path = "../rupirate-ssl-certificate", optional = true }
+rupirate-suspicious-login = { version = "0.3", path = "../rupirate-suspicious-login", optional = true }
+rupirate-tags = { version = "0.1", path = "../rupirate-tags", optional = true }
+rupirate-tenancy = { version = "0.6", path = "../rupirate-tenancy", optional = true }
+
+rupirate-webhook = { version = "0.1", path = "../rupirate-webhook", optional = true }
+
+# CLI-only dependencies. All optional and behind the `cli` feature, so
+# the library itself stays dependency-free.
+# - clap: argument parsing and help (derive API).
+# - toml_edit: format- and comment-preserving Cargo.toml editing. This
+#   is the same crate Cargo itself uses for manifest edits.
+# - ureq: small blocking HTTPS client (rustls) for crates.io lookups.
+clap = { version = "4", features = ["derive"], optional = true }
+toml_edit = { version = "0.22", optional = true }
+ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
 
 # Nothing is enabled by default. Enable only the features you need:
-# `rupirate = { version = "0.3.0", features = ["sanctum"] }`.
+# `rupirate = { version = "0.5", features = ["sanctum"] }`.
 # There is deliberately no `all` feature.
 [features]
 default = []
+# The `cargo rupirate` dependency manager (binary + command modules).
+cli = ["dep:clap", "dep:toml_edit", "dep:ureq"]
 activitylog = ["dep:rupirate-activitylog"]
 analytics = ["dep:rupirate-analytics"]
 backup = ["dep:rupirate-backup"]
 browsershot = ["dep:rupirate-browsershot"]
+captcha = ["dep:rupirate-captcha"]
 cashier = ["dep:rupirate-cashier"]
+codes = ["dep:rupirate-codes"]
+comments = ["dep:rupirate-comments"]
 crawler = ["dep:rupirate-crawler"]
+csp = ["dep:rupirate-csp"]
 db_dumper = ["dep:rupirate-db-dumper"]
-dompdf = ["dep:rupirate-dompdf"]
-excel = ["dep:rupirate-excel"]
+excel = ["dep:rupirate-excel", "rupirate-excel/laravel"]
 feed = ["dep:rupirate-feed"]
+ffmpeg = ["dep:rupirate-ffmpeg"]
+fortify = ["dep:rupirate-fortify"]
+geoip = ["dep:rupirate-geoip"]
+health = ["dep:rupirate-health"]
 holidays = ["dep:rupirate-holidays"]
-honeypot = ["dep:rupirate-honeypot"]
-image = ["dep:rupirate-image"]
-image_optimizer = ["dep:rupirate-image-optimizer"]
-mailcoach_mailer = ["dep:rupirate-mailcoach-mailer"]
+image = ["dep:rupirate-image", "rupirate-image/laravel"]
+impersonate = ["dep:rupirate-impersonate"]
+localization = ["dep:rupirate-localization"]
+mailbox = ["dep:rupirate-mailbox"]
 mailcoach_sdk = ["dep:rupirate-mailcoach-sdk"]
+markdown = ["dep:rupirate-markdown"]
+mcp = ["dep:rupirate-mcp"]
 medialibrary = ["dep:rupirate-medialibrary"]
-og_image = ["dep:rupirate-og-image"]
+model_states = ["dep:rupirate-model-states"]
+money = ["dep:rupirate-money"]
+nestedset = ["dep:rupirate-nestedset"]
+newsletter = ["dep:rupirate-newsletter"]
 opening_hours = ["dep:rupirate-opening-hours"]
+passkeys = ["dep:rupirate-passkeys"]
 passport = ["dep:rupirate-passport"]
-pdf = ["dep:rupirate-pdf"]
+pdf = ["dep:rupirate-pdf", "rupirate-pdf/chrome", "rupirate-pdf/laravel"]
 pdf_to_text = ["dep:rupirate-pdf-to-text"]
 period = ["dep:rupirate-period"]
 permission = ["dep:rupirate-permission"]
+phone = ["dep:rupirate-phone"]
+pulse = ["dep:rupirate-pulse"]
+push_notifications = ["dep:rupirate-push-notifications"]
+query_builder = ["dep:rupirate-query-builder"]
 response_cache = ["dep:rupirate-response-cache"]
 robots_txt = ["dep:rupirate-robots-txt"]
 sanctum = ["dep:rupirate-sanctum"]
 scramble = ["dep:rupirate-scramble"]
 settings = ["dep:rupirate-settings"]
-simple_excel = ["dep:rupirate-simple-excel"]
 site_search = ["dep:rupirate-site-search"]
 sitemap = ["dep:rupirate-sitemap"]
+sluggable = ["dep:rupirate-sluggable"]
+smtp = ["dep:rupirate-smtp"]
 socialite = ["dep:rupirate-socialite"]
-spatie_image = ["dep:rupirate-spatie-image"]
-spreadsheet_ods = ["dep:rupirate-spreadsheet-ods"]
+sortable = ["dep:rupirate-sortable"]
 ssl_certificate = ["dep:rupirate-ssl-certificate"]
 suspicious_login = ["dep:rupirate-suspicious-login"]
+tags = ["dep:rupirate-tags"]
 tenancy = ["dep:rupirate-tenancy"]
+webhook = ["dep:rupirate-webhook", "rupirate-webhook/send", "rupirate-webhook/receive", "rupirate-webhook/laravel"]
+# Forwarding features: `<package>_<subfeature>` enables a package
+# plus one of its own opt-in features (a driver, an engine, a
+# strategy). The hyphenated spellings predate the underscore
+# convention and stay for compatibility; the underscore spellings
+# are the consistent names to use in new code. `image_optimize` is
+# the one forwarding feature that does not imply its package
+# feature: it stays light (no manipulation, no Laravel Rust), like
+# the standalone optimizer install it replaces.
+cashier-paddle = ["cashier", "rupirate-cashier/paddle"]
+cashier_paddle = ["cashier-paddle"]
+settings-redis = ["settings", "rupirate-settings/redis"]
+settings_redis = ["settings-redis"]
+tenancy-redis = ["tenancy", "rupirate-tenancy/redis"]
+tenancy_redis = ["tenancy-redis"]
+socialite_facebook = ["socialite", "rupirate-socialite/facebook"]
+socialite_discord = ["socialite", "rupirate-socialite/discord"]
+socialite_gitlab = ["socialite", "rupirate-socialite/gitlab"]
+socialite_linkedin = ["socialite", "rupirate-socialite/linkedin"]
+socialite_spotify = ["socialite", "rupirate-socialite/spotify"]
+socialite_twitch = ["socialite", "rupirate-socialite/twitch"]
+socialite_bitbucket = ["socialite", "rupirate-socialite/bitbucket"]
+pdf_chrome = ["pdf"]
+pdf_printpdf = ["pdf", "rupirate-pdf/printpdf"]
+captcha_honeypot = ["captcha", "rupirate-captcha/honeypot"]
+localization_translatable = ["localization", "rupirate-localization/translatable"]
+pulse_queues = ["pulse", "rupirate-pulse/queues"]
+mailcoach_sdk_mailer = ["mailcoach_sdk", "rupirate-mailcoach-sdk/mailer"]
+image_optimize = ["dep:rupirate-image", "rupirate-image/optimize"]
+image_text = ["image", "rupirate-image/text"]
+image_og = ["image", "rupirate-image/og"]

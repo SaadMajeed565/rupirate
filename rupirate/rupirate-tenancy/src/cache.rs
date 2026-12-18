@@ -36,7 +36,7 @@ use laravel::cache;
 use laravel::time::{ToSpan, ZonedDateTimeArithmetic};
 use serde::{Deserialize, Serialize};
 
-use crate::Tenancy;
+use crate::context::TenantContext;
 
 /// Escape one cache-key segment: `%` first, then `:`, so the join
 /// separator can never appear inside a segment.
@@ -55,7 +55,7 @@ impl TenantCache {
         Self::with_prefix("tenant")
     }
 
-    /// A cache with an explicit prefix (what [`Tenancy::cache`] uses
+    /// A cache with an explicit prefix (what [`crate::Tenancy::cache`] uses
     /// for the configured `TENANCY_CACHE_PREFIX`).
     pub fn with_prefix(prefix: impl Into<String>) -> Self {
         Self {
@@ -72,10 +72,10 @@ impl TenantCache {
     /// current (both segments escaped), the escaped key alone for
     /// central requests.
     pub fn key(&self, key: &str) -> String {
-        match Tenancy::current_id() {
+        match TenantContext::current_id() {
             Some(id) => format!(
                 "{}:{}:{}",
-                self.prefix,
+                escape_segment(&self.prefix),
                 escape_segment(&id),
                 escape_segment(key)
             ),
@@ -150,8 +150,13 @@ impl TenantCache {
     /// is already the escaped user key, so it is joined back onto the
     /// tenant prefix rather than re-escaped.
     fn stored_key_for_segment(&self, segment: &str) -> String {
-        match Tenancy::current_id() {
-            Some(id) => format!("{}:{}:{}", self.prefix, escape_segment(&id), segment),
+        match TenantContext::current_id() {
+            Some(id) => format!(
+                "{}:{}:{}",
+                escape_segment(&self.prefix),
+                escape_segment(&id),
+                segment
+            ),
             None => segment.to_owned(),
         }
     }

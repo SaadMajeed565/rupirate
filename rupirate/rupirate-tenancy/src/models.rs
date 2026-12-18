@@ -26,7 +26,7 @@ pub struct Tenant {
 ///
 /// A tenant's legacy single `domain` (on the `tenants` table) keeps
 /// working; rows here are extra domains that also identify the tenant
-/// (see [`crate::Tenancy::find_by_domain`]).
+/// (see [`crate::TenantDomains::find_tenant`]).
 #[model]
 pub struct TenantDomain {
     #[key]

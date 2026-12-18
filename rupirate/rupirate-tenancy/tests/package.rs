@@ -2,6 +2,7 @@ use laravel::model::{create, model};
 use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
 use laravel::time::Timestamp;
 use laravel::Application;
+use rupirate_tenancy::TenantContext;
 use rupirate_tenancy::{
     IdentifyTenant, Tenancy, TenancyServiceProvider, TenantCache, TenantStorage,
 };
@@ -67,7 +68,7 @@ fn create_header() -> Application {
 
 /// Reports the current tenant id (or `central`) for the request.
 async fn whoami() -> String {
-    Tenancy::current_id().unwrap_or_else(|| "central".to_owned())
+    TenantContext::current_id().unwrap_or_else(|| "central".to_owned())
 }
 
 /// A model that lives in a tenant's database, for isolation tests.
@@ -84,6 +85,7 @@ pub struct Note {
 async fn tenant_create_and_lookup(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     let tenant = tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -92,25 +94,32 @@ async fn tenant_create_and_lookup(app: Application) {
     assert_eq!(tenant.domain, "acme.example.com");
 
     assert_eq!(
-        tenancy.find("acme").await.unwrap().unwrap().domain,
+        tenancy
+            .tenants()
+            .find("acme")
+            .await
+            .unwrap()
+            .unwrap()
+            .domain,
         "acme.example.com"
     );
     assert_eq!(
         tenancy
-            .find_by_domain("acme.example.com")
+            .domains()
+            .find_tenant("acme.example.com")
             .await
             .unwrap()
             .unwrap()
             .id,
         "acme"
     );
-    assert!(tenancy.find("missing").await.unwrap().is_none());
-    assert_eq!(tenancy.all().await.unwrap().len(), 1);
+    assert!(tenancy.tenants().find("missing").await.unwrap().is_none());
+    assert_eq!(tenancy.tenants().all().await.unwrap().len(), 1);
 
-    assert_eq!(tenancy.connection_name(&tenant), "tenant_acme");
-    assert_eq!(tenancy.queue_name(&tenant), "tenant-acme");
+    assert_eq!(tenancy.databases().connection_name(&tenant), "tenant_acme");
+    assert_eq!(tenancy.queue().name(&tenant), "tenant-acme");
     assert_eq!(
-        tenancy.database_url(&tenant),
+        tenancy.databases().url(&tenant),
         "sqlite::memory:",
         "a full URL is used as-is"
     );
@@ -124,11 +133,12 @@ async fn database_url_template_builds_url_from_name(app: Application) {
     let tenancy = Tenancy::new(config);
 
     let tenant = tenancy
+        .tenants()
         .create("acme", "acme.example.com", "acme")
         .await
         .unwrap();
     assert_eq!(
-        tenancy.database_url(&tenant),
+        tenancy.databases().url(&tenant),
         "sqlite:///data/acme.db",
         "the template's placeholder is replaced by the tenant id"
     );
@@ -154,6 +164,7 @@ async fn run_as_isolates_tenant_databases(app: Application) {
     let tenancy = Tenancy::new(config);
 
     let acme = tenancy
+        .tenants()
         .create(
             "acme",
             "acme.example.com",
@@ -162,6 +173,7 @@ async fn run_as_isolates_tenant_databases(app: Application) {
         .await
         .unwrap();
     let beta = tenancy
+        .tenants()
         .create(
             "beta",
             "beta.example.com",
@@ -173,6 +185,7 @@ async fn run_as_isolates_tenant_databases(app: Application) {
     let create_notes = "CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)";
 
     tenancy
+        .context()
         .run_as(&acme, async {
             laravel::db::default_connection()
                 .unwrap()
@@ -193,6 +206,7 @@ async fn run_as_isolates_tenant_databases(app: Application) {
         .unwrap();
 
     tenancy
+        .context()
         .run_as(&beta, async {
             laravel::db::default_connection()
                 .unwrap()
@@ -214,6 +228,7 @@ async fn run_as_isolates_tenant_databases(app: Application) {
 
     // acme's database is unchanged by beta's work.
     tenancy
+        .context()
         .run_as(&acme, async {
             let notes = Note::query().get().await.unwrap();
             assert_eq!(notes.len(), 1);
@@ -229,6 +244,7 @@ async fn run_as_isolates_tenant_databases(app: Application) {
 async fn middleware_identifies_tenant_by_header(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -253,6 +269,7 @@ async fn cache_keys_are_scoped_per_tenant(app: Application) {
 
     let tenancy = app.resolve::<Tenancy>().await;
     let tenant = tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -260,7 +277,7 @@ async fn cache_keys_are_scoped_per_tenant(app: Application) {
     let cache = TenantCache::new();
     assert_eq!(cache.key("dashboard"), "dashboard", "no tenant: no prefix");
 
-    tenancy.initialize(&tenant).await.unwrap();
+    tenancy.context().initialize(&tenant).await.unwrap();
     assert_eq!(cache.key("dashboard"), "tenant:acme:dashboard");
 
     cache
@@ -285,7 +302,7 @@ async fn cache_keys_are_scoped_per_tenant(app: Application) {
         Some("acme report".to_owned())
     );
 
-    tenancy.forget(&tenant).await.unwrap();
+    tenancy.context().forget(&tenant).await.unwrap();
     assert_eq!(cache.key("dashboard"), "dashboard");
 }
 
@@ -293,6 +310,7 @@ async fn cache_keys_are_scoped_per_tenant(app: Application) {
 async fn storage_paths_are_scoped_per_tenant(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     let tenant = tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -300,7 +318,7 @@ async fn storage_paths_are_scoped_per_tenant(app: Application) {
     let storage = TenantStorage::new("local", "tenants");
     assert_eq!(storage.path("invoices/1.pdf"), "invoices/1.pdf");
 
-    tenancy.initialize(&tenant).await.unwrap();
+    tenancy.context().initialize(&tenant).await.unwrap();
     assert_eq!(
         storage.path("invoices/1.pdf"),
         "tenants/acme/invoices/1.pdf"
@@ -321,7 +339,7 @@ async fn storage_paths_are_scoped_per_tenant(app: Application) {
     );
     assert_eq!(storage.path("../"), "tenants/acme");
 
-    tenancy.forget(&tenant).await.unwrap();
+    tenancy.context().forget(&tenant).await.unwrap();
     assert_eq!(storage.path("invoices/1.pdf"), "invoices/1.pdf");
 }
 
@@ -368,6 +386,7 @@ async fn central_lookups_work_inside_run_as(app: Application) {
     config.database_directory = dir.display().to_string();
     let tenancy = Tenancy::new(config);
     let acme = tenancy
+        .tenants()
         .create(
             "acme",
             "acme.example.com",
@@ -377,11 +396,12 @@ async fn central_lookups_work_inside_run_as(app: Application) {
         .unwrap();
 
     let (found, current, all) = tenancy
+        .context()
         .run_as(&acme, async {
             (
-                tenancy.find("acme").await.unwrap(),
-                tenancy.current().await.unwrap(),
-                tenancy.all().await.unwrap(),
+                tenancy.tenants().find("acme").await.unwrap(),
+                tenancy.context().current().await.unwrap(),
+                tenancy.tenants().all().await.unwrap(),
             )
         })
         .await
@@ -404,6 +424,7 @@ async fn create_inside_run_as_is_refused(app: Application) {
     config.database_directory = dir.display().to_string();
     let tenancy = Tenancy::new(config);
     let acme = tenancy
+        .tenants()
         .create(
             "acme",
             "acme.example.com",
@@ -413,8 +434,10 @@ async fn create_inside_run_as_is_refused(app: Application) {
         .unwrap();
 
     let err = tenancy
+        .context()
         .run_as(&acme, async {
             tenancy
+                .tenants()
                 .create("beta", "beta.example.com", "sqlite::memory:")
                 .await
         })
@@ -422,7 +445,7 @@ async fn create_inside_run_as_is_refused(app: Application) {
         .unwrap()
         .unwrap_err();
     assert!(err.to_string().contains("cannot create a tenant"), "{err}");
-    assert!(tenancy.find("beta").await.unwrap().is_none());
+    assert!(tenancy.tenants().find("beta").await.unwrap().is_none());
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -437,6 +460,7 @@ async fn create_targets_central_under_connection_override(app: Application) {
     config.database_directory = dir.display().to_string();
     let tenancy = Tenancy::new(config);
     let acme = tenancy
+        .tenants()
         .create(
             "acme",
             "acme.example.com",
@@ -445,9 +469,10 @@ async fn create_targets_central_under_connection_override(app: Application) {
         .await
         .unwrap();
 
-    let name = tenancy.connection_name(&acme);
+    let name = tenancy.databases().connection_name(&acme);
     let beta = laravel::db::using_connection(name, async {
         tenancy
+            .tenants()
             .create("beta", "beta.example.com", "sqlite::memory:")
             .await
     })
@@ -455,7 +480,7 @@ async fn create_targets_central_under_connection_override(app: Application) {
     .unwrap();
     assert_eq!(beta.id, "beta");
     assert_eq!(
-        tenancy.find("beta").await.unwrap().unwrap().id,
+        tenancy.tenants().find("beta").await.unwrap().unwrap().id,
         "beta",
         "beta must be on central despite the override"
     );
@@ -484,6 +509,7 @@ async fn create_validates_tenant_ids(app: Application) {
     ];
     for bad in bad_ids {
         let err = tenancy
+            .tenants()
             .create(bad, "bad.example.com", "sqlite::memory:")
             .await
             .unwrap_err();
@@ -493,12 +519,13 @@ async fn create_validates_tenant_ids(app: Application) {
         );
     }
     assert!(
-        tenancy.find("acme").await.unwrap().is_none(),
+        tenancy.tenants().find("acme").await.unwrap().is_none(),
         "no rejected id was stored"
     );
 
     // A slug with digits, `-`, and `_` is accepted.
     let tenant = tenancy
+        .tenants()
         .create("acme-1_x", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -521,6 +548,7 @@ async fn create_confines_sqlite_database_urls(app: Application) {
 
     let acme_url = format!("sqlite://{}/acme.db?mode=rwc", dir.display());
     tenancy
+        .tenants()
         .create("acme", "acme.example.com", &acme_url)
         .await
         .unwrap();
@@ -534,6 +562,7 @@ async fn create_confines_sqlite_database_urls(app: Application) {
         },
     ] {
         let err = tenancy
+            .tenants()
             .create_with_options("evil", "evil.example.com", &acme_url, options)
             .await
             .unwrap_err();
@@ -546,6 +575,7 @@ async fn create_confines_sqlite_database_urls(app: Application) {
     // A file outside the directory is rejected by default ...
     let outside_url = format!("sqlite://{}/other.db?mode=rwc", outside.display());
     let err = tenancy
+        .tenants()
         .create("other", "other.example.com", &outside_url)
         .await
         .unwrap_err();
@@ -557,6 +587,7 @@ async fn create_confines_sqlite_database_urls(app: Application) {
 
     // ... but allowed explicitly.
     let tenant = tenancy
+        .tenants()
         .create_with_options(
             "other",
             "other.example.com",
@@ -571,15 +602,18 @@ async fn create_confines_sqlite_database_urls(app: Application) {
 
     // Bare template names and in-memory databases still pass through.
     tenancy
+        .tenants()
         .create("bare", "bare.example.com", "bare")
         .await
         .unwrap();
     tenancy
+        .tenants()
         .create("mem", "mem.example.com", "sqlite::memory:")
         .await
         .unwrap();
     // So do non-SQLite URLs.
     tenancy
+        .tenants()
         .create(
             "pg",
             "pg.example.com",
@@ -598,6 +632,7 @@ async fn create_confines_sqlite_database_urls(app: Application) {
 async fn domains_are_normalized_at_create_and_lookup(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     let tenant = tenancy
+        .tenants()
         .create("acme", "ACME.EXAMPLE.COM.", "sqlite::memory:")
         .await
         .unwrap();
@@ -605,7 +640,8 @@ async fn domains_are_normalized_at_create_and_lookup(app: Application) {
 
     assert_eq!(
         tenancy
-            .find_by_domain("ACME.EXAMPLE.COM")
+            .domains()
+            .find_tenant("ACME.EXAMPLE.COM")
             .await
             .unwrap()
             .unwrap()
@@ -614,7 +650,8 @@ async fn domains_are_normalized_at_create_and_lookup(app: Application) {
     );
     assert_eq!(
         tenancy
-            .find_by_domain("acme.example.com.")
+            .domains()
+            .find_tenant("acme.example.com.")
             .await
             .unwrap()
             .unwrap()
@@ -632,6 +669,7 @@ async fn cache_keys_escape_segments_and_use_configured_prefix(app: Application) 
     config.cache_prefix = "custom".to_owned();
     let tenancy = Tenancy::new(config);
     let tenant = tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -641,13 +679,13 @@ async fn cache_keys_escape_segments_and_use_configured_prefix(app: Application) 
     // `Tenancy::cache` uses the configured one.
     assert_eq!(tenancy.cache().prefix(), "custom");
 
-    tenancy.initialize(&tenant).await.unwrap();
+    tenancy.context().initialize(&tenant).await.unwrap();
     let cache = tenancy.cache();
     assert_eq!(cache.key("dashboard"), "custom:acme:dashboard");
     assert_eq!(cache.key("a:b"), "custom:acme:a%3Ab");
     assert_eq!(cache.key("100%"), "custom:acme:100%25");
 
-    tenancy.forget(&tenant).await.unwrap();
+    tenancy.context().forget(&tenant).await.unwrap();
     assert_eq!(
         cache.key("tenant:acme:dashboard"),
         "tenant%3Aacme%3Adashboard",
@@ -662,7 +700,11 @@ async fn cache_keys_escape_segments_and_use_configured_prefix(app: Application) 
 async fn run_as_current_reenters_tenant_for_jobs(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
 
-    let err = tenancy.run_as_current(async { 1 }).await.unwrap_err();
+    let err = tenancy
+        .context()
+        .run_as_current(async { 1 })
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("no tenant is current"), "{err}");
 
     let dir = temp_dir();
@@ -670,6 +712,7 @@ async fn run_as_current_reenters_tenant_for_jobs(app: Application) {
     config.database_directory = dir.display().to_string();
     let tenancy = Tenancy::new(config);
     let acme = tenancy
+        .tenants()
         .create(
             "acme",
             "acme.example.com",
@@ -680,6 +723,7 @@ async fn run_as_current_reenters_tenant_for_jobs(app: Application) {
 
     let create_notes = "CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)";
     tenancy
+        .context()
         .run_as(&acme, async {
             laravel::db::default_connection()
                 .unwrap()
@@ -697,8 +741,9 @@ async fn run_as_current_reenters_tenant_for_jobs(app: Application) {
         .unwrap();
 
     // A job: the context carries the id, no connection override yet.
-    tenancy.initialize(&acme).await.unwrap();
+    tenancy.context().initialize(&acme).await.unwrap();
     let bodies = tenancy
+        .context()
         .run_as_current(async {
             Note::query()
                 .get()
@@ -711,16 +756,21 @@ async fn run_as_current_reenters_tenant_for_jobs(app: Application) {
         .await
         .unwrap();
     assert_eq!(bodies, vec!["acme note"]);
-    tenancy.forget(&acme).await.unwrap();
+    tenancy.context().forget(&acme).await.unwrap();
 
     // The tenant is deleted: the job must error, never run as central.
     let gone = tenancy
+        .tenants()
         .create("gone", "gone.example.com", "sqlite::memory:")
         .await
         .unwrap();
-    tenancy.initialize(&gone).await.unwrap();
+    tenancy.context().initialize(&gone).await.unwrap();
     gone.delete().await.unwrap();
-    let err = tenancy.run_as_current(async { 1 }).await.unwrap_err();
+    let err = tenancy
+        .context()
+        .run_as_current(async { 1 })
+        .await
+        .unwrap_err();
     assert!(
         err.to_string().contains("no longer exists"),
         "a deleted tenant's job should error loudly, got: {err}"

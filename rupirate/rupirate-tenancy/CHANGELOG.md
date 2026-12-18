@@ -1,5 +1,73 @@
 # Changelog
 
+## 0.6.0 — 2026-12-15
+
+- API split by concept (DX): `Tenancy` is now the entry point
+  (configuration plus accessors) and each concern has its own class:
+  `Tenants` (registry: `find`, `all`, `create`, `create_with_options`,
+  `create_with_derived_database`, `delete`, `generate_id`),
+  `TenantDomains` (`add`, `remove`, `list`, `find_tenant`),
+  `TenantDatabases` (`connection_name`, `url`, `derived_name`,
+  `derived_url`, `register`, `register_all`, `unregister`),
+  `TenantContext` (`current_id`, `current`, `initialize`, `forget`,
+  `run_as`, `run_as_current`), `TenantQueue` (`name`, `dispatch`),
+  and `TenantRedis` (`key`, `channel`, commands). Reach them through
+  `tenancy.tenants()`, `tenancy.domains()`, `tenancy.databases()`,
+  `tenancy.context()`, `tenancy.queue()`, `tenancy.redis()`, plus the
+  existing `tenancy.cache()` / `storage()` and new `tenancy.store()` /
+  `tenancy.session(session)`. `Tenancy` and the concept classes are
+  now `Clone` (shared state). Not breaking: every pre-0.6.0 method on
+  `Tenancy` remains as a deprecated alias delegating to its concept
+  class, with the replacement named in the deprecation warning.
+- `TenantRedis` wrapper built: the framework gate was re-verified
+  against laravel-rust 0.3.0 (`laravel::redis` compiles only under
+  the `redis` feature), and this crate now forwards it as its own
+  opt-in `redis` feature (facade: `tenancy-redis`), off by default.
+  Commands: `get`, `set`, `set_ex`, `set_nx`, `del`, `exists`,
+  `expire`, `incr`, `decr`, `publish`, each single-key and prefixed
+  per tenant; `on_connection(name)` targets a named connection.
+  `tenancy.redis().key(...)` honours the configured
+  `TENANCY_CACHE_PREFIX` (the old static `redis_key` always used the
+  default). Verified against a live Redis server on 2026-12-15
+  (set/incr/get/exists/set_nx/publish/del, tenant isolation), in
+  addition to compilation and key-string tests.
+- Fixed `TenantStore` raw SQL placeholders to match the driver
+  (`$1` on Postgres, `?` elsewhere); the store's put/get/upsert and
+  per-tenant isolation are verified live on Postgres (2026-12-15).
+  MySQL remains unproven live.
+- Hostile-pass fixes: SQLite confinement now parses the URL the way
+  the framework does, so `sqlite:/outside.db` and percent-encoded
+  `../` paths are confined like the `sqlite://` spelling; deleting a
+  tenant is refused while any tenant is current (tenant code could
+  delete another tenant) and removes its secondary domains instead
+  of orphaning them; creating a tenant whose domain is another
+  tenant's secondary domain is refused (it hijacked identification),
+  and unmatchable domains (empty, scheme, port, path, wildcard) are
+  rejected at create and at `domains().add`; central session keys
+  are escaped like tenant keys, so central code cannot craft a
+  literal `tenant:{id}:{key}` into a tenant's session values, and
+  cache/Redis prefixes are escaped as segments; `context().forget`
+  of a non-current tenant no longer clears the current tenant;
+  Redis `set_ex`/`expire` reject a zero TTL instead of deleting;
+  SQLite confinement also resolves symlinks in the existing part of
+  the path and treats `#` as part of the file name (as the framework
+  parser does), so a link inside the database directory pointing
+  outside it, or `dir/a.db#/../../other.db`, is confined like any
+  other outside file; domain labels that can never be a host label
+  (empty, over 63 characters, leading/trailing hyphen) are rejected;
+  an unknown `TENANCY_IDENTIFICATION` value logs a warning instead of
+  silently falling back to domain identification.
+- `TenantStore` now speaks the MySQL/MariaDB dialect
+  (`ON DUPLICATE KEY UPDATE` and a `VARCHAR(191)` key; store keys
+  there are at most 191 characters) instead of emitting SQLite/
+  Postgres SQL those servers reject. The dialect is standard SQL
+  with unit tests on the generated statements, but it has not been
+  proven against a live MySQL/MariaDB server.
+- `tenants:rollback` re-verified still blocked on laravel-rust 0.3.0:
+  migrations are forward-only (`Migration` holds one `Step`, no
+  `down`; `Migrator` has no rollback), so no command is shipped under
+  that name. Evidence refreshed in the docs with source locations.
+
 ## 0.5.1 — 2026-12-09
 
 - Docs only: fixed the DOCUMENTATION.md and LICENSE links to absolute GitHub URLs so they work from crates.io. No code changes.

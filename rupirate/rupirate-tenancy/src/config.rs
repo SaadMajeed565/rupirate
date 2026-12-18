@@ -8,7 +8,9 @@ use laravel::config::Section;
 pub struct TenancyConfig {
     /// How a request's tenant is identified: `domain` (the request host
     /// matches a tenant's domain), `subdomain` (the host's first label is
-    /// the tenant id), or `header` (the `X-Tenant` header holds the id).
+    /// the tenant id), `header` (the `X-Tenant` header holds the id), or
+    /// `path` (the first path segment is the tenant id). An unknown
+    /// value falls back to `domain` and logs a warning.
     #[env("TENANCY_IDENTIFICATION", default = "domain")]
     pub identification: String,
 
@@ -49,7 +51,7 @@ pub struct TenancyConfig {
     /// Directory SQLite tenant database files must live under. A tenant
     /// `database` URL naming a SQLite file outside this directory is
     /// rejected at creation unless the caller explicitly allows it (see
-    /// [`crate::Tenancy::create_with_options`]). Relative paths resolve
+    /// [`crate::Tenants::create_with_options`]). Relative paths resolve
     /// against the application's working directory. Non-SQLite URLs are
     /// not confined by this setting.
     #[env("TENANCY_DATABASE_DIRECTORY", default = "storage/app/tenants")]
@@ -88,7 +90,7 @@ pub struct TenancyConfig {
     pub fail_closed: bool,
 
     /// Prefix for database names derived from a tenant id (see
-    /// [`crate::Tenancy::derived_database_name`]). Upstream stancl
+    /// [`crate::TenantDatabases::derived_name`]). Upstream stancl
     /// derives the database name as prefix + id + suffix; empty by
     /// default, so derivation is opt-in.
     #[env("TENANCY_DATABASE_NAME_PREFIX", default = "")]

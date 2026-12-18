@@ -20,8 +20,9 @@ use laravel::Application;
 use rupirate_tenancy::events::{TenantCreated, TenantDeleted, TenantMigrated};
 use rupirate_tenancy::session::TenantSession;
 use rupirate_tenancy::store::TenantStore;
+use rupirate_tenancy::TenantContext;
 use rupirate_tenancy::{
-    validate_tenant_id, IdentifyTenant, Tenancy, TenancyServiceProvider, TenantCache,
+    validate_tenant_id, IdentifyTenant, Tenancy, TenancyServiceProvider, TenantCache, Tenants,
 };
 
 /// Serializes application creation: the factories set process-wide
@@ -55,6 +56,7 @@ fn create() -> Application {
                     route.get("/session-probe", session_probe);
                     route.get("/session-store", session_store);
                     route.get("/session-get", session_get);
+                    route.get("/session-craft", session_craft);
                 });
             });
         })
@@ -81,6 +83,7 @@ fn create_header() -> Application {
                     route.get("/session-probe", session_probe);
                     route.get("/session-store", session_store);
                     route.get("/session-get", session_get);
+                    route.get("/session-craft", session_craft);
                 });
             });
         })
@@ -106,10 +109,11 @@ fn create_committed() -> Application {
 }
 
 const CREATE_TENANTS: &str = "CREATE TABLE tenants (id VARCHAR NOT NULL PRIMARY KEY, domain VARCHAR NOT NULL UNIQUE, database VARCHAR NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)";
+const CREATE_TENANT_DOMAINS: &str = "CREATE TABLE tenant_domains (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id VARCHAR NOT NULL, domain VARCHAR NOT NULL UNIQUE, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)";
 
 /// Reports the current tenant id (or `central`) for the request.
 async fn whoami() -> String {
-    Tenancy::current_id().unwrap_or_else(|| "central".to_owned())
+    TenantContext::current_id().unwrap_or_else(|| "central".to_owned())
 }
 
 /// Exercises `TenantSession` put/get/has/forget in one request and
@@ -132,7 +136,7 @@ async fn session_probe(session: Session) -> String {
 /// test can assert where the value landed in the session.
 async fn session_store(session: Session) -> String {
     let scoped = TenantSession::from_session(session);
-    let who = Tenancy::current_id().unwrap_or_else(|| "central".to_owned());
+    let who = TenantContext::current_id().unwrap_or_else(|| "central".to_owned());
     scoped.put("cart", format!("{who} cart"));
     format!("{}={who} cart", scoped.key("cart"))
 }
@@ -143,6 +147,13 @@ async fn session_get(session: Session) -> String {
     scoped
         .get::<String>("cart")
         .unwrap_or_else(|| "missing".to_owned())
+}
+
+/// Reports where a literal tenant-looking key lands, so the test can
+/// assert central code cannot craft into a tenant's session values.
+async fn session_craft(session: Session) -> String {
+    let scoped = TenantSession::from_session(session);
+    scoped.key("tenant:acme:cart")
 }
 
 fn temp_dir() -> std::path::PathBuf {
@@ -182,6 +193,7 @@ async fn lifecycle_events_dispatch_and_carry_the_tenant(app: Application) {
 
     let tenancy = app.resolve::<Tenancy>().await;
     let tenant = tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -218,6 +230,7 @@ async fn lifecycle_events_dispatch_and_carry_the_tenant(app: Application) {
 async fn lifecycle_events_dispatch_with_no_listeners(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     let tenant = tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -239,9 +252,16 @@ async fn store_round_trips_and_isolates_tenants(app: Application) {
         .statement()
         .await
         .unwrap();
+    laravel::db::default_connection()
+        .unwrap()
+        .query(CREATE_TENANT_DOMAINS)
+        .statement()
+        .await
+        .unwrap();
     let dir = temp_dir();
     let tenancy = tenancy_in_dir(&app, &dir).await;
     let acme = tenancy
+        .tenants()
         .create(
             "acme",
             "acme.example.com",
@@ -250,6 +270,7 @@ async fn store_round_trips_and_isolates_tenants(app: Application) {
         .await
         .unwrap();
     let beta = tenancy
+        .tenants()
         .create(
             "beta",
             "beta.example.com",
@@ -261,6 +282,7 @@ async fn store_round_trips_and_isolates_tenants(app: Application) {
     let store = TenantStore::new(&tenancy);
 
     tenancy
+        .context()
         .run_as(&acme, async {
             assert_eq!(store.get("theme").await.unwrap(), None);
             assert!(!store.has("theme").await.unwrap());
@@ -279,9 +301,10 @@ async fn store_round_trips_and_isolates_tenants(app: Application) {
         })
         .await
         .unwrap();
-    tenancy.forget(&acme).await.unwrap();
+    tenancy.context().forget(&acme).await.unwrap();
 
     tenancy
+        .context()
         .run_as(&beta, async {
             assert_eq!(
                 store.get("shared").await.unwrap(),
@@ -296,10 +319,11 @@ async fn store_round_trips_and_isolates_tenants(app: Application) {
         })
         .await
         .unwrap();
-    tenancy.forget(&beta).await.unwrap();
+    tenancy.context().forget(&beta).await.unwrap();
 
     // acme's value is unchanged by beta's work.
     tenancy
+        .context()
         .run_as(&acme, async {
             assert_eq!(
                 store.get("shared").await.unwrap(),
@@ -320,6 +344,12 @@ async fn store_errors_without_a_current_tenant(app: Application) {
     laravel::db::default_connection()
         .unwrap()
         .query(CREATE_TENANTS)
+        .statement()
+        .await
+        .unwrap();
+    laravel::db::default_connection()
+        .unwrap()
+        .query(CREATE_TENANT_DOMAINS)
         .statement()
         .await
         .unwrap();
@@ -354,10 +384,12 @@ async fn cache_flush_removes_only_the_current_tenants_keys(app: Application) {
 
     let tenancy = app.resolve::<Tenancy>().await;
     let acme = tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
     let beta = tenancy
+        .tenants()
         .create("beta", "beta.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -370,7 +402,7 @@ async fn cache_flush_removes_only_the_current_tenants_keys(app: Application) {
         .await
         .unwrap();
 
-    tenancy.initialize(&acme).await.unwrap();
+    tenancy.context().initialize(&acme).await.unwrap();
     cache.put("a", &"acme a", 10.minutes()).await.unwrap();
     cache.put("b", &"acme b", 10.minutes()).await.unwrap();
     assert_eq!(
@@ -391,10 +423,10 @@ async fn cache_flush_removes_only_the_current_tenants_keys(app: Application) {
     );
     cache.put("a", &"acme a again", 10.minutes()).await.unwrap();
 
-    tenancy.initialize(&beta).await.unwrap();
+    tenancy.context().initialize(&beta).await.unwrap();
     cache.put("a", &"beta a", 10.minutes()).await.unwrap();
 
-    tenancy.initialize(&acme).await.unwrap();
+    tenancy.context().initialize(&acme).await.unwrap();
     cache.flush().await.unwrap();
     assert_eq!(cache.get::<String>("a").await.unwrap(), None);
     assert_eq!(cache.get::<String>("b").await.unwrap(), None);
@@ -407,12 +439,12 @@ async fn cache_flush_removes_only_the_current_tenants_keys(app: Application) {
     );
 
     // Beta's key and the central key survive acme's flush.
-    tenancy.initialize(&beta).await.unwrap();
+    tenancy.context().initialize(&beta).await.unwrap();
     assert_eq!(
         cache.get::<String>("a").await.unwrap(),
         Some("beta a".to_owned())
     );
-    tenancy.forget(&beta).await.unwrap();
+    tenancy.context().forget(&beta).await.unwrap();
     assert_eq!(
         cache.get::<String>("central-key").await.unwrap(),
         Some("central".to_owned())
@@ -441,24 +473,25 @@ async fn cache_flush_clears_central_keys(_app: Application) {
 async fn redis_key_prefixes_per_tenant(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     let tenant = tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
 
-    assert_eq!(Tenancy::redis_key("jobs:1"), "jobs%3A1");
-    assert_eq!(Tenancy::redis_key("100%"), "100%25");
+    assert_eq!(tenancy.redis().key("jobs:1"), "jobs%3A1");
+    assert_eq!(tenancy.redis().key("100%"), "100%25");
 
-    tenancy.initialize(&tenant).await.unwrap();
-    assert_eq!(Tenancy::redis_key("jobs:1"), "tenant:acme:jobs%3A1");
-    assert_eq!(Tenancy::redis_key("100%"), "tenant:acme:100%25");
+    tenancy.context().initialize(&tenant).await.unwrap();
+    assert_eq!(tenancy.redis().key("jobs:1"), "tenant:acme:jobs%3A1");
+    assert_eq!(tenancy.redis().key("100%"), "tenant:acme:100%25");
     // The Redis key matches the cache key for the same tenant and key.
     assert_eq!(
-        Tenancy::redis_key("dashboard"),
+        tenancy.redis().key("dashboard"),
         TenantCache::new().key("dashboard")
     );
 
-    tenancy.forget(&tenant).await.unwrap();
-    assert_eq!(Tenancy::redis_key("jobs:1"), "jobs%3A1");
+    tenancy.context().forget(&tenant).await.unwrap();
+    assert_eq!(tenancy.redis().key("jobs:1"), "jobs%3A1");
 }
 
 // --- Gap 11: tenant sessions --------------------------------------------
@@ -470,6 +503,7 @@ async fn redis_key_prefixes_per_tenant(app: Application) {
 async fn session_keys_are_scoped_per_tenant(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -496,6 +530,7 @@ async fn session_keys_are_scoped_per_tenant(app: Application) {
 async fn session_probe_round_trip(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -518,6 +553,7 @@ async fn session_probe_round_trip(app: Application) {
 async fn session_get_reads_seeded_values(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -548,7 +584,7 @@ async fn session_get_reads_seeded_values(app: Application) {
 async fn generated_ids_pass_validation_and_are_unique(app: Application) {
     let mut seen = HashSet::new();
     for _ in 0..100 {
-        let id = Tenancy::generate_id();
+        let id = Tenants::generate_id();
         assert_eq!(id.len(), 36, "a UUID v4 is 36 characters: {id}");
         assert!(
             id.chars()
@@ -562,12 +598,16 @@ async fn generated_ids_pass_validation_and_are_unique(app: Application) {
 
     // A generated id works as a tenant id in the real create path.
     let tenancy = app.resolve::<Tenancy>().await;
-    let id = Tenancy::generate_id();
+    let id = Tenants::generate_id();
     let tenant = tenancy
+        .tenants()
         .create(&id, "uuid.example.com", "sqlite::memory:")
         .await
         .unwrap();
-    assert_eq!(tenancy.find(&id).await.unwrap().unwrap().id, tenant.id);
+    assert_eq!(
+        tenancy.tenants().find(&id).await.unwrap().unwrap().id,
+        tenant.id
+    );
 }
 
 // --- Gap 15: automatic tenant queue dispatch ----------------------------
@@ -589,17 +629,18 @@ impl ProbeJob {
 async fn dispatch_targets_the_current_tenants_queue(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     let tenant = tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
 
     let queue = laravel::queue::fake();
-    tenancy.initialize(&tenant).await.unwrap();
-    tenancy.dispatch(ProbeJob { n: 1 }).await.unwrap();
+    tenancy.context().initialize(&tenant).await.unwrap();
+    tenancy.queue().dispatch(ProbeJob { n: 1 }).await.unwrap();
     queue.assert_pushed_where::<ProbeJob>(|pushed| {
         pushed.queue() == "tenant-acme" && pushed.job().n == 1
     });
-    tenancy.forget(&tenant).await.unwrap();
+    tenancy.context().forget(&tenant).await.unwrap();
 }
 
 /// A job dispatched with no tenant current lands on the application's
@@ -609,8 +650,210 @@ async fn dispatch_without_a_tenant_uses_the_default_queue(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
 
     let queue = laravel::queue::fake();
-    tenancy.dispatch(ProbeJob { n: 2 }).await.unwrap();
+    tenancy.queue().dispatch(ProbeJob { n: 2 }).await.unwrap();
     queue.assert_pushed_where::<ProbeJob>(|pushed| {
         pushed.queue() == "default" && pushed.job().n == 2
     });
+}
+
+// --- 0.6.0 concept API ---------------------------------------------------
+
+/// Every concern is reachable through its own class from the
+/// `Tenancy` entry point, and the classes share the service state:
+/// a tenant created through `tenants()` is found through a second
+/// accessor call, named through `databases()`/`queue()`, resolved
+/// through `domains()`, and entered through `context()`.
+#[laravel::test(app = create)]
+async fn concept_classes_are_the_entry_points(app: Application) {
+    let tenancy = app.resolve::<Tenancy>().await;
+    let tenant = tenancy
+        .tenants()
+        .create("acme", "acme.example.com", "sqlite::memory:")
+        .await
+        .unwrap();
+
+    assert_eq!(
+        tenancy.tenants().find("acme").await.unwrap().unwrap().id,
+        "acme"
+    );
+    assert_eq!(tenancy.tenants().all().await.unwrap().len(), 1);
+    assert_eq!(tenancy.databases().connection_name(&tenant), "tenant_acme");
+    assert_eq!(tenancy.queue().name(&tenant), "tenant-acme");
+    assert_eq!(
+        tenancy
+            .domains()
+            .find_tenant("ACME.EXAMPLE.COM.")
+            .await
+            .unwrap()
+            .unwrap()
+            .id,
+        "acme"
+    );
+    // Data-plane accessors build their scoped wrappers.
+    assert_eq!(tenancy.cache().prefix(), "tenant");
+    assert_eq!(tenancy.redis().prefix(), "tenant");
+    let _store = tenancy.store();
+
+    tenancy.context().initialize(&tenant).await.unwrap();
+    assert_eq!(TenantContext::current_id().as_deref(), Some("acme"));
+    assert_eq!(
+        tenancy.context().current().await.unwrap().unwrap().id,
+        "acme"
+    );
+    tenancy.context().forget(&tenant).await.unwrap();
+    assert_eq!(TenantContext::current_id(), None);
+}
+
+/// `tenancy.redis()` honours the configured cache prefix (the old
+/// static `redis_key` always used the default), channels escape like
+/// keys, and a central caller cannot craft a key or channel into a
+/// tenant's namespace.
+#[laravel::test(app = create)]
+async fn tenant_redis_uses_configured_prefix_and_escapes(app: Application) {
+    let tenancy = app.resolve::<Tenancy>().await;
+    let tenant = tenancy
+        .tenants()
+        .create("acme", "acme.example.com", "sqlite::memory:")
+        .await
+        .unwrap();
+
+    // Central: literal tenant-looking keys/channels are escaped away.
+    let redis = tenancy.redis();
+    assert_eq!(redis.key("tenant:acme:jobs:1"), "tenant%3Aacme%3Ajobs%3A1");
+    assert_eq!(redis.channel("tenant:acme:news"), "tenant%3Aacme%3Anews");
+
+    tenancy.context().initialize(&tenant).await.unwrap();
+    assert_eq!(redis.key("jobs:1"), "tenant:acme:jobs%3A1");
+    assert_eq!(redis.channel("news"), "tenant:acme:news");
+    tenancy.context().forget(&tenant).await.unwrap();
+
+    // A custom prefix is used verbatim as the first segment.
+    let custom = rupirate_tenancy::TenantRedis::with_prefix("app");
+    tenancy.context().initialize(&tenant).await.unwrap();
+    assert_eq!(custom.key("jobs:1"), "app:acme:jobs%3A1");
+    tenancy.context().forget(&tenant).await.unwrap();
+}
+
+/// The pre-0.6.0 god-class methods still work as deprecated aliases
+/// delegating to the concept classes.
+#[allow(deprecated)]
+#[laravel::test(app = create)]
+async fn deprecated_tenancy_aliases_still_work(app: Application) {
+    let tenancy = app.resolve::<Tenancy>().await;
+    let tenant = tenancy
+        .create("acme", "acme.example.com", "sqlite::memory:")
+        .await
+        .unwrap();
+    assert_eq!(tenancy.find("acme").await.unwrap().unwrap().id, "acme");
+    assert_eq!(tenancy.all().await.unwrap().len(), 1);
+    assert_eq!(tenancy.connection_name(&tenant), "tenant_acme");
+    assert_eq!(tenancy.queue_name(&tenant), "tenant-acme");
+    assert_eq!(Tenancy::redis_key("jobs:1"), "jobs%3A1");
+    assert!(validate_tenant_id(&Tenancy::generate_id()).is_ok());
+    assert_eq!(tenancy.database_url(&tenant), "sqlite::memory:");
+    assert_eq!(tenancy.derived_database_name("acme"), "acme");
+    assert!(tenancy
+        .derived_database_url("acme")
+        .ends_with("acme.db?mode=rwc"));
+    assert_eq!(
+        tenancy
+            .find_by_domain("acme.example.com")
+            .await
+            .unwrap()
+            .unwrap()
+            .id,
+        "acme"
+    );
+    tenancy.add_domain("acme", "acme.io").await.unwrap();
+    assert_eq!(tenancy.domains_of("acme").await.unwrap(), vec!["acme.io"]);
+    tenancy.remove_domain("acme.io").await.unwrap();
+    assert!(tenancy.domains_of("acme").await.unwrap().is_empty());
+    tenancy.register_connection(&tenant).await;
+    tenancy.register_all().await.unwrap();
+    let ran = tenancy
+        .run_as(&tenant, async { TenantContext::current_id() })
+        .await
+        .unwrap();
+    assert_eq!(ran.as_deref(), Some("acme"));
+    let ran = tenancy
+        .run_as_current(async { TenantContext::current_id() })
+        .await
+        .unwrap();
+    assert_eq!(ran.as_deref(), Some("acme"));
+    tenancy.forget(&tenant).await.unwrap();
+    let beta = tenancy
+        .create_with_options(
+            "beta",
+            "beta.example.com",
+            "sqlite::memory:",
+            rupirate_tenancy::CreateOptions::default(),
+        )
+        .await
+        .unwrap();
+    tenancy.delete(&beta).await.unwrap();
+    let derived = tenancy
+        .create_with_derived_database("derived", "derived.example.com")
+        .await
+        .unwrap();
+    tenancy.delete(&derived).await.unwrap();
+    tenancy.initialize(&tenant).await.unwrap();
+    assert_eq!(Tenancy::current_id().as_deref(), Some("acme"));
+    assert_eq!(tenancy.current().await.unwrap().unwrap().id, "acme");
+    let queue = laravel::queue::fake();
+    tenancy.dispatch(ProbeJob { n: 3 }).await.unwrap();
+    queue.assert_pushed_where::<ProbeJob>(|pushed| pushed.queue() == "tenant-acme");
+    tenancy.forget(&tenant).await.unwrap();
+    tenancy.delete(&tenant).await.unwrap();
+    assert!(tenancy.find("acme").await.unwrap().is_none());
+}
+
+/// With the `redis` feature, the command methods exist and type-check
+/// against the framework connection. The futures are dropped without
+/// polling, so nothing here connects; the commands themselves are
+/// verified against a live Redis server (2026-12-15, live-proofs
+/// record), not in this suite.
+#[cfg(feature = "redis")]
+#[test]
+fn tenant_redis_commands_type_check() {
+    let redis = rupirate_tenancy::TenantRedis::new().on_connection("cache");
+    drop(redis.get("jobs:1"));
+    drop(redis.set("jobs:1", "done"));
+    drop(redis.set_ex("lock", "1", std::time::Duration::from_secs(30)));
+    drop(redis.set_nx("lock", "1"));
+    drop(redis.del("jobs:1"));
+    drop(redis.exists("jobs:1"));
+    drop(redis.expire("jobs:1", std::time::Duration::from_secs(60)));
+    drop(redis.incr("views", 1));
+    drop(redis.decr("views", 1));
+    drop(redis.publish("news", "hello"));
+}
+
+/// Central session keys are escaped like tenant keys, so central code
+/// passing the literal `tenant:acme:cart` cannot read or write tenant
+/// acme's `cart`. Forgetting a tenant that is not current must not
+/// clear the current tenant's context.
+#[laravel::test(app = create_header)]
+async fn session_central_keys_cannot_craft_into_a_tenant(app: Application) {
+    let tenancy = app.resolve::<Tenancy>().await;
+    let acme = tenancy
+        .tenants()
+        .create("acme", "acme.example.com", "sqlite::memory:")
+        .await
+        .unwrap();
+    let beta = tenancy
+        .tenants()
+        .create("beta", "beta.example.com", "sqlite::memory:")
+        .await
+        .unwrap();
+
+    app.get("/session-craft")
+        .await
+        .assert_ok()
+        .assert_see("tenant%3Aacme%3Acart");
+
+    tenancy.context().initialize(&acme).await.unwrap();
+    tenancy.context().forget(&beta).await.unwrap();
+    assert_eq!(TenantContext::current_id().as_deref(), Some("acme"));
+    tenancy.context().forget(&acme).await.unwrap();
+    assert_eq!(TenantContext::current_id(), None);
 }

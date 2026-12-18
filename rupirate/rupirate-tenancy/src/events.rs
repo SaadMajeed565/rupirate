@@ -8,12 +8,12 @@
 //! the operation that fired the event — the dispatch sites log the
 //! failure and continue.
 //!
-//! Dispatch sites (wired by the coordinator in `tenancy.rs` and
-//! `commands.rs` — this module only defines the types):
+//! Dispatch sites (in `tenants.rs` and `commands.rs` — this module
+//! only defines the types):
 //!
-//! * `TenantCreated` — at the end of `Tenancy::create_with_options`,
+//! * `TenantCreated` — at the end of `Tenants::create_with_options`,
 //!   after a successful insert.
-//! * `TenantDeleted` — in `Tenancy::delete`, after the row is deleted
+//! * `TenantDeleted` — in `Tenants::delete`, after the row is deleted
 //!   and the runtime connection is forgotten.
 //! * `TenantMigrated` — in the `tenants:migrate` command path, after a
 //!   tenant's migrations run.
@@ -70,7 +70,7 @@ pub struct TenantDeleted {
 /// database or verify the schema; the tenant's connection is the
 /// current default connection only inside the migrate path itself,
 /// so a listener that needs the tenant's database must re-enter it
-/// with [`crate::Tenancy::run_as`].
+/// with [`crate::TenantContext::run_as`].
 #[derive(Clone, Debug, Event)]
 pub struct TenantMigrated {
     /// The tenant whose database was migrated.

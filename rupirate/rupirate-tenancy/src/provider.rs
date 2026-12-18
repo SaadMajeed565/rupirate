@@ -6,7 +6,7 @@ use laravel::foundation::ServiceProvider;
 use crate::config::TenancyConfig;
 use crate::Tenancy;
 
-// Laravel Rust 0.2: `migrations!` is a module-level declaration.
+// Laravel Rust: `migrations!` is a module-level declaration.
 laravel::db::migrations!(fn migrations = "database/migrations");
 
 /// Entry point for the tenancy package.
@@ -23,7 +23,7 @@ laravel::db::migrations!(fn migrations = "database/migrations");
 /// commands, and the `tenants` table migration. At boot it pre-registers
 /// every tenant's database connection (best effort — a central database
 /// that isn't migrated yet just means tenants register lazily on first
-/// use, which is how `IdentifyTenant` and `Tenancy::run_as` work).
+/// use, which is how `IdentifyTenant` and `TenantContext::run_as` work).
 pub struct TenancyServiceProvider;
 
 impl ServiceProvider for TenancyServiceProvider {
@@ -55,7 +55,7 @@ impl ServiceProvider for TenancyServiceProvider {
                 // Re-assert the central connection name at boot, when no
                 // `using_connection` override can be active.
                 tenancy.set_central_connection_name(db::manager().default_connection_name());
-                if let Err(error) = tenancy.register_all().await {
+                if let Err(error) = tenancy.databases().register_all().await {
                     tracing::warn!(
                         "rupirate-tenancy: could not pre-register tenant connections ({error}); \
                          tenants will register lazily on first use"

@@ -1,0 +1,101 @@
+//! "Did you mean" suggestions for mistyped package names.
+
+use crate::registry::{self, PACKAGES};
+
+/// Close matches for an unknown package name, best first. Compares
+/// against the short name, module form, and crate name, and also
+/// catches prefix/substring slips (`sanct`, `query`).
+pub fn suggestions(query: &str) -> Vec<&'static str> {
+    let q = query.trim().to_ascii_lowercase();
+    let mut scored: Vec<(usize, &'static str)> = Vec::new();
+    for p in PACKAGES {
+        let mut best = usize::MAX;
+        for cand in [p.name, p.module, p.crate_name] {
+            let d = levenshtein(&q, cand);
+            best = best.min(d);
+            if cand.starts_with(&q) || q.starts_with(cand) || cand.contains(&q) {
+                best = best.min(1);
+            }
+        }
+        // Allow roughly one typo per three characters, at least two.
+        let budget = (q.len() / 3).max(2);
+        if best <= budget {
+            scored.push((best, p.name));
+        }
+    }
+    scored.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(b.1)));
+    scored.dedup_by(|a, b| a.1 == b.1);
+    scored.into_iter().take(5).map(|(_, n)| n).collect()
+}
+
+/// Error message for an unknown package, with suggestions when any
+/// name is close enough to be a plausible typo.
+pub fn unknown_package(query: &str) -> String {
+    // A removed crate is not a typo: name its survivor and how to
+    // get the same capability now.
+    if let Some(r) = registry::find_removed(query) {
+        return format!(
+            "`{}` was merged into `{}` in rupirate 0.5.0 and is removed; {}",
+            r.name, r.survivor, r.hint
+        );
+    }
+    let close = suggestions(query);
+    if close.is_empty() {
+        format!(
+            "unknown package `{query}`\n  run `cargo rupirate list` to see every package, \
+             or `cargo rupirate search <term>` to search"
+        )
+    } else {
+        let list = close
+            .iter()
+            .map(|n| format!("`{n}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("unknown package `{query}`\n  did you mean {list}?")
+    }
+}
+
+fn levenshtein(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    if a.is_empty() {
+        return b.len();
+    }
+    if b.is_empty() {
+        return a.len();
+    }
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut cur = vec![0; b.len() + 1];
+    for i in 1..=a.len() {
+        cur[0] = i;
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    prev[b.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn removed_package_points_at_its_survivor() {
+        let msg = unknown_package("dompdf");
+        assert!(msg.contains("merged into `pdf`"), "{msg}");
+        assert!(msg.contains("pdf_printpdf"), "{msg}");
+        let msg = unknown_package("rupirate-webhook-client");
+        assert!(msg.contains("merged into `webhook`"), "{msg}");
+        let msg = unknown_package("socialite_providers");
+        assert!(msg.contains("merged into `socialite`"), "{msg}");
+    }
+
+    #[test]
+    fn typo_suggests_the_real_package() {
+        assert_eq!(suggestions("sanctun").first(), Some(&"sanctum"));
+        assert!(suggestions("query").contains(&"query-builder"));
+        assert!(suggestions("zzzzqqqq").is_empty());
+    }
+}

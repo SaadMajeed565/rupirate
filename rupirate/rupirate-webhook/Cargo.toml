@@ -1,0 +1,64 @@
+[package]
+name = "rupirate-webhook"
+# Standalone: version, edition, and license are set here, not inherited
+# from the workspace, so this crate publishes on its own with
+# `cargo publish`. Keep them in step with the workspace when it changes.
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/SaadMajeed565/rupirate"
+description = "Send and receive signed webhooks: one HMAC-SHA256 scheme with secret rotation, bounded retries and an SSRF destination policy on the send side, store-then-process with deduplication on the receive side. Laravel Rust integration is opt-in."
+keywords = ["laravel", "laravel-rust", "webhook", "hmac"]
+
+# What ships in the published crate. `tests/` is not shipped: consumers
+# do not run this crate's tests.
+include = [
+    "src/**/*",
+    "README.md",
+    "DOCUMENTATION.md",
+    "CHANGELOG.md",
+    "LICENSE",
+]
+
+[lib]
+name = "rupirate_webhook"
+path = "src/lib.rs"
+
+[features]
+# Both directions, no framework. The shared scheme/secret/error core is
+# always compiled; `send` and `receive` gate the direction modules.
+default = ["send", "receive"]
+send = ["dep:url", "dep:serde", "dep:serde_json", "dep:tokio"]
+receive = ["dep:serde_json", "dep:tokio"]
+# Laravel Rust integration: the service provider, env configuration,
+# the throttled endpoint, request-based receiving, and the framework
+# HTTP sender. Never a default feature: core send works through the
+# `Sender` trait and core receive through `receive(RawDelivery)`.
+laravel = ["dep:laravel-rust", "dep:log"]
+
+[dependencies]
+# The framework's HMAC helper is doc-hidden in laravel-rust 0.4, so
+# signing and verification use the `hmac` and `sha2` crates directly,
+# the same construction rupirate-cashier uses.
+hmac = "0.13"
+sha2 = "0.11"
+laravel-rust = { version = "0.4", default-features = false, optional = true }
+log = { version = "0.4", optional = true }
+serde = { version = "1", optional = true }
+serde_json = { version = "1", optional = true }
+# `tokio` bounds inline processing with a timeout, isolates panicking
+# processors, and waits between send attempts.
+tokio = { version = "1", features = ["rt", "sync", "time"], optional = true }
+# Destination URLs are parsed and classified (private, loopback,
+# metadata ranges) before anything is sent.
+url = { version = "2", optional = true }
+
+[dev-dependencies]
+hmac = "0.13"
+sha2 = "0.11"
+laravel-rust = { version = "0.4", default-features = false }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"] }
+
+[package.metadata.docs.rs]
+all-features = true

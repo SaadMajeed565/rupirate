@@ -3,8 +3,10 @@
 //!
 //! `tenants:rollback` is deliberately absent (blocked, not forgotten).
 //! The framework's migrator only runs forward: in laravel-rust-database
-//! 0.1.4, `Migrator` exposes only `migrate()`, `ran()`, `has_run()`, and
-//! `load_schema()`; a `Migration` holds only a name and a single `Step`
+//! 0.3.0 (`src/db/migrations.rs`), `Migrator` exposes only `migrate()`
+//! (line 238), `ran()` (252), `has_run()` (220), and `load_schema()`
+//! (226); a `Migration` (line 140) holds only a name and a single `Step`
+//! (line 159)
 //! wrapping the migration file's `migrate` function, with no `down`
 //! step; and the only migration commands are `migrate`,
 //! `migrate:fresh`, and `migrate:status`. The framework docs say
@@ -23,7 +25,7 @@ use crate::Tenancy;
 /// List every tenant.
 #[laravel::console::command("tenants:list")]
 pub async fn list_tenants(console: &mut Console, tenancy: Inject<Tenancy>) -> laravel::Result<()> {
-    let tenants = tenancy.all().await?;
+    let tenants = tenancy.tenants().all().await?;
     if tenants.is_empty() {
         console.info("No tenants found.");
         return Ok(());
@@ -80,7 +82,7 @@ fn redact_database_url(url: &str) -> String {
 /// fail the same way at first use.
 pub fn validate_database_url(url: &str) -> Result<(), String> {
     // The in-memory database is a valid tenant database.
-    if url == "sqlite::memory:" || url == "sqlite:memory:" {
+    if url == "sqlite::memory:" {
         return Ok(());
     }
     let Some(scheme_end) = url.find("://") else {
@@ -111,9 +113,7 @@ pub fn validate_database_url(url: &str) -> Result<(), String> {
             return Ok(());
         }
         let query = rest.split('?').nth(1).unwrap_or("");
-        let has_rwc = query
-            .split('&')
-            .any(|pair| pair.split('=').next() == Some("mode") && pair.contains("rwc"));
+        let has_rwc = query.split('&').any(|pair| pair == "mode=rwc");
         if !has_rwc {
             return Err(format!(
                 "invalid SQLite database URL `{url}`: SQLite tenant files \
@@ -133,7 +133,7 @@ pub fn validate_database_url(url: &str) -> Result<(), String> {
 /// ```
 ///
 /// With `--derive-database`, the database URL is derived from the
-/// tenant id (see [`Tenancy::derived_database_url`]) and `--database`
+/// tenant id (see [`TenantDatabases::derived_url`](crate::TenantDatabases::derived_url)) and `--database`
 /// must be omitted. With `--migrate`, the application's migrations run
 /// on the new tenant's database after the create, by re-invoking the
 /// application binary (`migrate --database=tenant_<id> --force`); for
@@ -142,7 +142,7 @@ pub fn validate_database_url(url: &str) -> Result<(), String> {
 /// first use (`mode=rwc`); the `--migrate` step is what populates the
 /// new database. The migrate step lives in the CLI layer only, since it
 /// needs the application binary: there is no migrate option on the
-/// [`Tenancy::create`] service method.
+/// [`Tenants::create`](crate::Tenants::create) service method.
 #[derive(clap::Parser)]
 #[command(name = "tenants:create")]
 pub struct CreateTenant {
@@ -156,7 +156,7 @@ pub struct CreateTenant {
     #[arg(long)]
     database: Option<String>,
     /// Derive the database URL from the tenant id instead of passing
-    /// `--database` (see [`Tenancy::derived_database_url`]).
+    /// `--database` (see [`TenantDatabases::derived_url`](crate::TenantDatabases::derived_url)).
     #[arg(long)]
     derive_database: bool,
     /// Run the application's migrations on the new tenant's database
@@ -188,6 +188,7 @@ impl CreateTenant {
         }
         let tenant = if self.derive_database {
             tenancy
+                .tenants()
                 .create_with_derived_database(&self.id, &self.domain)
                 .await?
         } else {
@@ -200,6 +201,7 @@ impl CreateTenant {
                 return Err(laravel::Error::msg(error));
             }
             tenancy
+                .tenants()
                 .create_with_options(
                     &self.id,
                     &self.domain,
@@ -257,7 +259,7 @@ pub struct DeleteTenant {
 #[laravel::console::command]
 impl DeleteTenant {
     async fn handle(self, console: &mut Console, tenancy: Inject<Tenancy>) -> laravel::Result<()> {
-        let Some(tenant) = tenancy.find(&self.id).await? else {
+        let Some(tenant) = tenancy.tenants().find(&self.id).await? else {
             return Err(laravel::Error::msg(format!(
                 "no tenant with id `{}`",
                 self.id
@@ -276,7 +278,7 @@ impl DeleteTenant {
             return Ok(());
         }
         let id = tenant.id.clone();
-        tenancy.delete(&tenant).await?;
+        tenancy.tenants().delete(&tenant).await?;
         log::info!("tenancy: tenant `{id}` deleted");
         console.success(format!("Tenant `{id}` deleted."));
         Ok(())
@@ -307,13 +309,13 @@ pub struct MigrateTenants {
 impl MigrateTenants {
     async fn handle(self, console: &mut Console, tenancy: Inject<Tenancy>) -> laravel::Result<()> {
         let tenants: Vec<Tenant> = match &self.tenant {
-            Some(id) => match tenancy.find(id).await? {
+            Some(id) => match tenancy.tenants().find(id).await? {
                 Some(tenant) => vec![tenant],
                 None => {
                     return Err(laravel::Error::msg(format!("no tenant with id `{id}`")));
                 }
             },
-            None => tenancy.all().await?,
+            None => tenancy.tenants().all().await?,
         };
         if tenants.is_empty() {
             console.info("No tenants found.");
@@ -383,13 +385,13 @@ pub struct SeedTenants {
 impl SeedTenants {
     async fn handle(self, console: &mut Console, tenancy: Inject<Tenancy>) -> laravel::Result<()> {
         let tenants: Vec<Tenant> = match &self.tenant {
-            Some(id) => match tenancy.find(id).await? {
+            Some(id) => match tenancy.tenants().find(id).await? {
                 Some(tenant) => vec![tenant],
                 None => {
                     return Err(laravel::Error::msg(format!("no tenant with id `{id}`")));
                 }
             },
-            None => tenancy.all().await?,
+            None => tenancy.tenants().all().await?,
         };
         if tenants.is_empty() {
             console.info("No tenants found.");
@@ -402,7 +404,10 @@ impl SeedTenants {
             if let Some(seeder) = &self.seeder {
                 args.push(seeder.clone());
             }
-            args.push(format!("--database={}", tenancy.connection_name(tenant)));
+            args.push(format!(
+                "--database={}",
+                tenancy.databases().connection_name(tenant)
+            ));
             if self.force {
                 args.push("--force".to_owned());
             }
@@ -432,7 +437,7 @@ impl SeedTenants {
 fn migrate_args(tenancy: &Tenancy, tenant: &Tenant) -> Vec<String> {
     vec![
         "migrate".to_owned(),
-        format!("--database={}", tenancy.connection_name(tenant)),
+        format!("--database={}", tenancy.databases().connection_name(tenant)),
         "--force".to_owned(),
     ]
 }

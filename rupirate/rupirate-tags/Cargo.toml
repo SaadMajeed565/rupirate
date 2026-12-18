@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
-description = "Tag models for Laravel Rust, Spatie Tags style."
+description = "Typed, ordered tags for any model in Laravel Rust: attach, detach, sync, and query by tag."
 keywords = ["laravel", "laravel-rust", "tags", "tagging"]
 # What ships in the published crate. `tests/` is not shipped: consumers
 # do not run this crate's tests.
@@ -16,6 +16,7 @@ include = [
     "database/**/*",
     "build.rs",
     "README.md",
+    "DOCUMENTATION.md",
     "CHANGELOG.md",
     "LICENSE",
 ]
@@ -25,11 +26,14 @@ name = "rupirate_tags"
 path = "src/lib.rs"
 
 [dependencies]
-laravel-rust = { version = "0.1", default-features = false, features = ["database", "database-sqlite"] }
-async-trait = "0.1"
+# `database` for the tag tables, with `database-sqlite`
+# because the framework database crate does not compile
+# without a driver. Applications add `database-postgres` or
+# `database-mysql` for those servers; nothing here is
+# SQLite-specific.
+laravel-rust = { version = "0.4", default-features = false, features = ["database", "database-sqlite"] }
 serde = { version = "1", features = ["derive"] }
-thiserror = "2"
 
 [dev-dependencies]
-laravel-rust = { version = "0.1", default-features = false, features = ["database", "database-sqlite"] }
-tokio = { version = "1", features = ["macros", "rt"] }
+laravel-rust = { version = "0.4", default-features = false, features = ["database", "database-sqlite"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

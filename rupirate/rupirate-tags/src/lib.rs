@@ -1,35 +1,38 @@
-//! Tags — attach tags to any model.
+//! Tags - typed, ordered tags for any model.
 //!
-//! Spatie `spatie/laravel-tags` style: tags live in a `tags` table,
-//! taggings in a `taggables` table, and any model is taggable by its
-//! (type, id) pair — no fixed list of parent types is needed.
+//! A [`Subject`] names what is tagged (a morph type and id, built
+//! from server-side data, never from request input). [`Tags`]
+//! attaches, detaches, syncs, and toggles tags by name;
+//! [`TagTypes`] manages the type namespaces tags live in;
+//! [`TaggedQuery`] finds subject ids by tag. A model can also
+//! implement [`Taggable`] for the same operations without naming
+//! its subject each time.
 //!
-//! ```ignore
-//! use rupirate_tags::{HasTags, TagService};
-//!
-//! // Attach by name (tags are created on demand):
-//! service.attach_names("posts", post_id, &["rust", "laravel"], None).await?;
-//!
-//! // Replace a model's tags, reporting what changed:
-//! let changes = service.sync_names("posts", post_id, &["rust"], None).await?;
-//!
-//! // On your own models:
-//! impl HasTags for Post {
-//!     fn taggable_type(&self) -> &'static str { "posts" }
-//!     fn taggable_id(&self) -> i64 { self.id }
-//! }
-//! let tags = post.tags(&service).await?;
-//! ```
+//! A tag's identity is its slug within its type, so `Rust Lang`
+//! and `rust-lang` are one tag in a type, while a `category`
+//! named `rust` and a `skill` named `rust` are two. In the shape
+//! of Spatie's `laravel-tags`, rebuilt on Laravel Rust's database
+//! primitives. Tag names are plain text in this port; per-locale
+//! tag names belong to a translatable field on your own model.
 
-pub mod commands;
 pub mod config;
-pub mod models;
+pub mod error;
 pub mod provider;
-pub mod stores;
+pub mod query;
+mod store;
+pub mod tag;
+pub mod taggable;
 pub mod tags;
+pub mod types;
 
 pub use config::TagsConfig;
-pub use models::Tag as TagModel;
+pub use error::{TagsError, TagsResult};
 pub use provider::TagsServiceProvider;
-pub use stores::{DbTagStore, InMemoryTagStore};
-pub use tags::{slugify, HasTags, SyncChanges, Tag, TagError, TagService, TagStore};
+pub use query::{TaggedQuery, MAX_TAGGED_IDS};
+pub use tag::{
+    normalize_name, normalize_type, parse_tag_list, slugify, Subject, Tag, MAX_SUBJECT_TYPE_CHARS,
+    MAX_TYPE_CHARS,
+};
+pub use taggable::Taggable;
+pub use tags::Tags;
+pub use types::{TagTypeSummary, TagTypes};

@@ -80,6 +80,7 @@ fn create_committed() -> Application {
 }
 
 const CREATE_TENANTS: &str = "CREATE TABLE tenants (id VARCHAR NOT NULL PRIMARY KEY, domain VARCHAR NOT NULL UNIQUE, database VARCHAR NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)";
+const CREATE_TENANT_DOMAINS: &str = "CREATE TABLE tenant_domains (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id VARCHAR NOT NULL, domain VARCHAR NOT NULL UNIQUE, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)";
 
 /// A model that lives in a tenant's database, for the seed test.
 #[model]
@@ -135,44 +136,53 @@ async fn tenancy_in_dir(app: &Application, dir: &std::path::Path) -> Tenancy {
 async fn domains_round_trip(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
 
-    assert!(tenancy.domains_of("acme").await.unwrap().is_empty());
+    assert!(tenancy.domains().list("acme").await.unwrap().is_empty());
 
     tenancy
-        .add_domain("acme", "shop.acme.example.com")
+        .domains()
+        .add("acme", "shop.acme.example.com")
         .await
         .unwrap();
     tenancy
-        .add_domain("acme", "ACME-2.EXAMPLE.COM.")
+        .domains()
+        .add("acme", "ACME-2.EXAMPLE.COM.")
         .await
         .unwrap();
 
     assert_eq!(
-        tenancy.domains_of("acme").await.unwrap(),
+        tenancy.domains().list("acme").await.unwrap(),
         vec!["acme-2.example.com", "shop.acme.example.com"],
         "domains are stored normalized, in domain order"
     );
 
     tenancy
-        .remove_domain("shop.acme.example.com")
+        .domains()
+        .remove("shop.acme.example.com")
         .await
         .unwrap();
     assert_eq!(
-        tenancy.domains_of("acme").await.unwrap(),
+        tenancy.domains().list("acme").await.unwrap(),
         vec!["acme-2.example.com"]
     );
 
     // Removing a domain that is not a secondary domain is an error,
     // including the tenant's legacy domain (it lives on the tenants row).
     let err = tenancy
-        .remove_domain("shop.acme.example.com")
+        .domains()
+        .remove("shop.acme.example.com")
         .await
         .unwrap_err();
     assert!(err.to_string().contains("no secondary domain"), "{err}");
-    let err = tenancy.remove_domain("acme.example.com").await.unwrap_err();
+    let err = tenancy
+        .domains()
+        .remove("acme.example.com")
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("no secondary domain"), "{err}");
 }
 
@@ -182,23 +192,27 @@ async fn domains_round_trip(app: Application) {
 async fn find_by_domain_resolves_secondary_domain(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
     tenancy
+        .tenants()
         .create("beta", "beta.example.com", "sqlite::memory:")
         .await
         .unwrap();
 
     tenancy
-        .add_domain("acme", "shop.acme.example.com")
+        .domains()
+        .add("acme", "shop.acme.example.com")
         .await
         .unwrap();
 
     // Legacy domain still resolves.
     assert_eq!(
         tenancy
-            .find_by_domain("acme.example.com")
+            .domains()
+            .find_tenant("acme.example.com")
             .await
             .unwrap()
             .unwrap()
@@ -208,7 +222,8 @@ async fn find_by_domain_resolves_secondary_domain(app: Application) {
     // Secondary domain resolves, normalized at lookup.
     assert_eq!(
         tenancy
-            .find_by_domain("SHOP.ACME.EXAMPLE.COM.")
+            .domains()
+            .find_tenant("SHOP.ACME.EXAMPLE.COM.")
             .await
             .unwrap()
             .unwrap()
@@ -216,7 +231,8 @@ async fn find_by_domain_resolves_secondary_domain(app: Application) {
         "acme"
     );
     assert!(tenancy
-        .find_by_domain("missing.example.com")
+        .domains()
+        .find_tenant("missing.example.com")
         .await
         .unwrap()
         .is_none());
@@ -224,12 +240,14 @@ async fn find_by_domain_resolves_secondary_domain(app: Application) {
     // A domain cannot be added twice, and cannot be another tenant's
     // legacy domain.
     let err = tenancy
-        .add_domain("beta", "shop.acme.example.com")
+        .domains()
+        .add("beta", "shop.acme.example.com")
         .await
         .unwrap_err();
     assert!(err.to_string().contains("already"), "{err}");
     let err = tenancy
-        .add_domain("beta", "acme.example.com")
+        .domains()
+        .add("beta", "acme.example.com")
         .await
         .unwrap_err();
     assert!(err.to_string().contains("already"), "{err}");
@@ -237,11 +255,12 @@ async fn find_by_domain_resolves_secondary_domain(app: Application) {
     // A domain cannot be added for a tenant that does not exist, and
     // an empty domain is rejected.
     let err = tenancy
-        .add_domain("missing", "x.example.com")
+        .domains()
+        .add("missing", "x.example.com")
         .await
         .unwrap_err();
     assert!(err.to_string().contains("no tenant with id"), "{err}");
-    let err = tenancy.add_domain("acme", "").await.unwrap_err();
+    let err = tenancy.domains().add("acme", "").await.unwrap_err();
     assert!(err.to_string().contains("must not be empty"), "{err}");
 }
 
@@ -252,9 +271,9 @@ async fn derived_name_and_url(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
 
     // Defaults: no prefix/suffix, no template.
-    assert_eq!(tenancy.derived_database_name("acme"), "acme");
+    assert_eq!(tenancy.databases().derived_name("acme"), "acme");
     assert_eq!(
-        tenancy.derived_database_url("acme"),
+        tenancy.databases().derived_url("acme"),
         "sqlite://storage/app/tenants/acme.db?mode=rwc"
     );
 
@@ -265,9 +284,9 @@ async fn derived_name_and_url(app: Application) {
     config.database_name_suffix = "_db".to_owned();
     config.database_url_template = "sqlite:///data/{tenant}.db".to_owned();
     let tenancy = Tenancy::new(config);
-    assert_eq!(tenancy.derived_database_name("acme"), "tenant_acme_db");
+    assert_eq!(tenancy.databases().derived_name("acme"), "tenant_acme_db");
     assert_eq!(
-        tenancy.derived_database_url("acme"),
+        tenancy.databases().derived_url("acme"),
         "sqlite:///data/tenant_acme_db.db"
     );
 
@@ -276,7 +295,7 @@ async fn derived_name_and_url(app: Application) {
     config.database_url_template = String::new();
     let tenancy = Tenancy::new(config);
     assert_eq!(
-        tenancy.derived_database_url("acme"),
+        tenancy.databases().derived_url("acme"),
         "sqlite://storage/app/tenants/tenant_acme_db.db?mode=rwc"
     );
 }
@@ -290,6 +309,7 @@ async fn create_with_derived_database(app: Application) {
     let tenancy = tenancy_in_dir(&app, &dir).await;
 
     let tenant = tenancy
+        .tenants()
         .create_with_derived_database("acme", "acme.example.com")
         .await
         .unwrap();
@@ -308,6 +328,7 @@ async fn create_with_derived_database(app: Application) {
     // The derived database is usable: a table created through `run_as`
     // creates the file.
     tenancy
+        .context()
         .run_as(&tenant, async {
             laravel::db::default_connection()
                 .unwrap()
@@ -324,10 +345,11 @@ async fn create_with_derived_database(app: Application) {
     );
     // `run_as` leaves the tenant current in this task; stop being acme
     // before creating another tenant.
-    tenancy.forget(&tenant).await.unwrap();
+    tenancy.context().forget(&tenant).await.unwrap();
 
     // A second tenant gets its own derived file, not acme's.
     let beta = tenancy
+        .tenants()
         .create_with_derived_database("beta", "beta.example.com")
         .await
         .unwrap();
@@ -341,6 +363,7 @@ async fn create_with_derived_database(app: Application) {
     config.database_name_prefix = "ACME_".to_owned();
     let tenancy = Tenancy::new(config);
     let err = tenancy
+        .tenants()
         .create_with_derived_database("gamma", "gamma.example.com")
         .await
         .unwrap_err();
@@ -348,7 +371,7 @@ async fn create_with_derived_database(app: Application) {
         err.to_string().contains("derived database name"),
         "an invalid derived name must be refused, got: {err}"
     );
-    assert!(tenancy.find("gamma").await.unwrap().is_none());
+    assert!(tenancy.tenants().find("gamma").await.unwrap().is_none());
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -366,7 +389,13 @@ async fn cli_derive_database_and_migrate_dry_run(app: Application) {
 
     let tenancy = app.resolve::<Tenancy>().await;
     assert_eq!(
-        tenancy.find("acme").await.unwrap().unwrap().database,
+        tenancy
+            .tenants()
+            .find("acme")
+            .await
+            .unwrap()
+            .unwrap()
+            .database,
         "sqlite://storage/app/tenants/acme.db?mode=rwc",
         "the CLI stored the derived URL"
     );
@@ -390,6 +419,7 @@ async fn cli_derive_database_and_migrate_dry_run(app: Application) {
 async fn seed_command_dry_run(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -417,9 +447,16 @@ async fn db_seed_runs_seeder_on_tenant_database(app: Application) {
         .statement()
         .await
         .unwrap();
+    laravel::db::default_connection()
+        .unwrap()
+        .query(CREATE_TENANT_DOMAINS)
+        .statement()
+        .await
+        .unwrap();
     let dir = temp_dir();
     let tenancy = tenancy_in_dir(&app, &dir).await;
     let acme = tenancy
+        .tenants()
         .create(
             "acme",
             "acme.example.com",
@@ -429,6 +466,7 @@ async fn db_seed_runs_seeder_on_tenant_database(app: Application) {
         .unwrap();
 
     tenancy
+        .context()
         .run_as(&acme, async {
             laravel::db::default_connection()
                 .unwrap()
@@ -450,6 +488,7 @@ async fn db_seed_runs_seeder_on_tenant_database(app: Application) {
         .assert_error_output_contains("Database seeded.");
 
     let bodies = tenancy
+        .context()
         .run_as(&acme, async {
             Note::query()
                 .get()

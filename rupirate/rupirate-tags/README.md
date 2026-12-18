@@ -1,92 +1,97 @@
 # rupirate-tags
 
-Tag models for Laravel Rust — Spatie `spatie/laravel-tags` style.
+Typed, ordered tags for any model, for Laravel Rust.
 
-## Install
+Attach tags to any model by name, in type namespaces (`category`, `skill`) that never leak into each other, and query subjects by tag. A tag's identity is its slug within its type, so `Rust Lang` and `rust-lang` are one tag. It is a port of `spatie/laravel-tags` for Laravel PHP, rebuilt natively in Rust on Laravel Rust's database primitives. It is not affiliated with Spatie or Laravel.
+
+## Features
+
+- Attach, detach, sync, and toggle tags by name; tags are created on first use and attaching twice is a no-op.
+- Type namespaces: the same slug in two types is two tags, and syncing one type leaves the others untouched.
+- Position order per subject and type, so a post's tags render in the order you attached or synced them.
+- Subject lookup by tag: `ids_with_any` and `ids_with_all` return ids for your own model query.
+- Normalization with accent folding (`café` is `cafe`), strict type tokens, and caps on name length and tags per subject.
+- Namespace administration: list types with counts, rename or delete a whole type, rename and reorder tags.
+
+## Installation
+
+```toml
+# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
+rupirate = { version = "0.4", features = ["tags"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features tags
+```
+
+Examples use the facade paths (`rupirate::tags::`). If you installed the crate directly, use `rupirate_tags::` instead.
+
+```toml
+# Or install the crate directly:
+[dependencies]
+rupirate-tags = "0.1.0"
+```
+
+Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
 ```toml
 [dependencies]
-rupirate-tags = { path = "../rupirate/rupirate-tags" }
+rupirate-tags = { path = "../rupirate-tags" }
 ```
 
-> **Not on crates.io yet.** These crates are not published, so install from a local
-> checkout of <https://github.com/SaadMajeed565/rupirate> with the path dependency above
-> (the path is relative to your app's `Cargo.toml`; the testbed, a sibling of the
-> `rupirate/` checkout, uses exactly this form).
-
-
-Register the provider in `src/app.rs`:
+Register the provider, then run the migrations:
 
 ```rust
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_tags::TagsServiceProvider);
+    providers.add(rupirate::tags::TagsServiceProvider);
 })
 ```
 
-Then run `laravel migrate` to create the `tags` / `taggables` tables.
-(The package enables the `database-sqlite` driver; if your app uses
-Postgres or MySQL, add that driver feature to `laravel-rust` too —
-the SQL in this package is portable.)
-
-## Usage
-
-```rust
-use rupirate_tags::TagService;
-
-// Attach by name — tags are created on demand:
-service.attach_names("posts", post_id, &["rust", "laravel"], None).await?;
-
-// Replace a model's tags, reporting what changed:
-let changes = service.sync_names("posts", post_id, &["rust"], None).await?;
-
-// Find models by tag:
-let ids = service.with_any_tags("posts", &["rust", "php"], None).await?;
-let ids = service.with_all_tags("posts", &["rust", "php"], None).await?;
-```
-
-Tags have an optional type (e.g. `category` vs `topic` — same name,
-different type, different tag). Pass the type as the last argument;
-`None` uses the configured default type (empty = untyped).
-
-Add tagging to your own models with `HasTags`:
-
-```rust
-use rupirate_tags::HasTags;
-
-impl HasTags for Post {
-    fn taggable_type(&self) -> &'static str { "posts" }
-    fn taggable_id(&self) -> i64 { self.id }
-}
-
-let tags = post.tags(&service).await?;
-post.attach_tags(&service, &["rust"], None).await?;
-```
-
-Any model is taggable through its (type, id) pair — no fixed list of
-parent types is needed (the framework's `#[morph_to_many]` would
-require one). The `TagModel` (`#[model]`, table `tags`) is available
-for typed ORM queries: `TagModel::query().filter(TagModel::slug.eq("rust"))…`.
-
-The default store is in-memory. For persistence, build the service
-with the database store:
-
-```rust
-use rupirate_tags::{DbTagStore, TagService};
-use std::sync::Arc;
-
-let service = TagService::with_store(Arc::new(DbTagStore::new()), &config);
-```
-
-## Commands
-
 ```bash
-laravel tags:list [--tag-type topic]
-laravel tags:create "Laravel Rust" [--tag-type topic]
-laravel tags:delete laravel-rust [--tag-type topic]
+laravel migrate
 ```
 
-## Config
+## Quick Start
 
-| Setting | Env | Default |
-|---|---|---|
-| `default_type` | `TAGS_DEFAULT_TYPE` | `""` (untyped) |
+The examples below use the rupirate facade, the recommended way to use this package.
+
+```rust
+use rupirate::tags::{Subject, Tags, TaggedQuery};
+
+let tags = Tags::new();
+let post = Subject::new("post", post_id)?;
+
+tags.attach(&post, &["Rust", "Laravel Rust"], None).await?;
+tags.sync(&post, &["Rust"], Some("category")).await?;
+
+let held = tags.tags_for(&post, None).await?; // [Rust, Laravel Rust]
+let rusty = TaggedQuery::new("post")?
+    .ids_with_any(&["rust"], None)
+    .await?;
+```
+
+A model can implement `Taggable` (one method naming its subject) and call `post.attach_tags(&["rust"], None).await?` instead.
+
+## Configuration
+
+| Environment variable | Default | What it does |
+| --- | --- | --- |
+| `TAGS_MAX_NAME_CHARS` | `100` | Longest tag name accepted, in characters. Clamped to `1..=255`. |
+| `TAGS_MAX_PER_SUBJECT` | `100` | Most tags of one type one subject may hold. Clamped to `1..=1000`. |
+| `TAGS_DEFAULT_TYPE` | (empty) | Type used when a call names no type. Empty means the untyped namespace. |
+
+## Documentation
+
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-tags/DOCUMENTATION.md) for the full guide: names and slugs, types, ordering, querying by tag, and namespace administration.
+
+## Limitations
+
+- Tag names are plain text. Per-locale tag names are a translatable field on your own model, not this package.
+- Subject ids are integers. A model with UUID keys needs an integer surrogate in its `Subject`.
+- Lookup returns subject ids, not models, and cannot enumerate untagged rows: it does not know your model table.
+- The per-subject cap is checked before writing; two attaches racing at the cap can both land on databases without serializable isolation.
+
+## License
+
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-tags/LICENSE).

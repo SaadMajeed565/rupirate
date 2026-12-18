@@ -488,7 +488,7 @@ async fn unusual_time_needs_history_and_tolerates_midnight(app: Application) {
     });
     // Three logins around 17:00-18:00 UTC build the pattern; an
     // 11:00 login breaks it and scores 20.
-    let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
     for hour in [9, 9, 10] {
         let mut attempt = ctx("8.8.8.8", CHROME_MAC);
         attempt.at = base + Duration::from_secs((hour as u64) * 3600);
@@ -552,12 +552,13 @@ async fn config_defaults_are_sane_and_thresholds_validate(app: Application) {
         ..Policy::default()
     };
     assert!(policy.validate().is_err());
-    // Medium may be 0 (everything is at least medium).
+    // Medium may not be 0: that would run medium actions (warning
+    // mail included) on every login.
     let policy = Policy {
         medium_threshold: 0,
         ..Policy::default()
     };
-    assert!(policy.validate().is_ok());
+    assert!(policy.validate().is_err());
 }
 
 #[laravel::test(app = create)]

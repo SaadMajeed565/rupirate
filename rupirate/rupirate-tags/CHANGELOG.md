@@ -1,12 +1,7 @@
 # Changelog
 
-## 0.1.0 — 2026-12-02
+All notable changes to `rupirate-tags` will be documented in this file.
 
-- Initial release.
-- `TagService`: attach/detach/sync by name, `with_any_tags` /
-  `with_all_tags` scopes, typed tags, slug normalization.
-- `HasTags` trait for any model (taggable by (type, id) pair).
-- `TagStore` trait with an in-memory store (default) and a
-  database-backed store (`DbTagStore`) over the `tags` / `taggables`
-  tables; `Tag` `#[model]` and forward-only migrations included.
-- `tags:list` / `tags:create` / `tags:delete` commands.
+## 0.1.0 - 2026-12-15
+
+- First release. Port of `spatie/laravel-tags` for Laravel Rust: typed, ordered tags on any model through a polymorphic pivot, identity by slug within type (accent-folded, first display name wins), attach/detach/sync/toggle by name, per-subject position order, subject lookup by tag (`ids_with_any`, `ids_with_all`), namespace administration (list, rename, delete a type), a `Taggable` model trait, comma-separated tag list parsing, and caps on name length and tags per subject.

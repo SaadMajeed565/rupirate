@@ -3,8 +3,9 @@
 //! [`TenantSession`] wraps the framework's [`Session`], prefixing
 //! keys with `tenant:{id}:` while a tenant is current, so two tenants
 //! sharing one session store never read each other's values. Central
-//! requests (no tenant current) use keys unchanged — the same
-//! convention as [`crate::TenantCache`] and [`crate::TenantStorage`].
+//! requests (no tenant current) use the escaped key alone — the same
+//! convention as [`crate::TenantCache`] — so central code cannot
+//! craft a literal `tenant:{id}:{key}` into a tenant's values.
 //!
 //! Key segments are percent-escaped (`%` → `%25`, `:` → `%3A`) before
 //! they are joined, the same escaping [`crate::TenantCache`] uses, so
@@ -19,7 +20,7 @@
 use laravel::session::Session;
 use serde::{de::DeserializeOwned, Serialize};
 
-use crate::Tenancy;
+use crate::context::TenantContext;
 
 /// Escape one key segment: `%` first, then `:`, so the join separator
 /// can never appear inside a segment. The same escaping
@@ -55,12 +56,14 @@ impl TenantSession {
     }
 
     /// The key as stored: `tenant:{tenant}:{key}` while a tenant is
-    /// current (both segments escaped), the key unchanged for central
-    /// requests.
+    /// current (both segments escaped), the escaped key alone for
+    /// central requests. Escaping the central key too is what stops
+    /// central code crafting the literal key `tenant:acme:cart` into
+    /// tenant acme's value: it is stored as `tenant%3Aacme%3Acart`.
     pub fn key(&self, key: &str) -> String {
-        match Tenancy::current_id() {
+        match TenantContext::current_id() {
             Some(id) => format!("tenant:{}:{}", escape_segment(&id), escape_segment(key)),
-            None => key.to_owned(),
+            None => escape_segment(key),
         }
     }
 

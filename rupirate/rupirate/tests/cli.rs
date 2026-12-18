@@ -1,0 +1,673 @@
+//! End-to-end CLI tests: real commands against temp projects, with
+//! a fake crates.io lookup so nothing touches the network.
+//! Round-trip safety (comments/formatting preserved), hostile
+//! manifests, and exit codes are all covered here.
+#![cfg(feature = "cli")]
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use rupirate::cli::{run_with_lookup, run_with_lookups};
+
+static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+struct Project {
+    dir: PathBuf,
+}
+
+impl Project {
+    fn new(manifest: Option<&str>) -> Project {
+        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let dir =
+            std::env::temp_dir().join(format!("rupirate-cli-test-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        if let Some(text) = manifest {
+            std::fs::write(dir.join("Cargo.toml"), text).unwrap();
+        }
+        Project { dir }
+    }
+
+    fn manifest(&self) -> String {
+        std::fs::read_to_string(self.dir.join("Cargo.toml")).unwrap()
+    }
+
+    /// Run offline (registry fallback) unless a lookup is given.
+    fn run(&self, args: &[&str]) -> (i32, String, String) {
+        self.run_lookup(args, &|_| None)
+    }
+
+    fn run_version_lookup(
+        &self,
+        args: &[&str],
+        version_lookup: &dyn Fn(&str, &str) -> Option<bool>,
+    ) -> (i32, String, String) {
+        let mut out: Vec<u8> = Vec::new();
+        let mut err: Vec<u8> = Vec::new();
+        let code = run_with_lookups(
+            args.iter().map(|s| s.to_string()),
+            self.dir.clone(),
+            &mut out,
+            &mut err,
+            &|_| None,
+            version_lookup,
+        );
+        (
+            code,
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(err).unwrap(),
+        )
+    }
+
+    fn run_lookup(
+        &self,
+        args: &[&str],
+        lookup: &dyn Fn(&str) -> Option<String>,
+    ) -> (i32, String, String) {
+        let mut out: Vec<u8> = Vec::new();
+        let mut err: Vec<u8> = Vec::new();
+        let code = run_with_lookup(
+            args.iter().map(|s| s.to_string()),
+            self.dir.clone(),
+            &mut out,
+            &mut err,
+            lookup,
+        );
+        (
+            code,
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(err).unwrap(),
+        )
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+const BASIC: &str = "\
+# my app manifest -- this comment must survive edits
+[package]
+name = \"app\"
+version = \"0.1.0\"
+edition = \"2021\"
+
+[dependencies]
+serde = \"1\" # keep me too
+";
+
+#[test]
+fn add_enables_feature_and_preserves_the_rest() {
+    let p = Project::new(Some(BASIC));
+    let (code, out, _) = p.run(&["add", "sanctum", "query-builder"]);
+    assert_eq!(code, 0, "{out}");
+    let text = p.manifest();
+    assert!(text.contains("# my app manifest -- this comment must survive edits"));
+    assert!(text.contains("serde = \"1\" # keep me too"));
+    assert!(
+        text.contains(
+            "rupirate = { version = \"0.5\", features = [\"query_builder\", \"sanctum\"] }"
+        ),
+        "{text}"
+    );
+
+    // Idempotent: adding again changes nothing.
+    let (code, out, _) = p.run(&["add", "sanctum"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("already enabled"), "{out}");
+    assert_eq!(p.manifest(), text);
+}
+
+#[test]
+fn add_dry_run_writes_nothing() {
+    let p = Project::new(Some(BASIC));
+    let (code, out, _) = p.run(&["--dry-run", "add", "sanctum"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("dry run"), "{out}");
+    assert_eq!(p.manifest(), BASIC);
+}
+
+#[test]
+fn add_direct_and_remove_round_trip() {
+    let p = Project::new(Some(BASIC));
+    let (code, _, _) = p.run(&["install", "money", "--direct"]);
+    assert_eq!(code, 0);
+    assert!(
+        p.manifest()
+            .contains("rupirate-money = { version = \"0.1\" }"),
+        "{}",
+        p.manifest()
+    );
+    let (code, _, _) = p.run(&["uninstall", "money", "--direct"]);
+    assert_eq!(code, 0);
+    assert!(!p.manifest().contains("rupirate-money"));
+    // Removing what is not there is an error, not a silent success.
+    let (code, _, err) = p.run(&["remove", "money", "--direct"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("not a direct dependency"), "{err}");
+}
+
+#[test]
+fn remove_feature_keeps_facade() {
+    let p = Project::new(Some(BASIC));
+    p.run(&["add", "sanctum", "passport"]);
+    let (code, _, _) = p.run(&["remove", "sanctum"]);
+    assert_eq!(code, 0);
+    let text = p.manifest();
+    assert!(text.contains("features = [\"passport\"]"), "{text}");
+    let (code, _, err) = p.run(&["remove", "sanctum"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("not enabled"), "{err}");
+}
+
+#[test]
+fn string_form_facade_dep_is_upgraded_in_place() {
+    let p = Project::new(Some(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nrupirate = \"0.3\"\n",
+    ));
+    let (code, _, _) = p.run(&["add", "tags"]);
+    assert_eq!(code, 0);
+    // Existing requirement is respected; only the feature is added.
+    assert!(
+        p.manifest()
+            .contains("rupirate = { version = \"0.3\", features = [\"tags\"] }"),
+        "{}",
+        p.manifest()
+    );
+}
+
+#[test]
+fn table_form_and_renamed_deps_are_understood() {
+    let p = Project::new(Some(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
+         ru = { package = \"rupirate\", version = \"0.4\", features = [\"sanctum\"] }\n",
+    ));
+    let (code, out, _) = p.run(&["list", "--installed"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("sanctum"), "{out}");
+    let (code, _, _) = p.run(&["add", "passport"]);
+    assert_eq!(code, 0);
+    let text = p.manifest();
+    assert!(text.contains("package = \"rupirate\""), "{text}");
+    assert!(
+        text.contains("\"passport\"") && text.contains("\"sanctum\""),
+        "{text}"
+    );
+}
+
+#[test]
+fn workspace_root_uses_workspace_dependencies() {
+    let p = Project::new(Some(
+        "[workspace]\nmembers = [\"app\"]\n\n[workspace.dependencies]\nserde = \"1\"\n",
+    ));
+    let (code, _, _) = p.run(&["add", "health"]);
+    assert_eq!(code, 0);
+    let text = p.manifest();
+    let ws = text.split("[workspace.dependencies]").nth(1).unwrap();
+    assert!(
+        ws.contains("rupirate = { version = \"0.5\", features = [\"health\"] }"),
+        "{text}"
+    );
+}
+
+#[test]
+fn malformed_manifest_is_refused_untouched() {
+    let bad = "[package\nname = = =\n";
+    let p = Project::new(Some(bad));
+    let (code, _, err) = p.run(&["add", "sanctum"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("not valid TOML"), "{err}");
+    assert_eq!(p.manifest(), bad);
+}
+
+#[test]
+fn unknown_package_suggests_close_matches() {
+    let p = Project::new(Some(BASIC));
+    let (code, _, err) = p.run(&["add", "sanctun"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("did you mean `sanctum`"), "{err}");
+    let (code, _, err) = p.run(&["info", "zzzzqqqq"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("unknown package"), "{err}");
+}
+
+#[test]
+fn mcp_is_listed_and_installable() {
+    let p = Project::new(Some(BASIC));
+    let (code, out, _) = p.run(&["list"]);
+    assert_eq!(code, 0);
+    assert!(
+        out.contains("mcp") && out.contains("57 wired into the facade, 0 pending"),
+        "{out}"
+    );
+    let (code, _, err) = p.run(&["add", "mcp"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(p.manifest().contains("\"mcp\""), "{}", p.manifest());
+}
+
+#[test]
+fn socialite_is_listed_and_installable() {
+    // Socialite carries every driver now: the extra providers merged
+    // into it as per-driver features in 0.4.0.
+    let p = Project::new(Some(BASIC));
+    let (code, out, _) = p.run(&["list"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("socialite"), "{out}");
+    let (code, _, err) = p.run(&["add", "socialite"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(p.manifest().contains("\"socialite\""), "{}", p.manifest());
+}
+
+#[test]
+fn conflicting_direct_and_facade_warns() {
+    let p = Project::new(Some(BASIC));
+    p.run(&["add", "sanctum"]);
+    let (code, _, err) = p.run(&["add", "sanctum", "--direct"]);
+    assert_eq!(code, 0);
+    assert!(err.contains("redundant"), "{err}");
+    let (code, out, _) = p.run(&["doctor"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("both through the facade and directly"),
+        "{out}"
+    );
+}
+
+#[test]
+fn outdated_and_update_offline_use_registry() {
+    let p = Project::new(Some(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
+         rupirate = { version = \"0.3\", features = [\"sanctum\"] }\n\
+         rupirate-money = \"0.0\"\n",
+    ));
+    let (code, out, _) = p.run(&["--offline", "outdated"]);
+    assert_eq!(code, 0);
+    assert!(
+        out.contains("rupirate (facade)") && out.contains("0.5.0"),
+        "{out}"
+    );
+    assert!(out.contains("built-in registry"), "{out}");
+
+    let (code, out, _) = p.run(&["--offline", "--dry-run", "update"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("dry run"), "{out}");
+    assert!(p.manifest().contains("\"0.3\""), "dry run must not write");
+
+    let (code, _, _) = p.run(&["--offline", "update"]);
+    assert_eq!(code, 0);
+    let text = p.manifest();
+    assert!(text.contains("version = \"0.5\""), "{text}");
+    assert!(
+        text.contains("features = [\"sanctum\"]"),
+        "features survive update: {text}"
+    );
+}
+
+#[test]
+fn outdated_uses_crates_io_when_lookup_answers() {
+    let p = Project::new(Some(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
+         rupirate = { version = \"0.4\", features = [\"sanctum\"] }\n",
+    ));
+    let lookup = |crate_name: &str| -> Option<String> {
+        (crate_name == "rupirate").then(|| "0.6.0".to_owned())
+    };
+    let (code, out, _) = p.run_lookup(&["outdated"], &lookup);
+    assert_eq!(code, 0);
+    assert!(out.contains("0.6.0"), "{out}");
+    assert!(!out.contains("built-in registry"), "{out}");
+}
+
+#[test]
+fn doctor_flags_unknown_feature_and_exits_1() {
+    let p = Project::new(Some(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
+         rupirate = { version = \"0.4\", features = [\"sanctum\", \"bogus_feature\"] }\n",
+    ));
+    let (code, out, _) = p.run(&["doctor"]);
+    assert_eq!(code, 1);
+    assert!(
+        out.contains("unknown facade feature `bogus_feature`"),
+        "{out}"
+    );
+}
+
+#[test]
+fn doctor_clean_project_exits_0() {
+    let p = Project::new(Some(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
+         rupirate = { version = \"0.4\", features = [\"sanctum\", \"cashier_paddle\", \"cli\"] }\n",
+    ));
+    let (code, out, _) = p.run(&["doctor"]);
+    assert_eq!(code, 0, "{out}");
+}
+
+#[test]
+fn init_creates_manifest_then_adds() {
+    let p = Project::new(None);
+    let (code, out, _) = p.run(&["init", "sanctum"]);
+    assert_eq!(code, 0, "{out}");
+    let text = p.manifest();
+    assert!(
+        text.contains("[package]") && text.contains("features = [\"sanctum\"]"),
+        "{text}"
+    );
+    // Second init on the existing project just enables more.
+    let (code, _, _) = p.run(&["init", "passport"]);
+    assert_eq!(code, 0);
+    assert!(p.manifest().contains("\"passport\""));
+}
+
+#[test]
+fn no_project_errors_clearly_but_list_still_works() {
+    let p = Project::new(None);
+    // Point discovery at the empty dir via --manifest-path absence:
+    // temp dirs have no Cargo.toml ancestors in practice, but guard
+    // by only asserting list succeeds either way.
+    let (code, out, _) = p.run(&["list"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("sanctum"), "{out}");
+    let (code, _, err) = p.run(&["--manifest-path", "nope/Cargo.toml", "add", "sanctum"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("no Cargo.toml"), "{err}");
+    let (code, _, err) = p.run(&["--manifest-path", "evil.toml", "add", "sanctum"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("must point at a Cargo.toml"), "{err}");
+}
+
+#[test]
+fn search_and_info_and_json() {
+    let p = Project::new(Some(BASIC));
+    let (code, out, _) = p.run(&["search", "auth"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("sanctum") || out.contains("fortify"), "{out}");
+    let (code, out, _) = p.run(&["info", "rupirate-query-builder"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("rupirate::query_builder"), "{out}");
+    assert!(out.contains("cargo rupirate add query-builder"), "{out}");
+    let (code, out, _) = p.run(&["--json", "info", "sanctum"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("\"crate\":\"rupirate-sanctum\""), "{out}");
+    let (code, out, _) = p.run(&["--json", "list"]);
+    assert_eq!(code, 0);
+    assert!(
+        out.starts_with('[') && out.contains("\"name\":\"mcp\""),
+        "{}",
+        &out[..200]
+    );
+}
+
+#[test]
+fn cargo_subcommand_argv_form_is_accepted() {
+    let p = Project::new(Some(BASIC));
+    // Cargo invokes `cargo-rupirate rupirate add ...`.
+    let (code, _, _) = p.run(&["rupirate", "add", "sanctum"]);
+    assert_eq!(code, 0);
+    assert!(p.manifest().contains("\"sanctum\""));
+}
+
+#[test]
+fn help_and_usage_exit_codes() {
+    let p = Project::new(Some(BASIC));
+    let (code, out, _) = p.run(&["--help"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("add") && out.contains("doctor"), "{out}");
+    let (code, _, _) = p.run(&["add"]);
+    assert_eq!(code, 2, "missing required argument is a usage error");
+    let (code, _, _) = p.run(&["frobnicate"]);
+    assert_eq!(code, 2);
+}
+
+#[test]
+fn removed_package_names_point_at_their_survivor() {
+    // The 11 crates merged away in 0.5.0 are not typos: add/update/
+    // info name the survivor and the forwarding feature instead of
+    // answering "unknown package".
+    let p = Project::new(Some(BASIC));
+    let (code, _, err) = p.run(&["add", "socialite-providers"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("merged into `socialite`"), "{err}");
+    assert!(err.contains("socialite_discord"), "{err}");
+    let (code, _, err) = p.run(&["--offline", "update", "dompdf"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("merged into `pdf`"), "{err}");
+    assert!(err.contains("pdf_printpdf"), "{err}");
+    let (code, _, err) = p.run(&["info", "rupirate-webhook-client"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("merged into `webhook`"), "{err}");
+
+    // Doctor flags a removed facade feature as a problem with the
+    // migration pointer, and a removed direct crate as a warning.
+    let p = Project::new(Some(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
+         rupirate = { version = \"0.5\", features = [\"honeypot\"] }\n\
+         rupirate-horizon = \"0.1\"\n",
+    ));
+    let (code, out, _) = p.run(&["doctor"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("merged into `captcha`"), "{out}");
+    assert!(out.contains("captcha_honeypot"), "{out}");
+    assert!(out.contains("rupirate-horizon"), "{out}");
+    assert!(out.contains("pulse_queues"), "{out}");
+}
+
+#[test]
+fn update_one_facade_package_bumps_only_the_facade() {
+    let p = Project::new(Some(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
+         rupirate = { version = \"0.3\", features = [\"sanctum\"] }\n\
+         rupirate-money = \"0.0\"\n",
+    ));
+    let (code, out, _) = p.run(&["--offline", "update", "sanctum"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("versions with the facade"), "{out}");
+    let text = p.manifest();
+    assert!(text.contains("version = \"0.5\""), "{text}");
+    assert!(
+        text.contains("rupirate-money = \"0.0\""),
+        "other packages untouched: {text}"
+    );
+    // Already current: a clear no-op, manifest unchanged.
+    let (code, out, _) = p.run(&["--offline", "update", "sanctum"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("already allows the latest"), "{out}");
+    assert_eq!(p.manifest(), text);
+}
+
+#[test]
+fn update_one_direct_crate_bumps_only_that_crate() {
+    let p = Project::new(Some(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
+         rupirate = { version = \"0.3\", features = [\"sanctum\"] }\n\
+         rupirate-money = \"0.0\"\n",
+    ));
+    let (code, out, _) = p.run(&["--offline", "update", "money"]);
+    assert_eq!(code, 0, "{out}");
+    let text = p.manifest();
+    assert!(
+        text.contains("rupirate-money = { version = \"0.1\" }"),
+        "{text}"
+    );
+    assert!(
+        text.contains("version = \"0.3\""),
+        "facade untouched: {text}"
+    );
+}
+
+#[test]
+fn update_unknown_or_uninstalled_package_errors() {
+    let p = Project::new(Some(BASIC));
+    let (code, _, err) = p.run(&["update", "sanctun"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("did you mean `sanctum`"), "{err}");
+    let (code, _, err) = p.run(&["update", "zzzzqqqq"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("cargo rupirate search"), "{err}");
+    let (code, _, err) = p.run(&["update", "sanctum"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("not installed"), "{err}");
+    assert_eq!(p.manifest(), BASIC);
+}
+
+#[test]
+fn update_to_sets_chosen_version_up_and_down() {
+    let exists = |_: &str, _: &str| -> Option<bool> { Some(true) };
+    let p = Project::new(Some(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
+         rupirate-money = \"0.1\"\n",
+    ));
+    // Downgrade/pin to a chosen line.
+    let (code, out, _) = p.run_version_lookup(&["update", "money", "--to", "0.0.9"], &exists);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        p.manifest()
+            .contains("rupirate-money = { version = \"0.0.9\" }"),
+        "{}",
+        p.manifest()
+    );
+    // And back up to a chosen line, not necessarily the latest.
+    let (code, _, _) = p.run_version_lookup(&["update", "money", "--to", "0.2"], &exists);
+    assert_eq!(code, 0);
+    assert!(
+        p.manifest()
+            .contains("rupirate-money = { version = \"0.2\" }"),
+        "{}",
+        p.manifest()
+    );
+    // Setting the same line again is a reported no-op.
+    let (code, out, _) = p.run_version_lookup(&["update", "money", "--to", "0.2"], &exists);
+    assert_eq!(code, 0);
+    assert!(out.contains("already set"), "{out}");
+}
+
+#[test]
+fn update_to_facade_package_sets_facade_requirement() {
+    let exists = |crate_name: &str, version: &str| -> Option<bool> {
+        Some(crate_name == "rupirate" && version == "0.3.1")
+    };
+    let p = Project::new(Some(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
+         rupirate = { version = \"0.4\", features = [\"sanctum\", \"passport\"] }\n",
+    ));
+    let (code, out, _) = p.run_version_lookup(&["update", "sanctum", "--to", "0.3.1"], &exists);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("versions with the facade"), "{out}");
+    let text = p.manifest();
+    assert!(text.contains("version = \"0.3.1\""), "{text}");
+    assert!(
+        text.contains("features = [\"sanctum\", \"passport\"]"),
+        "features survive: {text}"
+    );
+}
+
+#[test]
+fn update_to_nonexistent_version_errors_and_writes_nothing() {
+    let missing = |_: &str, _: &str| -> Option<bool> { Some(false) };
+    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
+                    rupirate-money = \"0.1\"\n";
+    let p = Project::new(Some(manifest));
+    let (code, _, err) = p.run_version_lookup(&["update", "money", "--to", "9.9.9"], &missing);
+    assert_eq!(code, 1);
+    assert!(err.contains("does not exist on crates.io"), "{err}");
+    assert_eq!(p.manifest(), manifest);
+    // A malformed version is refused before any lookup.
+    let (code, _, err) = p.run(&["update", "money", "--to", "banana"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("not a version"), "{err}");
+    assert_eq!(p.manifest(), manifest);
+}
+
+#[test]
+fn update_to_offline_applies_with_unverified_warning() {
+    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
+                    rupirate-money = \"0.1\"\n";
+    let p = Project::new(Some(manifest));
+    let (code, _, err) = p.run(&["--offline", "update", "money", "--to", "0.0.9"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(err.contains("not verified (--offline)"), "{err}");
+    assert!(
+        p.manifest()
+            .contains("rupirate-money = { version = \"0.0.9\" }"),
+        "{}",
+        p.manifest()
+    );
+}
+
+#[test]
+fn add_version_installs_at_chosen_version() {
+    let exists = |_: &str, _: &str| -> Option<bool> { Some(true) };
+    // Through the facade: sets the facade requirement.
+    let p = Project::new(Some(BASIC));
+    let (code, out, _) = p.run_version_lookup(&["add", "sanctum", "--version", "0.3.1"], &exists);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("versions with the facade"), "{out}");
+    assert!(
+        p.manifest()
+            .contains("rupirate = { version = \"0.3.1\", features = [\"sanctum\"] }"),
+        "{}",
+        p.manifest()
+    );
+    // Direct: sets the crate requirement, and re-adding re-pins it.
+    let p = Project::new(Some(BASIC));
+    let (code, _, _) =
+        p.run_version_lookup(&["add", "money", "--direct", "--version", "0.0.9"], &exists);
+    assert_eq!(code, 0);
+    assert!(
+        p.manifest()
+            .contains("rupirate-money = { version = \"0.0.9\" }"),
+        "{}",
+        p.manifest()
+    );
+    let (code, _, _) =
+        p.run_version_lookup(&["add", "money", "--direct", "--version", "0.1"], &exists);
+    assert_eq!(code, 0);
+    assert!(
+        p.manifest()
+            .contains("rupirate-money = { version = \"0.1\" }"),
+        "{}",
+        p.manifest()
+    );
+    // One version, one package.
+    let (code, _, err) = p.run(&["add", "sanctum", "passport", "--version", "0.3"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("exactly one package"), "{err}");
+}
+
+#[test]
+fn manual_version_dry_run_writes_nothing() {
+    let exists = |_: &str, _: &str| -> Option<bool> { Some(true) };
+    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
+                    rupirate-money = \"0.1\"\n";
+    let p = Project::new(Some(manifest));
+    let (code, out, _) =
+        p.run_version_lookup(&["--dry-run", "update", "money", "--to", "0.2"], &exists);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("dry run"), "{out}");
+    assert!(out.contains("version = \"0.2\""), "{out}");
+    assert_eq!(p.manifest(), manifest);
+    let (code, out, _) = p.run_version_lookup(
+        &["--dry-run", "add", "sanctum", "--version", "0.3"],
+        &exists,
+    );
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("dry run"), "{out}");
+    assert_eq!(p.manifest(), manifest);
+}
+
+#[test]
+fn bare_update_preserves_direct_dep_features() {
+    let p = Project::new(Some(
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
+         rupirate-socialite = { version = \"0.0\", features = [\"discord\"] }\n",
+    ));
+    let (code, _, _) = p.run(&["--offline", "update"]);
+    assert_eq!(code, 0);
+    let text = p.manifest();
+    assert!(text.contains("version = \"0.4\""), "{text}");
+    assert!(
+        text.contains("features = [\"discord\"]"),
+        "driver feature survives update: {text}"
+    );
+}

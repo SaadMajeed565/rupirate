@@ -1,7 +1,7 @@
 use laravel::testing::MakesHttpRequests;
 use laravel::Application;
 use rupirate_tenancy::middleware::{tenant_group, IdentifyTenant, RequireTenant};
-use rupirate_tenancy::{Tenancy, TenancyServiceProvider};
+use rupirate_tenancy::{Tenancy, TenancyServiceProvider, TenantContext};
 
 /// Serializes application creation: the factories set process-wide
 /// environment variables (`TENANCY_IDENTIFICATION`, ...) that the
@@ -196,7 +196,7 @@ fn create_tenant_group() -> Application {
 
 /// Reports the current tenant id (or `central`) for the request.
 async fn whoami() -> String {
-    Tenancy::current_id().unwrap_or_else(|| "central".to_owned())
+    TenantContext::current_id().unwrap_or_else(|| "central".to_owned())
 }
 
 /// The path's first segment identifies the tenant.
@@ -204,10 +204,12 @@ async fn whoami() -> String {
 async fn path_first_segment_identifies_tenant(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
     tenancy
+        .tenants()
         .create("beta", "beta.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -224,6 +226,7 @@ async fn path_first_segment_identifies_tenant(app: Application) {
 async fn central_host_never_identifies_from_path(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -243,6 +246,7 @@ async fn central_host_never_identifies_from_path(app: Application) {
 async fn path_unknown_tenant_runs_as_central_by_default(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -258,6 +262,7 @@ async fn path_unknown_tenant_runs_as_central_by_default(app: Application) {
 async fn path_empty_first_segment_never_identifies_tenant(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -271,6 +276,7 @@ async fn path_empty_first_segment_never_identifies_tenant(app: Application) {
 async fn path_unknown_tenant_404s_when_fail_closed(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -286,6 +292,7 @@ async fn path_unknown_tenant_404s_when_fail_closed(app: Application) {
 async fn domain_miss_404s_when_fail_closed(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -305,6 +312,7 @@ async fn domain_miss_404s_when_fail_closed(app: Application) {
 async fn domain_miss_runs_as_central_when_fail_closed_is_off(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -325,6 +333,7 @@ async fn domain_miss_runs_as_central_when_fail_closed_is_off(app: Application) {
 async fn central_domain_runs_as_central_when_fail_closed(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -341,10 +350,12 @@ async fn central_domain_runs_as_central_when_fail_closed(app: Application) {
 async fn exempt_host_runs_as_central_under_domain_strategy(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     tenancy
+        .tenants()
         .create("app", "app.example.com", "sqlite::memory:")
         .await
         .unwrap();
     tenancy
+        .tenants()
         .create("beta", "beta.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -365,10 +376,12 @@ async fn exempt_host_runs_as_central_under_domain_strategy(app: Application) {
 async fn exempt_host_runs_as_central_under_subdomain_strategy(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
     tenancy
+        .tenants()
         .create("beta", "beta.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -390,6 +403,7 @@ async fn exempt_host_runs_as_central_under_subdomain_strategy(app: Application) 
 async fn exempt_host_runs_as_central_under_path_strategy(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -411,6 +425,7 @@ async fn exempt_host_runs_as_central_under_path_strategy(app: Application) {
 async fn exempt_host_runs_as_central_under_header_strategy(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -437,6 +452,7 @@ async fn exempt_host_runs_as_central_under_header_strategy(app: Application) {
 async fn exempt_host_runs_as_central_when_fail_closed(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     tenancy
+        .tenants()
         .create("app", "app.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -453,6 +469,7 @@ async fn exempt_host_runs_as_central_when_fail_closed(app: Application) {
 async fn require_tenant_404s_with_no_tenant_and_passes_with_one(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();

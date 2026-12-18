@@ -3,7 +3,12 @@ use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
 
 use crate::config::TagsConfig;
-use crate::tags::TagService;
+use crate::query::TaggedQuery;
+use crate::tags::Tags;
+use crate::types::TagTypes;
+
+// `migrations!` is a module-level declaration.
+laravel::db::migrations!(fn migrations = "database/migrations");
 
 /// Entry point for the tags package.
 ///
@@ -15,8 +20,11 @@ use crate::tags::TagService;
 /// })
 /// ```
 ///
-/// Then run `laravel migrate` to create the `tags` / `taggables`
-/// tables, and resolve [`TagService`] wherever you need tagging.
+/// The provider registers the [`Tags`], [`TagTypes`], and
+/// [`TaggedQuery`] services from [`TagsConfig`] and adds the tag
+/// tables to the application's migrations. Run `laravel migrate`
+/// after installing. It registers no routes: tag endpoints, and
+/// who may call them, belong to the application.
 pub struct TagsServiceProvider;
 
 impl ServiceProvider for TagsServiceProvider {
@@ -26,15 +34,17 @@ impl ServiceProvider for TagsServiceProvider {
 
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
-            Ok(TagService::new(
-                app.config().section::<TagsConfig>(),
-            ))
+            let config = app.config().section::<TagsConfig>();
+            Ok(Tags::from_config(config))
         });
-
-        app.migrations()
-            .add(laravel::db::migrations!("database/migrations"));
-
-        // Discovers the `#[command]` functions in this crate.
-        app.discover(env!("CARGO_CRATE_NAME"));
+        app.singleton(|app| async move {
+            let config = app.config().section::<TagsConfig>();
+            Ok(TagTypes::from_config(config))
+        });
+        app.singleton(|app| async move {
+            let config = app.config().section::<TagsConfig>();
+            Ok(TaggedQuery::from_config(config))
+        });
+        app.migrations().add(migrations());
     }
 }

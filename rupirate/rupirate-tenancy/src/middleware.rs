@@ -3,8 +3,9 @@ use laravel::http::{Middleware, Next, Request, Response};
 use laravel::routing::Router;
 
 use crate::config::TenancyConfig;
+use crate::context::TenantContext;
+use crate::domains::normalize_domain;
 use crate::models::Tenant;
-use crate::tenancy::normalize_domain;
 use crate::Tenancy;
 
 /// Identify the request's tenant and run the request as that tenant.
@@ -71,8 +72,8 @@ impl Middleware for IdentifyTenant {
 
         match tenant {
             Some(tenant) => {
-                tenancy.initialize(&tenant).await?;
-                let name = tenancy.connection_name(&tenant);
+                tenancy.context().initialize(&tenant).await?;
+                let name = tenancy.databases().connection_name(&tenant);
                 Ok(db::using_connection(name, next.run(request)).await)
             }
             None => Ok(next.run(request).await),
@@ -105,7 +106,7 @@ pub struct RequireTenant;
 
 impl Middleware for RequireTenant {
     async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
-        if Tenancy::current_id().is_none() {
+        if TenantContext::current_id().is_none() {
             return Err(laravel::abort(404));
         }
         Ok(next.run(request).await)
@@ -163,7 +164,7 @@ async fn identify(tenancy: &Tenancy, request: &Request) -> laravel::Result<Optio
             let Some(id) = request.header(config.header.as_str()) else {
                 return Ok(None);
             };
-            match tenancy.find(id).await? {
+            match tenancy.tenants().find(id).await? {
                 Some(tenant) => Ok(Some(tenant)),
                 None => Err(laravel::abort(404)),
             }
@@ -179,7 +180,7 @@ async fn identify(tenancy: &Tenancy, request: &Request) -> laravel::Result<Optio
             let Some(id) = id else {
                 return no_tenant(config, None);
             };
-            match tenancy.find(id).await? {
+            match tenancy.tenants().find(id).await? {
                 Some(tenant) => Ok(Some(tenant)),
                 None => no_tenant(
                     config,
@@ -192,7 +193,7 @@ async fn identify(tenancy: &Tenancy, request: &Request) -> laravel::Result<Optio
             if id.is_empty() {
                 return no_tenant(config, None);
             }
-            match tenancy.find(id).await? {
+            match tenancy.tenants().find(id).await? {
                 Some(tenant) => Ok(Some(tenant)),
                 None => no_tenant(
                     config,
@@ -200,15 +201,23 @@ async fn identify(tenancy: &Tenancy, request: &Request) -> laravel::Result<Optio
                 ),
             }
         }
-        _ => match tenancy.find_by_domain(&host).await? {
-            Some(tenant) => Ok(Some(tenant)),
-            None => {
-                if host.is_empty() {
-                    return no_tenant(config, None);
-                }
-                no_tenant(config, Some(&format!("domain `{host}` matched no tenant")))
+        other => {
+            if other != "domain" {
+                tracing::warn!(
+                    "rupirate-tenancy: unknown TENANCY_IDENTIFICATION `{other}`; \
+                     falling back to domain identification"
+                );
             }
-        },
+            match tenancy.domains().find_tenant(&host).await? {
+                Some(tenant) => Ok(Some(tenant)),
+                None => {
+                    if host.is_empty() {
+                        return no_tenant(config, None);
+                    }
+                    no_tenant(config, Some(&format!("domain `{host}` matched no tenant")))
+                }
+            }
+        }
     }
 }
 

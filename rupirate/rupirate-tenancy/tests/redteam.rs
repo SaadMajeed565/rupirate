@@ -13,6 +13,7 @@ use laravel::model::{create, model};
 use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
 use laravel::time::Timestamp;
 use laravel::Application;
+use rupirate_tenancy::TenantContext;
 use rupirate_tenancy::{
     IdentifyTenant, Tenancy, TenancyServiceProvider, TenantCache, TenantStorage, TENANT_CONTEXT_KEY,
 };
@@ -108,9 +109,10 @@ fn create_committed() -> Application {
 }
 
 const CREATE_TENANTS: &str = "CREATE TABLE tenants (id VARCHAR NOT NULL PRIMARY KEY, domain VARCHAR NOT NULL UNIQUE, database VARCHAR NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)";
+const CREATE_TENANT_DOMAINS: &str = "CREATE TABLE tenant_domains (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id VARCHAR NOT NULL, domain VARCHAR NOT NULL UNIQUE, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)";
 
 async fn whoami() -> String {
-    Tenancy::current_id().unwrap_or_else(|| "central".to_owned())
+    TenantContext::current_id().unwrap_or_else(|| "central".to_owned())
 }
 
 #[model]
@@ -158,20 +160,27 @@ async fn r_central_lookups_fail_inside_run_as(app: Application) {
     let tenancy = tenancy_in_dir(&app, &dir).await;
     let acme_url = format!("sqlite://{}/acme.db?mode=rwc", dir.display());
     let acme = tenancy
+        .tenants()
         .create("acme-lookups", "acme-lookups.example.com", &acme_url)
         .await
         .unwrap();
 
     // Outside run_as, central lookups work.
-    assert!(tenancy.find("acme-lookups").await.unwrap().is_some());
+    assert!(tenancy
+        .tenants()
+        .find("acme-lookups")
+        .await
+        .unwrap()
+        .is_some());
 
     // Inside run_as, the same calls still hit the central database.
     let (found, current, all) = tenancy
+        .context()
         .run_as(&acme, async {
             (
-                tenancy.find("acme-lookups").await.unwrap(),
-                tenancy.current().await.unwrap(),
-                tenancy.all().await.unwrap(),
+                tenancy.tenants().find("acme-lookups").await.unwrap(),
+                tenancy.context().current().await.unwrap(),
+                tenancy.tenants().all().await.unwrap(),
             )
         })
         .await
@@ -194,11 +203,13 @@ async fn r_current_inside_run_as_reads_tenant_db_table(app: Application) {
     let tenancy = tenancy_in_dir(&app, &dir).await;
     let acme_url = format!("sqlite://{}/acme.db?mode=rwc", dir.display());
     let acme = tenancy
+        .tenants()
         .create("acme-confusion", "acme-confusion.example.com", &acme_url)
         .await
         .unwrap();
 
     let current = tenancy
+        .context()
         .run_as(&acme, async {
             // Simulate a tenant DB that carries its own `tenants` table
             // (what `tenants:migrate` produces) with a row central never
@@ -219,7 +230,7 @@ async fn r_current_inside_run_as_reads_tenant_db_table(app: Application) {
                 .statement()
                 .await
                 .unwrap();
-            tenancy.current().await.unwrap().unwrap()
+            tenancy.context().current().await.unwrap().unwrap()
         })
         .await
         .unwrap();
@@ -239,6 +250,7 @@ async fn r_create_inside_run_as_writes_to_tenant_db(app: Application) {
     let dir = temp_dir();
     let tenancy = tenancy_in_dir(&app, &dir).await;
     let acme = tenancy
+        .tenants()
         .create(
             "acme-create",
             "acme-create.example.com",
@@ -248,8 +260,10 @@ async fn r_create_inside_run_as_writes_to_tenant_db(app: Application) {
         .unwrap();
 
     let err = tenancy
+        .context()
         .run_as(&acme, async {
             tenancy
+                .tenants()
                 .create("beta", "beta.example.com", "sqlite::memory:")
                 .await
         })
@@ -262,7 +276,7 @@ async fn r_create_inside_run_as_writes_to_tenant_db(app: Application) {
     );
 
     assert!(
-        tenancy.find("beta").await.unwrap().is_none(),
+        tenancy.tenants().find("beta").await.unwrap().is_none(),
         "beta must not exist anywhere: the create was refused, not misplaced"
     );
 
@@ -285,15 +299,23 @@ async fn r_tenant_database_url_can_point_at_another_tenants_db(app: Application)
         .statement()
         .await
         .unwrap();
+    laravel::db::default_connection()
+        .unwrap()
+        .query(CREATE_TENANT_DOMAINS)
+        .statement()
+        .await
+        .unwrap();
     let dir = temp_dir();
     let tenancy = tenancy_in_dir(&app, &dir).await;
     let acme_url = format!("sqlite://{}/acme.db?mode=rwc", dir.display());
     let acme = tenancy
+        .tenants()
         .create("acme-url", "acme-url.example.com", &acme_url)
         .await
         .unwrap();
 
     tenancy
+        .context()
         .run_as(&acme, async {
             laravel::db::default_connection()
                 .unwrap()
@@ -312,10 +334,11 @@ async fn r_tenant_database_url_can_point_at_another_tenants_db(app: Application)
 
     // `run_as` leaves the tenant current in this task (the context is
     // task-local), so stop being acme before creating another tenant.
-    tenancy.forget(&acme).await.unwrap();
+    tenancy.context().forget(&acme).await.unwrap();
 
     // "evil" is a tenant whose database URL is acme's file: rejected.
     let err = tenancy
+        .tenants()
         .create("evil-url", "evil-url.example.com", &acme_url)
         .await
         .unwrap_err();
@@ -324,7 +347,7 @@ async fn r_tenant_database_url_can_point_at_another_tenants_db(app: Application)
             .contains("already used by tenant `acme-url`"),
         "a database URL naming another tenant's file must be rejected, got: {err}"
     );
-    assert!(tenancy.find("evil-url").await.unwrap().is_none());
+    assert!(tenancy.tenants().find("evil-url").await.unwrap().is_none());
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -335,6 +358,7 @@ async fn r_tenant_database_url_can_point_at_another_tenants_db(app: Application)
 async fn r_dotdot_tenant_id_escapes_storage(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     let err = tenancy
+        .tenants()
         .create("..", "dotdot.example.com", "sqlite::memory:")
         .await
         .unwrap_err();
@@ -359,6 +383,7 @@ async fn r_cache_colon_collision_across_tenants(app: Application) {
     use laravel::time::ToSpan;
     let tenancy = app.resolve::<Tenancy>().await;
     let err = tenancy
+        .tenants()
         .create("a:b", "ab.example.com", "sqlite::memory:")
         .await
         .unwrap_err();
@@ -393,17 +418,18 @@ async fn r_central_crafted_key_reads_tenant_cache(app: Application) {
     use laravel::time::ToSpan;
     let tenancy = app.resolve::<Tenancy>().await;
     let tenant = tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
 
     let cache = TenantCache::new();
-    tenancy.initialize(&tenant).await.unwrap();
+    tenancy.context().initialize(&tenant).await.unwrap();
     cache
         .put("dashboard", &"acme report", 10.minutes())
         .await
         .unwrap();
-    tenancy.forget(&tenant).await.unwrap();
+    tenancy.context().forget(&tenant).await.unwrap();
 
     // No tenant current: the key is escaped, never the stored key.
     assert_eq!(
@@ -427,10 +453,11 @@ async fn r_cache_prefix_config_is_ignored(app: Application) {
     let tenancy = Tenancy::new(config);
 
     let tenant = tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
-    tenancy.initialize(&tenant).await.unwrap();
+    tenancy.context().initialize(&tenant).await.unwrap();
 
     let cache = tenancy.cache();
     assert_eq!(
@@ -438,7 +465,7 @@ async fn r_cache_prefix_config_is_ignored(app: Application) {
         "custom:acme:dashboard",
         "the configured cache prefix `custom` must reach the keys"
     );
-    tenancy.forget(&tenant).await.unwrap();
+    tenancy.context().forget(&tenant).await.unwrap();
 }
 
 /// R-M4 (inverted): `Tenancy::create` validates its arguments. Bad
@@ -450,6 +477,7 @@ async fn r_create_accepts_any_id_domain_and_database(app: Application) {
 
     for bad in ["..", "", "a/b", "a:b", "ACME", "a b"] {
         let err = tenancy
+            .tenants()
             .create(bad, "bad.example.com", "sqlite::memory:")
             .await
             .unwrap_err();
@@ -462,6 +490,7 @@ async fn r_create_accepts_any_id_domain_and_database(app: Application) {
     // A SQLite file URL outside the default database directory is
     // rejected (the default is `storage/app/tenants`).
     let err = tenancy
+        .tenants()
         .create(
             "outside",
             "outside.example.com",
@@ -478,6 +507,7 @@ async fn r_create_accepts_any_id_domain_and_database(app: Application) {
     // A bare template name (no `://`) passes through: the template is
     // app-controlled.
     tenancy
+        .tenants()
         .create("bare", "bare.example.com", "not-a-url")
         .await
         .unwrap();
@@ -490,6 +520,7 @@ async fn r_create_accepts_any_id_domain_and_database(app: Application) {
 async fn r_subdomain_matches_any_host(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -526,6 +557,7 @@ async fn r_subdomain_matches_any_host(app: Application) {
 async fn r_domain_case_and_trailing_dot_fall_through_to_central(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -549,6 +581,7 @@ async fn r_domain_case_and_trailing_dot_fall_through_to_central(app: Application
 async fn central_domains_skip_tenant_lookup(app: Application) {
     let tenancy = app.resolve::<Tenancy>().await;
     tenancy
+        .tenants()
         .create("acme", "acme.example.com", "sqlite::memory:")
         .await
         .unwrap();
@@ -584,6 +617,7 @@ async fn r_raw_tokio_spawn_loses_tenant_connection(app: Application) {
     let dir = temp_dir();
     let tenancy = tenancy_in_dir(&app, &dir).await;
     let acme = tenancy
+        .tenants()
         .create(
             "acme-spawn",
             "acme-spawn.example.com",
@@ -594,6 +628,7 @@ async fn r_raw_tokio_spawn_loses_tenant_connection(app: Application) {
 
     // The tenant DB has a notes table; central (sqlite::memory:) does not.
     tenancy
+        .context()
         .run_as(&acme, async {
             laravel::db::default_connection()
                 .unwrap()
@@ -611,6 +646,7 @@ async fn r_raw_tokio_spawn_loses_tenant_connection(app: Application) {
         .unwrap();
 
     let spawned = tenancy
+        .context()
         .run_as(&acme, async {
             // Raw tokio::spawn: the application context (and with it the
             // connection override) is not inherited, so the task cannot
@@ -627,6 +663,7 @@ async fn r_raw_tokio_spawn_loses_tenant_connection(app: Application) {
 
     // Control: the framework's own task::spawn inherits the override.
     let inherited = tenancy
+        .context()
         .run_as(&acme, async {
             laravel::task::spawn(async { Note::query().get().await.map(|notes| notes.len()) })
                 .await
@@ -640,5 +677,188 @@ async fn r_raw_tokio_spawn_loses_tenant_connection(app: Application) {
         "laravel::task::spawn should see the tenant's note"
     );
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 0.6.0 hostile pass: SQLite confinement must parse the URL the way
+/// the framework does. `sqlite:/outside.db` (no `//`) and a
+/// percent-encoded `../` both used to slip past the `sqlite://`
+/// spelling check while the framework opened the outside file.
+#[laravel::test(app = create)]
+async fn r_sqlite_confinement_cannot_be_bypassed_by_url_spelling(app: Application) {
+    let tenancy = app.resolve::<Tenancy>().await;
+    for (id, url) in [
+        ("single", "sqlite:/tmp/tenancy-outside-single.db?mode=rwc"),
+        ("relative", "sqlite:../tenancy-outside-relative.db?mode=rwc"),
+        (
+            "encoded",
+            "sqlite://storage/app/tenants/%2e%2e%2f%2e%2e%2f%2e%2e%2ftenancy-outside-encoded.db?mode=rwc",
+        ),
+        ("barefile", "sqlite:tenancy-outside-bare.db?mode=rwc"),
+    ] {
+        let err = tenancy
+            .tenants()
+            .create(id, &format!("{id}.example.com"), url)
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("outside the tenant database directory"),
+            "`{url}` must be confined, got: {err}"
+        );
+    }
+    // In-memory spellings still pass.
+    tenancy
+        .tenants()
+        .create("mem", "mem.example.com", "sqlite::memory:")
+        .await
+        .unwrap();
+}
+
+/// 0.6.0 hostile pass: tenant code must not delete another tenant,
+/// and deleting a tenant must not orphan its secondary domains.
+#[laravel::test(app = create)]
+async fn r_tenant_cannot_delete_another_tenant_and_domains_do_not_orphan(app: Application) {
+    let tenancy = app.resolve::<Tenancy>().await;
+    let acme = tenancy
+        .tenants()
+        .create("acme", "acme.example.com", "sqlite::memory:")
+        .await
+        .unwrap();
+    let beta = tenancy
+        .tenants()
+        .create("beta", "beta.example.com", "sqlite::memory:")
+        .await
+        .unwrap();
+    tenancy.domains().add("beta", "beta.io").await.unwrap();
+
+    // Inside acme's context, deleting beta is refused.
+    tenancy.context().initialize(&acme).await.unwrap();
+    let err = tenancy.tenants().delete(&beta).await.unwrap_err();
+    assert!(
+        err.to_string().contains("while tenant `acme` is current"),
+        "delete from a tenant context must be refused, got: {err}"
+    );
+    tenancy.context().forget(&acme).await.unwrap();
+    assert!(tenancy.tenants().find("beta").await.unwrap().is_some());
+
+    // Central delete removes the secondary domains with the tenant,
+    // so the domain is free for another tenant afterwards.
+    tenancy.tenants().delete(&beta).await.unwrap();
+    assert!(tenancy.domains().list("beta").await.unwrap().is_empty());
+    assert!(tenancy
+        .domains()
+        .find_tenant("beta.io")
+        .await
+        .unwrap()
+        .is_none());
+    tenancy.domains().add("acme", "beta.io").await.unwrap();
+}
+
+/// 0.6.0 hostile pass: creating a tenant whose legacy domain is
+/// another tenant's secondary domain must not hijack identification,
+/// and unmatchable domains are rejected at create and at add.
+#[laravel::test(app = create)]
+async fn r_create_cannot_hijack_a_secondary_domain(app: Application) {
+    let tenancy = app.resolve::<Tenancy>().await;
+    tenancy
+        .tenants()
+        .create("acme", "acme.example.com", "sqlite::memory:")
+        .await
+        .unwrap();
+    tenancy.domains().add("acme", "acme.io").await.unwrap();
+
+    let err = tenancy
+        .tenants()
+        .create("evil", "ACME.IO.", "sqlite::memory:")
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("already a secondary domain"),
+        "legacy-domain hijack must be refused, got: {err}"
+    );
+    assert_eq!(
+        tenancy
+            .domains()
+            .find_tenant("acme.io")
+            .await
+            .unwrap()
+            .unwrap()
+            .id,
+        "acme"
+    );
+
+    for bad in [
+        "",
+        "https://x.example.com",
+        "x.example.com:8080",
+        "*.example.com",
+        "a b.example.com",
+        "x.example.com/path",
+        "-",
+        "-bad.example.com",
+        "bad-.example.com",
+    ] {
+        let err = tenancy
+            .tenants()
+            .create("bad", bad, "sqlite::memory:")
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("invalid domain"),
+            "domain `{bad}` must be rejected, got: {err}"
+        );
+        assert!(tenancy.domains().add("acme", bad).await.is_err());
+    }
+}
+
+/// Finisher hostile pass: confinement must resolve symlinks and treat
+/// `#` as part of the file name, the way the framework's SQLite URL
+/// parser does. A symlink inside the database directory pointing
+/// outside it, and `dir/a.db#/../../other.db`, both named outside
+/// files while passing the lexical check.
+#[laravel::test(app = create)]
+async fn r_sqlite_confinement_resolves_symlinks_and_hash(app: Application) {
+    let dir = temp_dir();
+    let tenancy = tenancy_in_dir(&app, &dir).await;
+
+    // `#` is part of the file name for the framework parser, so this
+    // path escapes `dir` through the `..` segments after the `#`.
+    let hash_url = format!(
+        "sqlite://{}/a.db#/../../tenancy-hash-escape.db?mode=rwc",
+        dir.display()
+    );
+    let err = tenancy
+        .tenants()
+        .create("hashy", "hashy.example.com", &hash_url)
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("outside the tenant database directory"),
+        "`{hash_url}` must be confined, got: {err}"
+    );
+
+    // A symlink inside the directory pointing at a file outside it.
+    #[cfg(unix)]
+    {
+        let outside =
+            std::env::temp_dir().join(format!("tenancy-outside-{}.db", std::process::id()));
+        std::fs::write(&outside, b"").unwrap();
+        let link = dir.join("link.db");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let link_url = format!("sqlite://{}?mode=rwc", link.display());
+        let err = tenancy
+            .tenants()
+            .create("linky", "linky.example.com", &link_url)
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("outside the tenant database directory"),
+            "symlink `{link_url}` must be confined, got: {err}"
+        );
+        let _ = std::fs::remove_file(&outside);
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

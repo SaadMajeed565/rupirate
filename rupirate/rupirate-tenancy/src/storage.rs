@@ -13,7 +13,7 @@
 
 use laravel::storage::{self, Contents};
 
-use crate::Tenancy;
+use crate::context::TenantContext;
 
 /// Storage scoped to the current tenant's directory.
 pub struct TenantStorage {
@@ -31,7 +31,7 @@ impl TenantStorage {
 
     /// The path as stored: under the tenant's directory while one is current.
     pub fn path(&self, path: &str) -> String {
-        match Tenancy::current_id() {
+        match TenantContext::current_id() {
             Some(id) => scoped_path(&self.prefix, &id, path),
             None => path.to_owned(),
         }
