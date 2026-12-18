@@ -1,5 +1,7 @@
 # rupirate-activitylog
 
+## Contents
+
 - [Introduction](#introduction)
 - [Installation](#installation)
 - [Getting Started](#getting-started)
@@ -29,12 +31,18 @@
 
 You use this crate to keep an audit trail: one row per thing that happened, saying what happened, who caused it, what it happened to, and what changed. Every row lives in the `activity_log` table, so you query it like any other table.
 
-The crate gives you four pieces:
+`ActivityLogger` is the entry point, not the whole API. Each concept has its own class, reached from the logger:
 
-- `ActivityLogger`, the service you resolve from the container to log and query entries.
-- `LogEntry`, the fluent builder you finish with `.save().await`.
-- `Activity`, the row you read back, with helpers for the `attributes` and `old` parts of its properties.
-- `LogsActivity` and `LogOptions`, the trait and options that log a model's creates, updates, and deletes for you.
+| Concept | Class | Entry point |
+|---|---|---|
+| Logging one entry | `LogEntry` in `src/logger.rs` | `logger.log("updated post")` |
+| Querying the log | `ActivityQuery` in `src/query.rs` | `logger.query()` |
+| Retention cleanup | `ActivityCleaner` in `src/cleaner.rs` | `logger.cleaner()` |
+| Grouping entries | `ActivityBatch` in `src/batch.rs` | `logger.batch()` |
+| Automatic model-event logging | `ModelEventLogger` in `src/model_events.rs` | `logger.model_events()` |
+| Configuring a logger | `ActivityLoggerBuilder` in `src/builder.rs` | `ActivityLogger::builder()` |
+
+`Activity` is the row you read back, with helpers for the `attributes` and `old` parts of its properties. `LogsActivity` and `LogOptions` are the trait and options that log a model's creates, updates, and deletes for you. The flat list, clean, and `log_model_*` methods on `ActivityLogger` remain as deprecated shims and do the same work, so existing code compiles with warnings that name the replacement.
 
 The running example in this guide is a blog. A user with id `3` edits a post with id `7`, and you log that edit so the post's history shows who changed the title and when.
 
@@ -42,7 +50,7 @@ The running example in this guide is a blog. A user with id `3` edits a post wit
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["activitylog"] }
+rupirate = { version = "0.4", features = ["activitylog"] }
 ```
 
 ```bash
@@ -56,7 +64,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-activitylog = "0.2.1"
+rupirate-activitylog = "0.3.0"
 ```
 
 Register the provider in your application:
@@ -100,7 +108,7 @@ async fn record_edit(logger: Inject<ActivityLogger>) -> laravel::Result<()> {
 You read the entry back with the query methods. The newest entry comes first.
 
 ```rust
-let history = logger.activities_for("post", 7, 25).await?;
+let history = logger.query().subject("post", 7).limit(25).get().await?;
 ```
 
 The first entry has `description` `"updated post"`, `subject_type` `"post"`, `subject_id` `7`, `causer_type` `"user"`, `causer_id` `3`, and `event` `"updated"`. Its `log_name` is `"default"` because you did not name a log.
@@ -121,6 +129,8 @@ logger
 ```
 
 You may leave any part unset. An entry without a subject has no `subject_type` and no `subject_id`. An entry without a causer has no causer. An entry without a log name uses the default log.
+
+Entries are validated when they are saved, after `tap()` has run. Log names, subject and causer types, events, batch ids, and property keys are capped at 255 characters, descriptions at 10000 characters, and properties at 4 MiB of serialized JSON. A subject or causer must be a type and id pair or neither, never half a pair. Binary and vector column values over 8192 elements are recorded by size instead of expanding into the audit row.
 
 ### Setting the Subject and the Causer
 
@@ -173,7 +183,7 @@ logger
 You read one property back with `Activity::property()`.
 
 ```rust
-let activity = logger.all(1).await?.into_iter().next().unwrap();
+let activity = logger.query().limit(1).first().await?.unwrap();
 assert_eq!(activity.property("reason"), Some(&serde_json::json!("typo fix")));
 ```
 
@@ -244,7 +254,7 @@ logger
 You read the two halves back with `Activity::attributes()` and `Activity::old()`. Both return `None` when the entry stored no diff.
 
 ```rust
-let activity = logger.all(1).await?.into_iter().next().unwrap();
+let activity = logger.query().limit(1).first().await?.unwrap();
 let title = activity.attributes().unwrap()["title"].as_str().unwrap();
 ```
 
@@ -252,41 +262,52 @@ The diff compares values shallowly. A nested object that changed in one key is r
 
 ## Querying the Log
 
-You query the log through `ActivityLogger`, in `src/logger.rs`. Every list method returns the newest entries first, and every limit is clamped to the range 1 to 1000, so a limit of `0`, a negative limit, or a very large limit cannot return zero rows or an unbounded list.
+You query the log with `ActivityQuery` in `src/query.rs`. Filters combine with AND, so one query answers "updates to this post by this user in the moderation log" instead of three list calls intersected by hand. Entries come back newest first, and the limit is clamped to the range 1 to 1000, so a limit of `0`, a negative limit, or a very large limit cannot return zero rows or an unbounded list.
 
-| Method | Result |
+| Filter | Result |
 | --- | --- |
-| `all(limit)` | Every activity, newest first |
-| `in_log(log_name, limit)` | Activities in one log name |
-| `for_event(event, limit)` | Activities with one event name |
-| `activities_for(subject_type, subject_id, limit)` | Activities performed on one model |
-| `activities_by(causer_type, causer_id, limit)` | Activities caused by one model |
-| `activities_in_batch(batch_uuid, limit)` | Activities in one batch |
-| `find(id)` | One activity by id, or `None` |
-| `delete(id)` | Delete one activity by id; returns whether a row was removed |
+| `subject(type, id)` | Activities performed on one model |
+| `causer(type, id)` | Activities caused by one model |
+| `anonymous_causer()` | Activities with no causer model |
+| `in_log(log_name)` | Activities in one log name |
+| `event(event)` | Activities with one event name |
+| `batch(batch_uuid)` | Activities in one batch |
+| `limit(n)` / `offset(n)` | Page size (1 to 1000) and entries to skip |
+| `oldest_first()` | Oldest entries first instead of newest |
+
+Finish with `get()` for the page, `first()` for one entry, or `count()` for how many entries match, ignoring limit and offset.
 
 ```rust
-let for_post = logger.activities_for("post", 7, 25).await?;
-let by_user = logger.activities_by("user", 3, 25).await?;
-let in_moderation = logger.in_log("moderation", 25).await?;
-let verified = logger.for_event("verified", 25).await?;
-let one = logger.find(42).await?;
+let for_post = logger.query().subject("post", 7).limit(25).get().await?;
+let by_user = logger.query().causer("user", 3).limit(25).get().await?;
+let combined = logger
+    .query()
+    .subject("post", 7)
+    .causer("user", 3)
+    .event("updated")
+    .in_log("moderation")
+    .get()
+    .await?;
+let total = logger.query().subject("post", 7).count().await?;
+let latest = logger.query().subject("post", 7).first().await?;
 ```
+
+One entry by id is `logger.find(42).await?`, and deleting one entry is `logger.delete(42).await?`, which returns whether a row was removed. The flat list methods (`all`, `in_log`, `for_event`, `activities_for`, `activities_by`, `activities_in_batch`) remain as deprecated shims.
 
 ## Batches
 
 You group the entries of one unit of work with a batch id, so a request that touches several models leaves one group you can read back together. The logger keeps no request scope of its own: you start the batch, pass its id to every entry, and read the group back. The batch methods are in `src/logger.rs`.
 
 ```rust
-let batch = ActivityLogger::start_batch();
+let batch = logger.batch();
 
-logger.log("created post").performed_on("post", 7).in_batch(&batch).save().await?;
-logger.log("notified author").caused_by("user", 3).in_batch(&batch).save().await?;
+batch.log("created post").performed_on("post", 7).save().await?;
+batch.log("notified author").caused_by("user", 3).save().await?;
 
-let grouped = logger.activities_in_batch(&batch, 25).await?;
+let grouped = batch.activities(25).await?;
 ```
 
-`start_batch()` returns a fresh UUID v4 string. Entries outside the batch have a `None` `batch_uuid` and never appear in the group.
+The batch id is a fresh UUID v4 string, read it with `batch.uuid()`. Reopen the same batch later with `logger.batch_with_id(uuid)`, and combine it with the other filters through `batch.query()`. Entries outside the batch have a `None` `batch_uuid` and never appear in the group. The caller-owned form remains as a deprecated shim: `ActivityLogger::start_batch()` returns an id you pass to `in_batch()` on every entry and read back with `activities_in_batch()`.
 
 ## Automatic Model-Event Logging
 
@@ -317,7 +338,7 @@ The defaults suit a plain `#[model]` struct. The subject type is the model's mor
 
 ### Wiring the Listeners
 
-You call the `log_model_*` helpers from the model's listeners. Listeners take the event and an injected `ActivityLogger`, and the causer is yours to pass: the framework does not tell the listener who the current user is.
+You call the model-event logger from the model's listeners. The flat `log_model_created`, `log_model_updated`, and `log_model_deleted` methods on the logger remain as deprecated shims. Listeners take the event and an injected `ActivityLogger`, and the causer is yours to pass: the framework does not tell the listener who the current user is.
 
 ```rust
 use laravel::container::Inject;
@@ -330,7 +351,7 @@ async fn log_post_created(
     event: Event<Created<Post>>,
     logger: Inject<ActivityLogger>,
 ) -> laravel::Result<()> {
-    logger.log_model_created(&event.model, None).await?;
+    logger.model_events().created(&event.model, None).await?;
     Ok(())
 }
 
@@ -339,7 +360,7 @@ async fn log_post_updated(
     event: Event<Updated<Post>>,
     logger: Inject<ActivityLogger>,
 ) -> laravel::Result<()> {
-    logger.log_model_updated(&event.model, &event.changes, None).await?;
+    logger.model_events().updated(&event.model, &event.changes, None).await?;
     Ok(())
 }
 
@@ -348,7 +369,7 @@ async fn log_post_deleted(
     event: Event<Deleted<Post>>,
     logger: Inject<ActivityLogger>,
 ) -> laravel::Result<()> {
-    logger.log_model_deleted(&event.model, None).await?;
+    logger.model_events().deleted(&event.model, None).await?;
     Ok(())
 }
 ```
@@ -356,7 +377,7 @@ async fn log_post_deleted(
 You pass the causer as `Some(("user", user_id))` when you know it. Each helper returns `Ok(None)` without writing when logging is off or the options suppress the entry, and `Ok(Some(activity))` when it wrote. The created entry stores all logged attributes with an empty `old` map. The updated entry stores a diff. The deleted entry stores the attributes as they were.
 
 > [!NOTE]
-> Bulk updates and query deletes never instantiate models, so they dispatch no events and are not logged automatically. Load the models and update them one by one when the audit trail must see them. A queued `Updated` listener holds only the names of the changed columns, not their values, so `log_model_updated` panics there; read the values in a listener that is not queued.
+> Bulk updates and query deletes never instantiate models, so they dispatch no events and are not logged automatically. Load the models and update them one by one when the audit trail must see them. A queued `Updated` listener holds only the names of the changed columns, not their values, so the update helper panics there; read the values in a listener that is not queued.
 
 ### LogOptions
 
@@ -367,6 +388,8 @@ You build the options from `LogOptions::defaults()` and chain the fluent methods
 | `log_only([...])` | Log only these attributes; `"*"` means every attribute |
 | `log_all()` | Log every attribute, clearing earlier `log_only` and `log_except` lists |
 | `log_except([...])` | Never log these attributes |
+| `redact([...])` | Record these attributes as changed, storing `"[redacted]"` instead of the value |
+| `allow_sensitive_values()` | Store sensitive-named attributes with their real values |
 | `log_only_dirty()` | On updates, log only the attributes that actually changed |
 | `dont_log_if_attributes_changed_only([...])` | Skip the update when only these attributes changed |
 | `dont_submit_empty_logs()` | Skip the entry when no attribute is left to log |
@@ -377,7 +400,7 @@ You build the options from `LogOptions::defaults()` and chain the fluent methods
 
 ### Logging Only Some Attributes
 
-You whitelist the attributes that may appear in the log. This is where you keep secrets out of the audit trail: never log passwords, tokens, or encrypted payloads.
+You whitelist the attributes that may appear in the log. This is where you keep secrets out of the audit trail: never log passwords, tokens, or encrypted payloads. As a backstop, attributes whose names look sensitive (`password`, `remember_token`, anything containing `secret`, `token`, `api_key`, `private_key`, `credit_card`, `cvv`, or `ssn`) are stored as `"[redacted]"` by default, so automatic logging never copies a credential into the audit table. You redact personal data the same way with `redact(["email"])`, and you opt out of the backstop with `allow_sensitive_values()` only when a sensitive-named column is not actually a credential.
 
 ```rust
 LogOptions::defaults()
@@ -432,11 +455,12 @@ The created entry for a post then reads `"a post was created"` and lands in the 
 
 ### Logging from Hand-Built Maps
 
-You log an update from maps you built yourself with `log_model_updated_with_maps()`. Use it when the framework's `Changes` value cannot carry what you need, for example a JSON column: the `Changes` conversion reads JSON columns as `null`, because the framework keeps a JSON value encoded and opaque. The method takes the same model and causer as `log_model_updated`.
+You log an update from maps you built yourself with `updated_with_maps()` on the model-event logger. Use it when the framework's `Changes` value cannot carry what you need, for example a JSON column: the `Changes` conversion reads JSON columns as `null`, because the framework keeps a JSON value encoded and opaque. The method takes the same model and causer as `updated()`.
 
 ```rust
 logger
-    .log_model_updated_with_maps(&post, &old_map, &new_map, Some(("user", 3)))
+    .model_events()
+    .updated_with_maps(&post, &old_map, &new_map, Some(("user", 3)))
     .await?;
 ```
 
@@ -456,14 +480,18 @@ You override the retention for one run with `--days`.
 laravel activitylog:clean --days 30
 ```
 
-You call the same logic from code with `clean()` and `clean_older_than(days)`, in `src/logger.rs`.
+You call the same logic from code with `ActivityCleaner` in `src/cleaner.rs`. The flat `clean()` and `clean_older_than(days)` methods remain as deprecated shims.
 
 ```rust
-let deleted = logger.clean().await?;
-let deleted = logger.clean_older_than(30).await?;
+let deleted = logger.cleaner().older_than_retention().await?;
+let deleted = logger.cleaner().older_than(30).await?;
 ```
 
-Both run one `DELETE ... WHERE created_at < cutoff` statement, so a large log is not loaded into memory row by row. A retention of `u32::MAX` days underflows the cutoff computation and falls back to the Unix epoch, so nothing is older and nothing is deleted.
+Both run one `DELETE ... WHERE created_at < cutoff` statement, so a large log is not loaded into memory row by row. A retention of `u32::MAX` days underflows the cutoff computation and falls back to the Unix epoch, so nothing is older and nothing is deleted. A retention of 0 days deletes every entry created before now, so the command refuses it without `--force`:
+
+```bash
+laravel activitylog:clean --days 0 --force
+```
 
 ## Disabling Logging
 
@@ -487,14 +515,14 @@ You override the section in `src/config/` like any other config section. The sec
 
 ## Limitations
 
-- Automatic logging reads JSON columns as `null`. The framework keeps a JSON value encoded and opaque, with no public reader, so its content cannot be recovered from a `Changes` entry. Override `activity_attributes` with a serde-based map, or call `log_model_updated_with_maps` with maps built by hand.
+- Automatic logging reads JSON columns as `null`. The framework keeps a JSON value encoded and opaque, with no public reader, so its content cannot be recovered from a `Changes` entry. Override `activity_attributes` with a serde-based map, or call `updated_with_maps` with maps built by hand.
 - Subject and causer ids are `i64`. Models with non-integer keys cannot be automatic subjects, because the table stores `subject_id` and `causer_id` as big integers.
-- The logger keeps no request scope, so a batch id is caller-managed. Start one with `ActivityLogger::start_batch()` and pass it to every entry yourself.
-- Bulk updates and query deletes dispatch no model events and are not logged automatically. A queued `Updated` listener holds only changed column names, so `log_model_updated` cannot read values there.
-- Properties have no size cap. A very large properties object is stored as-is, so keep what you log proportional to what the audit trail needs.
+- The logger keeps no request scope, so a batch id is caller-managed. Hold the `logger.batch()` value, or its `batch.uuid()`, for the unit of work.
+- Bulk updates and query deletes dispatch no model events and are not logged automatically. A queued `Updated` listener holds only changed column names, so the update helper cannot read values there.
+- Properties are capped at 4 MiB of serialized JSON per entry. Keep what you log proportional to what the audit trail needs, and never log passwords, tokens, or encrypted payloads: whitelist attributes with `log_only` instead. Sensitive-named attributes are redacted by default in automatic logging, but manual entries store exactly the properties you pass.
 - Database proofs are SQLite only. Postgres is not available on this machine, so the queries are verified against SQLite.
 - There is no logger-level `use_log()` that changes the default log for later entries. The logger is a shared singleton, so a mutable default would race between requests; name the log per entry with `in_log()` or per model with `LogOptions::use_log_name()`.
 
 ## License
 
-MIT
+Licensed under the [MIT License](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-activitylog/LICENSE).

@@ -8,17 +8,20 @@
 
 pub mod analytics;
 pub mod config;
+pub(crate) mod endpoint;
 pub mod period;
 pub mod provider;
 pub mod query;
+pub mod reports;
 pub mod service_account;
 
-pub use analytics::{
-    Analytics, Browser, Country, DailyPageVisitors, DailyVisitors, OperatingSystem, PageVisit,
-    Referrer, UserType,
-};
+pub use analytics::{Analytics, AnalyticsBuilder, PeriodTotals};
 pub use config::AnalyticsConfig;
 pub use period::AnalyticsPeriod;
 pub use provider::AnalyticsServiceProvider;
 pub use query::{MinuteRange, OrderBy, OrderByKind, Query, ReportRow, ReportValue};
+pub use reports::{
+    Browser, Country, DailyPageVisitors, DailyVisitors, OperatingSystem, PageVisit, Referrer,
+    UserType,
+};
 pub use service_account::ServiceAccountCredentials;

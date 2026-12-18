@@ -14,6 +14,12 @@ pub struct CleanActivityLog {
     /// configured retention.
     #[arg(long)]
     days: Option<u32>,
+
+    /// Confirm deleting the whole log. Required when the retention
+    /// resolves to 0 days, which deletes every entry created
+    /// before now.
+    #[arg(long)]
+    force: bool,
 }
 
 #[laravel::console::command]
@@ -24,7 +30,12 @@ impl CleanActivityLog {
         logger: Inject<ActivityLogger>,
     ) -> laravel::Result<()> {
         let days = self.days.unwrap_or_else(|| logger.retention_days());
-        let deleted = logger.clean_older_than(days).await?;
+        if days == 0 && !self.force {
+            return Err(laravel::Error::msg(
+                "refusing to delete the whole activity log without --force: a retention of 0 days deletes every entry",
+            ));
+        }
+        let deleted = logger.cleaner().older_than(days).await?;
         console.line(format!(
             "Deleted {deleted} activity entries older than {days} days."
         ));

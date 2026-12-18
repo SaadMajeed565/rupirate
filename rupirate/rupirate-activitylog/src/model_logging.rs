@@ -60,6 +60,12 @@ use crate::logger::ActivityLogger;
 /// serde-based map, or call
 /// [`ActivityLogger::log_model_updated_with_maps`] with maps built by
 /// hand.
+/// Largest binary or vector value recorded element by element.
+/// Past this the audit entry records the size instead of the
+/// content: a blob column must not expand into a multi-megabyte
+/// JSON array in every activity row that touches it.
+const MAX_RECORDED_ELEMENTS: usize = 8_192;
+
 pub fn db_value_to_json(value: &DbValue<'_>) -> Value {
     match value {
         DbValue::Boolean(value) => json!(value),
@@ -70,6 +76,9 @@ pub fn db_value_to_json(value: &DbValue<'_>) -> Value {
         DbValue::Real(value) => json!(value),
         DbValue::Double(value) => json!(value),
         DbValue::Text(value) => json!(value.as_deref()),
+        DbValue::Binary(Some(bytes)) if bytes.len() > MAX_RECORDED_ELEMENTS => {
+            json!({ "truncated_binary_bytes": bytes.len() })
+        }
         DbValue::Binary(Some(bytes)) => Value::Array(bytes.iter().map(|b| json!(b)).collect()),
         DbValue::Binary(None) => Value::Null,
         DbValue::Date(value) => json!(value.map(|v| v.to_string())),
@@ -80,6 +89,9 @@ pub fn db_value_to_json(value: &DbValue<'_>) -> Value {
         DbValue::Json(_) => Value::Null,
         DbValue::Uuid(value) => json!(value.map(|v| v.to_string())),
         DbValue::Ulid(value) => json!(value.map(|v| v.to_string())),
+        DbValue::Vector(Some(vector)) if vector.len() > MAX_RECORDED_ELEMENTS => {
+            json!({ "truncated_vector_elements": vector.len() })
+        }
         DbValue::Vector(Some(vector)) => Value::Array(vector.iter().map(|v| json!(v)).collect()),
         DbValue::Vector(None) => Value::Null,
         // A future framework variant has no JSON shape yet: record null
@@ -88,12 +100,37 @@ pub fn db_value_to_json(value: &DbValue<'_>) -> Value {
     }
 }
 
+/// Whether an attribute name looks like a credential or other
+/// value that must never be copied into the audit table. Matched
+/// case-insensitively as a substring, so `password_hash`,
+/// `remember_token`, and `stripe_secret_key` all count.
+fn is_sensitive_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    [
+        "password",
+        "passwd",
+        "secret",
+        "token",
+        "api_key",
+        "apikey",
+        "private_key",
+        "credit_card",
+        "card_number",
+        "cvv",
+        "ssn",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
 /// Per-model options for automatic event logging, in the shape of
 /// Spatie's `LogOptions`. Start from [`LogOptions::defaults`] and chain
 /// the fluent methods.
 pub struct LogOptions {
     log_only: Option<Vec<String>>,
     log_except: Vec<String>,
+    redact: Vec<String>,
+    allow_sensitive_values: bool,
     log_only_dirty: bool,
     dont_log_if_changed_only: Vec<String>,
     dont_submit_empty_logs: bool,
@@ -111,10 +148,14 @@ impl Default for LogOptions {
 impl LogOptions {
     /// Sensible defaults: log every attribute of `created`, `updated`,
     /// and `deleted`, with the event name as the description.
+    /// Sensitive-named attributes are redacted (see
+    /// [`LogOptions::redact`]).
     pub fn defaults() -> Self {
         Self {
             log_only: None,
             log_except: Vec::new(),
+            redact: Vec::new(),
+            allow_sensitive_values: false,
             log_only_dirty: false,
             dont_log_if_changed_only: Vec::new(),
             dont_submit_empty_logs: false,
@@ -126,7 +167,7 @@ impl LogOptions {
 
     /// Log only these attributes. `"*"` means every attribute.
     pub fn log_only(mut self, attributes: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        self.log_only = Some(attributes.into_iter().map(Into::into).collect());
+        self.log_only = Some(attributes.into_iter().map(Into::into).take(1_000).collect());
         self
     }
 
@@ -140,7 +181,29 @@ impl LogOptions {
 
     /// Never log these attributes, even with a wildcard or `log_all`.
     pub fn log_except(mut self, attributes: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        self.log_except = attributes.into_iter().map(Into::into).collect();
+        self.log_except = attributes.into_iter().map(Into::into).take(1_000).collect();
+        self
+    }
+
+    /// Record these attributes as changed, but store `"[redacted]"`
+    /// instead of their values. Use it for personal data the audit
+    /// trail must notice without keeping (an email address, a
+    /// phone number). Attributes whose names look sensitive
+    /// (`password`, `remember_token`, anything containing `secret`,
+    /// `token`, `api_key`, `private_key`, `credit_card`, `cvv`, or
+    /// `ssn`) are redacted by default, so automatic logging never
+    /// copies a credential into the audit table; see
+    /// [`LogOptions::allow_sensitive_values`] to opt out.
+    pub fn redact(mut self, attributes: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.redact = attributes.into_iter().map(Into::into).take(1_000).collect();
+        self
+    }
+
+    /// Store sensitive-named attributes (see [`LogOptions::redact`])
+    /// with their real values. Only for a model whose `token` or
+    /// `secret` column is not actually a credential.
+    pub fn allow_sensitive_values(mut self) -> Self {
+        self.allow_sensitive_values = true;
         self
     }
 
@@ -155,7 +218,8 @@ impl LogOptions {
         mut self,
         attributes: impl IntoIterator<Item = impl Into<String>>,
     ) -> Self {
-        self.dont_log_if_changed_only = attributes.into_iter().map(Into::into).collect();
+        self.dont_log_if_changed_only =
+            attributes.into_iter().map(Into::into).take(1_000).collect();
         self
     }
 
@@ -174,7 +238,7 @@ impl LogOptions {
     /// Only these events are recorded (default: created, updated,
     /// deleted).
     pub fn record_events(mut self, events: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        self.record_events = Some(events.into_iter().map(Into::into).collect());
+        self.record_events = Some(events.into_iter().map(Into::into).take(1_000).collect());
         self
     }
 
@@ -260,11 +324,27 @@ impl LogOptions {
             if !keep(key) {
                 continue;
             }
+            let redact = self.redact.iter().any(|name| name == key)
+                || (!self.allow_sensitive_values && is_sensitive_name(key));
             if let Some(value) = old.get(key) {
-                old_filtered.insert(key.to_string(), value.clone());
+                old_filtered.insert(
+                    key.to_string(),
+                    if redact {
+                        Value::String("[redacted]".to_string())
+                    } else {
+                        value.clone()
+                    },
+                );
             }
             if let Some(value) = new.get(key) {
-                new_filtered.insert(key.to_string(), value.clone());
+                new_filtered.insert(
+                    key.to_string(),
+                    if redact {
+                        Value::String("[redacted]".to_string())
+                    } else {
+                        value.clone()
+                    },
+                );
             }
         }
         if self.dont_submit_empty_logs && new_filtered.is_empty() && old_filtered.is_empty() {
@@ -321,10 +401,12 @@ pub trait LogsActivity: Model {
     }
 }
 
+#[allow(deprecated)] // concept class delegates here
 impl ActivityLogger {
     /// Log a model's creation. Returns `None` (without writing) when
     /// logging is off, the options do not record `created`, or the
     /// entry is suppressed by the options.
+    #[deprecated(since = "0.3.0", note = "use `logger.model_events().created(...)`")]
     pub async fn log_model_created<M: LogsActivity>(
         &self,
         model: &M,
@@ -346,6 +428,7 @@ impl ActivityLogger {
     /// Panics in a queued listener, because a queued `Updated` event
     /// holds only the names of the changed columns, not their values;
     /// read the values in a listener that is not queued.
+    #[deprecated(since = "0.3.0", note = "use `logger.model_events().updated(...)`")]
     pub async fn log_model_updated<M: LogsActivity>(
         &self,
         model: &M,
@@ -367,6 +450,10 @@ impl ActivityLogger {
     /// callers that already have the values (for example models with
     /// JSON columns, whose values the `Changes` conversion reads as
     /// `null`; see [`db_value_to_json`]).
+    #[deprecated(
+        since = "0.3.0",
+        note = "use `logger.model_events().updated_with_maps(...)`"
+    )]
     pub async fn log_model_updated_with_maps<M: LogsActivity>(
         &self,
         model: &M,
@@ -387,6 +474,7 @@ impl ActivityLogger {
     /// Log a model's deletion. Returns `None` (without writing) when
     /// logging is off, the options do not record `deleted`, or the
     /// entry is suppressed by the options.
+    #[deprecated(since = "0.3.0", note = "use `logger.model_events().deleted(...)`")]
     pub async fn log_model_deleted<M: LogsActivity>(
         &self,
         model: &M,
@@ -590,6 +678,36 @@ mod tests {
         assert!(!options.records("created"));
         assert!(options.records("updated"));
         assert!(options.records("deleted"));
+    }
+
+    #[test]
+    fn log_options_redact_sensitive_values_by_default() {
+        let options = LogOptions::defaults().redact(["email"]);
+        let mut old = Map::new();
+        old.insert("password".to_string(), json!("old-hash"));
+        old.insert("email".to_string(), json!("a@example.com"));
+        old.insert("title".to_string(), json!("Old"));
+        let mut new = Map::new();
+        new.insert("password".to_string(), json!("new-hash"));
+        new.insert("email".to_string(), json!("b@example.com"));
+        new.insert("title".to_string(), json!("New"));
+        let changed: HashSet<String> = ["password", "email", "title"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let (old, new) = options.filter(&old, &new, &changed).unwrap();
+        assert_eq!(old["password"], json!("[redacted]"));
+        assert_eq!(new["password"], json!("[redacted]"));
+        assert_eq!(new["email"], json!("[redacted]"));
+        assert_eq!(new["title"], json!("New"));
+        // The opt-out stores real values again.
+        let options = LogOptions::defaults().allow_sensitive_values();
+        let (_, new) = options.filter(&Map::new(), &new, &changed).unwrap();
+        assert_eq!(new["password"], json!("[redacted]")); // input was already redacted
+        let mut raw = Map::new();
+        raw.insert("api_token".to_string(), json!("tok-123"));
+        let (_, new) = options.filter(&Map::new(), &raw, &changed).unwrap();
+        assert_eq!(new["api_token"], json!("tok-123"));
     }
 
     #[test]

@@ -44,7 +44,7 @@ The running example through this guide is a weekly traffic dashboard for your bl
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["analytics"] }
+rupirate = { version = "0.4", features = ["analytics"] }
 ```
 
 ```bash
@@ -58,7 +58,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-analytics = "0.2.1"
+rupirate-analytics = "0.3.0"
 ```
 
 Register the provider. The provider reads config from the environment and registers `Analytics` as a singleton.
@@ -416,6 +416,21 @@ To exercise the service-account exchange, fake the token endpoint too and point 
 | `ANALYTICS_TOKEN_URL` | _(empty)_ | OAuth token endpoint (Google's default, or `token_uri` from the JSON) |
 | `ANALYTICS_CACHE_TTL_SECONDS` | `86400` | Report cache lifetime in seconds; `0` disables caching |
 | `ANALYTICS_TIMEOUT_SECONDS` | `30` | HTTP deadline for GA4 and token requests, in seconds |
+
+## Switching properties and building by hand
+
+`set_property_id` points a service at another GA4 property (upstream's `setPropertyId`) and clears the report cache, so no row from the old property is served for the new one. `fetch_totals` returns the period totals as a typed `PeriodTotals` instead of a tuple.
+
+When you build the service in code, `Analytics::builder()` names each setting instead of relying on positional strings, and validates the endpoints before any request:
+
+```rust
+let analytics = Analytics::builder()
+    .property_id("123456789")
+    .access_token(token)
+    .build()?;
+```
+
+Endpoint URLs (base URL, token URL, and a service account's `token_uri`) must be https, or http on loopback for a test double, with no userinfo, query, or fragment: they carry the bearer token and the signed assertion. Requests follow no redirects, and HTTP errors report the status only, never the response body.
 
 ## Limitations
 

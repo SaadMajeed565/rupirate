@@ -1,6 +1,6 @@
 //! The analytics service: Google Analytics 4 Data API reporting.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -10,7 +10,16 @@ use serde_json::{json, Value};
 
 use crate::config::AnalyticsConfig;
 use crate::period::AnalyticsPeriod;
-use crate::query::{MinuteRange, OrderBy, OrderByKind, Query, ReportRow, ReportValue};
+use crate::query::{MinuteRange, OrderBy, OrderByKind, Query, ReportRow};
+use crate::reports::{
+    parse_browsers, parse_countries, parse_daily_page_visitors, parse_daily_visitors,
+    parse_operating_systems, parse_page_visits, parse_referrers, parse_report_rows,
+    parse_user_types,
+};
+pub use crate::reports::{
+    Browser, Country, DailyPageVisitors, DailyVisitors, OperatingSystem, PageVisit, Referrer,
+    UserType,
+};
 use crate::service_account::{ServiceAccountCredentials, DEFAULT_TOKEN_URL};
 
 /// Hard cap for GA4 `limit` so a typo cannot request unbounded rows.
@@ -26,68 +35,95 @@ const DEFAULT_CACHE_TTL_SECS: u64 = 86_400;
 const MAX_CACHE_ENTRIES: usize = 256;
 /// A cached access token is refreshed this far before it expires.
 const TOKEN_REFRESH_SKEW: Duration = Duration::from_secs(60);
+/// Largest GA4 or token response accepted. A 10,000-row report is a
+/// few megabytes; anything past this is not a report. The framework
+/// client reads the whole body before returning it, so this caps
+/// parsing and caching, not the download itself.
+const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
-/// One day of visitors and page views.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct DailyVisitors {
-    /// Date in `YYYY-MM-DD`.
-    pub date: String,
+/// Distinct totals for a whole period: active users counted once per
+/// person, and total page views. The typed form of
+/// `fetch_period_totals`' tuple.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PeriodTotals {
     pub visitors: u64,
     pub page_views: u64,
 }
 
-/// One day of visitors and page views for one page title.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct DailyPageVisitors {
-    /// Date in `YYYY-MM-DD`.
-    pub date: String,
-    pub title: String,
-    pub visitors: u64,
-    pub page_views: u64,
+/// Builds an [`Analytics`] service with named settings instead of
+/// `Analytics::new`'s three positional strings, which are easy to swap
+/// by accident. `build` validates the endpoints before any request.
+#[derive(Default)]
+pub struct AnalyticsBuilder {
+    property_id: String,
+    access_token: String,
+    base_url: Option<String>,
+    token_url: Option<String>,
+    service_account: Option<ServiceAccountCredentials>,
+    cache_ttl_secs: Option<u64>,
+    timeout_secs: Option<u64>,
 }
 
-/// One of the most visited pages.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct PageVisit {
-    pub path: String,
-    pub title: String,
-    pub views: u64,
-}
+impl AnalyticsBuilder {
+    pub fn property_id(mut self, property_id: impl Into<String>) -> Self {
+        self.property_id = property_id.into();
+        self
+    }
 
-/// One top referrer: the page referrer URL and its page views.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Referrer {
-    pub referrer: String,
-    pub views: u64,
-}
+    /// A static OAuth access token. Ignored when a service account is
+    /// set, which wins.
+    pub fn access_token(mut self, access_token: impl Into<String>) -> Self {
+        self.access_token = access_token.into();
+        self
+    }
 
-/// One top browser.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Browser {
-    pub browser: String,
-    pub views: u64,
-}
+    pub fn base_url(mut self, base_url: impl Into<String>) -> Self {
+        self.base_url = Some(base_url.into());
+        self
+    }
 
-/// One top country.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Country {
-    pub country: String,
-    pub views: u64,
-}
+    pub fn token_url(mut self, token_url: impl Into<String>) -> Self {
+        self.token_url = Some(token_url.into());
+        self
+    }
 
-/// One top operating system.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct OperatingSystem {
-    pub operating_system: String,
-    pub views: u64,
-}
+    pub fn service_account(mut self, creds: ServiceAccountCredentials) -> Self {
+        self.service_account = Some(creds);
+        self
+    }
 
-/// One user type: `new` or `returning` (or a Google label such as
-/// `(not set)`), with its active users.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct UserType {
-    pub user_type: String,
-    pub users: u64,
+    pub fn cache_ttl_secs(mut self, secs: u64) -> Self {
+        self.cache_ttl_secs = Some(secs);
+        self
+    }
+
+    pub fn timeout_secs(mut self, secs: u64) -> Self {
+        self.timeout_secs = Some(secs);
+        self
+    }
+
+    pub fn build(self) -> laravel::Result<Analytics> {
+        let mut analytics = Analytics::new(
+            self.property_id,
+            self.access_token,
+            self.base_url
+                .unwrap_or_else(|| "https://analyticsdata.googleapis.com/v1beta".to_string()),
+        );
+        if let Some(creds) = self.service_account {
+            analytics = analytics.with_service_account(creds);
+        }
+        if let Some(token_url) = self.token_url {
+            analytics = analytics.with_token_url(token_url);
+        }
+        if let Some(secs) = self.cache_ttl_secs {
+            analytics = analytics.with_cache_ttl_secs(secs);
+        }
+        if let Some(secs) = self.timeout_secs {
+            analytics = analytics.with_timeout_secs(secs);
+        }
+        analytics.check_configured()?;
+        Ok(analytics)
+    }
 }
 
 /// In-memory report cache: response JSON by request key, expiring after
@@ -180,6 +216,37 @@ impl Analytics {
         }
     }
 
+    /// Start building a service with named settings. Prefer this over
+    /// `new` when setting more than the basics.
+    pub fn builder() -> AnalyticsBuilder {
+        AnalyticsBuilder::default()
+    }
+
+    /// The GA4 property this service reports on.
+    pub fn property_id(&self) -> &str {
+        &self.property_id
+    }
+
+    /// Point the service at another GA4 property, in the shape of
+    /// upstream's `setPropertyId`. The report cache is cleared, so no
+    /// row from the old property can be served for the new one.
+    pub fn set_property_id(&mut self, property_id: impl Into<String>) -> laravel::Result<()> {
+        let property_id = property_id.into();
+        if property_id.is_empty() || !property_id.chars().all(|c| c.is_ascii_digit()) {
+            return Err(laravel::Error::msg("Analytics property id must be numeric"));
+        }
+        self.property_id = property_id;
+        self.clear_cache();
+        Ok(())
+    }
+
+    /// Drop every cached report response.
+    pub fn clear_cache(&self) {
+        let mut cache = self.cache.lock().unwrap();
+        cache.entries.clear();
+        cache.order.clear();
+    }
+
     /// Build from the package config: static token or service-account
     /// JSON (a file path, or the JSON itself), token URL, cache TTL, and
     /// timeout. A service account configured here wins over a static
@@ -197,6 +264,14 @@ impl Analytics {
             let json_text = if sa_raw.starts_with('{') {
                 sa_raw.to_string()
             } else {
+                let too_big = std::fs::metadata(sa_raw)
+                    .map(|m| m.len() > crate::service_account::MAX_CREDENTIALS_BYTES as u64)
+                    .unwrap_or(false);
+                if too_big {
+                    return Err(laravel::Error::msg(
+                        "Analytics service account credentials file is larger than 1 MiB",
+                    ));
+                }
                 std::fs::read_to_string(sa_raw).map_err(|e| {
                     laravel::Error::msg(format!(
                         "Analytics could not read service account credentials file '{sa_raw}': {e}"
@@ -261,6 +336,10 @@ impl Analytics {
                 "Analytics property id must be numeric (ANALYTICS_PROPERTY_ID)",
             ));
         }
+        crate::endpoint::validate_endpoint_url(&self.base_url, "Analytics base URL")?;
+        if self.service_account.is_some() {
+            crate::endpoint::validate_endpoint_url(&self.token_url, "Analytics token URL")?;
+        }
         if self.access_token.is_empty() && self.service_account.is_none() {
             return Err(laravel::Error::msg(
                 "Analytics access token is not configured (ANALYTICS_ACCESS_TOKEN or ANALYTICS_SERVICE_ACCOUNT_CREDENTIALS_JSON)",
@@ -288,7 +367,7 @@ impl Analytics {
         {
             let guard = self.token.lock().unwrap();
             if let Some((token, expires_at)) = guard.as_ref() {
-                if Instant::now() + TOKEN_REFRESH_SKEW < *expires_at {
+                if Instant::now() < *expires_at {
                     return Ok(token.clone());
                 }
             }
@@ -299,6 +378,10 @@ impl Analytics {
             .ok_or_else(|| laravel::Error::msg("Analytics service account is not configured"))?;
         let assertion = creds.assertion(&self.token_url)?;
         let response = client::post(&self.token_url)
+            .redact_url()
+            .configure_transport(|transport| {
+                transport.redirect(client::reqwest::redirect::Policy::none())
+            })
             .timeout(self.timeout_secs.seconds())
             .form([
                 ("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"),
@@ -306,13 +389,18 @@ impl Analytics {
             ])
             .send()
             .await
-            .map_err(|e| laravel::Error::msg(e.to_string()))?;
+            .map_err(|e| Self::http_error("Analytics token request", e))?;
         let response = response
             .ensure_successful()
-            .map_err(|e| laravel::Error::msg(e.to_string()))?;
+            .map_err(|e| Self::http_error("Analytics token request", e))?;
+        if response.bytes().len() > MAX_RESPONSE_BYTES {
+            return Err(laravel::Error::msg(
+                "Analytics token endpoint returned an oversized response",
+            ));
+        }
         let body: Value = response
             .json()
-            .map_err(|e| laravel::Error::msg(e.to_string()))?;
+            .map_err(|_| laravel::Error::msg("Analytics token endpoint did not return JSON"))?;
         let token = body
             .get("access_token")
             .and_then(|v| v.as_str())
@@ -325,12 +413,35 @@ impl Analytics {
             .and_then(|v| v.as_u64())
             .unwrap_or(3600)
             .clamp(60, 86_400);
-        let expires_at = Instant::now() + Duration::from_secs(expires_in);
+        // Refresh before expiry, but never so early that a short-lived
+        // token is stale the moment it arrives (which would exchange
+        // on every report).
+        let lifetime = Duration::from_secs(expires_in);
+        let skew = TOKEN_REFRESH_SKEW.min(lifetime / 2);
+        let expires_at = Instant::now() + lifetime - skew;
         {
             let mut guard = self.token.lock().unwrap();
             *guard = Some((token.to_string(), expires_at));
         }
         Ok(token.to_string())
+    }
+
+    /// Turn a framework HTTP error into a package error that carries no
+    /// response body and no URL. The framework's status error embeds a
+    /// summary of the body, and a hostile or misconfigured endpoint
+    /// could echo the bearer token or the signed assertion back in
+    /// that body, straight into the caller's logs.
+    fn http_error(what: &str, error: client::Error) -> laravel::Error {
+        if let Some(response) = error.response() {
+            return laravel::Error::msg(format!(
+                "{what} failed with HTTP {}",
+                response.status().as_u16()
+            ));
+        }
+        if error.is_timeout() {
+            return laravel::Error::msg(format!("{what} timed out"));
+        }
+        laravel::Error::msg(format!("{what} could not be completed"))
     }
 
     fn cache_key(&self, body: &Value) -> String {
@@ -368,18 +479,27 @@ impl Analytics {
             endpoint
         );
         let response = client::post(url)
+            .redact_url()
+            .configure_transport(|transport| {
+                transport.redirect(client::reqwest::redirect::Policy::none())
+            })
             .token(&token)
             .timeout(self.timeout_secs.seconds())
             .json(body)
             .send()
             .await
-            .map_err(|e| laravel::Error::msg(e.to_string()))?;
+            .map_err(|e| Self::http_error("Analytics report request", e))?;
         let response = response
             .ensure_successful()
-            .map_err(|e| laravel::Error::msg(e.to_string()))?;
+            .map_err(|e| Self::http_error("Analytics report request", e))?;
+        if response.bytes().len() > MAX_RESPONSE_BYTES {
+            return Err(laravel::Error::msg(
+                "Analytics report response is larger than 16 MiB",
+            ));
+        }
         response
             .json::<Value>()
-            .map_err(|e| laravel::Error::msg(e.to_string()))
+            .map_err(|_| laravel::Error::msg("Analytics report response is not JSON"))
     }
 
     /// A standard `runReport` request, served from the report cache when
@@ -447,8 +567,12 @@ impl Analytics {
     ) -> laravel::Result<(u64, u64)> {
         let daily = self.fetch_visitors_and_page_views(period).await?;
         Ok((
-            daily.iter().map(|d| d.visitors).sum(),
-            daily.iter().map(|d| d.page_views).sum(),
+            daily
+                .iter()
+                .fold(0u64, |total, d| total.saturating_add(d.visitors)),
+            daily
+                .iter()
+                .fold(0u64, |total, d| total.saturating_add(d.page_views)),
         ))
     }
 
@@ -459,6 +583,13 @@ impl Analytics {
         &self,
         period: &AnalyticsPeriod,
     ) -> laravel::Result<(u64, u64)> {
+        let totals = self.fetch_totals(period).await?;
+        Ok((totals.visitors, totals.page_views))
+    }
+
+    /// [`fetch_period_totals`](Self::fetch_period_totals) as a typed
+    /// [`PeriodTotals`] instead of a tuple.
+    pub async fn fetch_totals(&self, period: &AnalyticsPeriod) -> laravel::Result<PeriodTotals> {
         period.validate()?;
         let body = json!({
             "dateRanges": Self::date_ranges(period),
@@ -468,8 +599,14 @@ impl Analytics {
         let rows = parse_daily_visitors(&report);
         Ok(rows
             .first()
-            .map(|r| (r.visitors, r.page_views))
-            .unwrap_or((0, 0)))
+            .map(|r| PeriodTotals {
+                visitors: r.visitors,
+                page_views: r.page_views,
+            })
+            .unwrap_or(PeriodTotals {
+                visitors: 0,
+                page_views: 0,
+            }))
     }
 
     /// The most visited pages in the period, most views first.
@@ -633,6 +770,7 @@ impl Analytics {
         minutes: &MinuteRange,
         query: &Query,
     ) -> laravel::Result<Vec<ReportRow>> {
+        minutes.validate()?;
         query.validate()?;
         if query.offset != 0 {
             return Err(laravel::Error::msg(
@@ -682,439 +820,48 @@ fn order_by_json(order_by: &OrderBy) -> Value {
     }
 }
 
-/// GA4 reports dates as `YYYYMMDD`; present them as `YYYY-MM-DD`.
-fn ga_date(value: &str) -> String {
-    if value.len() == 8 && value.bytes().all(|b| b.is_ascii_digit()) {
-        format!("{}-{}-{}", &value[0..4], &value[4..6], &value[6..8])
-    } else {
-        value.to_string()
-    }
-}
-
-fn metric(row: &Value, index: usize) -> u64 {
-    metric_raw(row, index).parse().unwrap_or(0)
-}
-
-fn metric_raw(row: &Value, index: usize) -> &str {
-    row.get("metricValues")
-        .and_then(|m| m.get(index))
-        .and_then(|v| v.get("value"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-}
-
-fn dimension(row: &Value, index: usize) -> String {
-    row.get("dimensionValues")
-        .and_then(|m| m.get(index))
-        .and_then(|v| v.get("value"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string()
-}
-
-fn rows_of(report: &Value) -> &[Value] {
-    report
-        .get("rows")
-        .and_then(|r| r.as_array())
-        .map(|rows| rows.as_slice())
-        .unwrap_or(&[])
-}
-
-/// Parse a `runReport` response with `date` + `activeUsers` +
-/// `screenPageViews` into daily rows. A response with no dimensions
-/// (period totals) parses the same way: one row, no date.
-pub fn parse_daily_visitors(report: &Value) -> Vec<DailyVisitors> {
-    rows_of(report)
-        .iter()
-        .map(|row| DailyVisitors {
-            date: ga_date(&dimension(row, 0)),
-            visitors: metric(row, 0),
-            page_views: metric(row, 1),
-        })
-        .collect()
-}
-
-/// Parse a `runReport` response with `date` + `pageTitle` +
-/// `activeUsers` + `screenPageViews` into daily per-title rows.
-pub fn parse_daily_page_visitors(report: &Value) -> Vec<DailyPageVisitors> {
-    rows_of(report)
-        .iter()
-        .map(|row| DailyPageVisitors {
-            date: ga_date(&dimension(row, 0)),
-            title: dimension(row, 1),
-            visitors: metric(row, 0),
-            page_views: metric(row, 1),
-        })
-        .collect()
-}
-
-/// Parse a `runReport` response with `pagePath` + `pageTitle` +
-/// `screenPageViews` into page rows.
-pub fn parse_page_visits(report: &Value) -> Vec<PageVisit> {
-    rows_of(report)
-        .iter()
-        .map(|row| PageVisit {
-            path: dimension(row, 0),
-            title: dimension(row, 1),
-            views: metric(row, 0),
-        })
-        .collect()
-}
-
-/// Parse a `runReport` response with `pageReferrer` + `screenPageViews`
-/// into referrer rows.
-pub fn parse_referrers(report: &Value) -> Vec<Referrer> {
-    rows_of(report)
-        .iter()
-        .map(|row| Referrer {
-            referrer: dimension(row, 0),
-            views: metric(row, 0),
-        })
-        .collect()
-}
-
-/// Parse a `runReport` response with `browser` + `screenPageViews` into
-/// browser rows.
-pub fn parse_browsers(report: &Value) -> Vec<Browser> {
-    rows_of(report)
-        .iter()
-        .map(|row| Browser {
-            browser: dimension(row, 0),
-            views: metric(row, 0),
-        })
-        .collect()
-}
-
-/// Parse a `runReport` response with `country` + `screenPageViews` into
-/// country rows.
-pub fn parse_countries(report: &Value) -> Vec<Country> {
-    rows_of(report)
-        .iter()
-        .map(|row| Country {
-            country: dimension(row, 0),
-            views: metric(row, 0),
-        })
-        .collect()
-}
-
-/// Parse a `runReport` response with `operatingSystem` +
-/// `screenPageViews` into operating system rows.
-pub fn parse_operating_systems(report: &Value) -> Vec<OperatingSystem> {
-    rows_of(report)
-        .iter()
-        .map(|row| OperatingSystem {
-            operating_system: dimension(row, 0),
-            views: metric(row, 0),
-        })
-        .collect()
-}
-
-/// Parse a `runReport` response with `newVsReturning` + `activeUsers`
-/// into user type rows.
-pub fn parse_user_types(report: &Value) -> Vec<UserType> {
-    rows_of(report)
-        .iter()
-        .map(|row| UserType {
-            user_type: dimension(row, 0),
-            users: metric(row, 0),
-        })
-        .collect()
-}
-
-fn header_names(report: &Value, key: &str) -> Vec<String> {
-    report
-        .get(key)
-        .and_then(|h| h.as_array())
-        .map(|headers| {
-            headers
-                .iter()
-                .filter_map(|h| h.get("name").and_then(|n| n.as_str()).map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// Parse a custom `get()` / `get_realtime()` response into rows keyed by
-/// column name. Column names come from the response headers when Google
-/// sends them, falling back to the names the query asked for. Integer
-/// metrics use the header's `TYPE_INTEGER`; a value that does not parse
-/// as a count is an error.
-pub fn parse_report_rows(
-    report: &Value,
-    dimensions: &[String],
-    metrics: &[String],
-) -> laravel::Result<Vec<ReportRow>> {
-    let dim_names = {
-        let names = header_names(report, "dimensionHeaders");
-        if names.is_empty() {
-            dimensions.to_vec()
-        } else {
-            names
-        }
-    };
-    let metric_names = {
-        let names = header_names(report, "metricHeaders");
-        if names.is_empty() {
-            metrics.to_vec()
-        } else {
-            names
-        }
-    };
-    let metric_is_integer: Vec<bool> = report
-        .get("metricHeaders")
-        .and_then(|h| h.as_array())
-        .map(|headers| {
-            headers
-                .iter()
-                .map(|h| h.get("type").and_then(|t| t.as_str()) == Some("TYPE_INTEGER"))
-                .collect()
-        })
-        .unwrap_or_else(|| vec![false; metric_names.len()]);
-    let mut out = Vec::new();
-    for row in rows_of(report) {
-        let mut values = BTreeMap::new();
-        for (index, name) in dim_names.iter().enumerate() {
-            let raw = dimension(row, index);
-            let value = if name == "date" {
-                ReportValue::Date(ga_date(&raw))
-            } else {
-                ReportValue::Text(raw)
-            };
-            values.insert(name.clone(), value);
-        }
-        for (index, name) in metric_names.iter().enumerate() {
-            let raw = metric_raw(row, index);
-            let is_integer = metric_is_integer.get(index).copied().unwrap_or(false);
-            let value = if is_integer {
-                match raw.parse::<u64>() {
-                    Ok(n) => ReportValue::Count(n),
-                    Err(_) => {
-                        return Err(laravel::Error::msg(format!(
-                            "Analytics report returned a non-integer value for metric '{name}': '{raw}'"
-                        )));
-                    }
-                }
-            } else {
-                ReportValue::Text(raw.to_string())
-            };
-            values.insert(name.clone(), value);
-        }
-        out.push(ReportRow::new(values));
-    }
-    Ok(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn daily_report() -> Value {
-        json!({
-            "rows": [
-                { "dimensionValues": [{ "value": "20261201" }],
-                  "metricValues": [{ "value": "120" }, { "value": "340" }] },
-                { "dimensionValues": [{ "value": "20261202" }],
-                  "metricValues": [{ "value": "98" }, { "value": "210" }] },
-            ],
-            "rowCount": 2,
-        })
+    #[test]
+    fn builder_validates_endpoints_and_property() {
+        assert!(Analytics::builder()
+            .property_id("123456789")
+            .access_token("token")
+            .build()
+            .is_ok());
+        // Plaintext remote base URL would carry the bearer token in
+        // the clear.
+        assert!(Analytics::builder()
+            .property_id("123456789")
+            .access_token("token")
+            .base_url("http://example.com/v1beta")
+            .build()
+            .is_err());
+        assert!(Analytics::builder()
+            .property_id("123456789")
+            .access_token("token")
+            .base_url("http://127.0.0.1:8080/v1beta")
+            .build()
+            .is_ok());
+        assert!(Analytics::builder()
+            .property_id("123/../admin")
+            .access_token("token")
+            .build()
+            .is_err());
     }
 
     #[test]
-    fn parses_daily_visitors_and_reformats_dates() {
-        let rows = parse_daily_visitors(&daily_report());
-        assert_eq!(rows.len(), 2);
-        assert_eq!(
-            rows[0],
-            DailyVisitors {
-                date: "2026-12-01".into(),
-                visitors: 120,
-                page_views: 340
-            }
-        );
-        assert_eq!(
-            rows[1],
-            DailyVisitors {
-                date: "2026-12-02".into(),
-                visitors: 98,
-                page_views: 210
-            }
-        );
-    }
-
-    #[test]
-    fn empty_report_parses_to_no_rows() {
-        assert!(parse_daily_visitors(&json!({})).is_empty());
-        assert!(parse_page_visits(&json!({ "rows": [] })).is_empty());
-        assert!(parse_referrers(&json!({})).is_empty());
-    }
-
-    #[test]
-    fn parses_page_visits_and_referrers() {
-        let pages = parse_page_visits(&json!({ "rows": [
-            { "dimensionValues": [{ "value": "/pricing" }, { "value": "Pricing" }],
-              "metricValues": [{ "value": "512" }] },
-        ]}));
-        assert_eq!(
-            pages,
-            vec![PageVisit {
-                path: "/pricing".into(),
-                title: "Pricing".into(),
-                views: 512
-            }]
-        );
-
-        let referrers = parse_referrers(&json!({ "rows": [
-            { "dimensionValues": [{ "value": "https://example.com/blog" }],
-              "metricValues": [{ "value": "900" }] },
-        ]}));
-        assert_eq!(
-            referrers,
-            vec![Referrer {
-                referrer: "https://example.com/blog".into(),
-                views: 900
-            }]
-        );
-    }
-
-    #[test]
-    fn parses_browsers_countries_systems_and_user_types() {
-        let browsers = parse_browsers(&json!({ "rows": [
-            { "dimensionValues": [{ "value": "Chrome" }],
-              "metricValues": [{ "value": "700" }] },
-        ]}));
-        assert_eq!(
-            browsers,
-            vec![Browser {
-                browser: "Chrome".into(),
-                views: 700
-            }]
-        );
-
-        let countries = parse_countries(&json!({ "rows": [
-            { "dimensionValues": [{ "value": "Belgium" }],
-              "metricValues": [{ "value": "300" }] },
-        ]}));
-        assert_eq!(
-            countries,
-            vec![Country {
-                country: "Belgium".into(),
-                views: 300
-            }]
-        );
-
-        let systems = parse_operating_systems(&json!({ "rows": [
-            { "dimensionValues": [{ "value": "macOS" }],
-              "metricValues": [{ "value": "250" }] },
-        ]}));
-        assert_eq!(
-            systems,
-            vec![OperatingSystem {
-                operating_system: "macOS".into(),
-                views: 250
-            }]
-        );
-
-        let types = parse_user_types(&json!({ "rows": [
-            { "dimensionValues": [{ "value": "new" }],
-              "metricValues": [{ "value": "80" }] },
-            { "dimensionValues": [{ "value": "returning" }],
-              "metricValues": [{ "value": "40" }] },
-        ]}));
-        assert_eq!(
-            types,
-            vec![
-                UserType {
-                    user_type: "new".into(),
-                    users: 80
-                },
-                UserType {
-                    user_type: "returning".into(),
-                    users: 40
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn parses_daily_page_visitors() {
-        let rows = parse_daily_page_visitors(&json!({ "rows": [
-            { "dimensionValues": [{ "value": "20261201" }, { "value": "Pricing" }],
-              "metricValues": [{ "value": "120" }, { "value": "340" }] },
-        ]}));
-        assert_eq!(
-            rows,
-            vec![DailyPageVisitors {
-                date: "2026-12-01".into(),
-                title: "Pricing".into(),
-                visitors: 120,
-                page_views: 340
-            }]
-        );
-    }
-
-    #[test]
-    fn malformed_metrics_fall_back_to_zero_in_named_parsers() {
-        let rows = parse_daily_visitors(&json!({ "rows": [
-            { "dimensionValues": [{ "value": "20261201" }],
-              "metricValues": [{ "value": "abc" }, { "value": "-5" }] },
-        ]}));
-        assert_eq!(rows[0].visitors, 0);
-        assert_eq!(rows[0].page_views, 0);
-    }
-
-    #[test]
-    fn generic_rows_use_header_types_and_reject_bad_integers() {
-        let report = json!({
-            "dimensionHeaders": [{ "name": "date" }, { "name": "country" }],
-            "metricHeaders": [
-                { "name": "activeUsers", "type": "TYPE_INTEGER" },
-                { "name": "bounceRate", "type": "TYPE_FLOAT" },
-            ],
-            "rows": [
-                { "dimensionValues": [{ "value": "20261201" }, { "value": "Belgium" }],
-                  "metricValues": [{ "value": "120" }, { "value": "0.42" }] },
-            ],
-        });
-        let rows = parse_report_rows(
-            &report,
-            &["date".into(), "country".into()],
-            &["activeUsers".into(), "bounceRate".into()],
-        )
-        .unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].date("date"), Some("2026-12-01"));
-        assert_eq!(rows[0].text("country"), Some("Belgium"));
-        assert_eq!(rows[0].count("activeUsers"), Some(120));
-        assert_eq!(rows[0].text("bounceRate"), Some("0.42"));
-
-        let bad = json!({
-            "metricHeaders": [{ "name": "activeUsers", "type": "TYPE_INTEGER" }],
-            "rows": [
-                { "dimensionValues": [], "metricValues": [{ "value": "many" }] },
-            ],
-        });
-        assert!(parse_report_rows(&bad, &[], &["activeUsers".into()]).is_err());
-    }
-
-    #[test]
-    fn generic_rows_fall_back_to_requested_names_without_headers() {
-        let report = json!({ "rows": [
-            { "dimensionValues": [{ "value": "Belgium" }],
-              "metricValues": [{ "value": "300" }] },
-        ]});
-        let rows =
-            parse_report_rows(&report, &["country".into()], &["screenPageViews".into()]).unwrap();
-        assert_eq!(rows[0].text("country"), Some("Belgium"));
-        // No header type info: the metric stays text, not a count.
-        assert_eq!(rows[0].text("screenPageViews"), Some("300"));
-        assert_eq!(rows[0].count("screenPageViews"), None);
-    }
-
-    #[test]
-    fn ga_date_passes_through_non_ga_dates() {
-        assert_eq!(ga_date("2026-12-01"), "2026-12-01");
-        assert_eq!(ga_date("today"), "today");
-        assert_eq!(ga_date("20261201"), "2026-12-01");
+    fn set_property_id_validates_and_clears_cache() {
+        let mut analytics = Analytics::new("111", "token", "https://example.com/v1beta");
+        analytics.store_report("k".into(), json!({ "rows": [] }));
+        assert!(analytics.cached_report("k").is_some());
+        analytics.set_property_id("222").unwrap();
+        assert_eq!(analytics.property_id(), "222");
+        assert!(analytics.cached_report("k").is_none());
+        assert!(analytics.set_property_id("").is_err());
+        assert!(analytics.set_property_id("22a").is_err());
+        assert_eq!(analytics.property_id(), "222");
     }
 }

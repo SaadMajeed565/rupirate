@@ -46,3 +46,33 @@ pub struct AnalyticsConfig {
     #[env("ANALYTICS_TIMEOUT_SECONDS", default = 30)]
     pub timeout_secs: u64,
 }
+
+impl std::fmt::Debug for AnalyticsConfig {
+    /// Redacted: the access token and the service-account JSON (which
+    /// holds a private key) must never reach a log line through `{:?}`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AnalyticsConfig")
+            .field("property_id", &self.property_id)
+            .field(
+                "access_token",
+                &if self.access_token.is_empty() {
+                    "[empty]"
+                } else {
+                    "[redacted]"
+                },
+            )
+            .field("base_url", &self.base_url)
+            .field(
+                "service_account_credentials_json",
+                &if self.service_account_credentials_json.is_empty() {
+                    "[empty]"
+                } else {
+                    "[redacted]"
+                },
+            )
+            .field("token_url", &self.token_url)
+            .field("cache_ttl_secs", &self.cache_ttl_secs)
+            .field("timeout_secs", &self.timeout_secs)
+            .finish()
+    }
+}

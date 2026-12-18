@@ -101,6 +101,20 @@ impl AnalyticsPeriod {
 }
 
 fn parse_date(value: &str) -> laravel::Result<NaiveDate> {
+    // Strict shape first: chrono's parser also accepts `2026-2-1`,
+    // which the GA4 API rejects. Only zero-padded YYYY-MM-DD passes.
+    let shape_ok = value.len() == 10
+        && value.as_bytes()[4] == b'-'
+        && value.as_bytes()[7] == b'-'
+        && value
+            .bytes()
+            .enumerate()
+            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit());
+    if !shape_ok {
+        return Err(laravel::Error::msg(format!(
+            "Analytics period date '{value}' is not a YYYY-MM-DD date"
+        )));
+    }
     NaiveDate::parse_from_str(value, "%Y-%m-%d").map_err(|_| {
         laravel::Error::msg(format!(
             "Analytics period date '{value}' is not a YYYY-MM-DD date"
@@ -158,6 +172,7 @@ mod tests {
         assert!(AnalyticsPeriod::create("2026-12-07", "2026-12-01").is_err());
         assert!(AnalyticsPeriod::create("2026-13-01", "2026-12-07").is_err());
         assert!(AnalyticsPeriod::create("01/12/2026", "2026-12-07").is_err());
+        assert!(AnalyticsPeriod::create("2026-2-1", "2026-12-07").is_err());
         // A single day is a valid range.
         assert!(AnalyticsPeriod::create("2026-12-01", "2026-12-01").is_ok());
     }

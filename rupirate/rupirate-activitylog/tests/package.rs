@@ -1,3 +1,4 @@
+#![allow(deprecated)] // the deprecated flat shims stay covered by these tests
 use laravel::container::Inject;
 use laravel::event::Event;
 use laravel::model::{create, model, update, Changes, Created, Deleted, Updated};

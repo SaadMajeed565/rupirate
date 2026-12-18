@@ -7,6 +7,93 @@ use laravel::time::Timestamp;
 use serde_json::{Map, Value};
 
 use crate::activity::{diff, Activity};
+use crate::batch::ActivityBatch;
+use crate::builder::ActivityLoggerBuilder;
+use crate::cleaner::ActivityCleaner;
+use crate::config::ActivityLogConfig;
+use crate::model_events::ModelEventLogger;
+use crate::query::ActivityQuery;
+
+/// Largest properties document stored on one entry, as serialized
+/// JSON. Properties are audit metadata, not a document store; an
+/// unbounded value bloats every row read. The cap is generous
+/// (upstream has none) so real diffs never hit it.
+pub const MAX_PROPERTIES_BYTES: usize = 4 * 1024 * 1024;
+
+/// Largest description stored on one entry, in characters.
+const MAX_DESCRIPTION_CHARS: usize = 10_000;
+
+/// Largest log name, subject/causer type, event, batch id, or
+/// property key, in characters. These columns are `string` columns
+/// (varchar 255 on databases that enforce it), so a longer value
+/// would store on SQLite and fail on Postgres.
+const MAX_NAME_CHARS: usize = 255;
+
+fn validate_name(label: &str, value: &str) -> laravel::Result<()> {
+    validate_name_inner(label, value, false)
+}
+
+/// An empty log name is an established stored value (entries saved
+/// with `in_log("")` read back under `""`), so it stays allowed;
+/// every other name must be non-empty, and a whitespace-only log
+/// name still rejects.
+fn validate_log_name(value: &str) -> laravel::Result<()> {
+    validate_name_inner("log name", value, true)
+}
+
+fn validate_name_inner(label: &str, value: &str, allow_empty: bool) -> laravel::Result<()> {
+    if value.trim().is_empty() && !(allow_empty && value.is_empty()) {
+        return Err(laravel::Error::msg(format!(
+            "activity {label} must not be empty"
+        )));
+    }
+    if value.chars().count() > MAX_NAME_CHARS {
+        return Err(laravel::Error::msg(format!(
+            "activity {label} exceeds {MAX_NAME_CHARS} characters"
+        )));
+    }
+    // Names are copied into log lines, exports, and admin screens:
+    // a newline or escape sequence in one forges entries there
+    // (log injection), so control characters never store.
+    if value.chars().any(|c| c.is_control()) {
+        return Err(laravel::Error::msg(format!(
+            "activity {label} must not contain control characters"
+        )));
+    }
+    Ok(())
+}
+
+/// Validate a properties document before it stores: nesting is
+/// capped (serialization recurses), and every key at every depth
+/// is capped and control-free, since keys reach the same log
+/// lines and screens as names.
+fn validate_properties(properties: &Value) -> laravel::Result<()> {
+    let mut stack: Vec<(&Value, usize)> = vec![(properties, 0)];
+    while let Some((value, depth)) = stack.pop() {
+        if depth > 32 {
+            return Err(laravel::Error::msg(
+                "activity properties are nested too deeply",
+            ));
+        }
+        match value {
+            Value::Object(map) => {
+                for (key, child) in map {
+                    if key.chars().count() > MAX_NAME_CHARS || key.chars().any(|c| c.is_control()) {
+                        return Err(laravel::Error::msg("activity property key is invalid"));
+                    }
+                    stack.push((child, depth + 1));
+                }
+            }
+            Value::Array(items) => {
+                for child in items {
+                    stack.push((child, depth + 1));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
 
 /// Log who did what to which model, with the changed attributes.
 ///
@@ -32,6 +119,7 @@ pub struct ActivityLogger {
     enabled: AtomicBool,
 }
 
+#[allow(deprecated)] // the flat methods are the engine the concept classes delegate to
 impl ActivityLogger {
     pub fn new(default_log: impl Into<String>, retention_days: u32, enabled: bool) -> Self {
         Self {
@@ -39,6 +127,50 @@ impl ActivityLogger {
             retention_days,
             enabled: AtomicBool::new(enabled),
         }
+    }
+
+    /// Start building a configured logger with named settings:
+    /// `ActivityLogger::builder().default_log("blog").retention_days(90).build()`.
+    pub fn builder() -> ActivityLoggerBuilder {
+        ActivityLoggerBuilder::new()
+    }
+
+    /// Build a logger from the config section, as the provider does.
+    pub fn from_config(config: &ActivityLogConfig) -> Self {
+        Self::new(
+            config.default_log.clone(),
+            config.retention_days,
+            config.enabled,
+        )
+    }
+
+    /// Query the log with combined filters:
+    /// `logger.query().subject("post", 7).event("updated").get().await`.
+    pub fn query(&self) -> ActivityQuery<'_> {
+        ActivityQuery::new(self)
+    }
+
+    /// Delete entries past their retention:
+    /// `logger.cleaner().older_than(30).await`.
+    pub fn cleaner(&self) -> ActivityCleaner<'_> {
+        ActivityCleaner::new(self)
+    }
+
+    /// Start a batch of entries under one batch id:
+    /// `let batch = logger.batch(); batch.log("created post").save().await`.
+    pub fn batch(&self) -> ActivityBatch<'_> {
+        ActivityBatch::new(self)
+    }
+
+    /// Reopen a batch by its id, to add entries or read it back.
+    pub fn batch_with_id(&self, batch_uuid: impl Into<String>) -> ActivityBatch<'_> {
+        ActivityBatch::with_uuid(self, batch_uuid.into())
+    }
+
+    /// Log model creates, updates, and deletes automatically:
+    /// `logger.model_events().created(&post, causer).await`.
+    pub fn model_events(&self) -> ModelEventLogger<'_> {
+        ModelEventLogger::new(self)
     }
 
     pub fn retention_days(&self) -> u32 {
@@ -63,6 +195,10 @@ impl ActivityLogger {
     /// of one unit of work so the entries can be read back together with
     /// [`ActivityLogger::activities_in_batch`]. The logger keeps no
     /// request scope of its own: the caller owns the batch id.
+    #[deprecated(
+        since = "0.3.0",
+        note = "use `logger.batch()` and read the id with `batch.uuid()`"
+    )]
     pub fn start_batch() -> String {
         uuid::Uuid::new_v4().to_string()
     }
@@ -102,6 +238,7 @@ impl ActivityLogger {
     }
 
     /// All activities, newest first.
+    #[deprecated(since = "0.3.0", note = "use `logger.query().limit(...).get()`")]
     pub async fn all(&self, limit: i64) -> laravel::Result<Vec<Activity>> {
         let limit = clamp_limit(limit);
         db::query!(
@@ -112,6 +249,7 @@ impl ActivityLogger {
     }
 
     /// Activities in one log name, newest first.
+    #[deprecated(since = "0.3.0", note = "use `logger.query().in_log(...).get()`")]
     pub async fn in_log(&self, log_name: &str, limit: i64) -> laravel::Result<Vec<Activity>> {
         let limit = clamp_limit(limit);
         db::query!(
@@ -122,6 +260,7 @@ impl ActivityLogger {
     }
 
     /// Activities with one event name, newest first.
+    #[deprecated(since = "0.3.0", note = "use `logger.query().event(...).get()`")]
     pub async fn for_event(&self, event: &str, limit: i64) -> laravel::Result<Vec<Activity>> {
         let limit = clamp_limit(limit);
         db::query!(
@@ -132,6 +271,10 @@ impl ActivityLogger {
     }
 
     /// Activities in one batch, newest first.
+    #[deprecated(
+        since = "0.3.0",
+        note = "use `logger.batch_with_id(...).activities(...)`"
+    )]
     pub async fn activities_in_batch(
         &self,
         batch_uuid: &str,
@@ -146,6 +289,7 @@ impl ActivityLogger {
     }
 
     /// Activities performed on one model, newest first.
+    #[deprecated(since = "0.3.0", note = "use `logger.query().subject(...).get()`")]
     pub async fn activities_for(
         &self,
         subject_type: &str,
@@ -161,6 +305,7 @@ impl ActivityLogger {
     }
 
     /// Activities caused by one model (usually a user), newest first.
+    #[deprecated(since = "0.3.0", note = "use `logger.query().causer(...).get()`")]
     pub async fn activities_by(
         &self,
         causer_type: &str,
@@ -180,14 +325,24 @@ impl ActivityLogger {
     ///
     /// Uses a single `DELETE … WHERE created_at < cutoff` so large logs
     /// are not loaded into memory row-by-row.
+    #[deprecated(
+        since = "0.3.0",
+        note = "use `logger.cleaner().older_than_retention()`"
+    )]
     pub async fn clean(&self) -> laravel::Result<u64> {
         self.clean_older_than(self.retention_days).await
     }
 
     /// Delete entries older than `days` days, ignoring the configured
     /// retention. Used by `activitylog:clean --days`.
+    #[deprecated(since = "0.3.0", note = "use `logger.cleaner().older_than(days)`")]
     pub async fn clean_older_than(&self, days: u32) -> laravel::Result<u64> {
-        let cutoff_secs = laravel::now().timestamp().as_second() - days as i64 * 86_400;
+        // One second past the cutoff, compared with `<`: an entry
+        // created in the same second as the cutoff (above all
+        // `older_than(0)`, which promises to delete the whole log)
+        // must still be deleted, whatever sub-second or string
+        // form its stored `created_at` takes.
+        let cutoff_secs = laravel::now().timestamp().as_second() - days as i64 * 86_400 + 1;
         let cutoff = Timestamp::from_second(cutoff_secs).unwrap_or(Timestamp::UNIX_EPOCH);
         db::query!("DELETE FROM activity_log WHERE created_at < {cutoff}")
             .delete()
@@ -361,9 +516,61 @@ impl<'a> LogEntry<'a> {
         let log_name = self
             .log_name
             .unwrap_or_else(|| self.logger.default_log.clone());
+        // Validate the final entry, after `tap()` had its chance to
+        // change every field: names fit their string columns, the
+        // description and properties are bounded, and a subject or
+        // causer is a type/id pair or neither, never half a pair.
+        validate_log_name(&log_name)?;
+        if self.description.chars().count() > MAX_DESCRIPTION_CHARS {
+            return Err(laravel::Error::msg(format!(
+                "activity description exceeds {MAX_DESCRIPTION_CHARS} characters"
+            )));
+        }
+        // Tab and newline are legitimate in a description; other
+        // control characters (escape sequences above all) forge
+        // terminal and log output and never store.
+        if self
+            .description
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
+        {
+            return Err(laravel::Error::msg(
+                "activity description must not contain control characters",
+            ));
+        }
+        for (label, value) in [
+            ("subject type", &self.subject_type),
+            ("causer type", &self.causer_type),
+            ("event", &self.event),
+            ("batch id", &self.batch_uuid),
+        ] {
+            if let Some(value) = value {
+                validate_name(label, value)?;
+            }
+        }
+        if self.subject_type.is_some() != self.subject_id.is_some() {
+            return Err(laravel::Error::msg(
+                "activity subject needs both a type and an id",
+            ));
+        }
+        if self.causer_type.is_some() != self.causer_id.is_some() {
+            return Err(laravel::Error::msg(
+                "activity causer needs both a type and an id",
+            ));
+        }
+        if let Some(properties) = &self.properties {
+            validate_properties(properties)?;
+        }
         let now = laravel::now().timestamp();
         let created_at = self.created_at.unwrap_or(now);
         let properties = self.properties.map(|p| p.to_string());
+        if let Some(properties) = &properties {
+            if properties.len() > MAX_PROPERTIES_BYTES {
+                return Err(laravel::Error::msg(format!(
+                    "activity properties exceed {MAX_PROPERTIES_BYTES} bytes"
+                )));
+            }
+        }
         let (description, subject_type, subject_id, causer_type, causer_id, event, batch_uuid) = (
             self.description,
             self.subject_type,

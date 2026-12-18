@@ -10,7 +10,8 @@ You log who did what to which model, with the changed attributes stored as a dif
 - Change diffs in Spatie's shape: `{"attributes": {...}, "old": {...}}` with only changed keys.
 - Automatic model-event logging with `LogsActivity` and `LogOptions`: log only, log except, log only dirty, per-event control, custom descriptions.
 - Batch UUIDs group the entries of one unit of work, readable back together.
-- Query API for one subject, causer, log name, event, or batch, plus find and delete by id.
+- Composable query API: subject, causer, log name, event, and batch filters combine, with count, first, and paging.
+- Concept classes for each job: query, cleaner, batch, model events, and a named-settings builder.
 - `activitylog:clean` deletes entries older than the retention, with a `--days` override.
 - `tap()` changes an entry just before it is saved, and `ACTIVITYLOG_ENABLED` switches logging off.
 
@@ -18,7 +19,7 @@ You log who did what to which model, with the changed attributes stored as a dif
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["activitylog"] }
+rupirate = { version = "0.4", features = ["activitylog"] }
 ```
 
 ```bash
@@ -31,7 +32,7 @@ Examples use the facade paths (`rupirate::activitylog::`). If you installed the 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-activitylog = "0.2.1"
+rupirate-activitylog = "0.3.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -74,10 +75,12 @@ async fn update_post(logger: Inject<ActivityLogger>) -> laravel::Result<()> {
         .save()
         .await?;
 
-    let history = logger.activities_for("post", 7, 25).await?;
+    let history = logger.query().subject("post", 7).limit(25).get().await?;
     Ok(())
 }
 ```
+
+Each concept has its own class, reached from the logger: `query` reads with combined filters, `cleaner` deletes past retention, `batch` groups entries, `model_events` logs model creates, updates, and deletes, and `ActivityLogger::builder` configures a logger with named settings. The flat list and `log_model_*` methods remain as deprecated shims.
 
 ## Configuration
 
@@ -93,11 +96,11 @@ See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupir
 
 ## Limitations
 
-- Automatic logging reads JSON columns as `null`: the framework keeps a JSON value encoded and opaque, so override `activity_attributes` or use `log_model_updated_with_maps` for JSON attributes.
+- Automatic logging reads JSON columns as `null`: the framework keeps a JSON value encoded and opaque, so override `activity_attributes` or use `model_events().updated_with_maps(...)` for JSON attributes.
 - Subject and causer ids are `i64`; models with non-integer keys cannot be automatic subjects.
-- The logger keeps no request scope: a batch id is caller-managed, so start one with `ActivityLogger::start_batch()` and pass it to every entry yourself.
+- The logger keeps no request scope: a batch is caller-managed, so hold the `logger.batch()` value (or its `batch.uuid()`) for the unit of work.
 - Bulk updates and query deletes never instantiate models, so they dispatch no events and are not logged automatically.
 
 ## License
 
-MIT
+Licensed under the [MIT License](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-activitylog/LICENSE).

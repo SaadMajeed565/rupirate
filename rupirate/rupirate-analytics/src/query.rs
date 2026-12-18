@@ -196,6 +196,50 @@ impl Query {
                 ));
             }
         }
+        // The Data API accepts at most 10 metrics and 9 dimensions per
+        // report. Reject locally instead of spending a request on a
+        // certain 400, and reject duplicates, which Google also refuses.
+        if self.metrics.len() > 10 {
+            return Err(laravel::Error::msg(
+                "Analytics query accepts at most 10 metrics",
+            ));
+        }
+        if self.dimensions.len() > 9 {
+            return Err(laravel::Error::msg(
+                "Analytics query accepts at most 9 dimensions",
+            ));
+        }
+        for names in [&self.metrics, &self.dimensions] {
+            let mut seen = std::collections::HashSet::new();
+            for name in names {
+                if !seen.insert(name) {
+                    return Err(laravel::Error::msg(format!(
+                        "Analytics query names '{name}' twice"
+                    )));
+                }
+                // GA4 field names are identifiers, optionally namespaced
+                // with a colon (`customEvent:plan`). Anything else is a
+                // typo or an attempt to reshape the request.
+                if !name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '.'))
+                {
+                    return Err(laravel::Error::msg(format!(
+                        "Analytics query field name '{name}' is not a GA4 field name"
+                    )));
+                }
+            }
+        }
+        for filter in [&self.dimension_filter, &self.metric_filter]
+            .into_iter()
+            .flatten()
+        {
+            if !filter.is_object() {
+                return Err(laravel::Error::msg(
+                    "Analytics query filters must be GA4 FilterExpression objects",
+                ));
+            }
+        }
         Ok(())
     }
 }
@@ -212,6 +256,18 @@ pub struct MinuteRange {
 
 impl MinuteRange {
     pub fn create(start_minute: u32, end_minute: u32) -> laravel::Result<Self> {
+        let range = Self {
+            start_minute,
+            end_minute,
+        };
+        range.validate()?;
+        Ok(range)
+    }
+
+    /// The fields are public, so `get_realtime` runs this too: a range
+    /// built by hand gets the same checks as one from `create`.
+    pub(crate) fn validate(&self) -> laravel::Result<()> {
+        let (start_minute, end_minute) = (self.start_minute, self.end_minute);
         if start_minute > 29 || end_minute > 29 {
             return Err(laravel::Error::msg(
                 "Analytics realtime minute range must be within 0..=29 minutes",
@@ -222,10 +278,7 @@ impl MinuteRange {
                 "Analytics realtime minute range start must be at least the end (the start is the older minute)",
             ));
         }
-        Ok(Self {
-            start_minute,
-            end_minute,
-        })
+        Ok(())
     }
 }
 
@@ -267,6 +320,13 @@ mod tests {
         assert!(MinuteRange::create(0, 30).is_err());
         // The start is the older minute: it must be at least the end.
         assert!(MinuteRange::create(0, 5).is_err());
+        // Hand-built ranges validate the same way.
+        assert!(MinuteRange {
+            start_minute: 99,
+            end_minute: 0
+        }
+        .validate()
+        .is_err());
     }
 
     #[test]

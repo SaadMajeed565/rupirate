@@ -3,6 +3,7 @@
 //! SQL metacharacters must round-trip literally (the query macro
 //! binds them), oversized properties must not break the write path,
 //! and extreme retention values must fail safe (delete nothing).
+#![allow(deprecated)] // the deprecated flat shims stay covered by these tests
 use laravel::Application;
 use rupirate_activitylog::{ActivityLogServiceProvider, ActivityLogger};
 use serde_json::json;

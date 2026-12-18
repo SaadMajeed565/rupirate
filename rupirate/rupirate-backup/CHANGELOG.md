@@ -2,6 +2,12 @@
 
 All notable changes to `rupirate-backup` will be documented in this file.
 
+## 0.3.0 — 2026-12-15
+
+- Breaking (pre-ship semver pass, hence 0.3.0 not 0.2.2): `normalize_path` and `destination_display` are now `#[doc(hidden)]` (still callable, no longer public API), the `zip_entry_*` free functions are deprecated, and the `rupirate-db-dumper` requirement moves from the 0.1 line to 0.2.
+- Added `BackupArchive` (entry names, capped in-memory reads, decrypted reads) and `Backup::check_health()` / `cleanup_strategy()`; the `zip_entry_*` free functions are deprecated aliases.
+- Hardening: `clean_with` only deletes archives a destination listed; contradictory encryption config fails instead of writing plaintext; an empty archive fails the run; duplicate entry names and nesting over 128 directories are refused; archive creation and destination copies never follow a planted symlink; the monitor reports unhealthy when no destination is configured; Slack errors no longer embed the webhook URL and redirects are not followed; database names from URLs are reduced to a safe label; dump temp files are created owner-only up front and deleted on failure; the doubled `rupirate/` segment in the documentation URLs is fixed; destination copies are atomic (temp file plus rename, so a failed copy keeps the previous archive); a bare `.zip` filename is refused; `sqlite3:` URLs and upper-case schemes parse; invalid MySQL/PostgreSQL URLs no longer leave the dump temp file behind; entry names are built from path components so a backslash in a Unix filename cannot become a traversal entry.
+
 ## 0.2.1 — 2026-12-09
 
 - Docs only: DOCUMENTATION.md and LICENSE links in the README and DOCUMENTATION.md are now absolute GitHub URLs, so they work from crates.io. No code changes.

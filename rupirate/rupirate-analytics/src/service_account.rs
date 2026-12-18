@@ -24,17 +24,38 @@ const ASSERTION_LIFETIME_SECS: i64 = 3600;
 /// A parsed Google service-account JSON file: the fields the JWT grant
 /// needs. `token_uri` is optional; when present it is the token endpoint
 /// the JSON file itself names.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ServiceAccountCredentials {
     pub client_email: String,
     private_key: String,
     pub token_uri: Option<String>,
 }
 
+impl std::fmt::Debug for ServiceAccountCredentials {
+    /// Redacted: the private key must never reach a log line through a
+    /// stray `{:?}`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ServiceAccountCredentials")
+            .field("client_email", &self.client_email)
+            .field("private_key", &"[redacted]")
+            .field("token_uri", &self.token_uri)
+            .finish()
+    }
+}
+
+/// Largest service-account JSON accepted, inline or from a file. A real
+/// Google key file is a few kilobytes.
+pub(crate) const MAX_CREDENTIALS_BYTES: usize = 1024 * 1024;
+
 impl ServiceAccountCredentials {
     /// Parse service-account JSON text. Requires `client_email` and
     /// `private_key`; `token_uri` is optional.
     pub fn from_json_str(json: &str) -> laravel::Result<Self> {
+        if json.len() > MAX_CREDENTIALS_BYTES {
+            return Err(laravel::Error::msg(
+                "Analytics service account credentials are larger than 1 MiB",
+            ));
+        }
         let value: serde_json::Value = serde_json::from_str(json).map_err(|_| {
             laravel::Error::msg("Analytics service account credentials are not valid JSON")
         })?;
@@ -64,14 +85,30 @@ impl ServiceAccountCredentials {
         EncodingKey::from_rsa_pem(private_key.as_bytes()).map_err(|_| {
             laravel::Error::msg("Analytics service account private_key is not a valid RSA PEM key")
         })?;
+        if !client_email.contains('@')
+            || client_email
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control())
+        {
+            return Err(laravel::Error::msg(
+                "Analytics service account client_email is not an email address",
+            ));
+        }
+        let token_uri = value
+            .get("token_uri")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string);
+        if let Some(uri) = &token_uri {
+            // The signed assertion is POSTed here. A credentials file
+            // must not be able to aim it at a plaintext or internal
+            // endpoint.
+            crate::endpoint::validate_endpoint_url(uri, "Analytics service account token_uri")?;
+        }
         Ok(Self {
             client_email: client_email.to_string(),
             private_key: private_key.to_string(),
-            token_uri: value
-                .get("token_uri")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.trim().is_empty())
-                .map(str::to_string),
+            token_uri,
         })
     }
 

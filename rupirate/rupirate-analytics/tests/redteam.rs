@@ -157,22 +157,21 @@ async fn query_names_are_json_encoded_not_interpolated(_app: Application) {
         "https://analyticsdata.googleapis.com/v1beta",
     );
     let hostile = "activeUsers\"}, {\"name\": \"sessions";
-    analytics
+    // A field name that is not a GA4 identifier is rejected before any
+    // request, so it can never reshape the JSON structure.
+    let result = analytics
         .get(
             &AnalyticsPeriod::days(7),
             &Query::new([hostile], ["country"]),
         )
-        .await
-        .unwrap();
+        .await;
+    assert!(result.is_err());
     let sent: Vec<_> = http
         .sent()
         .into_iter()
         .filter(|r| r.url().contains("analyticsdata"))
         .collect();
-    assert_eq!(sent.len(), 1);
-    // The hostile name arrives as one JSON string value, not as structure.
-    assert_eq!(sent[0].data()["metrics"][0]["name"], hostile);
-    assert_eq!(sent[0].data()["metrics"].as_array().unwrap().len(), 1);
+    assert_eq!(sent.len(), 0);
 }
 
 #[laravel::test(app = create)]

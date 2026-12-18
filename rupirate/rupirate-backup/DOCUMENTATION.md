@@ -34,12 +34,13 @@
 
 `rupirate-backup` zips your app's files and a database dump into a timestamped archive, copies it to every destination you configure, prunes old archives, and tells you when a backup is missing or unhealthy. It is inspired by Spatie `spatie/laravel-backup` for Laravel PHP, rebuilt natively in Rust. It is not affiliated with Spatie or Laravel.
 
-The package has four moving parts:
+The package has five moving parts:
 
 - `Backup` (`src/backup.rs`) runs backups, lists archives, and cleans up old ones.
 - `DefaultStrategy` (`src/cleanup.rs`) decides which old archives to delete.
 - `HealthReport` (`src/monitor.rs`) answers whether your backups are healthy.
 - `Notifier` (`src/notifications.rs`) sends mail and Slack notifications.
+- `BackupArchive` (`src/archive.rs`) reads a finished archive back, entry by entry.
 
 You use one running example through this guide: a small shop app. Its name is `shop`, its uploads and invoices live in `storage/app`, its database is SQLite at `database/database.sqlite`, and its archives go to `storage/app/backups`. You set its name with `BACKUP_NAME=shop`, so its archives are named `shop-20261208-013000.zip`.
 
@@ -47,7 +48,7 @@ You use one running example through this guide: a small shop app. Its name is `s
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["backup"] }
+rupirate = { version = "0.4", features = ["backup"] }
 ```
 
 ```bash
@@ -61,7 +62,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-backup = "0.2.1"
+rupirate-backup = "0.3.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -277,15 +278,19 @@ BACKUP_ARCHIVE_PASSWORD=a-long-random-password
 BACKUP_ENCRYPTION=default
 ```
 
-Encryption runs only when a password is set. `BACKUP_ENCRYPTION` takes `none`, `default`, `aes128`, `aes192`, or `aes256`. `default` means AES-256. Any other value fails the backup with a clear error. The password is never written to a log or an error message.
+Encryption runs only when a password is set. `BACKUP_ENCRYPTION` takes `none`, `default`, `aes128`, `aes192`, or `aes256`. `default` means AES-256. Any other value fails the backup with a clear error. A contradictory pair also fails instead of writing a plaintext archive you believe is encrypted: an explicit AES mode with an empty password, or a password with `BACKUP_ENCRYPTION=none`. The password is never written to a log or an error message.
 
-Entry names stay visible in an encrypted archive; only the contents are encrypted. You read an encrypted entry back with `zip_entry_bytes_decrypt`:
+Entry names stay visible in an encrypted archive; only the contents are encrypted. You read an archive back with `BackupArchive` (`src/archive.rs`):
 
 ```rust
-use rupirate::backup::zip_entry_bytes_decrypt;
+use rupirate::backup::BackupArchive;
 
-let bytes = zip_entry_bytes_decrypt(&path, "database.sqlite", b"a-long-random-password")?;
+let archive = BackupArchive::open(&path);
+let names = archive.entry_names()?;
+let bytes = archive.read_decrypt("database.sqlite", b"a-long-random-password")?;
 ```
+
+`read` and `read_decrypt` refuse entries over 512 MB instead of loading them into memory; extract a larger archive with a zip tool.
 
 Keep the password somewhere safe, separate from the backups. A backup whose password is lost cannot be opened by anyone, including you.
 
@@ -354,7 +359,7 @@ impl CleanupStrategy for KeepOnlyTheNewest {
 let removed = backup.clean_with(&KeepOnlyTheNewest)?;
 ```
 
-Your strategy receives one destination's backups at a time, newest first, and returns the paths to delete. Each `BackupFile` carries `path`, `created_at`, and `size_bytes`.
+Your strategy receives one destination's backups at a time, newest first, and returns the paths to delete. Each `BackupFile` carries `path`, `created_at`, and `size_bytes`. Only paths the destination actually listed are ever deleted, so a strategy cannot delete files outside the backup destinations.
 
 ## Monitoring Backup Health
 
@@ -377,14 +382,12 @@ The checks are:
 | Maximum storage | All backups on a destination together exceed the limit | `BACKUP_MONITOR_MAX_STORAGE_MB` (default 5000; `0` disables) |
 | Minimum storage | All backups on a destination together are below the limit | `BACKUP_MONITOR_MIN_STORAGE_MB` (default 0; `0` disables) |
 
-A missing backup is unhealthy: a destination with no backups at all fails the "no backups found" check. The command exits with an error when the backups are unhealthy, so your scheduler or alerting catches a backup run that silently stopped. A fresh backup that is too small also fails: the minimum-size check catches a run that produced a near-empty archive.
+No destination configured at all is unhealthy too. A missing backup is unhealthy: a destination with no backups at all fails the "no backups found" check. The command exits with an error when the backups are unhealthy, so your scheduler or alerting catches a backup run that silently stopped. A fresh backup that is too small also fails: the minimum-size check catches a run that produced a near-empty archive.
 
 You read the same report from code:
 
 ```rust
-use rupirate::backup::MonitorConfig;
-
-let report = backup.monitor(backup.monitor_config());
+let report = backup.check_health();
 if !report.healthy {
     for failure in &report.failures {
         println!("Unhealthy: {failure}");
@@ -420,7 +423,7 @@ The commands dispatch events (`src/events.rs`) that your application listens for
 
 | Event | When it fires | Fields |
 |---|---|---|
-| `BackupZipWasCreated` | The archive is written, before copying to extra destinations | `path` |
+| `BackupZipWasCreated` | The archive is written and copied to every destination, just before `BackupWasSuccessful` | `path` |
 | `BackupWasSuccessful` | A backup finished | `path`, `files`, `size_bytes` |
 | `BackupHasFailed` | A backup failed | `error` |
 | `CleanupWasSuccessful` | A cleanup finished | `removed` |
@@ -439,7 +442,7 @@ async fn alert_on_failed_backup(event: Event<BackupHasFailed>) -> laravel::Resul
 }
 ```
 
-`BackupZipWasCreated` is the hook for last-minute work on the archive, such as an extra encryption pass, in the same shape as upstream.
+`BackupZipWasCreated` fires after the archive reaches every destination, just before `BackupWasSuccessful`; use it to record or inspect the finished archive.
 
 ## Listing Backups
 

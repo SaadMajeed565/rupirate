@@ -2,6 +2,12 @@
 
 All notable changes to `rupirate-analytics` will be documented in this file.
 
+## 0.3.0 — 2026-12-15
+
+- Quality sweep. Breaking: endpoint URLs must be https (http only on loopback) with no userinfo, query, or fragment, for the base URL, the token URL, and a service-account `token_uri`; custom queries are capped at the Data API's 10 metrics / 9 dimensions, reject duplicate or non-identifier field names and non-object filters; periods require zero-padded `YYYY-MM-DD`.
+- Security: `ServiceAccountCredentials` and `AnalyticsConfig` redact secrets in `Debug` (the private key previously printed); requests follow no redirects and redact their URL; HTTP errors no longer embed the response body, which a hostile endpoint could use to echo the token or signed assertion into logs; responses over 16 MiB are rejected; service-account JSON is capped at 1 MiB.
+- New: `Analytics::builder()`, `fetch_totals` returning typed `PeriodTotals`, `set_property_id` (upstream `setPropertyId`, clears the cache), `clear_cache`, `property_id()`. Report row types and parsers moved to `reports` (re-exported, paths unchanged). Short-lived tokens no longer re-exchange on every report. Realtime minute ranges are validated even when built by hand.
+
 ## 0.2.1 — 2026-12-09
 
 - Docs only: DOCUMENTATION.md and LICENSE links in the README and DOCUMENTATION.md are now absolute GitHub URLs, so they work from crates.io. No code changes.
