@@ -1,0 +1,34 @@
+[package]
+name = "rupirate-sluggable"
+# Standalone: version, edition, and license are set here, not inherited
+# from the workspace, so this crate publishes on its own with
+# `cargo publish`. Keep them in step with the workspace when it changes.
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/SaadMajeed565/rupirate"
+description = "Unique URL slugs generated from model fields on save, for Laravel Rust."
+keywords = ["laravel", "laravel-rust", "slug", "sluggable"]
+# What ships in the published crate. `tests/` is not shipped: consumers
+# do not run this crate's tests.
+include = [
+    "src/**/*",
+    "README.md",
+    "DOCUMENTATION.md",
+    "CHANGELOG.md",
+    "LICENSE",
+]
+
+[lib]
+name = "rupirate_sluggable"
+path = "src/lib.rs"
+
+[dependencies]
+# `database` for the model hooks and the uniqueness queries. No
+# database driver is forced: applications pick `database-sqlite`,
+# `database-postgres`, or `database-mysql` themselves.
+laravel-rust = { version = "0.4", default-features = false, features = ["database", "database-sqlite"] }
+
+[dev-dependencies]
+laravel-rust = { version = "0.4", default-features = false, features = ["database", "database-sqlite"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

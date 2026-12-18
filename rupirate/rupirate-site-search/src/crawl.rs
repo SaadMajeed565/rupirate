@@ -331,8 +331,14 @@ impl CrawlConfig {
 
 /// The start URL must be `http(s)` with a host.
 fn validate_start_url(start_url: &str) -> Result<(), CrawlError> {
+    // The URL is not echoed: it may carry credentials.
     let url = Url::parse(start_url)
-        .map_err(|_| CrawlError::InvalidUrl(format!("`{start_url}` is not a valid URL")))?;
+        .map_err(|_| CrawlError::InvalidUrl("the crawl URL is not a valid URL".to_string()))?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(CrawlError::InvalidUrl(
+            "crawl URLs must not contain credentials".to_string(),
+        ));
+    }
     if url.scheme() != "http" && url.scheme() != "https" {
         return Err(CrawlError::InvalidUrl(
             "crawl URLs must use http or https".to_string(),
@@ -561,9 +567,8 @@ pub(crate) fn crawl_into(
     profile_name: Option<&str>,
 ) -> Result<CrawlOutcome, CrawlError> {
     validate_start_url(&config.start_url)?;
-    let start = Url::parse(&config.start_url).map_err(|_| {
-        CrawlError::InvalidUrl(format!("`{}` is not a valid URL", config.start_url))
-    })?;
+    let start = Url::parse(&config.start_url)
+        .map_err(|_| CrawlError::InvalidUrl("the crawl URL is not a valid URL".to_string()))?;
     let profile = SiteSearchProfile {
         start: start.clone(),
         start_path: config.start_path(),
@@ -576,13 +581,26 @@ pub(crate) fn crawl_into(
         indexed_urls: Vec::new(),
         skipped: 0,
     };
+    // The fields are public, so a hand-edited profiles file can hold
+    // anything. Clamp to sane bounds before handing them to the
+    // crawler, and strip control characters from the user agent.
+    let user_agent: String = config
+        .user_agent
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(255)
+        .collect();
     let report: CrawlReport = Crawler::new()
-        .max_pages(config.max_pages)
-        .max_depth(config.max_depth)
-        .time_limit(Duration::from_secs(config.time_limit_secs))
-        .concurrency(config.concurrency)
-        .delay(Duration::from_millis(config.delay_ms))
-        .user_agent(&config.user_agent)
+        .max_pages(config.max_pages.clamp(1, 100_000))
+        .max_depth(config.max_depth.min(50))
+        .time_limit(Duration::from_secs(config.time_limit_secs.clamp(1, 86_400)))
+        .concurrency(config.concurrency.clamp(1, 32))
+        .delay(Duration::from_millis(config.delay_ms.min(60_000)))
+        .user_agent(if user_agent.is_empty() {
+            "rupirate-site-search"
+        } else {
+            &user_agent
+        })
         .allow_private_hosts(config.allow_private_hosts)
         .respect_robots(config.respect_robots)
         .allowed_mime_types(vec!["text/html".to_string()])
@@ -604,8 +622,27 @@ pub(crate) fn crawl_into(
 /// Load saved profiles from a JSON file. Used by tests and by
 /// `SiteSearch::load_profiles`.
 pub(crate) fn load_profiles_file(path: &str) -> std::io::Result<HashMap<String, SearchProfile>> {
+    if std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) > 10 * 1024 * 1024 {
+        return Err(std::io::Error::other(
+            "site search profiles file is larger than 10 MiB",
+        ));
+    }
     let json = std::fs::read_to_string(path)?;
-    serde_json::from_str(&json).map_err(std::io::Error::other)
+    let profiles: HashMap<String, SearchProfile> =
+        serde_json::from_str(&json).map_err(std::io::Error::other)?;
+    // A hand-edited file gets the same checks as the API: valid names,
+    // valid start URLs, bounded counts.
+    let mut checked = HashMap::new();
+    for (name, mut profile) in profiles.into_iter().take(1000) {
+        if validate_profile_name(&name).is_err()
+            || validate_start_url(&profile.crawl.start_url).is_err()
+        {
+            continue;
+        }
+        profile.indexed_urls.truncate(100_000);
+        checked.insert(name, profile);
+    }
+    Ok(checked)
 }
 
 #[cfg(test)]

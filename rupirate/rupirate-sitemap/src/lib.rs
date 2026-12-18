@@ -21,7 +21,7 @@ pub mod robots;
 pub mod sitemap;
 pub mod tags;
 
-pub use config::SitemapConfig;
+pub use config::{SitemapConfig, DEFAULT_USER_AGENT};
 pub use crawler::{
     crawl, crawl_with_options, CrawlOptions, CrawlProfile, CrawlReport, CrawledPage, HasCrawledFn,
     ShouldCrawlFn, SitemapGenerator,

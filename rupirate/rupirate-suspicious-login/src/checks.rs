@@ -140,7 +140,13 @@ impl CheckExt for dyn Check {
 }
 
 fn flag(name: &'static str, score: u32, detail: String) -> Option<Reason> {
-    Some(Reason::new(name, score, detail))
+    // Details land in stored reasons, events, mail, and logs: strip
+    // controls/bidi overrides and bound them at the source.
+    Some(Reason::new(
+        name,
+        score,
+        crate::attempt::sanitize_text(&detail, 300),
+    ))
 }
 
 /// A device the user has never logged in from. A recognized device
@@ -306,11 +312,12 @@ impl Check for NewCountryCheck {
     ) -> Pin<Box<dyn Future<Output = Option<Reason>> + Send + 'a>> {
         let score = self.score;
         Box::pin(async move {
-            let country = ctx.attempt.country_code.as_deref()?;
-            let known_countries: Vec<&str> = ctx
+            let country = ctx.attempt.country_code.as_deref()?.to_ascii_uppercase();
+            let known_countries: Vec<String> = ctx
                 .known_history()
                 .iter()
                 .filter_map(|attempt| attempt.country_code.as_deref())
+                .map(str::to_ascii_uppercase)
                 .collect();
             if known_countries.is_empty() {
                 return None;
@@ -399,8 +406,10 @@ impl Check for ImpossibleTravelCheck {
                 (Some(lat), Some(lon)) => (lat, lon),
                 _ => return None,
             };
-            let gap_seconds = ctx.attempt.observed_at - last.observed_at;
+            let gap_seconds = ctx.attempt.observed_at.saturating_sub(last.observed_at);
             if gap_seconds <= 0 {
+                // Same second (or clock skew): no speed can be
+                // computed, and other checks still score the login.
                 return None;
             }
             let distance_km = haversine_km((from_lat, from_lon), (to_lat, to_lon));
@@ -427,12 +436,27 @@ impl Check for ImpossibleTravelCheck {
 /// Great-circle distance in km between two points (haversine).
 pub fn haversine_km(from: (f64, f64), to: (f64, f64)) -> f64 {
     const EARTH_RADIUS_KM: f64 = 6371.0;
+    let valid = |(lat, lon): (f64, f64)| {
+        lat.is_finite()
+            && lon.is_finite()
+            && (-90.0..=90.0).contains(&lat)
+            && (-180.0..=180.0).contains(&lon)
+    };
+    if !valid(from) || !valid(to) {
+        return 0.0;
+    }
     let (lat1, lon1) = (from.0.to_radians(), from.1.to_radians());
     let (lat2, lon2) = (to.0.to_radians(), to.1.to_radians());
     let dlat = lat2 - lat1;
     let dlon = lon2 - lon1;
     let a = (dlat / 2.0).sin().powi(2) + lat1.cos() * lat2.cos() * (dlon / 2.0).sin().powi(2);
-    2.0 * EARTH_RADIUS_KM * a.sqrt().asin()
+    // Clamp: floating-point error near antipodes can push `a` past 1,
+    // and NaN coordinates must not produce a NaN distance that every
+    // comparison then waves through.
+    if !a.is_finite() {
+        return 0.0;
+    }
+    2.0 * EARTH_RADIUS_KM * a.clamp(0.0, 1.0).sqrt().asin()
 }
 
 /// A success after many recent failures on the account or identifier.
@@ -463,7 +487,7 @@ impl FailedAttemptsCheck {
     }
 
     pub fn window_minutes(mut self, window_minutes: u32) -> Self {
-        self.window_minutes = window_minutes;
+        self.window_minutes = window_minutes.max(1);
         self
     }
 }
@@ -501,7 +525,7 @@ impl Check for FailedAttemptsCheck {
                 )
                 .await
                 .ok()?;
-            if u64::from(threshold) <= count {
+            if u64::from(threshold.max(1)) <= count {
                 flag(
                     "failed_attempts",
                     score,
@@ -546,7 +570,7 @@ impl CredentialStuffingCheck {
     }
 
     pub fn window_minutes(mut self, window_minutes: u32) -> Self {
-        self.window_minutes = window_minutes;
+        self.window_minutes = window_minutes.max(1);
         self
     }
 }
@@ -580,7 +604,7 @@ impl Check for CredentialStuffingCheck {
                 .distinct_failed_identifiers_from_ip(&ctx.attempt.ip, since)
                 .await
                 .ok()?;
-            if u64::from(threshold) <= distinct {
+            if u64::from(threshold.max(1)) <= distinct {
                 flag(
                     "credential_stuffing",
                     score,
@@ -615,6 +639,9 @@ pub const AUTOMATION_TOKENS: &[&str] = &[
     "java/",
     "okhttp",
     "axios",
+    "selenium",
+    "puppeteer",
+    "playwright",
 ];
 
 /// A missing user agent, or one from a known automation client.
@@ -668,7 +695,10 @@ impl Check for SuspiciousUserAgentCheck {
                 return flag(
                     "suspicious_user_agent",
                     score,
-                    format!("automation user agent: {ua}"),
+                    format!(
+                        "automation user agent: {}",
+                        crate::attempt::sanitize_text(ua, 120)
+                    ),
                 );
             }
             None
@@ -698,7 +728,7 @@ impl MultipleCountriesCheck {
     }
 
     pub fn window_minutes(mut self, window_minutes: u32) -> Self {
-        self.window_minutes = window_minutes;
+        self.window_minutes = window_minutes.max(1);
         self
     }
 }
@@ -725,14 +755,14 @@ impl Check for MultipleCountriesCheck {
         let score = self.score;
         let window = i64::from(self.window_minutes) * 60;
         Box::pin(async move {
-            let country = ctx.attempt.country_code.as_deref()?;
-            let since = ctx.attempt.observed_at - window;
+            let country = ctx.attempt.country_code.as_deref()?.to_ascii_uppercase();
+            let since = ctx.attempt.observed_at.saturating_sub(window);
             let other = ctx.known_history().iter().any(|attempt| {
                 attempt.observed_at >= since
                     && attempt
                         .country_code
                         .as_deref()
-                        .is_some_and(|known| known != country)
+                        .is_some_and(|known| !known.eq_ignore_ascii_case(&country))
             });
             if other {
                 flag(
@@ -824,18 +854,30 @@ impl Check for UnusualTimeCheck {
         let offset = i64::from(self.utc_offset_hours) * 3600;
         Box::pin(async move {
             let known = ctx.known_history();
-            if known.len() < min_history {
+            if known.len() < min_history.max(1) {
                 return None;
             }
+            let tolerance = tolerance.max(0);
             // Hours are 0-23 in the configured offset; cap the sample
             // at the most recent 100, as upstream does.
             let hours: Vec<i64> = known
                 .iter()
                 .rev()
                 .take(100)
-                .map(|attempt| (attempt.observed_at + offset).rem_euclid(86_400) / 3600)
+                .map(|attempt| {
+                    attempt
+                        .observed_at
+                        .saturating_add(offset)
+                        .rem_euclid(86_400)
+                        / 3600
+                })
                 .collect();
-            let current = (ctx.attempt.observed_at + offset).rem_euclid(86_400) / 3600;
+            let current = ctx
+                .attempt
+                .observed_at
+                .saturating_add(offset)
+                .rem_euclid(86_400)
+                / 3600;
             let closest = hours
                 .iter()
                 .map(|hour| {
@@ -886,7 +928,7 @@ impl CountryCheck {
     pub fn only_allow(mut self, countries: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.allowed = countries
             .into_iter()
-            .map(|code| code.into().to_ascii_uppercase())
+            .map(|code| code.into().trim().to_ascii_uppercase())
             .collect();
         self
     }
@@ -895,7 +937,7 @@ impl CountryCheck {
     pub fn block(mut self, countries: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.blocked = countries
             .into_iter()
-            .map(|code| code.into().to_ascii_uppercase())
+            .map(|code| code.into().trim().to_ascii_uppercase())
             .collect();
         self
     }

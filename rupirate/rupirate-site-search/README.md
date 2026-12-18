@@ -2,7 +2,7 @@
 
 Site search for Laravel Rust: crawl a site (or index documents by hand) into an in-memory inverted index and search it, Spatie `spatie/laravel-site-search` style.
 
-You point it at a site, it crawls the pages, and you get ranked results with snippets. You can also index any document yourself: a post, a product, a page. It is inspired by Spatie `spatie/laravel-site-search` for Laravel PHP, rebuilt natively in Rust. It is not affiliated with Spatie or Laravel.
+You point it at a site, it crawls the pages, and you get ranked results with snippets. You can also index any non-model document yourself. For searching your own models, use the framework's built-in model search (`laravel::search`) instead: it syncs with model writes and has database and Meilisearch/Typesense engines. This crate covers crawled pages and content with no model behind it. It is inspired by Spatie `spatie/laravel-site-search` for Laravel PHP, rebuilt natively in Rust. It is not affiliated with Spatie or Laravel.
 
 ## Features
 
@@ -17,7 +17,7 @@ You point it at a site, it crawls the pages, and you get ranked results with sni
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["site_search"] }
+rupirate = { version = "0.4", features = ["site_search"] }
 ```
 
 ```bash
@@ -30,7 +30,7 @@ Examples use the facade paths (`rupirate::site_search::`). If you installed the 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-site-search = "0.2.1"
+rupirate-site-search = "0.3.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:

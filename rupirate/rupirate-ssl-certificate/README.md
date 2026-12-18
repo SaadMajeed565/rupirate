@@ -13,7 +13,8 @@ It also loads certificates from files and strings, so you can inspect a certific
 - Load certificates from a file (PEM or DER), a PEM string, or raw DER bytes, with no network access.
 - Validity checks: dates, expiry, days until expiry, lifespan, and domain coverage with wildcard support.
 - Full metadata: issuer and subject, serial number, SHA-1 and SHA-256 fingerprints, signature and public key algorithms, organizations, SAN DNS names and IP addresses.
-- Configurable timeout, verification off for inspecting expired or self-signed certificates, and custom CA bundles for private CAs.
+- Configurable overall timeout (DNS included), verification off for inspecting expired or self-signed certificates, and custom CA bundles for private CAs.
+- SSRF guard: hosts resolving to private, loopback, or link-local addresses are refused unless you call `allow_private_addresses(true)`.
 - IP address hosts and IP SANs, so you can check a certificate served on a bare IP.
 - Export back to PEM or to JSON.
 
@@ -21,7 +22,7 @@ It also loads certificates from files and strings, so you can inspect a certific
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["ssl_certificate"] }
+rupirate = { version = "0.4", features = ["ssl_certificate"] }
 ```
 
 ```bash
@@ -34,7 +35,7 @@ Examples use the facade paths (`rupirate::ssl_certificate::`). If you installed 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-ssl-certificate = "0.1.5"
+rupirate-ssl-certificate = "0.2.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -74,9 +75,10 @@ This crate has no environment variables, no config file, and no service provider
 
 | Setting | Default |
 | --- | --- |
-| `timeout` | 10 seconds |
+| `timeout` | 10 seconds, overall |
 | `verify` | `true` |
 | `with_ca_pem` | Mozilla roots |
+| `allow_private_addresses` | `false` |
 
 See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-ssl-certificate/DOCUMENTATION.md) for what each setting does.
 
@@ -86,10 +88,11 @@ See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupir
 
 ## Limitations
 
-- `is_valid` checks dates and domain coverage only. It does not establish trust for a certificate loaded from a file or string, which was never chain verified.
+- `is_valid` checks dates only; `is_valid_for` adds domain coverage. It does not establish trust for a certificate loaded from a file or string, which was never chain verified.
 - Revocation is not checked. There is no CRL or OCSP support; upstream PHP does not check revocation either.
 - Verification of a private CA needs `with_ca_pem`. The Mozilla roots cannot verify certificates your own CA signed.
 - The API is blocking. There is no async download; run it on a worker thread if you call it from async code.
+- Internal hosts need `allow_private_addresses(true)`, and internationalized names must be passed in punycode form.
 
 ## License
 

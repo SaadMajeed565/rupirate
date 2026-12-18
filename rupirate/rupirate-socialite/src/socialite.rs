@@ -3,6 +3,7 @@
 
 use laravel::auth::social::{self, PendingRedirect, Provider, User};
 use laravel::http::Redirect;
+#[cfg(feature = "routes")]
 use serde::Serialize;
 
 use crate::config::SocialiteConfig;
@@ -33,28 +34,50 @@ impl Socialite {
     pub fn new(config: SocialiteConfig) -> Self {
         Self {
             routes: config.routes,
-            prefix: config.prefix,
+            prefix: config.normalized_prefix(),
         }
     }
 
-    /// Whether the package registered its routes.
+    /// Whether the package registered its routes: the `routes`
+    /// feature compiled in and `SOCIALITE_ROUTES` not turned off.
     pub fn routes_enabled(&self) -> bool {
-        self.routes
+        cfg!(feature = "routes") && self.routes
     }
 
-    /// The URL prefix of the package's routes.
+    /// The URL prefix of the package's routes, normalized: one
+    /// leading slash, no trailing slash, empty for the root prefix.
     pub fn prefix(&self) -> &str {
         &self.prefix
     }
 
     /// The providers users can log in with: the framework's built-ins
-    /// plus the drivers this package registers. A driver an app
-    /// registers itself with `app.social().extend(..)` works in the
-    /// flow but is not listed here: the framework keeps its driver
-    /// registry private, so this list cannot read it. List custom
-    /// drivers in the app's own code.
+    /// plus every driver this build enabled, in registration order.
+    /// Handy for building "log in with" links that match the
+    /// compiled drivers. A driver an app registers itself with
+    /// `app.social().extend(..)` works in the flow but is not listed
+    /// here: the framework keeps its driver registry private, so
+    /// this list cannot read it. List custom drivers in the app's
+    /// own code.
     pub fn drivers() -> &'static [&'static str] {
-        &["google", "github", "microsoft", "facebook"]
+        &[
+            "google",
+            "github",
+            "microsoft",
+            #[cfg(feature = "facebook")]
+            crate::FacebookDriver::NAME,
+            #[cfg(feature = "discord")]
+            crate::DiscordDriver::NAME,
+            #[cfg(feature = "gitlab")]
+            crate::GitLabDriver::NAME,
+            #[cfg(feature = "linkedin")]
+            crate::LinkedInDriver::NAME,
+            #[cfg(feature = "spotify")]
+            crate::SpotifyDriver::NAME,
+            #[cfg(feature = "twitch")]
+            crate::TwitchDriver::NAME,
+            #[cfg(feature = "bitbucket")]
+            crate::BitbucketDriver::NAME,
+        ]
     }
 
     /// Start a login with a provider, with more scopes or authorization
@@ -99,11 +122,13 @@ impl Socialite {
 }
 
 /// A social profile as JSON, for the package's default callback route.
+/// Compiled only with the `routes` feature.
 ///
 /// Tokens are deliberately left out: the callback route answers the
 /// browser, and the access token belongs in server-side code, not in a
 /// response body. Use [`Socialite::user`] in your own callback handler
 /// when you need the token.
+#[cfg(feature = "routes")]
 #[derive(Debug, Clone, Serialize)]
 pub struct ProfileResponse {
     /// The provider the user logged in with.
@@ -120,6 +145,7 @@ pub struct ProfileResponse {
     pub avatar: Option<String>,
 }
 
+#[cfg(feature = "routes")]
 impl From<User> for ProfileResponse {
     fn from(user: User) -> Self {
         let email = user.verified_email().map(str::to_owned);
@@ -131,5 +157,50 @@ impl From<User> for ProfileResponse {
             email,
             avatar: user.avatar,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drivers_match_the_enabled_features() {
+        let names = Socialite::drivers();
+        for builtin in ["google", "github", "microsoft"] {
+            assert!(names.contains(&builtin), "{builtin}");
+        }
+        #[cfg(feature = "facebook")]
+        assert!(names.contains(&"facebook"));
+        #[cfg(not(feature = "facebook"))]
+        assert!(!names.contains(&"facebook"));
+        #[cfg(feature = "discord")]
+        assert!(names.contains(&"discord"));
+        #[cfg(not(feature = "discord"))]
+        assert!(!names.contains(&"discord"));
+        #[cfg(feature = "gitlab")]
+        assert!(names.contains(&"gitlab"));
+        #[cfg(not(feature = "gitlab"))]
+        assert!(!names.contains(&"gitlab"));
+        #[cfg(feature = "linkedin")]
+        assert!(names.contains(&"linkedin"));
+        #[cfg(not(feature = "linkedin"))]
+        assert!(!names.contains(&"linkedin"));
+        #[cfg(feature = "spotify")]
+        assert!(names.contains(&"spotify"));
+        #[cfg(not(feature = "spotify"))]
+        assert!(!names.contains(&"spotify"));
+        #[cfg(feature = "twitch")]
+        assert!(names.contains(&"twitch"));
+        #[cfg(not(feature = "twitch"))]
+        assert!(!names.contains(&"twitch"));
+        #[cfg(feature = "bitbucket")]
+        assert!(names.contains(&"bitbucket"));
+        #[cfg(not(feature = "bitbucket"))]
+        assert!(!names.contains(&"bitbucket"));
+        let mut sorted = names.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), names.len(), "no duplicate provider names");
     }
 }

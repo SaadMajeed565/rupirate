@@ -4,7 +4,21 @@
 //! in, and get their verified profile back. Built on the framework's own
 //! social login (`laravel::auth::social`), which already ships Google,
 //! GitHub, and Microsoft drivers, this package adds the Socialite-style
-//! API, a Facebook driver, and ready-made routes.
+//! API, ready-made routes, and one driver per extra provider, each
+//! behind its own Cargo feature: Facebook, Discord, GitLab, LinkedIn,
+//! Spotify, Twitch, and Bitbucket. The framework owns the login itself
+//! (state, PKCE, session check, code exchange); a driver here only says
+//! where to send the user, where the code is exchanged, which scopes to
+//! ask for, and how the provider's profile maps to the framework
+//! profile. It is not affiliated with Laravel or SocialiteProviders.
+//!
+//! The default features are `routes` and `facebook`, the plain-install
+//! behaviour. Every other provider is opt-in: name the providers you
+//! offer. A driver-only install turns the defaults off
+//! (`default-features = false, features = ["discord"]`) and compiles no
+//! routes. Facebook's Graph API version is configurable through
+//! `FACEBOOK_GRAPH_VERSION` and defaults to `v27.0`; a self-hosted
+//! GitLab is configured through `GITLAB_URL`.
 //!
 //! ```no_run
 //! # use laravel::Application;
@@ -37,16 +51,54 @@
 //!     Ok(Redirect::to("/dashboard"))
 //! }
 //! ```
+//!
+//! An email is marked verified only when the provider states it
+//! verified the address, because `User::verified_email` links existing
+//! accounts by that address. Facebook and Spotify do not state it, so
+//! their emails arrive unverified. Access tokens are sent in the
+//! `Authorization` header, never in a URL, and profile errors name the
+//! provider and the HTTP status without echoing the response body.
 
 pub mod config;
 pub mod drivers;
+#[cfg(feature = "routes")]
 pub mod http;
 pub mod provider;
 pub mod socialite;
 
+// Which helpers a build uses depends on the enabled driver features;
+// with no driver enabled the whole module is unused.
+#[cfg(any(
+    feature = "facebook",
+    feature = "discord",
+    feature = "gitlab",
+    feature = "linkedin",
+    feature = "spotify",
+    feature = "twitch",
+    feature = "bitbucket"
+))]
+mod profile;
+
 pub use config::SocialiteConfig;
 pub use provider::SocialiteServiceProvider;
-pub use socialite::{ProfileResponse, Socialite};
+#[cfg(feature = "routes")]
+pub use socialite::ProfileResponse;
+pub use socialite::Socialite;
+
+#[cfg(feature = "bitbucket")]
+pub use drivers::bitbucket::BitbucketDriver;
+#[cfg(feature = "discord")]
+pub use drivers::discord::DiscordDriver;
+#[cfg(feature = "facebook")]
+pub use drivers::facebook::FacebookDriver;
+#[cfg(feature = "gitlab")]
+pub use drivers::gitlab::GitLabDriver;
+#[cfg(feature = "linkedin")]
+pub use drivers::linkedin::LinkedInDriver;
+#[cfg(feature = "spotify")]
+pub use drivers::spotify::SpotifyDriver;
+#[cfg(feature = "twitch")]
+pub use drivers::twitch::TwitchDriver;
 
 /// The framework's social login types, re-exported for convenience.
 pub use laravel::auth::social::{

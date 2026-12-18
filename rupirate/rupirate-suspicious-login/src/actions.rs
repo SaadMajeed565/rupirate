@@ -32,6 +32,12 @@ pub struct ActionContext<'a> {
     pub store: &'a dyn AttemptStore,
     /// Whether notifications are enabled (`notify_on_suspicious`).
     pub notify_enabled: bool,
+    /// Minutes between warning mails for one user (`0` disables the
+    /// cooldown). See `SUSPICIOUS_LOGIN_NOTIFY_COOLDOWN_MINUTES`.
+    pub notify_cooldown_minutes: u32,
+    /// The policy's medium threshold: a recent attempt at or above
+    /// it counts as already warned for the cooldown.
+    pub medium_threshold: u32,
 }
 
 /// A custom action. Implement it for anything the built-ins do not
@@ -175,6 +181,37 @@ impl Action {
                     // Users without an address are skipped, as upstream.
                     return Ok(false);
                 };
+                if !crate::attempt::is_valid_email(&email) {
+                    // A malformed or header-injecting address is
+                    // skipped, never handed to the mailer.
+                    return Ok(false);
+                }
+                if ctx.notify_cooldown_minutes > 0 {
+                    // Spam bound: another suspicious attempt for this
+                    // user inside the cooldown already warned them.
+                    // This login is still recorded and later actions
+                    // (including Block) still run.
+                    if let Some(user_id) = &ctx.attempt.user_id {
+                        let since =
+                            ctx.attempt.observed_at - i64::from(ctx.notify_cooldown_minutes) * 60;
+                        let history = ctx
+                            .store
+                            .history_for_user(user_id, crate::store::HISTORY_LIMIT)
+                            .await
+                            .unwrap_or_default();
+                        let already_warned = history.iter().any(|other| {
+                            other.id != ctx.attempt.id
+                                && other.observed_at >= since
+                                && other.observed_at <= ctx.attempt.observed_at
+                                && other
+                                    .risk_score
+                                    .is_some_and(|score| score >= i64::from(ctx.medium_threshold))
+                        });
+                        if already_warned {
+                            return Ok(false);
+                        }
+                    }
+                }
                 laravel::mail::to(email)
                     .queue(SuspiciousLoginMail::new(
                         ctx.attempt.clone(),

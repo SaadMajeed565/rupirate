@@ -1,6 +1,6 @@
 use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
 use laravel::Application;
-use rupirate_sitemap::{Sitemap, SitemapConfig, SitemapServiceProvider, Url};
+use rupirate_sitemap::{CrawlOptions, Sitemap, SitemapConfig, SitemapServiceProvider, Url};
 
 /// Minimal test application: testing env + the sitemap provider.
 fn create() -> Application {
@@ -30,7 +30,11 @@ async fn config_defaults_come_from_the_section(app: Application) {
     assert_eq!(config.crawl_concurrency, 10);
     assert_eq!(config.crawl_max_depth, 0);
     assert!(config.respect_robots);
-    assert_eq!(config.user_agent, "rupirate-sitemap/0.1.0");
+    // The default User-Agent tracks the crate version.
+    let expected_agent = format!("rupirate-sitemap/{}", env!("CARGO_PKG_VERSION"));
+    assert_eq!(config.user_agent, expected_agent);
+    assert_eq!(CrawlOptions::default().user_agent, expected_agent);
+    assert_eq!(rupirate_sitemap::DEFAULT_USER_AGENT, expected_agent);
     assert_eq!(config.max_tags_per_sitemap, 0);
     assert_eq!(config.stylesheet, None);
     assert!(!config.serve_index);

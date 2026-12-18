@@ -6,7 +6,7 @@
 use laravel::mail::{Mailable, Message};
 use laravel::time::{Dates, Timestamp};
 
-use crate::attempt::LoginAttempt;
+use crate::attempt::{sanitize_text, LoginAttempt};
 use crate::policy::Assessment;
 
 /// The suspicious-login warning mail.
@@ -40,16 +40,25 @@ impl SuspiciousLoginMail {
         let mut body =
             String::from("We noticed a login to your account that looked suspicious.\n\n");
         body.push_str(&format!("When: {when}\n"));
-        body.push_str(&format!("IP address: {}\n", self.attempt.ip));
-        body.push_str(&format!("Location: {}\n", self.attempt.place()));
-        body.push_str(&format!("Device: {}\n", self.attempt.device));
+        body.push_str(&format!(
+            "IP address: {}\n",
+            sanitize_text(&self.attempt.ip, 64)
+        ));
+        body.push_str(&format!(
+            "Location: {}\n",
+            sanitize_text(&self.attempt.place(), 120)
+        ));
+        body.push_str(&format!(
+            "Device: {}\n",
+            sanitize_text(&self.attempt.device, 120)
+        ));
         body.push_str(&format!("Risk score: {}/100\n", self.assessment.score));
         if self.assessment.reasons.is_empty() {
             body.push_str("Why: no reasons recorded.\n");
         } else {
             body.push_str("Why:\n");
             for reason in &self.assessment.reasons {
-                body.push_str(&format!("- {}\n", reason.detail));
+                body.push_str(&format!("- {}\n", sanitize_text(&reason.detail, 300)));
             }
         }
         body.push_str(

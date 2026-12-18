@@ -31,7 +31,20 @@ pub trait AttemptStore: Send + Sync {
         &self,
         id: i64,
     ) -> std::pin::Pin<Box<dyn Future<Output = laravel::Result<()>> + Send + '_>>;
-    /// An account's attempts, oldest first, up to `limit`.
+    /// An account's most recent attempts, oldest first within that
+    /// window, up to `limit`. (Before 0.3.0 this returned the oldest
+    /// `limit` attempts, so checks compared against ancient history
+    /// once an account passed the limit.)
+    /// Forget attempts recorded under an identifier (for example the
+    /// email failures were typed against, which may carry no user id).
+    /// Returns rows deleted. Custom stores that do not override this
+    /// delete nothing.
+    fn forget_identifier(
+        &self,
+        _identifier: &str,
+    ) -> std::pin::Pin<Box<dyn Future<Output = laravel::Result<u64>> + Send + '_>> {
+        Box::pin(async move { Ok(0) })
+    }
     fn history_for_user(
         &self,
         user_id: &str,
@@ -163,11 +176,13 @@ impl AttemptStore for DatabaseAttemptStore {
         let limit = limit.clamp(1, 1_000);
         let user_id = user_id.to_string();
         Box::pin(async move {
-            db::query!(
-                "SELECT id, user_id, identifier, email, ip, user_agent, device, network, country_code, city, latitude, longitude, success, blocked, device_cookie, risk_score, reasons, properties, observed_at FROM suspicious_login_attempts WHERE user_id = {user_id} ORDER BY observed_at ASC, id ASC LIMIT {limit}"
+            let mut rows = db::query!(
+                "SELECT id, user_id, identifier, email, ip, user_agent, device, network, country_code, city, latitude, longitude, success, blocked, device_cookie, risk_score, reasons, properties, observed_at FROM suspicious_login_attempts WHERE user_id = {user_id} ORDER BY observed_at DESC, id DESC LIMIT {limit}"
             )
             .select_as::<LoginAttempt>()
-            .await
+            .await?;
+            rows.reverse();
+            Ok(rows)
         })
     }
 
@@ -226,6 +241,20 @@ impl AttemptStore for DatabaseAttemptStore {
         })
     }
 
+    fn forget_identifier(
+        &self,
+        identifier: &str,
+    ) -> std::pin::Pin<Box<dyn Future<Output = laravel::Result<u64>> + Send + '_>> {
+        let identifier = identifier.to_string();
+        Box::pin(async move {
+            let deleted =
+                db::query!("DELETE FROM suspicious_login_attempts WHERE identifier = {identifier}")
+                    .delete()
+                    .await?;
+            Ok(deleted)
+        })
+    }
+
     fn prune(
         &self,
         before_unix: i64,
@@ -244,15 +273,33 @@ impl AttemptStore for DatabaseAttemptStore {
 /// In-memory attempt store, per process. For tests and for
 /// applications without a database. History is lost on restart, so a
 /// restart makes every user's next login the baseline again.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct InMemoryAttemptStore {
     attempts: RwLock<Vec<LoginAttempt>>,
     next_id: RwLock<i64>,
+    max_attempts: usize,
+}
+
+impl Default for InMemoryAttemptStore {
+    fn default() -> Self {
+        Self {
+            attempts: RwLock::new(Vec::new()),
+            next_id: RwLock::new(0),
+            max_attempts: 100_000,
+        }
+    }
 }
 
 impl InMemoryAttemptStore {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Cap retained attempts (oldest dropped first), so a long-lived
+    /// process cannot grow without bound. Default 100,000.
+    pub fn with_max_attempts(mut self, max_attempts: usize) -> Self {
+        self.max_attempts = max_attempts.max(1);
+        self
     }
 }
 
@@ -287,10 +334,12 @@ impl AttemptStore for InMemoryAttemptStore {
                 properties: attempt.properties,
                 observed_at: unix_seconds(attempt.observed_at),
             };
-            self.attempts
-                .write()
-                .unwrap_or_else(|e| e.into_inner())
-                .push(stored.clone());
+            let mut attempts = self.attempts.write().unwrap_or_else(|e| e.into_inner());
+            attempts.push(stored.clone());
+            if attempts.len() > self.max_attempts {
+                let excess = attempts.len() - self.max_attempts;
+                attempts.drain(..excess);
+            }
             Ok(stored)
         })
     }
@@ -331,7 +380,9 @@ impl AttemptStore for InMemoryAttemptStore {
                 .cloned()
                 .collect();
             history.sort_by_key(|attempt| (attempt.observed_at, attempt.id));
-            history.truncate(limit);
+            if history.len() > limit {
+                history.drain(..history.len() - limit);
+            }
             Ok(history)
         })
     }
@@ -399,6 +450,19 @@ impl AttemptStore for InMemoryAttemptStore {
             let mut attempts = self.attempts.write().unwrap_or_else(|e| e.into_inner());
             let before = attempts.len();
             attempts.retain(|attempt| attempt.user_id.as_deref() != Some(user_id.as_str()));
+            Ok((before - attempts.len()) as u64)
+        })
+    }
+
+    fn forget_identifier(
+        &self,
+        identifier: &str,
+    ) -> std::pin::Pin<Box<dyn Future<Output = laravel::Result<u64>> + Send + '_>> {
+        let identifier = identifier.to_string();
+        Box::pin(async move {
+            let mut attempts = self.attempts.write().unwrap_or_else(|e| e.into_inner());
+            let before = attempts.len();
+            attempts.retain(|attempt| attempt.identifier != identifier);
             Ok((before - attempts.len()) as u64)
         })
     }

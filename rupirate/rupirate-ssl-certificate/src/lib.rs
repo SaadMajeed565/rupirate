@@ -18,18 +18,20 @@
 //! println!("expires in {} days", cert.days_until_expiry());
 //! ```
 
-use std::net::{IpAddr, TcpStream, ToSocketAddrs};
-use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
+use std::net::IpAddr;
+
 use thiserror::Error;
-use x509_parser::objects::{oid2sn, oid_registry};
-use x509_parser::pem::Pem;
-use x509_parser::prelude::*;
+
+mod certificate;
+mod downloader;
+mod host;
+
+pub use certificate::{Certificate, Validity};
+pub use downloader::{CertificateChain, Downloader, FetchReport, SslCertificate};
 
 /// Errors that can occur while fetching or parsing a certificate.
 #[derive(Debug, Error)]
-pub enum SslCertificateError {
+pub enum Error {
     /// The host name is not a valid DNS name or IP address for TLS (SNI).
     #[error("invalid host name {0:?}: {1}")]
     InvalidHost(String, String),
@@ -71,771 +73,47 @@ pub enum SslCertificateError {
     /// A plain I/O error.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
-}
-
-/// OIDs of signature algorithms that use SHA-1.
-const SHA1_SIGNATURE_OIDS: [&str; 3] = [
-    "1.2.840.113549.1.1.5", // sha1WithRSAEncryption
-    "1.2.840.10045.4.1",    // ecdsa-with-SHA1
-    "1.2.840.10040.4.3",    // dsa-with-sha1
-];
-
-/// OID of the Certificate Transparency pre-certificate poison extension.
-const CT_POISON_OID: &str = "1.3.6.1.4.1.11129.2.4.3";
-
-/// A parsed X.509 certificate (the leaf of a TLS handshake, or any DER
-/// certificate via [`Certificate::from_der`]).
-#[derive(Debug, Clone)]
-pub struct Certificate {
-    /// DER-encoded certificate bytes.
-    der: Vec<u8>,
-    /// Subject distinguished name, e.g. `CN=example.com`.
-    pub subject: String,
-    /// Issuer distinguished name.
-    pub issuer: String,
-    /// Not-before time (Unix timestamp).
-    pub not_before: i64,
-    /// Not-after time (Unix timestamp).
-    pub not_after: i64,
-    /// DNS names from the Subject Alternative Name extension.
-    pub dns_names: Vec<String>,
-    /// IP addresses from the Subject Alternative Name extension.
-    pub ip_addresses: Vec<String>,
-    /// Common name, if present.
-    pub common_name: Option<String>,
-    /// Issuer common name, if present.
-    pub issuer_common_name: Option<String>,
-    /// Issuer organization, if present.
-    pub organization: Option<String>,
-    /// Subject organization, if present.
-    pub subject_organization: Option<String>,
-    /// Decimal serial number.
-    pub serial_number: String,
-    /// Signature algorithm name (e.g. `sha256WithRSAEncryption`), or the
-    /// dotted OID when the algorithm is unknown.
-    pub signature_algorithm: String,
-    /// Public key algorithm name (e.g. `rsaEncryption`), or `Unknown`.
-    pub public_key_algorithm: String,
-    /// Public key size in bits, when it could be determined.
-    pub public_key_size: Option<usize>,
-    /// Lowercase, unseparated SHA-1 fingerprint of the DER bytes.
-    pub sha1_fingerprint: String,
-    /// Lowercase, unseparated SHA-256 fingerprint of the DER bytes.
-    pub sha256_fingerprint: String,
-    /// `true` when the certificate carries the CT pre-certificate poison
-    /// extension.
-    pub is_pre_certificate: bool,
-    /// `true` when the basic constraints mark this certificate as a CA.
-    pub is_ca: bool,
-    /// Dotted OID of the signature algorithm, kept so [`Certificate::uses_sha1`]
-    /// does not have to map the algorithm name back to an OID.
-    signature_algorithm_oid: String,
-}
-
-impl Certificate {
-    /// Parse a certificate from DER bytes. Trailing data after the
-    /// certificate is rejected.
-    pub fn from_der(der: &[u8]) -> Result<Self, SslCertificateError> {
-        let (rest, cert) = X509Certificate::from_der(der)
-            .map_err(|e| SslCertificateError::InvalidCertificate(e.to_string()))?;
-        if !rest.is_empty() {
-            return Err(SslCertificateError::InvalidCertificate(
-                "trailing data after certificate".to_string(),
-            ));
-        }
-        Self::from_parsed(&cert, der)
-    }
-
-    /// Parse the first certificate in PEM data. Leading text and other
-    /// PEM blocks (for example a private key) are skipped.
-    pub fn from_pem(pem: &[u8]) -> Result<Self, SslCertificateError> {
-        Self::all_from_pem(pem)?.into_iter().next().ok_or_else(|| {
-            SslCertificateError::InvalidCertificate("no certificate found in PEM data".to_string())
-        })
-    }
-
-    /// Parse the first certificate in a PEM string.
-    pub fn from_pem_str(pem: &str) -> Result<Self, SslCertificateError> {
-        Self::from_pem(pem.as_bytes())
-    }
-
-    /// Parse every certificate in PEM data, in order.
-    pub fn all_from_pem(pem: &[u8]) -> Result<Vec<Self>, SslCertificateError> {
-        let mut certs = Vec::new();
-        for block in Pem::iter_from_buffer(pem) {
-            let block = block.map_err(|e| SslCertificateError::InvalidPem(e.to_string()))?;
-            if block.label == "CERTIFICATE" {
-                certs.push(Self::from_der(&block.contents)?);
-            }
-        }
-        Ok(certs)
-    }
-
-    /// Load a certificate from a file. PEM files (starting with
-    /// `-----BEGIN`) and raw DER files are both accepted; for PEM files
-    /// the first certificate is used.
-    pub fn from_file(path: &Path) -> Result<Self, SslCertificateError> {
-        let bytes = std::fs::read(path).map_err(|e| SslCertificateError::CannotReadFile {
-            path: path.to_string_lossy().into_owned(),
-            source: e,
-        })?;
-        let trimmed = bytes
-            .iter()
-            .position(|b| !b.is_ascii_whitespace())
-            .map(|i| &bytes[i..])
-            .unwrap_or(&bytes[..]);
-        if trimmed.starts_with(b"-----BEGIN") {
-            Self::from_pem(&bytes)
-        } else {
-            Self::from_der(&bytes)
-        }
-    }
-
-    fn from_parsed(cert: &X509Certificate<'_>, der: &[u8]) -> Result<Self, SslCertificateError> {
-        let validity = cert.validity();
-        let mut dns_names = Vec::new();
-        let mut ip_addresses = Vec::new();
-        if let Ok(Some(san)) = cert.subject_alternative_name() {
-            for name in san.value.general_names.iter() {
-                match name {
-                    GeneralName::DNSName(dns) => dns_names.push(dns.to_string()),
-                    GeneralName::IPAddress(bytes) => {
-                        if bytes.len() == 4 {
-                            ip_addresses.push(
-                                IpAddr::from([bytes[0], bytes[1], bytes[2], bytes[3]]).to_string(),
-                            );
-                        } else if bytes.len() == 16 {
-                            let mut octets = [0u8; 16];
-                            octets.copy_from_slice(bytes);
-                            ip_addresses.push(IpAddr::from(octets).to_string());
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        let common_name = cert
-            .subject()
-            .iter_common_name()
-            .next()
-            .and_then(|cn| cn.as_str().ok())
-            .map(|s| s.to_string())
-            .or_else(|| {
-                cert.subject()
-                    .iter_common_name()
-                    .next()
-                    .map(|cn| String::from_utf8_lossy(cn.as_slice()).into_owned())
-            });
-        let issuer_common_name = cert
-            .issuer()
-            .iter_common_name()
-            .next()
-            .and_then(|cn| cn.as_str().ok())
-            .map(|s| s.to_string());
-        let organization = cert
-            .issuer()
-            .iter_organization()
-            .next()
-            .and_then(|o| o.as_str().ok())
-            .map(|s| s.to_string());
-        let subject_organization = cert
-            .subject()
-            .iter_organization()
-            .next()
-            .and_then(|o| o.as_str().ok())
-            .map(|s| s.to_string());
-        let tbs = &cert.tbs_certificate;
-        let signature_algorithm_oid = tbs.signature.algorithm.to_string();
-        let signature_algorithm = oid2sn(&tbs.signature.algorithm, oid_registry())
-            .map(|s| s.to_string())
-            .unwrap_or_else(|_| signature_algorithm_oid.clone());
-        let public_key_algorithm = oid2sn(&tbs.subject_pki.algorithm.algorithm, oid_registry())
-            .map(|s| s.to_string())
-            .unwrap_or_else(|_| "Unknown".to_string());
-        let public_key_size = tbs
-            .subject_pki
-            .parsed()
-            .map(|key| key.key_size())
-            .ok()
-            .filter(|size| *size > 0);
-        let is_pre_certificate = cert
-            .iter_extensions()
-            .any(|ext| ext.oid.to_string() == CT_POISON_OID);
-        let sha1_fingerprint = hex_digest::<sha1::Sha1>(der);
-        let sha256_fingerprint = hex_digest::<sha2::Sha256>(der);
-        Ok(Self {
-            der: der.to_vec(),
-            subject: cert.subject().to_string(),
-            issuer: cert.issuer().to_string(),
-            not_before: validity.not_before.timestamp(),
-            not_after: validity.not_after.timestamp(),
-            dns_names,
-            ip_addresses,
-            common_name,
-            issuer_common_name,
-            organization,
-            subject_organization,
-            serial_number: tbs.serial.to_string(),
-            signature_algorithm,
-            public_key_algorithm,
-            public_key_size,
-            sha1_fingerprint,
-            sha256_fingerprint,
-            is_pre_certificate,
-            is_ca: cert.is_ca(),
-            signature_algorithm_oid,
-        })
-    }
-
-    /// The raw DER bytes of the certificate.
-    pub fn der(&self) -> &[u8] {
-        &self.der
-    }
-
-    /// The certificate in PEM format.
-    pub fn to_pem(&self) -> String {
-        use base64::Engine as _;
-        let encoded = base64::engine::general_purpose::STANDARD.encode(&self.der);
-        let mut out = String::from("-----BEGIN CERTIFICATE-----\n");
-        for chunk in encoded.as_bytes().chunks(64) {
-            out.push_str(std::str::from_utf8(chunk).unwrap_or(""));
-            out.push('\n');
-        }
-        out.push_str("-----END CERTIFICATE-----\n");
-        out
-    }
-
-    /// The certificate's fields as a JSON object. The shape is
-    /// Rust-native: timestamps are Unix seconds and the DER bytes are
-    /// not included.
-    pub fn to_json(&self) -> String {
-        serde_json::json!({
-            "subject": self.subject,
-            "issuer": self.issuer,
-            "common_name": self.common_name,
-            "issuer_common_name": self.issuer_common_name,
-            "organization": self.organization,
-            "subject_organization": self.subject_organization,
-            "serial_number": self.serial_number,
-            "signature_algorithm": self.signature_algorithm,
-            "public_key_algorithm": self.public_key_algorithm,
-            "public_key_size": self.public_key_size,
-            "not_before": self.not_before,
-            "not_after": self.not_after,
-            "dns_names": self.dns_names,
-            "ip_addresses": self.ip_addresses,
-            "domain": self.domain(),
-            "additional_domains": self.additional_domains(),
-            "sha1_fingerprint": self.sha1_fingerprint,
-            "sha256_fingerprint": self.sha256_fingerprint,
-            "is_valid": self.is_valid(),
-            "is_expired": self.is_expired(),
-            "is_self_signed": self.is_self_signed(),
-            "uses_sha1": self.uses_sha1(),
-            "is_ca": self.is_ca,
-            "is_pre_certificate": self.is_pre_certificate,
-            "days_until_expiry": self.days_until_expiry(),
-            "lifespan_in_days": self.lifespan_in_days(),
-        })
-        .to_string()
-    }
-
-    /// Current Unix timestamp.
-    fn now() -> i64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0)
-    }
-
-    /// `true` when the current time is inside the validity window.
-    pub fn is_valid(&self) -> bool {
-        let now = Self::now();
-        now >= self.not_before && now <= self.not_after
-    }
-
-    /// `true` when the current time is inside the validity window and
-    /// the certificate covers `domain`.
-    pub fn is_valid_for(&self, domain: &str) -> bool {
-        self.is_valid() && self.matches_domain(domain)
-    }
-
-    /// `true` when the certificate has expired.
-    pub fn is_expired(&self) -> bool {
-        Self::now() > self.not_after
-    }
-
-    /// Whole days until expiry (negative when expired; the division
-    /// truncates toward zero, so a certificate that expired less than
-    /// a day ago reports 0).
-    pub fn days_until_expiry(&self) -> i64 {
-        (self.not_after - Self::now()) / 86_400
-    }
-
-    /// Whole days between the start and the end of validity.
-    pub fn lifespan_in_days(&self) -> i64 {
-        (self.not_after - self.not_before) / 86_400
-    }
-
-    /// `true` when issuer and subject are the same distinguished name.
-    /// This is a heuristic, the same one the upstream PHP package uses;
-    /// it is not a cryptographic self-signature check.
-    pub fn is_self_signed(&self) -> bool {
-        self.issuer == self.subject
-    }
-
-    /// `true` when the signature algorithm uses SHA-1.
-    pub fn uses_sha1(&self) -> bool {
-        SHA1_SIGNATURE_OIDS.contains(&self.signature_algorithm_oid.as_str())
-    }
-
-    /// The primary domain: the first SAN DNS name, or the common name
-    /// when there are no SAN DNS names.
-    pub fn domain(&self) -> Option<String> {
-        self.dns_names
-            .first()
-            .cloned()
-            .or_else(|| self.common_name.clone())
-    }
-
-    /// Every domain the certificate covers: the SAN DNS names plus the
-    /// common name when it is not already listed.
-    pub fn domain_names(&self) -> Vec<String> {
-        let mut names = self.dns_names.clone();
-        if let Some(cn) = &self.common_name {
-            if !names.contains(cn) {
-                names.push(cn.clone());
-            }
-        }
-        names
-    }
-
-    /// The covered domains other than the primary domain.
-    pub fn additional_domains(&self) -> Vec<String> {
-        let primary = self.domain();
-        self.domain_names()
-            .into_iter()
-            .filter(|name| Some(name) != primary.as_ref())
-            .collect()
-    }
-
-    /// Does the certificate cover `domain`? Checks the SAN DNS names
-    /// (with `*.example.com` wildcard support) and falls back to the
-    /// common name. A trailing dot and letter case are ignored.
-    pub fn matches_domain(&self, domain: &str) -> bool {
-        let domain = normalize_domain(domain);
-        if domain.is_empty() {
-            return false;
-        }
-        for name in self.domain_names() {
-            if dns_matches(&normalize_domain(&name), &domain) {
-                return true;
-            }
-        }
-        false
-    }
-
-    /// Does the certificate cover the host of `url`? Accepts a full URL
-    /// (`https://example.com:8443/path`), a bare host, or an IP address.
-    /// This is a metadata query against the SANs, not TLS name
-    /// verification. Malformed URLs return `false`.
-    pub fn applies_to_url(&self, url: &str) -> bool {
-        let Ok((host, _)) = parse_host_port(url) else {
-            return false;
-        };
-        if let Ok(ip) = host.parse::<IpAddr>() {
-            return self.ip_addresses.iter().any(|listed| {
-                listed
-                    .parse::<IpAddr>()
-                    .map(|addr| addr == ip)
-                    .unwrap_or(false)
-            });
-        }
-        self.matches_domain(&host)
-    }
-}
-
-fn hex_digest<D: sha1::Digest>(data: &[u8]) -> String {
-    let mut hasher = D::new();
-    hasher.update(data);
-    let digest = hasher.finalize();
-    let mut out = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        out.push_str(&format!("{byte:02x}"));
-    }
-    out
-}
-
-fn normalize_domain(domain: &str) -> String {
-    domain.trim().trim_end_matches('.').to_ascii_lowercase()
-}
-
-fn dns_matches(pattern: &str, domain: &str) -> bool {
-    if pattern == domain {
-        return true;
-    }
-    if let Some(suffix) = pattern.strip_prefix("*.") {
-        if let Some((_, rest)) = domain.split_once('.') {
-            return rest == suffix;
-        }
-    }
-    false
-}
-
-/// Split a URL, bare host, or `host:port` string into `(host, port)`.
-/// The scheme (when present) is ignored; only the host and port matter.
-/// The default port is 443. IPv6 addresses must be bracketed
-/// (`https://[::1]:8443/`); a bare `::1` is not a valid input.
-fn parse_host_port(input: &str) -> Result<(String, u16), SslCertificateError> {
-    let invalid = |why: &str| SslCertificateError::InvalidUrl(input.to_string(), why.to_string());
-    let input = input.trim();
-    if input.is_empty() {
-        return Err(invalid("empty URL"));
-    }
-    let after_scheme = match input.split_once("://") {
-        Some((_, rest)) => rest,
-        None => input,
-    };
-    let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
-    // Strip userinfo if present.
-    let authority = authority.rsplit('@').next().unwrap_or(authority);
-    if authority.is_empty() {
-        return Err(invalid("missing host"));
-    }
-    if let Some(bracketed) = authority.strip_prefix('[') {
-        let (host, rest) = bracketed
-            .split_once(']')
-            .ok_or_else(|| invalid("unclosed IPv6 bracket"))?;
-        if host.is_empty() {
-            return Err(invalid("missing host"));
-        }
-        if rest.is_empty() {
-            return Ok((host.to_string(), 443));
-        }
-        let port = rest
-            .strip_prefix(':')
-            .ok_or_else(|| invalid("unexpected characters after IPv6 address"))?;
-        let port = port.parse::<u16>().map_err(|_| invalid("invalid port"))?;
-        return Ok((host.to_string(), port));
-    }
-    match authority.rsplit_once(':') {
-        Some((host, port_str)) if !host.is_empty() => {
-            if port_str.is_empty() {
-                return Err(invalid("missing port after colon"));
-            }
-            let port = port_str
-                .parse::<u16>()
-                .map_err(|_| invalid("invalid port"))?;
-            Ok((host.to_string(), port))
-        }
-        _ => Ok((authority.to_string(), 443)),
-    }
-}
-
-/// A verifier that accepts any certificate. Used only when a
-/// [`Downloader`] is built with `verify(false)`. This is insecure by
-/// design: it exists so callers can inspect expired or self-signed
-/// certificates, exactly like the upstream `$verifyCertificate = false`
-/// option. Never use it to decide whether a connection is trustworthy.
-#[derive(Debug)]
-struct AcceptAllVerifier {
-    schemes: Vec<rustls::SignatureScheme>,
-}
-
-impl rustls::client::danger::ServerCertVerifier for AcceptAllVerifier {
-    fn verify_server_cert(
-        &self,
-        _end_entity: &rustls::pki_types::CertificateDer<'_>,
-        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
-        _server_name: &rustls::pki_types::ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: rustls::pki_types::UnixTime,
-    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-        Ok(rustls::client::danger::ServerCertVerified::assertion())
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        _message: &[u8],
-        _cert: &rustls::pki_types::CertificateDer<'_>,
-        _dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        _message: &[u8],
-        _cert: &rustls::pki_types::CertificateDer<'_>,
-        _dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        self.schemes.clone()
-    }
-}
-
-/// Configurable certificate downloader. Build one with
-/// [`SslCertificate::download`] or [`Downloader::new`], tune it, then
-/// fetch with `for_host`, `for_url`, or `chain_for_host`.
-#[derive(Debug, Clone)]
-pub struct Downloader {
-    timeout: Duration,
-    verify: bool,
-    ca_pem: Option<Vec<u8>>,
-}
-
-impl Default for Downloader {
-    fn default() -> Self {
-        Self {
-            timeout: Duration::from_secs(10),
-            verify: true,
-            ca_pem: None,
-        }
-    }
-}
-
-impl Downloader {
-    /// A downloader with the defaults: 10 s timeout, verification on,
-    /// the Mozilla roots shipped in `webpki-roots`.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// How long a connect, read, or write may take. Values under 1 ms
-    /// are clamped to 1 ms, because a zero timeout cannot connect.
-    pub fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout.max(Duration::from_millis(1));
-        self
-    }
-
-    /// When `false`, the TLS handshake accepts any certificate,
-    /// including expired and self-signed ones, so the certificate can
-    /// still be inspected. The default is `true`. Turning verification
-    /// off does not make the connection trustworthy; it only lets you
-    /// read the certificate the server sent.
-    pub fn verify(mut self, verify: bool) -> Self {
-        self.verify = verify;
-        self
-    }
-
-    /// Trust these PEM-encoded CA certificates instead of the Mozilla
-    /// roots. Useful for private CAs and internal hosts. Returns an
-    /// error at fetch time when the bundle holds no certificates.
-    /// Has no effect when verification is off (`verify(false)`).
-    pub fn with_ca_pem(mut self, pem: &[u8]) -> Self {
-        self.ca_pem = Some(pem.to_vec());
-        self
-    }
-
-    fn provider() -> Arc<rustls::crypto::CryptoProvider> {
-        // Pin the crypto provider explicitly: the workspace may compile
-        // rustls with both aws-lc-rs and ring (feature unification across
-        // crates), in which case CryptoProvider::get_default() panics
-        // because it cannot pick one. Using builder_with_provider avoids
-        // the process-global default entirely.
-        Arc::new(rustls::crypto::aws_lc_rs::default_provider())
-    }
-
-    fn build_config(&self) -> Result<rustls::ClientConfig, SslCertificateError> {
-        let provider = Self::provider();
-        let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
-            .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
-            .expect("TLS 1.2/1.3 are always available");
-        if self.verify {
-            let mut roots = rustls::RootCertStore::empty();
-            match &self.ca_pem {
-                Some(pem) => {
-                    let mut found = 0;
-                    for block in Pem::iter_from_buffer(pem.as_slice()) {
-                        let block =
-                            block.map_err(|e| SslCertificateError::InvalidPem(e.to_string()))?;
-                        if block.label == "CERTIFICATE" {
-                            roots
-                                .add(rustls::pki_types::CertificateDer::from(block.contents))
-                                .map_err(|e| {
-                                    SslCertificateError::InvalidCertificate(e.to_string())
-                                })?;
-                            found += 1;
-                        }
-                    }
-                    if found == 0 {
-                        return Err(SslCertificateError::InvalidPem(
-                            "no certificates found in CA bundle".to_string(),
-                        ));
-                    }
-                }
-                None => {
-                    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-                }
-            }
-            Ok(builder.with_root_certificates(roots).with_no_client_auth())
-        } else {
-            let verifier = AcceptAllVerifier {
-                schemes: provider
-                    .signature_verification_algorithms
-                    .supported_schemes(),
-            };
-            Ok(builder
-                .dangerous()
-                .with_custom_certificate_verifier(Arc::new(verifier))
-                .with_no_client_auth())
-        }
-    }
-
-    fn connect(
-        &self,
-        host: &str,
+    /// The host resolved to a non-public address and the downloader was
+    /// not told to allow private addresses. This is the SSRF guard:
+    /// a caller-supplied host must not reach loopback, LAN, or cloud
+    /// metadata addresses by default.
+    #[error("refusing to connect to non-public address {addr} for host {host:?}; call allow_private_addresses(true) to permit it")]
+    BlockedAddress {
+        /// The requested host.
+        host: String,
+        /// The resolved non-public address.
+        addr: IpAddr,
+    },
+    /// The whole fetch (DNS, connect, and handshake) exceeded the
+    /// configured timeout.
+    #[error("fetching the certificate for {host}:{port} timed out")]
+    Timeout {
+        /// The host.
+        host: String,
+        /// The port.
         port: u16,
-    ) -> Result<rustls::StreamOwned<rustls::ClientConnection, TcpStream>, SslCertificateError> {
-        let host = host.trim().trim_end_matches('.');
-        let config = self.build_config()?;
-        let server_name = rustls::pki_types::ServerName::try_from(host.to_string())
-            .map_err(|e| SslCertificateError::InvalidHost(host.to_string(), e.to_string()))?;
-        let mut conn = rustls::ClientConnection::new(Arc::new(config), server_name)
-            .map_err(|e| SslCertificateError::HandshakeFailed(host.to_string(), e.to_string()))?;
-        let addrs: Vec<std::net::SocketAddr> = (host, port)
-            .to_socket_addrs()
-            .map_err(|e| SslCertificateError::ConnectionFailed {
-                host: host.to_string(),
-                port,
-                source: e,
-            })?
-            .collect();
-        if addrs.is_empty() {
-            return Err(SslCertificateError::ConnectionFailed {
-                host: host.to_string(),
-                port,
-                source: std::io::Error::new(std::io::ErrorKind::NotFound, "host did not resolve"),
-            });
-        }
-        let mut last_err: Option<std::io::Error> = None;
-        let mut sock = None;
-        for addr in addrs {
-            match TcpStream::connect_timeout(&addr, self.timeout) {
-                Ok(s) => {
-                    sock = Some(s);
-                    break;
-                }
-                Err(e) => last_err = Some(e),
-            }
-        }
-        let mut sock = sock.ok_or_else(|| SslCertificateError::ConnectionFailed {
-            host: host.to_string(),
-            port,
-            source: last_err.unwrap_or_else(|| std::io::Error::other("connect failed")),
-        })?;
-        sock.set_read_timeout(Some(self.timeout)).ok();
-        sock.set_write_timeout(Some(self.timeout)).ok();
-        // Complete the handshake; the TLS alert on failure is surfaced
-        // as an I/O error, which we translate.
-        conn.complete_io(&mut sock)
-            .map_err(|e| SslCertificateError::HandshakeFailed(host.to_string(), e.to_string()))?;
-        Ok(rustls::StreamOwned::new(conn, sock))
-    }
-
-    fn fetch_chain(&self, host: &str, port: u16) -> Result<Vec<Certificate>, SslCertificateError> {
-        let mut stream = self.connect(host, port)?;
-        let certs = stream
-            .conn
-            .peer_certificates()
-            .ok_or(SslCertificateError::NoCertificates)?;
-        if certs.is_empty() {
-            return Err(SslCertificateError::NoCertificates);
-        }
-        let mut out = Vec::with_capacity(certs.len());
-        for cert in certs {
-            out.push(Certificate::from_der(cert.as_ref())?);
-        }
-        // Best-effort clean shutdown; ignore errors.
-        stream.conn.send_close_notify();
-        Ok(out)
-    }
-
-    /// Fetch and parse the leaf certificate for `host` (port 443).
-    pub fn for_host(&self, host: &str) -> Result<Certificate, SslCertificateError> {
-        self.for_host_port(host, 443)
-    }
-
-    /// Fetch and parse the leaf certificate for `host` on `port`.
-    pub fn for_host_port(&self, host: &str, port: u16) -> Result<Certificate, SslCertificateError> {
-        self.chain_for_host_port(host, port)?
-            .into_iter()
-            .next()
-            .ok_or(SslCertificateError::NoCertificates)
-    }
-
-    /// Fetch and parse the leaf certificate for the host in `url`
-    /// (default port 443, or the port in the URL).
-    pub fn for_url(&self, url: &str) -> Result<Certificate, SslCertificateError> {
-        let (host, port) = parse_host_port(url)?;
-        self.for_host_port(&host, port)
-    }
-
-    /// Fetch the full certificate chain presented by `host` (port 443),
-    /// leaf first, in the order the server sent it.
-    pub fn chain_for_host(&self, host: &str) -> Result<Vec<Certificate>, SslCertificateError> {
-        self.chain_for_host_port(host, 443)
-    }
-
-    /// Fetch the full certificate chain presented by `host` on `port`,
-    /// leaf first, in the order the server sent it.
-    pub fn chain_for_host_port(
-        &self,
-        host: &str,
-        port: u16,
-    ) -> Result<Vec<Certificate>, SslCertificateError> {
-        self.fetch_chain(host, port)
-    }
+    },
+    /// Certificate or PEM input larger than [`MAX_CERTIFICATE_BYTES`].
+    #[error("certificate input exceeds the {limit} byte size limit")]
+    TooLarge {
+        /// The byte limit that was exceeded.
+        limit: usize,
+    },
 }
 
-/// Fetch the leaf certificate presented by `host` on port 443.
-pub struct SslCertificate;
+/// The pre-0.2 name of [`Error`].
+#[deprecated(since = "0.2.0", note = "use Error")]
+pub type SslCertificateError = Error;
 
-impl SslCertificate {
-    /// Start a configurable download (timeout, verification, custom CA).
-    pub fn download() -> Downloader {
-        Downloader::new()
-    }
-
-    /// Fetch and parse the certificate for `host` (port 443), verifying
-    /// the chain and host name against the Mozilla roots.
-    pub fn for_host(host: &str) -> Result<Certificate, SslCertificateError> {
-        Downloader::new().for_host(host)
-    }
-
-    /// Fetch and parse the certificate for `host` on `port`.
-    pub fn for_host_port(host: &str, port: u16) -> Result<Certificate, SslCertificateError> {
-        Downloader::new().for_host_port(host, port)
-    }
-
-    /// Fetch and parse the certificate for the host in `url`
-    /// (default port 443, or the port in the URL).
-    pub fn for_url(url: &str) -> Result<Certificate, SslCertificateError> {
-        Downloader::new().for_url(url)
-    }
-
-    /// Fetch the full certificate chain presented by `host` (port 443),
-    /// leaf first.
-    pub fn download_chain(host: &str) -> Result<Vec<Certificate>, SslCertificateError> {
-        Downloader::new().chain_for_host(host)
-    }
-
-    /// Fetch the full certificate chain presented by `host` on `port`,
-    /// leaf first.
-    pub fn download_chain_port(
-        host: &str,
-        port: u16,
-    ) -> Result<Vec<Certificate>, SslCertificateError> {
-        Downloader::new().chain_for_host_port(host, port)
-    }
-}
+/// Largest certificate, PEM bundle, or certificate file this crate reads
+/// in one go. Real certificates are a few KiB; the cap keeps a hostile
+/// file or bundle from being buffered without bound.
+pub const MAX_CERTIFICATE_BYTES: usize = 1_048_576;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host::parse_host_port;
     use std::process::Command;
 
     /// Generate a self-signed cert with the openssl CLI and return its
@@ -1037,11 +315,11 @@ mod tests {
     fn invalid_der_is_an_error() {
         assert!(matches!(
             Certificate::from_der(b"not a certificate").unwrap_err(),
-            SslCertificateError::InvalidCertificate(_)
+            Error::InvalidCertificate(_)
         ));
         assert!(matches!(
             Certificate::from_der(b"").unwrap_err(),
-            SslCertificateError::InvalidCertificate(_)
+            Error::InvalidCertificate(_)
         ));
     }
 
@@ -1053,7 +331,7 @@ mod tests {
         der.extend_from_slice(b"trailing garbage");
         assert!(matches!(
             Certificate::from_der(&der).unwrap_err(),
-            SslCertificateError::InvalidCertificate(_)
+            Error::InvalidCertificate(_)
         ));
     }
 
@@ -1064,11 +342,11 @@ mod tests {
                 b"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"
             )
             .unwrap_err(),
-            SslCertificateError::InvalidCertificate(_)
+            Error::InvalidCertificate(_)
         ));
         assert!(matches!(
             Certificate::from_pem(b"not pem at all").unwrap_err(),
-            SslCertificateError::InvalidCertificate(_)
+            Error::InvalidCertificate(_)
         ));
     }
 
@@ -1091,11 +369,11 @@ mod tests {
         // An empty host cannot be a TLS server name.
         assert!(matches!(
             SslCertificate::for_host("").unwrap_err(),
-            SslCertificateError::InvalidHost(..)
+            Error::InvalidHost(..)
         ));
         assert!(matches!(
             SslCertificate::for_host("not a host!!!").unwrap_err(),
-            SslCertificateError::InvalidHost(..)
+            Error::InvalidHost(..)
         ));
     }
 
@@ -1103,25 +381,34 @@ mod tests {
     fn invalid_url_is_an_error() {
         assert!(matches!(
             SslCertificate::for_url("").unwrap_err(),
-            SslCertificateError::InvalidUrl(..)
+            Error::InvalidUrl(..)
         ));
         assert!(matches!(
             SslCertificate::for_url("https://").unwrap_err(),
-            SslCertificateError::InvalidUrl(..)
+            Error::InvalidUrl(..)
         ));
         assert!(matches!(
             SslCertificate::for_url("https://example.com:notaport/").unwrap_err(),
-            SslCertificateError::InvalidUrl(..)
+            Error::InvalidUrl(..)
         ));
     }
 
     #[test]
     fn unreachable_host_reports_connection_failed() {
-        // 127.0.0.1:1 refuses connections.
+        // Loopback is blocked by default (SSRF guard)...
         let err = SslCertificate::for_host_port("127.0.0.1", 1).unwrap_err();
-        assert!(matches!(err, SslCertificateError::ConnectionFailed { .. }));
+        assert!(matches!(err, Error::BlockedAddress { .. }));
+        // ...and refused as a connection failure when explicitly allowed.
+        let err = Downloader::new()
+            .allow_private_addresses(true)
+            .for_host_port("127.0.0.1", 1)
+            .unwrap_err();
+        assert!(matches!(err, Error::ConnectionFailed { .. }));
         let err = SslCertificate::for_host_port("127.0.0.1", 0).unwrap_err();
-        assert!(matches!(err, SslCertificateError::ConnectionFailed { .. }));
+        assert!(matches!(
+            err,
+            Error::InvalidUrl(..) | Error::InvalidHost(..)
+        ));
     }
 
     #[test]

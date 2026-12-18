@@ -90,8 +90,48 @@ pub struct Policy {
 }
 
 impl Policy {
+    /// The policy for a preset name, or an error for an unknown name.
+    /// Prefer this where the name comes from configuration: a typo
+    /// such as `monitor-only` must not silently enable notifications.
+    pub fn try_from_preset(preset: &str) -> Result<Self, String> {
+        match preset {
+            "default" => Ok(Policy::default()),
+            "monitor_only" => Ok(Policy::monitor_only()),
+            "none" => Ok(Policy::none()),
+            other => Err(format!(
+                "unknown suspicious-login preset {other:?} (expected default, monitor_only, or none)"
+            )),
+        }
+    }
+
+    /// Add a check to this policy.
+    pub fn with_check(mut self, check: Arc<dyn Check>) -> Self {
+        self.checks.push(check);
+        self
+    }
+
+    /// Replace the medium-risk actions.
+    pub fn on_medium(mut self, actions: Vec<Action>) -> Self {
+        self.on_medium = actions;
+        self
+    }
+
+    /// Replace the high-risk actions.
+    pub fn on_high(mut self, actions: Vec<Action>) -> Self {
+        self.on_high = actions;
+        self
+    }
+
+    /// Set both thresholds.
+    pub fn thresholds(mut self, medium: u32, high: u32) -> Self {
+        self.medium_threshold = medium;
+        self.high_threshold = high;
+        self
+    }
+
     /// The policy for a preset name: `default`, `monitor_only`, or
-    /// `none`. Anything else falls back to `default`.
+    /// `none`. Anything else falls back to `default`; use
+    /// [`Policy::try_from_preset`] to reject typos instead.
     pub fn from_preset(preset: &str) -> Self {
         match preset {
             "monitor_only" => Policy::monitor_only(),
@@ -156,9 +196,19 @@ impl Policy {
         }
     }
 
-    /// Check the policy makes sense: the medium threshold must stay
-    /// below the high threshold. Medium may be zero.
+    /// Check the policy makes sense: thresholds ordered, and medium
+    /// at least 1 (medium at 0 would run medium actions, including
+    /// warning mail, on every login).
     pub fn validate(&self) -> Result<(), String> {
+        if self.medium_threshold == 0 {
+            return Err("medium threshold must be at least 1".to_string());
+        }
+        if self.high_threshold > 100 {
+            return Err(format!(
+                "high threshold ({}) must not exceed 100, the maximum score",
+                self.high_threshold
+            ));
+        }
         if self.medium_threshold >= self.high_threshold {
             return Err(format!(
                 "medium threshold ({}) must be below high threshold ({})",
@@ -180,10 +230,11 @@ impl Policy {
                 reasons.push(reason);
             }
         }
+        // Saturating: a custom check returning a huge score must not
+        // overflow the total.
         let score: u32 = reasons
             .iter()
-            .map(|reason| reason.score)
-            .sum::<u32>()
+            .fold(0u32, |total, reason| total.saturating_add(reason.score))
             .min(100);
         let level = if score >= self.high_threshold {
             RiskLevel::High
@@ -343,7 +394,7 @@ mod tests {
             high_threshold: 1,
             ..policy
         };
-        assert!(policy.validate().is_ok());
+        assert!(policy.validate().is_err());
     }
 
     #[test]

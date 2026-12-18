@@ -1,3 +1,7 @@
+//! These tests exercise the package routes and the Facebook driver,
+//! so they compile only in a build that enables both (the default).
+#![cfg(all(feature = "routes", feature = "facebook"))]
+
 //! Red-team tests: attacks against the login flow. Each test is an
 //! attack that must fail, run against the real state/PKCE path (dummy
 //! credentials + the HTTP fake), not the social fake.

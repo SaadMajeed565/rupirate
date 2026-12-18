@@ -28,6 +28,57 @@ impl Reason {
     }
 }
 
+/// Strip control characters (including newlines and terminal escapes)
+/// and bound a caller/attacker-influenced string before it lands in a
+/// mail body, a console table, or a stored reason, where a newline
+/// could forge extra lines.
+pub fn sanitize_text(value: &str, max_chars: usize) -> String {
+    value
+        .chars()
+        .map(|c| {
+            // Controls, plus bidi/format overrides that can visually
+            // reorder a mail or console line.
+            if c.is_control()
+                || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+            {
+                ' '
+            } else {
+                c
+            }
+        })
+        .take(max_chars)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// Whether an address is a plausible single mailbox, safe to hand to
+/// the mailer: one `@`, no whitespace or controls (header injection),
+/// non-empty local and domain parts, and a dot in the domain.
+pub fn is_valid_email(value: &str) -> bool {
+    let value = value.trim();
+    if value.len() > 254 || value.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return false;
+    }
+    let Some((local, domain)) = value.split_once('@') else {
+        return false;
+    };
+    !local.is_empty()
+        && local.len() <= 64
+        && !local.contains("..")
+        && !domain.contains('@')
+        && domain.contains('.')
+        && domain.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
+        && !local.starts_with('.')
+        && !local.ends_with('.')
+}
+
 /// One recorded login attempt.
 ///
 /// `observed_at` is Unix seconds. `risk_score` and `reasons` are set

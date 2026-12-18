@@ -19,7 +19,8 @@ with Spatie.
 - Geolocation and IP reputation as traits, so you wire your own
   backend or use the static table for tests.
 - A device cookie that marks a browser as known even when the user
-  agent changes.
+  agent changes, with an HMAC-signed form for routes without cookie
+  encryption.
 - Login helpers that check credentials through the guard, record the
   attempt, and log a blocked login out with a 403.
 - Events for recorded, detected, and blocked logins, and a queued
@@ -30,7 +31,7 @@ with Spatie.
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["suspicious_login"] }
+rupirate = { version = "0.4", features = ["suspicious_login"] }
 ```
 
 ```bash
@@ -43,7 +44,7 @@ Examples use the facade paths (`rupirate::suspicious_login::`). If you installed
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-suspicious-login = "0.2.1"
+rupirate-suspicious-login = "0.3.0"
 ```
 
 Register the provider:
@@ -84,7 +85,7 @@ if assessment.blocked {
 ```
 
 Or let the `attempt` helper do the credential check, the recording,
-and the logout-on-block for you. See DOCUMENTATION.md.
+and the logout-on-block for you. See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-suspicious-login/DOCUMENTATION.md) for the full guide.
 
 ## Configuration
 
@@ -103,13 +104,14 @@ and the logout-on-block for you. See DOCUMENTATION.md.
 | `impossible_travel_max_speed_kmh` | `SUSPICIOUS_LOGIN_IMPOSSIBLE_TRAVEL_MAX_SPEED_KMH` | `900` |
 | `impossible_travel_min_distance_km` | `SUSPICIOUS_LOGIN_IMPOSSIBLE_TRAVEL_MIN_DISTANCE_KM` | `300` |
 | `unusual_time_utc_offset_hours` | `SUSPICIOUS_LOGIN_UNUSUAL_TIME_UTC_OFFSET_HOURS` | `0` |
+| `notify_cooldown_minutes` | `SUSPICIOUS_LOGIN_NOTIFY_COOLDOWN_MINUTES` | `60` |
 
 ## Limitations
 
 - No geolocation or reputation backend ships in the crate. With the
   null defaults, country and travel checks never fire.
-- The device cookie only works on routes behind the web group's
-  `EncryptCookies`. Outside it, the cookie travels in the clear.
+- The unsigned device cookie only works on routes behind the web
+  group's `EncryptCookies`. Outside it, use the signed form.
 - A blocked login through the helpers returns 403, not the 422
   validation error upstream PHP returns.
 - The lightweight sync service keeps known logins in memory, so a

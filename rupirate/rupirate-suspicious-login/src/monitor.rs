@@ -129,6 +129,31 @@ pub struct SuspiciousLoginMonitor {
     reputation: Arc<dyn ReputationLookup>,
     policy: Policy,
     config: SuspiciousLoginConfig,
+    device_cookie_key: Option<Vec<u8>>,
+}
+
+/// Normalize a login identifier for storage and matching: trimmed, and
+/// lowercased when it looks like an email address, so failures typed
+/// as `USER@example.com` match the success recorded as
+/// `user@example.com` instead of evading the failed-attempts check.
+pub fn normalize_identifier(identifier: &str) -> String {
+    let trimmed = identifier.trim();
+    if trimmed.contains('@') {
+        trimmed.to_ascii_lowercase()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Bound caller-supplied JSON properties: anything whose serialized
+/// form exceeds 16 KiB is replaced by a marker, so one login cannot
+/// bloat the attempts table.
+fn bound_properties(properties: Option<Value>) -> Option<Value> {
+    let properties = properties?;
+    match serde_json::to_string(&properties) {
+        Ok(text) if text.len() <= 16_384 => Some(properties),
+        _ => Some(serde_json::json!({ "truncated": true })),
+    }
 }
 
 impl SuspiciousLoginMonitor {
@@ -142,6 +167,7 @@ impl SuspiciousLoginMonitor {
             reputation: Arc::new(NullReputationLookup),
             policy: Policy::from_config(config),
             config: config.clone(),
+            device_cookie_key: None,
         }
     }
 
@@ -177,6 +203,20 @@ impl SuspiciousLoginMonitor {
         self
     }
 
+    /// Require HMAC-signed device cookies (see
+    /// `device_cookie::issue_signed`). With a key set, unsigned or
+    /// wrongly signed cookies count as no cookie, so the known-device
+    /// excuse cannot be forged when cookie encryption is unavailable.
+    pub fn with_device_cookie_key(mut self, key: impl Into<Vec<u8>>) -> Self {
+        let key = key.into();
+        assert!(
+            key.len() >= 16,
+            "device cookie key must be at least 16 bytes"
+        );
+        self.device_cookie_key = Some(key);
+        self
+    }
+
     /// The policy this monitor scores with.
     pub fn policy(&self) -> &Policy {
         &self.policy
@@ -192,28 +232,42 @@ impl SuspiciousLoginMonitor {
         context: &LoginContext,
         options: LoginOptions,
     ) -> laravel::Result<Assessment> {
+        let user_id_owned = bound_chars(user_id, MAX_IDENTIFIER_CHARS);
+        let user_id = user_id_owned.as_str();
         let identifier = bound_chars(
-            options.identifier.as_deref().unwrap_or(user_id),
+            &normalize_identifier(options.identifier.as_deref().unwrap_or(user_id)),
             MAX_IDENTIFIER_CHARS,
         );
         let email = options
             .email
             .as_deref()
-            .map(|email| bound_chars(email, MAX_IDENTIFIER_CHARS));
+            .map(|email| bound_chars(email.trim(), MAX_IDENTIFIER_CHARS))
+            .filter(|email| crate::attempt::is_valid_email(email));
         let properties = if options.properties.is_empty() && options.guard.is_none() {
             None
         } else {
             let mut map = options.properties.clone();
             if let Some(guard) = &options.guard {
-                map.insert("guard".to_string(), Value::String(guard.clone()));
+                map.insert("guard".to_string(), Value::String(bound_chars(guard, 64)));
             }
-            Some(Value::Object(map))
+            bound_properties(Some(Value::Object(map)))
         };
-        let device_cookie = context
-            .device_cookie
-            .as_deref()
-            .and_then(|cookie| DeviceCookie::recognize(cookie, user_id))
-            .is_some();
+        let device_cookie =
+            context
+                .device_cookie
+                .as_deref()
+                .is_some_and(|cookie| match &self.device_cookie_key {
+                    Some(key) => DeviceCookie::recognize_signed(key, cookie, user_id).is_some(),
+                    None => DeviceCookie::recognize(cookie, user_id).is_some(),
+                });
+        // A caller-built context can carry a future timestamp or an
+        // unbounded user agent through the public fields; clamp both
+        // before they poison history or storage.
+        let observed_at = context.at.min(SystemTime::now());
+        let user_agent = crate::suspicious_login::bound_user_agent(&context.user_agent);
+        // A caller-built context may carry an IPv4-mapped IPv6
+        // address; store and compare the canonical form.
+        let ip = crate::suspicious_login::canonical_ip(context.ip);
 
         // The `none` policy records without lookups, scoring, or
         // actions, and leaves score and level unset.
@@ -224,8 +278,8 @@ impl SuspiciousLoginMonitor {
                     user_id: Some(user_id.to_string()),
                     identifier,
                     email,
-                    ip: context.ip.to_string(),
-                    user_agent: context.user_agent.clone(),
+                    ip: ip.to_string(),
+                    user_agent: user_agent.clone(),
                     device: context.device(),
                     network: context.network(),
                     country_code: None,
@@ -238,7 +292,7 @@ impl SuspiciousLoginMonitor {
                     risk_score: None,
                     reasons: None,
                     properties,
-                    observed_at: context.at,
+                    observed_at,
                 })
                 .await?;
             laravel::event::dispatch(LoginAttemptRecorded {
@@ -259,21 +313,33 @@ impl SuspiciousLoginMonitor {
             user_id: Some(user_id.to_string()),
             identifier: identifier.clone(),
             email: email.clone(),
-            ip: context.ip.to_string(),
-            user_agent: context.user_agent.clone(),
+            ip: ip.to_string(),
+            user_agent: user_agent.clone(),
             device: context.device(),
             network: context.network(),
-            country_code: location.as_ref().and_then(|loc| loc.country_code.clone()),
-            city: location.as_ref().and_then(|loc| loc.city.clone()),
-            latitude: location.as_ref().and_then(|loc| loc.latitude),
-            longitude: location.as_ref().and_then(|loc| loc.longitude),
+            country_code: location
+                .as_ref()
+                .and_then(|loc| loc.country_code.as_ref())
+                .map(|code| bound_chars(&code.trim().to_ascii_uppercase(), 8)),
+            city: location
+                .as_ref()
+                .and_then(|loc| loc.city.as_ref())
+                .map(|city| bound_chars(city, 120)),
+            latitude: location
+                .as_ref()
+                .and_then(|loc| loc.latitude)
+                .filter(|lat| lat.is_finite() && (-90.0..=90.0).contains(lat)),
+            longitude: location
+                .as_ref()
+                .and_then(|loc| loc.longitude)
+                .filter(|lon| lon.is_finite() && (-180.0..=180.0).contains(lon)),
             success: true,
             blocked: false,
             device_cookie,
             risk_score: None,
             reasons: None,
             properties: properties.clone(),
-            observed_at: unix_seconds(context.at),
+            observed_at: unix_seconds(observed_at),
         };
         let check_ctx = CheckContext {
             attempt: &transient,
@@ -290,8 +356,8 @@ impl SuspiciousLoginMonitor {
                 user_id: Some(user_id.to_string()),
                 identifier,
                 email,
-                ip: context.ip.to_string(),
-                user_agent: context.user_agent.clone(),
+                ip: ip.to_string(),
+                user_agent: user_agent.clone(),
                 device: context.device(),
                 network: context.network(),
                 country_code: transient.country_code.clone(),
@@ -304,21 +370,30 @@ impl SuspiciousLoginMonitor {
                 risk_score: Some(i64::from(assessment.score)),
                 reasons: Some(assessment.reasons.clone()),
                 properties,
-                observed_at: context.at,
+                observed_at,
             })
             .await?;
         assessment.attempt_id = Some(stored.id);
 
-        laravel::event::dispatch(LoginAttemptRecorded {
+        // Fail closed: a failing event listener or a failing Notify
+        // action must not stop a later Block action, and must not
+        // leave a blocked login looking allowed. Errors are
+        // collected, actions keep running, and the first error is
+        // returned only when the login was not blocked.
+        let mut first_error: Option<laravel::Error> = None;
+        if let Err(error) = laravel::event::dispatch(LoginAttemptRecorded {
             attempt: stored.clone(),
         })
-        .await?;
+        .await
+        {
+            first_error = Some(error);
+        }
 
         if let Some(level) = assessment.level {
             if level >= RiskLevel::Medium {
-                laravel::event::dispatch(SuspiciousLoginDetected {
+                if let Err(error) = laravel::event::dispatch(SuspiciousLoginDetected {
                     user_id: user_id.to_string(),
-                    ip: context.ip.to_string(),
+                    ip: ip.to_string(),
                     device: context.device(),
                     reason: assessment
                         .reasons
@@ -330,19 +405,35 @@ impl SuspiciousLoginMonitor {
                     reasons: assessment.reasons.clone(),
                     attempt_id: Some(stored.id),
                 })
-                .await?;
+                .await
+                {
+                    first_error.get_or_insert(error);
+                }
                 let action_ctx = crate::actions::ActionContext {
                     attempt: &stored,
                     assessment: &assessment,
                     store: self.store.as_ref(),
                     notify_enabled: self.config.notify_on_suspicious,
+                    notify_cooldown_minutes: self.config.notify_cooldown_minutes,
+                    medium_threshold: self.policy.medium_threshold,
                 };
                 for action in self.policy.actions_for(level) {
-                    if action.execute(&action_ctx).await? {
-                        assessment.blocked = true;
-                        break;
+                    match action.execute(&action_ctx).await {
+                        Ok(true) => {
+                            assessment.blocked = true;
+                            break;
+                        }
+                        Ok(false) => {}
+                        Err(error) => {
+                            first_error.get_or_insert(error);
+                        }
                     }
                 }
+            }
+        }
+        if !assessment.blocked {
+            if let Some(error) = first_error {
+                return Err(error);
             }
         }
         Ok(assessment)
@@ -358,17 +449,26 @@ impl SuspiciousLoginMonitor {
         context: &LoginContext,
         options: LoginOptions,
     ) -> laravel::Result<LoginAttempt> {
+        let observed_at = context.at.min(SystemTime::now());
+        let user_agent = crate::suspicious_login::bound_user_agent(&context.user_agent);
+        // A caller-built context may carry an IPv4-mapped IPv6
+        // address; store and compare the canonical form.
+        let ip = crate::suspicious_login::canonical_ip(context.ip);
         let stored = self
             .store
             .record(NewAttempt {
-                user_id: options.user_id.clone(),
-                identifier: bound_chars(identifier, MAX_IDENTIFIER_CHARS),
+                user_id: options
+                    .user_id
+                    .as_deref()
+                    .map(|id| bound_chars(id, MAX_IDENTIFIER_CHARS)),
+                identifier: bound_chars(&normalize_identifier(identifier), MAX_IDENTIFIER_CHARS),
                 email: options
                     .email
                     .as_deref()
-                    .map(|email| bound_chars(email, MAX_IDENTIFIER_CHARS)),
-                ip: context.ip.to_string(),
-                user_agent: context.user_agent.clone(),
+                    .map(|email| bound_chars(email.trim(), MAX_IDENTIFIER_CHARS))
+                    .filter(|email| crate::attempt::is_valid_email(email)),
+                ip: ip.to_string(),
+                user_agent: user_agent.clone(),
                 device: context.device(),
                 network: context.network(),
                 country_code: None,
@@ -380,12 +480,16 @@ impl SuspiciousLoginMonitor {
                 device_cookie: false,
                 risk_score: None,
                 reasons: None,
-                properties: if options.properties.is_empty() {
+                properties: if options.properties.is_empty() && options.guard.is_none() {
                     None
                 } else {
-                    Some(Value::Object(options.properties.clone()))
+                    let mut map = options.properties.clone();
+                    if let Some(guard) = &options.guard {
+                        map.insert("guard".to_string(), Value::String(bound_chars(guard, 64)));
+                    }
+                    bound_properties(Some(Value::Object(map)))
                 },
-                observed_at: context.at,
+                observed_at,
             })
             .await?;
         laravel::event::dispatch(LoginAttemptRecorded {
@@ -422,18 +526,35 @@ impl SuspiciousLoginMonitor {
         Ok(self.policy.assess(&ctx).await)
     }
 
-    /// An account's attempts, oldest first.
+    /// An account's most recent attempts, oldest first within the
+    /// window.
     pub async fn attempts_for(
         &self,
         user_id: &str,
         limit: i64,
     ) -> laravel::Result<Vec<LoginAttempt>> {
-        self.store.history_for_user(user_id, limit).await
+        self.store
+            .history_for_user(&bound_chars(user_id, MAX_IDENTIFIER_CHARS), limit)
+            .await
     }
 
     /// Forget everything known about a user. Returns attempts deleted.
     pub async fn forget_user(&self, user_id: &str) -> laravel::Result<u64> {
-        self.store.forget_user(user_id).await
+        self.store
+            .forget_user(&bound_chars(user_id, MAX_IDENTIFIER_CHARS))
+            .await
+    }
+
+    /// Forget attempts recorded under an identifier, including
+    /// failures that carried no user id. Pair with
+    /// [`SuspiciousLoginMonitor::forget_user`] for a full erasure.
+    pub async fn forget_identifier(&self, identifier: &str) -> laravel::Result<u64> {
+        self.store
+            .forget_identifier(&bound_chars(
+                &normalize_identifier(identifier),
+                MAX_IDENTIFIER_CHARS,
+            ))
+            .await
     }
 
     /// Delete attempts older than the configured retention. Returns
@@ -510,9 +631,20 @@ impl SuspiciousLoginMonitor {
         if let Some(email) = email {
             options = options.identifier(email);
         }
-        let assessment = self
+        let assessment = match self
             .record_success(&user.suspicious_login_id(), context, options)
-            .await?;
+            .await
+        {
+            Ok(assessment) => assessment,
+            Err(error) => {
+                // Fail closed: the session was already established,
+                // so an assessment failure (store down, locator
+                // down) must not leave a logged-in session behind
+                // an error response.
+                let _ = auth.logout().await;
+                return Err(error);
+            }
+        };
         if assessment.blocked {
             // The helper owns the session here, so it logs the blocked
             // login out even if a blocked-event listener failed.
@@ -537,10 +669,11 @@ impl SuspiciousLoginMonitor {
         if let Some(location) = &context.location {
             return Ok(Some(location.clone()));
         }
-        if !is_public_ip(&context.ip) {
+        let ip = crate::suspicious_login::canonical_ip(context.ip);
+        if !is_public_ip(&ip) {
             return Ok(None);
         }
-        self.locator.locate(context.ip).await
+        self.locator.locate(ip).await
     }
 
     /// Reputation for this login, when a configured check needs it
@@ -549,10 +682,11 @@ impl SuspiciousLoginMonitor {
         &self,
         context: &LoginContext,
     ) -> laravel::Result<Option<Reputation>> {
-        if !self.policy_uses_reputation() || !is_public_ip(&context.ip) {
+        let ip = crate::suspicious_login::canonical_ip(context.ip);
+        if !self.policy_uses_reputation() || !is_public_ip(&ip) {
             return Ok(None);
         }
-        self.reputation.lookup(context.ip).await
+        self.reputation.lookup(ip).await
     }
 
     fn policy_uses_reputation(&self) -> bool {

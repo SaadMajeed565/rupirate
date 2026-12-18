@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0 — 2026-12-15
+
+- Phase A quality sweep. Split into `certificate.rs`, `downloader.rs`, and `host.rs`. New `Validity`, `CertificateChain`, `FetchReport` (TLS version, cipher, ALPN, peer address), key/extended-key usage, path length, key identifiers, OCSP/CA-issuer/CRL URLs, colon fingerprints, validity-at/expires-within checks, `add_ca_pem`, `with_ca_file`, `server_name`, and `dangerously_accept_any_certificate`. `Error` is the canonical error name; `SslCertificateError` is deprecated.
+- Hostile fixes: SSRF guard refuses private/loopback/link-local/metadata addresses by default (`allow_private_addresses(true)` opts in, checked on the resolved addresses); the timeout is an overall DNS + connect + handshake budget returning `Timeout`; non-https schemes, backslash host confusion, and port 0 are refused; certificate/PEM/file inputs are capped at 1 MiB and parser panics become errors; the common name no longer widens coverage when SANs exist.
+- Follow-up hardening in the same sweep: the crate compiles again after the split (deprecated alias is `SslCertificateError`), NAT64/6to4/IPv4-compatible spellings of private addresses hit the SSRF guard, expiry math saturates, empty DNS labels never match, `add_ca_pem` accumulates bundles, CA bundles are size-capped, `with_alpn_protocols` offers ALPN names, and control characters are stripped from distinguished-name display fields. Finisher pass: connect attempts are capped at 16 resolved addresses inside one overall connect budget, so a name resolving to many dead addresses cannot keep the detached fetch worker connecting past the timeout.
+
 ## 0.1.5 — 2026-12-09
 
 - Docs only: README.md and DOCUMENTATION.md links to DOCUMENTATION.md and LICENSE now use absolute GitHub URLs, so they work from crates.io. No code changes.

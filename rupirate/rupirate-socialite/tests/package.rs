@@ -1,6 +1,11 @@
+//! These tests exercise the package routes and the Facebook driver,
+//! so they compile only in a build that enables both (the default).
+#![cfg(all(feature = "routes", feature = "facebook"))]
+
 use laravel::auth::social::{self, Provider, User};
 use laravel::testing::MakesHttpRequests;
 use laravel::Application;
+use rupirate_socialite::drivers::facebook::DEFAULT_GRAPH_API_VERSION;
 use rupirate_socialite::{Socialite, SocialiteServiceProvider};
 
 /// Minimal test application: testing env + the socialite provider.
@@ -153,12 +158,20 @@ fn s256(verifier: &str) -> String {
 }
 
 #[test]
-fn facebook_graph_api_version_is_pinned_and_current() {
+fn facebook_default_graph_api_version_is_pinned() {
     assert_eq!(
-        rupirate_socialite::drivers::facebook::GRAPH_API_VERSION,
-        "v26.0",
-        "bump this constant (and the URLs it builds) when Meta retires the version"
+        DEFAULT_GRAPH_API_VERSION, "v27.0",
+        "bump this default when Meta retires the version; applications can move first with FACEBOOK_GRAPH_VERSION"
     );
+}
+
+/// The HTTP fake patterns for the Facebook token and profile
+/// endpoints at one Graph version.
+fn facebook_fake_patterns(version: &str) -> (String, String) {
+    (
+        format!("graph.facebook.com/{version}/oauth/access_token*"),
+        format!("graph.facebook.com/{version}/me*"),
+    )
 }
 
 #[laravel::test(app = create_with_credentials)]
@@ -211,9 +224,10 @@ async fn google_login_completes_through_the_real_flow(app: Application) {
 
 #[laravel::test(app = create_with_credentials)]
 async fn facebook_login_completes_through_the_real_flow(app: Application) {
+    let (token_pattern, me_pattern) = facebook_fake_patterns(DEFAULT_GRAPH_API_VERSION);
     let _fake = laravel::http::client::fake()
         .with(
-            "graph.facebook.com/v26.0/oauth/access_token*",
+            token_pattern.as_str(),
             serde_json::json!({
                 "access_token": "facebook-access-token",
                 "token_type": "bearer",
@@ -221,7 +235,7 @@ async fn facebook_login_completes_through_the_real_flow(app: Application) {
             }),
         )
         .with(
-            "graph.facebook.com/v26.0/me*",
+            me_pattern.as_str(),
             serde_json::json!({
                 "id": "1023456789",
                 "name": "Ada Lovelace",
@@ -233,8 +247,10 @@ async fn facebook_login_completes_through_the_real_flow(app: Application) {
     redirect.assert_redirect();
     let location = redirect.header("location").expect("a redirect location");
     assert!(
-        location.contains("www.facebook.com/v26.0/dialog/oauth"),
-        "authorize url pins Graph API v26.0: {location}"
+        location.contains(&format!(
+            "www.facebook.com/{DEFAULT_GRAPH_API_VERSION}/dialog/oauth"
+        )),
+        "authorize url uses the default Graph API version: {location}"
     );
     let state = pair_value(location, "state").expect("state in the authorize url");
     app.get(format!(
@@ -253,9 +269,10 @@ async fn facebook_login_completes_through_the_real_flow(app: Application) {
 
 #[laravel::test(app = create_with_credentials)]
 async fn facebook_profile_without_an_email_has_no_email(app: Application) {
+    let (token_pattern, me_pattern) = facebook_fake_patterns(DEFAULT_GRAPH_API_VERSION);
     let _fake = laravel::http::client::fake()
         .with(
-            "graph.facebook.com/v26.0/oauth/access_token*",
+            token_pattern.as_str(),
             serde_json::json!({
                 "access_token": "facebook-access-token",
                 "token_type": "bearer",
@@ -263,7 +280,7 @@ async fn facebook_profile_without_an_email_has_no_email(app: Application) {
             }),
         )
         .with(
-            "graph.facebook.com/v26.0/me*",
+            me_pattern.as_str(),
             serde_json::json!({
                 "id": "1023456789",
                 "name": "Ada Lovelace",
@@ -291,4 +308,139 @@ async fn redirect_sets_a_login_nonce_cookie(app: Application) {
     let redirect = app.get("/auth/google").await;
     redirect.assert_redirect();
     redirect.assert_cookie_present("socialite_nonce_google");
+}
+
+#[laravel::test(app = create_with_credentials)]
+async fn facebook_profile_without_an_id_fails_the_login(app: Application) {
+    // A `/me` response with no id must not become a profile with an
+    // empty id: every such login would link to the same account.
+    let (token_pattern, me_pattern) = facebook_fake_patterns(DEFAULT_GRAPH_API_VERSION);
+    let _fake = laravel::http::client::fake()
+        .with(
+            token_pattern.as_str(),
+            serde_json::json!({
+                "access_token": "facebook-access-token",
+                "token_type": "bearer",
+                "expires_in": 3600,
+            }),
+        )
+        .with(
+            me_pattern.as_str(),
+            serde_json::json!({ "name": "Ada Lovelace" }),
+        );
+    let redirect = app.get("/auth/facebook").await;
+    redirect.assert_redirect();
+    let location = redirect.header("location").expect("a redirect location");
+    let state = pair_value(location, "state").expect("state in the authorize url");
+    app.get(format!(
+        "/auth/facebook/callback?state={state}&code=test-code"
+    ))
+    .with_cookies_from(&redirect)
+    .await
+    .assert_status(502);
+}
+
+/// The same app with an unnormalized prefix: the routes still land
+/// under `/auth`.
+fn create_with_unnormalized_prefix() -> Application {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_providers(|providers| {
+            providers.add(SocialiteServiceProvider);
+        })
+        .with_env("SOCIALITE_PREFIX", "auth/")
+        .create()
+}
+
+#[laravel::test(app = create_with_unnormalized_prefix)]
+async fn prefix_is_normalized_before_routes_register(app: Application) {
+    let socialite = app.resolve::<Socialite>().await;
+    assert_eq!(socialite.prefix(), "/auth");
+    let _social = social::fake().with(Provider::GITHUB, User::fake("1234").name("Taylor"));
+    app.get("/auth/github")
+        .await
+        .assert_redirect_to("https://social.fake/github/authorize");
+}
+
+/// The credentialled app with a custom Graph version, set the way
+/// an application sets it: through the environment.
+fn create_with_custom_graph_version() -> Application {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_providers(|providers| {
+            providers.add(SocialiteServiceProvider);
+        })
+        .with_env("FACEBOOK_CLIENT_ID", "test-facebook-client")
+        .with_env("FACEBOOK_CLIENT_SECRET", "test-facebook-secret")
+        .with_env(
+            "FACEBOOK_REDIRECT_URI",
+            "http://localhost/auth/facebook/callback",
+        )
+        .with_env("FACEBOOK_GRAPH_VERSION", "v25.0")
+        .create()
+}
+
+#[laravel::test(app = create_with_custom_graph_version)]
+async fn facebook_graph_version_env_override_drives_the_urls(app: Application) {
+    // Every URL the login touches (authorize, token exchange,
+    // profile) must carry the configured version, not the
+    // default: the fake only answers the v25.0 endpoints.
+    let (token_pattern, me_pattern) = facebook_fake_patterns("v25.0");
+    let _fake = laravel::http::client::fake()
+        .with(
+            token_pattern.as_str(),
+            serde_json::json!({
+                "access_token": "facebook-access-token",
+                "token_type": "bearer",
+                "expires_in": 3600,
+            }),
+        )
+        .with(
+            me_pattern.as_str(),
+            serde_json::json!({
+                "id": "1023456789",
+                "name": "Ada Lovelace",
+                "email": "ada@example.com",
+            }),
+        );
+    let redirect = app.get("/auth/facebook").await;
+    redirect.assert_redirect();
+    let location = redirect.header("location").expect("a redirect location");
+    assert!(
+        location.contains("www.facebook.com/v25.0/dialog/oauth"),
+        "authorize url uses FACEBOOK_GRAPH_VERSION: {location}"
+    );
+    let state = pair_value(location, "state").expect("state in the authorize url");
+    app.get(format!(
+        "/auth/facebook/callback?state={state}&code=test-code"
+    ))
+    .with_cookies_from(&redirect)
+    .await
+    .assert_ok()
+    .assert_json(serde_json::json!({
+        "id": "1023456789",
+        "name": "Ada Lovelace",
+        "email": null,
+    }));
+}
+
+fn create_with_invalid_graph_version() -> Application {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_env("SOCIALITE_ROUTES", "false")
+        .with_env("FACEBOOK_GRAPH_VERSION", "latest")
+        .with_providers(|providers| {
+            providers.add(SocialiteServiceProvider);
+        })
+        .create()
+}
+
+#[laravel::test(app = create_with_invalid_graph_version)]
+#[should_panic(expected = "FACEBOOK_GRAPH_VERSION")]
+async fn invalid_facebook_graph_version_fails_the_boot_even_with_routes_off(app: Application) {
+    // The driver is registered whether or not the package routes
+    // are, so a version that cannot go into its URLs fails
+    // startup either way. The test harness boots the application
+    // before the body runs, and that boot is what panics here.
+    let _ = app;
 }

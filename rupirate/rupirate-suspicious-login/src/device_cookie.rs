@@ -3,12 +3,18 @@
 //! changes.
 //!
 //! The value is a plain JSON payload (`user_id`, device, random
-//! token). It carries no secret: the `web` group's `EncryptCookies`
-//! middleware encrypts every cookie on the way out and decrypts it on
-//! the way back, so only the application can mint or read one. Never
-//! exempt this cookie from encryption, and never trust it on a route
-//! outside the `web` group: there it travels in the clear and anyone
-//! can forge it.
+//! token, issued-at). It carries no secret: the `web` group's
+//! `EncryptCookies` middleware encrypts every cookie on the way out
+//! and decrypts it on the way back, so only the application can mint
+//! or read one. Never exempt this cookie from encryption, and never
+//! trust it on a route outside the `web` group: there it travels in
+//! the clear and anyone can forge a known-device cookie for any user.
+//!
+//! When that guarantee is not available, use the signed form
+//! ([`issue_signed`] / [`recognize_signed`], HMAC-SHA256 with an
+//! application key) and hand the same key to the monitor with
+//! `with_device_cookie_key`: unsigned or wrongly signed cookies then
+//! count as no cookie.
 //!
 //! The cookie lasts 365 days, is HttpOnly, SameSite=Lax, and Secure
 //! on HTTPS requests. Recognition checks the payload shape and that
@@ -34,6 +40,55 @@ struct DeviceCookiePayload {
     u: String,
     d: String,
     t: String,
+    /// Issued-at, Unix seconds. Old cookies without it are accepted
+    /// only in the unsigned form; signed cookies must carry it.
+    #[serde(default)]
+    iat: i64,
+}
+
+fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn hmac_sha256(key: &[u8], message: &[u8]) -> Vec<u8> {
+    use sha2::Digest as _;
+    let mut key_block = [0u8; 64];
+    if key.len() > 64 {
+        let digest = sha2::Sha256::digest(key);
+        key_block[..32].copy_from_slice(&digest);
+    } else {
+        key_block[..key.len()].copy_from_slice(key);
+    }
+    let inner: Vec<u8> = key_block
+        .iter()
+        .map(|b| b ^ 0x36)
+        .chain(message.iter().copied())
+        .collect();
+    let inner_hash = sha2::Sha256::digest(&inner);
+    let outer: Vec<u8> = key_block
+        .iter()
+        .map(|b| b ^ 0x5c)
+        .chain(inner_hash.iter().copied())
+        .collect();
+    sha2::Sha256::digest(&outer).to_vec()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b) {
+        diff |= x ^ y;
+    }
+    diff == 0
 }
 
 /// Build the cookie value for a user and device. The token is a fresh
@@ -45,6 +100,7 @@ pub fn issue(user_id: &str, device: &str) -> String {
         u: user_id.to_string(),
         d: device.to_string(),
         t: laravel::str::uuid().to_string(),
+        iat: now_unix(),
     };
     serde_json::to_string(&payload).unwrap_or_default()
 }
@@ -52,14 +108,63 @@ pub fn issue(user_id: &str, device: &str) -> String {
 /// Read a cookie value back. Returns the device when the payload is
 /// well formed and belongs to this user, `None` otherwise.
 pub fn recognize(cookie_value: &str, user_id: &str) -> Option<String> {
+    if cookie_value.len() > 4096 {
+        return None;
+    }
     let payload: DeviceCookiePayload = serde_json::from_str(cookie_value).ok()?;
     if payload.v != 1 || payload.u != user_id {
         return None;
     }
-    if payload.d.is_empty() || payload.t.is_empty() {
+    if payload.d.is_empty()
+        || payload.d.len() > 255
+        || payload.t.len() < 16
+        || payload.t.len() > 128
+    {
         return None;
     }
+    // Expiry is enforced from the payload too, not only by the
+    // browser honouring Max-Age: a replayed year-old cookie, or one
+    // dated in the future, counts as no cookie.
+    if payload.iat > 0 {
+        let age = now_unix() - payload.iat;
+        if !(-300..=COOKIE_DAYS * 86_400).contains(&age) {
+            return None;
+        }
+    }
     Some(payload.d)
+}
+
+/// Issue a signed cookie value: `payload.hmac_hex`. The key should be
+/// a stable application secret of at least 16 bytes.
+pub fn issue_signed(key: &[u8], user_id: &str, device: &str) -> String {
+    assert!(
+        key.len() >= 16,
+        "device cookie key must be at least 16 bytes"
+    );
+    let payload = issue(user_id, device);
+    let signature = hex(&hmac_sha256(key, payload.as_bytes()));
+    format!("{payload}.{signature}")
+}
+
+/// Recognize a signed cookie. Unsigned values, a wrong key, a
+/// tampered payload, and expired cookies all return `None`.
+pub fn recognize_signed(key: &[u8], cookie_value: &str, user_id: &str) -> Option<String> {
+    if key.len() < 16 {
+        // A short key is forgeable by guessing; refuse rather than
+        // honour cookies signed with it.
+        return None;
+    }
+    let (payload, signature) = cookie_value.rsplit_once('.')?;
+    let expected = hex(&hmac_sha256(key, payload.as_bytes()));
+    if !constant_time_eq(expected.as_bytes(), signature.as_bytes()) {
+        return None;
+    }
+    // Signed cookies must carry an issued-at so expiry can be checked.
+    let parsed: DeviceCookiePayload = serde_json::from_str(payload).ok()?;
+    if parsed.iat <= 0 {
+        return None;
+    }
+    recognize(payload, user_id)
 }
 
 /// Build the response cookie for a login. Set it on the login
@@ -91,6 +196,16 @@ impl DeviceCookie {
     /// See [`cookie_for`].
     pub fn cookie_for(request: &Request, user_id: &str, device: &str) -> Cookie {
         cookie_for(request, user_id, device)
+    }
+
+    /// See [`issue_signed`].
+    pub fn issue_signed(key: &[u8], user_id: &str, device: &str) -> String {
+        issue_signed(key, user_id, device)
+    }
+
+    /// See [`recognize_signed`].
+    pub fn recognize_signed(key: &[u8], cookie_value: &str, user_id: &str) -> Option<String> {
+        recognize_signed(key, cookie_value, user_id)
     }
 }
 

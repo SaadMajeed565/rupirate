@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 — 2026-12-15
+
+- Breaking (pre-ship semver pass, hence 0.3.0 not 0.2.2): the `laravel-rust` requirement moves from the 0.3 line to 0.4, so framework 0.3 applications cannot take this release.
+- The crawler's default User-Agent now tracks the crate version
+  (`rupirate-sitemap/<version>`, from `CARGO_PKG_VERSION`) instead of the
+  stale hardcoded `rupirate-sitemap/0.1.0`. It is exported as
+  `DEFAULT_USER_AGENT`. A `SITEMAP_USER_AGENT` override is unchanged.
+
 ## 0.2.1 — 2026-12-09
 
 - Docs only: fixed the DOCUMENTATION.md and LICENSE links to absolute GitHub URLs so they work from crates.io. No code changes.

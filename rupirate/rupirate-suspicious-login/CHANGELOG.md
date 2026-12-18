@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 — 2026-12-15
+
+- Phase A quality sweep. HMAC-signed device cookies (`issue_signed`/`recognize_signed`, `with_device_cookie_key`), `forget_identifier` for full erasure, `Policy::try_from_preset` plus policy builders, config validation at boot, and `normalize_identifier`/`is_valid_email`/`sanitize_text` helpers. `DOCUMENTATION.md` now ships in the crate.
+- Hostile fixes: history returns the most recent window instead of the oldest 200 attempts; email identifiers normalize case so failures cannot evade matching; future timestamps, unbounded user agents/properties, and invalid emails are clamped or dropped; warning mail and console output strip control characters and malformed addresses never reach the mailer; score totals saturate; zero thresholds cannot flag everything; cookie expiry is enforced from the payload. New dependency: `sha2` for the cookie HMAC.
+- Follow-up hardening in the same sweep: blocking fails closed (a failing listener or `Notify` action no longer stops `Block`; the login helpers log out when assessment errors), warning mail has a per-user cooldown (`SUSPICIOUS_LOGIN_NOTIFY_COOLDOWN_MINUTES`, default 60), config validation rejects medium threshold 0, zero windows, and `prune_after_days` 0, device-cookie keys under 16 bytes are refused, same-second impossible travel flags, and Cloudflare location headers are validated and bounded.
+
 ## 0.2.1 — 2026-12-09
 
 - Docs only: fixed the DOCUMENTATION.md and LICENSE links to absolute GitHub URLs so they work from crates.io. No code changes.

@@ -34,7 +34,7 @@ pub mod store;
 pub mod suspicious_login;
 
 pub use actions::{Action, ActionContext, LoginAction};
-pub use attempt::{LoginAttempt, NewAttempt, Reason};
+pub use attempt::{is_valid_email, sanitize_text, LoginAttempt, NewAttempt, Reason};
 pub use checks::{
     Check, CheckContext, CountryCheck, CredentialStuffingCheck, FailedAttemptsCheck, FnCheck,
     ImpossibleTravelCheck, IpReputationCheck, MultipleCountriesCheck, NewCountryCheck,
@@ -45,7 +45,9 @@ pub use device_cookie::DeviceCookie;
 pub use events::{LoginAttemptRecorded, SuspiciousLoginBlocked, SuspiciousLoginDetected};
 pub use location::{is_public_ip, Location, Locator, NullLocator, StaticLocator};
 pub use mail::SuspiciousLoginMail;
-pub use monitor::{LoginOptions, LoginOutcome, LoginUser, SuspiciousLoginMonitor};
+pub use monitor::{
+    normalize_identifier, LoginOptions, LoginOutcome, LoginUser, SuspiciousLoginMonitor,
+};
 pub use policy::{Assessment, Policy, RiskLevel};
 pub use provider::SuspiciousLoginServiceProvider;
 pub use reputation::{NullReputationLookup, Reputation, ReputationLookup, StaticReputationLookup};

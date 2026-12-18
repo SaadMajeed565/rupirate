@@ -1,5 +1,9 @@
 use laravel::config::Section;
 
+/// The crawler's default User-Agent: the crate name and the running
+/// crate version, so it can never go stale against `Cargo.toml`.
+pub const DEFAULT_USER_AGENT: &str = concat!("rupirate-sitemap/", env!("CARGO_PKG_VERSION"));
+
 /// Configuration for the sitemap package.
 #[derive(Clone, Section)]
 pub struct SitemapConfig {
@@ -41,7 +45,7 @@ pub struct SitemapConfig {
     #[env("SITEMAP_RESPECT_ROBOTS", default = true)]
     pub respect_robots: bool,
     /// User-Agent sent by the crawler.
-    #[env("SITEMAP_USER_AGENT", default = "rupirate-sitemap/0.1.0")]
+    #[env("SITEMAP_USER_AGENT", default = DEFAULT_USER_AGENT.to_string())]
     pub user_agent: String,
     /// Serve the shared sitemap index at `GET /sitemap-index.xml`.
     #[env("SITEMAP_SERVE_INDEX", default = false)]

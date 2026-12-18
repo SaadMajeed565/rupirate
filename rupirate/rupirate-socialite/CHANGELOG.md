@@ -1,5 +1,111 @@
 # Changelog
 
+## 0.4.0 - 2026-12-18
+
+`rupirate-socialite-providers` merges into this crate: one package
+per purpose, one service provider, one config section, one driver
+vocabulary. The plain install is unchanged (`default = ["routes",
+"facebook"]` reproduces 0.3.0 behaviour exactly); everything else
+is opt-in per provider.
+
+Breaking changes:
+
+- New Cargo features: `routes` and `facebook` (both default), plus
+  `discord`, `gitlab`, `linkedin`, `spotify`, `twitch`, and
+  `bitbucket` (none default). The redirect/callback routes, the
+  per-login nonce, the throttle, `http`, and `ProfileResponse` are
+  compiled only with `routes`; a driver-only install is
+  `default-features = false, features = ["discord"]`. With neither
+  routes nor any driver enabled, `SocialiteServiceProvider` refuses
+  to boot rather than register nothing. `routes`, `serde`, `subtle`,
+  and `log` are no longer unconditional direct dependencies.
+- `Facebook` is renamed `FacebookDriver`, joining `DiscordDriver`
+  and the rest, and gains `FacebookDriver::NAME = "facebook"`. The
+  old name remains as a deprecated type alias for this minor
+  release and is removed in 0.5.0. All seven drivers are re-exported
+  at the crate root when their feature is enabled.
+- `SocialiteConfig` gains a `gitlab_url` field (`GITLAB_URL`,
+  default `https://gitlab.com`) and a `gitlab_base_url()` method,
+  which breaks struct literals that do not use `..Default::default()`.
+  Validation is scoped to the enabled features: the Graph version
+  only with `facebook`, the GitLab URL only with `gitlab`, the route
+  prefix only with `routes`. `FACEBOOK_GRAPH_VERSION` still defaults
+  to `v27.0` and is validated at boot when the Facebook driver is
+  enabled, even with the package routes off.
+- `Socialite::drivers()` is now built from the enabled features:
+  the framework built-ins plus every enabled driver, so the list
+  grows beyond the old four names when extra drivers are on.
+  `Socialite::routes_enabled()` is `false` when the `routes`
+  feature is compiled out, whatever `SOCIALITE_ROUTES` says.
+- The Facebook profile fetch now uses the shared hardened fetch
+  every driver uses: access token in the `Authorization` header, no
+  redirects, a streamed 1 MiB cap, and errors that name the HTTP
+  status without echoing the response body. A profile response over
+  the cap, or a non-object body, now fails with that shared wording.
+
+Migration from `rupirate-socialite-providers` 0.1.0:
+
+```toml
+# before
+rupirate-socialite-providers = { version = "0.1", features = ["discord"] }
+# after (driver-only, no package routes)
+rupirate-socialite = { version = "0.4", default-features = false, features = ["discord"] }
+# or keep the defaults and gain the routes covering discord too:
+rupirate-socialite = { version = "0.4", features = ["discord"] }
+```
+
+- `DiscordDriver`, `GitLabDriver`, `LinkedInDriver`,
+  `SpotifyDriver`, `TwitchDriver`, and `BitbucketDriver` keep their
+  names, scopes, endpoints, and profile mapping, now at
+  `rupirate_socialite::DiscordDriver` and so on.
+- `SocialiteProvidersServiceProvider` becomes
+  `SocialiteServiceProvider`; `SocialiteProvidersConfig` becomes
+  `SocialiteConfig`; `Providers::names()` becomes
+  `Socialite::drivers()` (which also lists the framework built-ins
+  and Facebook); `Providers::register` is gone, because the one
+  service provider registers every enabled driver. Manual
+  registration stays possible per driver with
+  `app.social().extend(name, ...)`.
+- `GITLAB_URL` and the `{PROVIDER}_CLIENT_ID` / `_CLIENT_SECRET` /
+  `_REDIRECT_URI` variables are unchanged. Users who had both
+  crates delete one dependency and one provider registration, and
+  gain routes covering the extra drivers.
+- The no-default-provider safety carries over in transformed form:
+  the extra six still have no default among them, and a build with
+  neither routes nor any driver refuses to boot.
+
+## 0.3.0 - 2026-12-17
+
+- Rebuilt on laravel-rust 0.4. The crate was frozen at 0.2.2 on the
+  laravel-rust 0.1 line, so its `SocialiteServiceProvider` no longer
+  satisfied a current application's `ServiceProvider` bound. The
+  provider registration shape is unchanged; the framework line moved.
+  This is a breaking release for anyone still on an older framework.
+- Back in the workspace and wired into the rupirate facade 0.4.0 as
+  `rupirate::socialite` behind the `socialite` feature.
+- Facebook profile mapping hardened: a `/me` response with a missing
+  or blank `id` now fails the login instead of returning an empty id,
+  the avatar is kept only as an `https` URL, blank or oversized
+  fields become `None`, an implausible email is dropped, and profile
+  fetch errors no longer carry the underlying client error text.
+- `SOCIALITE_PREFIX` is normalized (`auth`, `/auth`, and `/auth/` are
+  the same routes) and validated at boot: a URL, a protocol-relative
+  `//` prefix, a query or fragment, or route-parameter braces fail
+  startup instead of registering unreachable routes.
+- Facebook lives only in this crate: `rupirate-socialite-providers`
+  no longer ships a Facebook driver, so the two packages compose
+  without a registration clash. The Graph API version is now
+  configurable through `FACEBOOK_GRAPH_VERSION`, defaulting to
+  `v27.0`, validated at boot even when the package routes are off.
+  The driver gained `Facebook::new()` / `Default`, `with_version`,
+  `with_scopes`, and `from_config`; it is no longer a unit struct,
+  and the version constant is renamed `DEFAULT_GRAPH_API_VERSION`
+  (was `GRAPH_API_VERSION`).
+- Docs: facade-first installation, the boundary against the
+  framework's built-in social login and `rupirate-socialite-providers`
+  stated plainly, and DOCUMENTATION.md now ships in the published
+  crate.
+
 ## 0.2.2 - 2026-12-05
 
 Docs only, no code changed. README rewritten short to the two-file spec

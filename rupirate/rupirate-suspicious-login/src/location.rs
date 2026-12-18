@@ -42,13 +42,16 @@ impl Location {
         let country = request
             .header("cf-ipcountry")
             .map(str::trim)
-            .filter(|code| !code.is_empty() && !code.eq_ignore_ascii_case("XX"))
+            .filter(|code| {
+                code.len() == 2
+                    && code.chars().all(|c| c.is_ascii_alphanumeric())
+                    && !code.eq_ignore_ascii_case("XX")
+            })
             .map(|code| code.to_ascii_uppercase());
         let city = request
             .header("cf-ipcity")
-            .map(str::trim)
-            .filter(|city| !city.is_empty())
-            .map(str::to_string);
+            .map(|city| crate::attempt::sanitize_text(city, 120))
+            .filter(|city| !city.is_empty());
         let latitude = request
             .header("cf-iplatitude")
             .and_then(|value| value.trim().parse::<f64>().ok())
@@ -175,14 +178,38 @@ pub fn is_public_ip(ip: &IpAddr) -> bool {
                 || (octets[0] == 100 && (64..=127).contains(&octets[1]))
                 // Benchmarking 198.18.0.0/15.
                 || (octets[0] == 198 && (18..=19).contains(&octets[1]))
+                // 0.0.0.0/8 and 192.0.0.0/24 special registries.
+                || octets[0] == 0
+                || (octets[0] == 192 && octets[1] == 0 && octets[2] == 0)
+                || v4.is_multicast()
                 // Reserved 240.0.0.0/4.
                 || octets[0] >= 240)
         }
         IpAddr::V6(v6) => {
+            let seg = v6.segments();
+            // Transition forms embed an IPv4 address; judge that.
+            let embedded = if seg[..6] == [0x0064, 0xff9b, 0, 0, 0, 0] || seg[..6] == [0; 6] {
+                Some((seg[6], seg[7]))
+            } else if seg[0] == 0x2002 {
+                Some((seg[1], seg[2]))
+            } else {
+                None
+            };
+            let embedded_private = embedded.is_some_and(|(hi, lo)| {
+                !is_public_ip(&IpAddr::V4(std::net::Ipv4Addr::new(
+                    (hi >> 8) as u8,
+                    hi as u8,
+                    (lo >> 8) as u8,
+                    lo as u8,
+                )))
+            });
             !(v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_unique_local()
-                || matches!(v6.segments()[0] & 0xffc0, 0xfe80)
+                || v6.is_multicast()
+                || matches!(seg[0] & 0xffc0, 0xfe80)
+                || (seg[0] == 0x2001 && seg[1] == 0x0db8)
+                || embedded_private
                 || v6
                     .to_ipv4_mapped()
                     .is_some_and(|v4| !is_public_ip(&IpAddr::V4(v4))))

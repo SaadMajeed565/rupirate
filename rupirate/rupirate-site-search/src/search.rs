@@ -127,14 +127,27 @@ impl SectionEntry {
     }
 }
 
-/// Anything that can be turned into a searchable [`Document`].
+/// Anything that can be turned into an indexable [`Document`]: a
+/// crawled page, a static file, a record that is not a framework
+/// model. For searching your own models, prefer the framework's
+/// built-in model search (`laravel::search`), which syncs with model
+/// writes and has database/Meilisearch/Typesense engines; this crate
+/// is for crawled pages and other non-model content.
 ///
-/// Implement it for a model, then index with
-/// `search.index_items(posts.iter().map(Post::search_document))`.
-pub trait Searchable {
+/// Renamed from `Searchable`, which collided with the framework's
+/// `laravel::search::Searchable` trait.
+pub trait Indexable {
     /// The document this record should be searchable as.
     fn search_document(&self) -> Document;
 }
+
+/// Deprecated name for [`Indexable`]; it collided with the framework's
+/// `laravel::search::Searchable`.
+#[deprecated(
+    since = "0.3.0",
+    note = "renamed to Indexable; Searchable is the framework's model-search trait"
+)]
+pub use self::Indexable as Searchable;
 
 /// One search hit, with its relevance score and snippets.
 #[derive(Clone, Debug, Serialize)]
@@ -212,6 +225,11 @@ struct IndexData {
     /// separately so they can be boosted at search time).
     title_terms: HashMap<String, HashMap<String, u32>>,
     content_terms: HashMap<String, HashMap<String, u32>>,
+    /// doc id -> (title terms, content terms) it contributed, so
+    /// removing or re-indexing a document touches only its own terms
+    /// instead of scanning every posting list in the index.
+    #[serde(default)]
+    doc_terms: HashMap<String, (Vec<String>, Vec<String>)>,
 }
 
 /// In-memory inverted index over [`Document`]s.
@@ -253,13 +271,13 @@ impl SiteSearch {
     pub fn from_config(config: &SiteSearchConfig) -> Self {
         let search = Self {
             index: Arc::new(RwLock::new(IndexData::default())),
-            title_boost: config.title_boost.max(1),
-            results_limit: config.results_limit.max(1),
-            min_term_length: config.min_term_length.max(1),
+            title_boost: config.title_boost.clamp(1, 100),
+            results_limit: config.results_limit.clamp(1, 1000),
+            min_term_length: config.min_term_length.clamp(1, 32),
             index_path: config.index_path.clone(),
             profiles: Arc::new(RwLock::new(HashMap::new())),
             profiles_path: config.profiles_path.clone(),
-            max_crawl_pages: config.max_crawl_pages.max(1),
+            max_crawl_pages: config.max_crawl_pages.clamp(1, 100_000),
             crawl_user_agent: config.crawl_user_agent.clone(),
         };
         let _ = search.load_profiles();
@@ -304,14 +322,38 @@ impl SiteSearch {
     /// Index many documents.
     pub fn index_items(&self, documents: impl IntoIterator<Item = Document>) {
         let mut index = self.index.write().unwrap_or_else(|e| e.into_inner());
-        for document in documents {
+        for mut document in documents {
+            // Bound what one document can hold, so a hostile or broken
+            // page cannot bloat the index or every result that clones
+            // it. Crawled pages are already far below these caps.
+            document.title = truncate_chars(&document.title, 1000);
+            document.content = truncate_chars(&document.content, 200_000);
+            document.description = truncate_chars(&document.description, 2000);
+            document.entries.truncate(500);
+            for entry in &mut document.entries {
+                entry.heading = truncate_chars(&entry.heading, 1000);
+                entry.text = truncate_chars(&entry.text, 10_000);
+                entry.anchor = sanitize_anchor(&entry.anchor);
+            }
+            if document.extra.len() > 100 {
+                let keys: Vec<String> = document.extra.keys().skip(100).cloned().collect();
+                for key in keys {
+                    document.extra.remove(&key);
+                }
+            }
+            document.url = sanitize_url(&document.url);
             self.remove_from(&mut index, &document.id);
+            let mut title_terms_seen: Vec<String> = Vec::new();
+            let mut content_terms_seen: Vec<String> = Vec::new();
             let mut title_text = document.title.clone();
             for entry in &document.entries {
                 title_text.push(' ');
                 title_text.push_str(&entry.heading);
             }
             for term in tokenize(&title_text, self.min_term_length) {
+                if !title_terms_seen.contains(&term) {
+                    title_terms_seen.push(term.clone());
+                }
                 let count = index
                     .title_terms
                     .entry(term)
@@ -334,6 +376,9 @@ impl SiteSearch {
                 }
             }
             for term in tokenize(&content_text, self.min_term_length) {
+                if !content_terms_seen.contains(&term) {
+                    content_terms_seen.push(term.clone());
+                }
                 let count = index
                     .content_terms
                     .entry(term)
@@ -344,13 +389,21 @@ impl SiteSearch {
                     *count += 1;
                 }
             }
+            index
+                .doc_terms
+                .insert(document.id.clone(), (title_terms_seen, content_terms_seen));
             index.documents.insert(document.id.clone(), document);
         }
     }
 
-    /// Index anything implementing [`Searchable`].
-    pub fn index_searchable(&self, items: impl IntoIterator<Item = impl Searchable>) {
+    /// Index anything implementing [`Indexable`].
+    pub fn index_indexable(&self, items: impl IntoIterator<Item = impl Indexable>) {
         self.index_items(items.into_iter().map(|item| item.search_document()));
+    }
+
+    #[deprecated(since = "0.3.0", note = "renamed to index_indexable")]
+    pub fn index_searchable(&self, items: impl IntoIterator<Item = impl Indexable>) {
+        self.index_indexable(items)
     }
 
     /// Remove a document from the index. Returns `true` when it existed.
@@ -361,17 +414,23 @@ impl SiteSearch {
 
     fn remove_from(&self, index: &mut IndexData, id: &str) -> bool {
         let existed = index.documents.remove(id).is_some();
-        if existed {
-            for postings in index.title_terms.values_mut() {
-                postings.remove(id);
+        if let Some((title_terms, content_terms)) = index.doc_terms.remove(id) {
+            for term in title_terms {
+                if let Some(postings) = index.title_terms.get_mut(&term) {
+                    postings.remove(id);
+                    if postings.is_empty() {
+                        index.title_terms.remove(&term);
+                    }
+                }
             }
-            for postings in index.content_terms.values_mut() {
-                postings.remove(id);
+            for term in content_terms {
+                if let Some(postings) = index.content_terms.get_mut(&term) {
+                    postings.remove(id);
+                    if postings.is_empty() {
+                        index.content_terms.remove(&term);
+                    }
+                }
             }
-            index.title_terms.retain(|_, postings| !postings.is_empty());
-            index
-                .content_terms
-                .retain(|_, postings| !postings.is_empty());
         }
         existed
     }
@@ -414,16 +473,14 @@ impl SiteSearch {
 
     /// Search, with an explicit result limit.
     pub fn search_limited(&self, query: &str, limit: usize) -> Vec<SearchResult> {
-        let mut results = self.search_ranked(query, None);
-        results.truncate(limit);
-        results
+        let (ranked, terms) = self.ranked_ids(query, None);
+        self.materialize(&ranked[..ranked.len().min(limit)], &terms)
     }
 
     /// Search, limited to one kind.
     pub fn search_kind(&self, query: &str, kind: &str) -> Vec<SearchResult> {
-        let mut results = self.search_ranked(query, Some(kind));
-        results.truncate(self.results_limit);
-        results
+        let (ranked, terms) = self.ranked_ids(query, Some(kind));
+        self.materialize(&ranked[..ranked.len().min(self.results_limit)], &terms)
     }
 
     /// Search one page of results. `page` is 1-based; `per_page` is
@@ -442,14 +499,18 @@ impl SiteSearch {
     ) -> SearchPage {
         let page = page.max(1);
         let per_page = per_page.clamp(1, 100);
-        let ranked = self.search_ranked(query, kind);
+        let (ranked, terms) = self.ranked_ids(query, kind);
         let total = ranked.len();
         let start = (page - 1).saturating_mul(per_page);
-        let hits = ranked
-            .into_iter()
-            .skip(start)
-            .take(per_page)
-            .collect::<Vec<_>>();
+        // Only the requested page is materialized: snippets and
+        // document clones for every match would make a popular query
+        // cost as much as the whole index.
+        let slice = if start >= total {
+            &[][..]
+        } else {
+            &ranked[start..total.min(start + per_page)]
+        };
+        let hits = self.materialize(slice, &terms);
         let has_more = start.saturating_add(hits.len()) < total;
         SearchPage {
             hits,
@@ -461,8 +522,17 @@ impl SiteSearch {
     }
 
     /// Ranked results for a query, optionally limited to one kind.
-    /// Terms are deduplicated and capped at [`MAX_QUERY_TERMS`].
+    /// Terms are deduplicated and capped at [`MAX_QUERY_TERMS`]. This
+    /// materializes every match; prefer `search`, `search_limited`, or
+    /// `search_paged` for user-facing queries.
     pub fn search_ranked(&self, query: &str, kind: Option<&str>) -> Vec<SearchResult> {
+        let (ranked, terms) = self.ranked_ids(query, kind);
+        self.materialize(&ranked, &terms)
+    }
+
+    /// Matching document ids with scores, best first, plus the query
+    /// terms snippets need. No documents are cloned here.
+    fn ranked_ids(&self, query: &str, kind: Option<&str>) -> (Vec<(String, u32)>, Vec<String>) {
         let mut terms: Vec<String> = Vec::new();
         let mut seen_terms: HashSet<String> = HashSet::new();
         for term in tokenize(query, self.min_term_length) {
@@ -474,7 +544,7 @@ impl SiteSearch {
             }
         }
         if terms.is_empty() {
-            return Vec::new();
+            return (Vec::new(), terms);
         }
         let index = self.index.read().unwrap_or_else(|e| e.into_inner());
         let mut scores: HashMap<String, u32> = HashMap::new();
@@ -483,13 +553,15 @@ impl SiteSearch {
             let mut seen: HashSet<String> = HashSet::new();
             if let Some(postings) = index.title_terms.get(term) {
                 for (id, count) in postings {
-                    *scores.entry(id.clone()).or_default() += count * self.title_boost;
+                    let entry = scores.entry(id.clone()).or_default();
+                    *entry = entry.saturating_add(count.saturating_mul(self.title_boost));
                     seen.insert(id.clone());
                 }
             }
             if let Some(postings) = index.content_terms.get(term) {
                 for (id, count) in postings {
-                    *scores.entry(id.clone()).or_default() += *count;
+                    let entry = scores.entry(id.clone()).or_default();
+                    *entry = entry.saturating_add(*count);
                     seen.insert(id.clone());
                 }
             }
@@ -497,13 +569,45 @@ impl SiteSearch {
                 *matched_terms.entry(id).or_default() += 1;
             }
         }
-        let mut results: Vec<SearchResult> = scores
+        let mut ranked: Vec<(String, u32)> = scores
             .into_iter()
             .filter(|(id, _)| matched_terms.get(id).copied().unwrap_or(0) >= terms.len())
+            .filter(|(id, _)| {
+                kind.map(|kind| {
+                    index
+                        .documents
+                        .get(id)
+                        .map(|document| document.kind == kind)
+                        .unwrap_or(false)
+                })
+                .unwrap_or(true)
+            })
+            .collect();
+        // Best score first; ties broken by title for determinism.
+        ranked.sort_by(|a, b| {
+            b.1.cmp(&a.1).then_with(|| {
+                let title = |id: &str| {
+                    index
+                        .documents
+                        .get(id)
+                        .map(|document| document.title.as_str())
+                        .unwrap_or("")
+                };
+                title(&a.0).cmp(title(&b.0))
+            })
+        });
+        (ranked, terms)
+    }
+
+    /// Turn ranked ids into results with snippets.
+    fn materialize(&self, ranked: &[(String, u32)], terms: &[String]) -> Vec<SearchResult> {
+        let index = self.index.read().unwrap_or_else(|e| e.into_inner());
+        ranked
+            .iter()
             .filter_map(|(id, score)| {
-                index.documents.get(&id).map(|document| {
-                    let snippet = make_snippet(document, &terms);
-                    let highlighted_snippet = highlight_snippet(&snippet, &terms);
+                index.documents.get(id).map(|document| {
+                    let snippet = make_snippet(document, terms);
+                    let highlighted_snippet = highlight_snippet(&snippet, terms);
                     let anchor = document
                         .entries
                         .iter()
@@ -516,25 +620,14 @@ impl SiteSearch {
                         .map(|entry| entry.anchor.clone());
                     SearchResult {
                         document: document.clone(),
-                        score,
+                        score: *score,
                         snippet,
                         highlighted_snippet,
                         anchor,
                     }
                 })
             })
-            .filter(|result| {
-                kind.map(|kind| result.document.kind == kind)
-                    .unwrap_or(true)
-            })
-            .collect();
-        // Best score first; ties broken by title for determinism.
-        results.sort_by(|a, b| {
-            b.score
-                .cmp(&a.score)
-                .then_with(|| a.document.title.cmp(&b.document.title))
-        });
-        results
+            .collect()
     }
 
     /// Save the index (documents only) as JSON.
@@ -547,14 +640,20 @@ impl SiteSearch {
                 std::fs::create_dir_all(parent)?;
             }
         }
-        std::fs::write(path, json)
+        write_atomically(path.as_ref(), &json)
     }
 
     /// Load documents from a file written by [`Self::save_to_file`] and
     /// index them (replacing the current index).
     pub fn load_from_file(&self, path: impl AsRef<Path>) -> std::io::Result<()> {
+        if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > 64 * 1024 * 1024 {
+            return Err(std::io::Error::other(
+                "site search index file is larger than 64 MiB",
+            ));
+        }
         let json = std::fs::read_to_string(path)?;
-        let docs: Vec<Document> = serde_json::from_str(&json).map_err(std::io::Error::other)?;
+        let mut docs: Vec<Document> = serde_json::from_str(&json).map_err(std::io::Error::other)?;
+        docs.truncate(100_000);
         self.clear();
         self.index_items(docs);
         Ok(())
@@ -573,6 +672,11 @@ impl SiteSearch {
             .profile(name)
             .ok_or_else(|| CrawlError::ProfileNotFound(name.to_string()))?;
         crate::crawl::crawl_into(self, &profile.crawl, Some(&profile.name))
+    }
+
+    /// Saved crawl profiles, grouped: `search.profiles_api().register(..)`.
+    pub fn profiles_api(&self) -> Profiles<'_> {
+        Profiles { search: self }
     }
 
     /// Save a profile (and persist all profiles to the profiles file).
@@ -647,7 +751,7 @@ impl SiteSearch {
                 std::fs::create_dir_all(parent)?;
             }
         }
-        std::fs::write(path, json)
+        write_atomically(Path::new(&path), &json)
     }
 
     pub(crate) fn apply_crawl_result(
@@ -690,6 +794,78 @@ impl SiteSearch {
     }
 }
 
+/// Saved crawl profiles as one concept. Every method delegates to the
+/// flat `SiteSearch` method of the same meaning.
+#[derive(Debug, Clone, Copy)]
+pub struct Profiles<'a> {
+    search: &'a SiteSearch,
+}
+
+impl Profiles<'_> {
+    pub fn register(&self, profile: SearchProfile) -> Result<(), CrawlError> {
+        self.search.register_profile(profile)
+    }
+    pub fn remove(&self, name: &str) -> Result<bool, CrawlError> {
+        self.search.remove_profile(name)
+    }
+    pub fn get(&self, name: &str) -> Option<SearchProfile> {
+        self.search.profile(name)
+    }
+    pub fn all(&self) -> Vec<SearchProfile> {
+        self.search.profiles()
+    }
+    pub fn crawl(&self, name: &str) -> Result<CrawlOutcome, CrawlError> {
+        self.search.crawl_profile(name)
+    }
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        text.to_string()
+    } else {
+        text.chars().take(max_chars).collect()
+    }
+}
+
+/// A document URL safe to render as a link: http(s) or relative.
+/// Anything else (`javascript:`, `data:`, control characters) becomes
+/// `#`, so a crawled or hand-indexed URL cannot become script when a
+/// template renders `url_with_anchor()` into an `href`.
+fn sanitize_url(url: &str) -> String {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return "#".to_string();
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("https://")
+        || lower.starts_with("http://")
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('#')
+        || !trimmed.contains(':')
+    {
+        trimmed.to_string()
+    } else {
+        "#".to_string()
+    }
+}
+
+/// An anchor safe to append after `#`: fragment characters only.
+fn sanitize_anchor(anchor: &str) -> String {
+    anchor
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '~'))
+        .take(255)
+        .collect()
+}
+
+/// Write via a sibling temp file and rename, so a crash mid-save
+/// never leaves a half-written index or profiles file.
+fn write_atomically(path: &Path, contents: &str) -> std::io::Result<()> {
+    let temp = path.with_extension("tmp");
+    std::fs::write(&temp, contents)?;
+    std::fs::rename(&temp, path)
+}
+
 /// Build a plain-text excerpt around the first query term in the
 /// document content (or description, when the content has none).
 /// Word-based, so multi-byte characters can never misalign a slice.
@@ -711,13 +887,15 @@ fn make_snippet(document: &Document, terms: &[String]) -> String {
         Some(at) => at.saturating_sub(SNIPPET_WORDS / 2),
         None => 0,
     };
-    words
+    let snippet = words
         .iter()
         .skip(start)
         .take(SNIPPET_WORDS)
         .copied()
         .collect::<Vec<_>>()
-        .join(" ")
+        .join(" ");
+    // One enormous "word" must not become an enormous snippet.
+    truncate_chars(&snippet, 1000)
 }
 
 /// Highlight query terms in a plain-text snippet: escape the text,

@@ -15,7 +15,10 @@ pub async fn list(
 ) -> laravel::Result<()> {
     let attempts = monitor.attempts_for(&user_id, 20).await?;
     if attempts.is_empty() {
-        console.line(format!("No recorded logins for {user_id}."));
+        console.line(format!(
+            "No recorded logins for {}.",
+            crate::attempt::sanitize_text(&user_id, 80)
+        ));
         return Ok(());
     }
     let rows: Vec<[String; 6]> = attempts
@@ -23,9 +26,9 @@ pub async fn list(
         .rev()
         .map(|attempt| {
             [
-                attempt.device.clone(),
-                attempt.network.clone(),
-                attempt.ip.clone(),
+                crate::attempt::sanitize_text(&attempt.device, 80),
+                crate::attempt::sanitize_text(&attempt.network, 64),
+                crate::attempt::sanitize_text(&attempt.ip, 64),
                 match attempt.risk_score {
                     Some(score) => score.to_string(),
                     None => "-".to_string(),
@@ -57,7 +60,10 @@ pub async fn forget(
     monitor: Inject<SuspiciousLoginMonitor>,
 ) -> laravel::Result<()> {
     let deleted = monitor.forget_user(&user_id).await?;
-    console.success(format!("Forgot {deleted} recorded login(s) for {user_id}."));
+    console.success(format!(
+        "Forgot {deleted} recorded login(s) for {}.",
+        crate::attempt::sanitize_text(&user_id, 80)
+    ));
     Ok(())
 }
 

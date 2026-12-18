@@ -140,13 +140,21 @@ pub fn network_of(ip: &IpAddr) -> String {
 /// Best-effort device description from a user-agent string.
 pub fn parse_device(user_agent: &str) -> String {
     let ua = user_agent.to_ascii_lowercase();
-    let browser = if ua.contains("edg/") || ua.contains("edge/") {
+    let browser = if ua.contains("edg/")
+        || ua.contains("edge/")
+        || ua.contains("edga/")
+        || ua.contains("edgios/")
+    {
         "Edge"
     } else if ua.contains("opr/") || ua.contains("opera") {
         "Opera"
-    } else if ua.contains("chrome/") {
+    } else if ua.contains("samsungbrowser/") {
+        "Samsung Internet"
+    } else if ua.contains("vivaldi/") {
+        "Vivaldi"
+    } else if ua.contains("chrome/") || ua.contains("crios/") {
         "Chrome"
-    } else if ua.contains("firefox/") {
+    } else if ua.contains("firefox/") || ua.contains("fxios/") {
         "Firefox"
     } else if ua.contains("safari/") {
         "Safari"
@@ -157,6 +165,8 @@ pub fn parse_device(user_agent: &str) -> String {
         "Windows"
     } else if ua.contains("iphone") || ua.contains("ipad") {
         "iOS"
+    } else if ua.contains("cros") {
+        "ChromeOS"
     } else if ua.contains("mac os") {
         "macOS"
     } else if ua.contains("android") {
@@ -264,6 +274,19 @@ impl LoginStore for InMemoryLoginStore {
 
     fn record(&self, record: LoginRecord) {
         let mut records = self.records.write().unwrap_or_else(|e| e.into_inner());
+        // Bound total users as well as records per user: an
+        // attacker cycling account ids must not grow this map
+        // without limit. Evicted users simply get a fresh baseline.
+        const MAX_USERS: usize = 100_000;
+        if !records.contains_key(&record.user_id) && records.len() >= MAX_USERS {
+            if let Some(oldest) = records
+                .iter()
+                .min_by_key(|(_, logins)| logins.iter().map(|r| r.last_seen).max())
+                .map(|(user, _)| user.clone())
+            {
+                records.remove(&oldest);
+            }
+        }
         let entry = records.entry(record.user_id.clone()).or_default();
         if let Some(existing) = entry
             .iter_mut()
@@ -287,7 +310,9 @@ impl LoginStore for InMemoryLoginStore {
 
 /// Detects logins from new devices or locations.
 ///
-/// There is no framework login event in Laravel Rust 0.2, so call
+/// Laravel Rust 0.4.0 added framework authentication events
+/// (`laravel::auth::events`), but this package does not subscribe to
+/// them yet, so call
 /// [`SuspiciousLogin::check_and_record`] from your login handler after a
 /// successful login, or use the async [`crate::monitor::SuspiciousLoginMonitor`]
 /// for the full risk-scored path.
@@ -331,7 +356,10 @@ impl SuspiciousLogin {
         }
         let device = context.device();
         let network = context.network();
-        let known_device = known.iter().any(|r| r.device == device);
+        let known_device = known.iter().any(|r| r.device == device)
+            || context.device_cookie.as_deref().is_some_and(|cookie| {
+                crate::device_cookie::DeviceCookie::recognize(cookie, user_id).is_some()
+            });
         let known_network = known.iter().any(|r| r.network == network);
         match (known_device, known_network) {
             (true, true) => Verdict::Known,

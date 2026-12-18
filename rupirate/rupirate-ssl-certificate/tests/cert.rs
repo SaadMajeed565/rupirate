@@ -4,7 +4,7 @@
 //! generated with the `openssl` CLI and served by a local
 //! `openssl s_server`. No public host is ever contacted.
 
-use rupirate_ssl_certificate::{Certificate, Downloader, SslCertificate, SslCertificateError};
+use rupirate_ssl_certificate::{Certificate, Downloader, Error, SslCertificate};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -197,14 +197,29 @@ fn start_server(dir: &Path) -> Option<(Child, u16)> {
 fn invalid_der_is_rejected() {
     assert!(matches!(
         Certificate::from_der(b"garbage").unwrap_err(),
-        SslCertificateError::InvalidCertificate(_)
+        Error::InvalidCertificate(_)
     ));
 }
 
 #[test]
 fn unreachable_host_is_reported() {
+    // Loopback is refused by the SSRF guard by default.
     let err = SslCertificate::for_host_port("127.0.0.1", 1).unwrap_err();
-    assert!(matches!(err, SslCertificateError::ConnectionFailed { .. }));
+    assert!(matches!(err, Error::BlockedAddress { .. }));
+    let err = Downloader::new()
+        .allow_private_addresses(true)
+        .for_host_port("127.0.0.1", 1)
+        .unwrap_err();
+    assert!(matches!(err, Error::ConnectionFailed { .. }));
+    // Cloud metadata and mapped loopback are blocked too.
+    for host in ["169.254.169.254", "::ffff:127.0.0.1", "10.0.0.5", "[::1]"] {
+        let err =
+            SslCertificate::for_host(host.trim_matches(|c| c == '[' || c == ']')).unwrap_err();
+        assert!(
+            matches!(err, Error::BlockedAddress { .. }),
+            "{host}: {err:?}"
+        );
+    }
 }
 
 #[test]
@@ -232,13 +247,13 @@ fn from_file_loads_pem_and_der() {
     // Missing file and garbage file.
     assert!(matches!(
         Certificate::from_file(&dir.join("no-such-file.pem")).unwrap_err(),
-        SslCertificateError::CannotReadFile { .. }
+        Error::CannotReadFile { .. }
     ));
     let garbage = dir.join("garbage.pem");
     std::fs::write(&garbage, b"this is not a certificate").unwrap();
     assert!(matches!(
         Certificate::from_file(&garbage).unwrap_err(),
-        SslCertificateError::InvalidCertificate(_)
+        Error::InvalidCertificate(_)
     ));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -251,6 +266,7 @@ fn local_server_unverified_fetch_reads_the_leaf() {
         return;
     };
     let cert = Downloader::new()
+        .allow_private_addresses(true)
         .verify(false)
         .for_host_port("127.0.0.1", port)
         .unwrap();
@@ -280,9 +296,12 @@ fn local_server_default_verification_rejects_unknown_ca() {
     };
     // The test CA is not in the Mozilla roots, so the verified fetch
     // must fail at the handshake.
-    let err = SslCertificate::for_host_port("127.0.0.1", port).unwrap_err();
+    let err = Downloader::new()
+        .allow_private_addresses(true)
+        .for_host_port("127.0.0.1", port)
+        .unwrap_err();
     assert!(
-        matches!(err, SslCertificateError::HandshakeFailed(..)),
+        matches!(err, Error::HandshakeFailed(..)),
         "unexpected error: {err:?}"
     );
     let _ = server.kill();
@@ -298,6 +317,7 @@ fn local_server_verified_fetch_with_private_ca() {
     };
     let ca_pem = std::fs::read(dir.join("ca.pem")).unwrap();
     let cert = Downloader::new()
+        .allow_private_addresses(true)
         .with_ca_pem(&ca_pem)
         .for_host_port("127.0.0.1", port)
         .unwrap();
@@ -305,6 +325,7 @@ fn local_server_verified_fetch_with_private_ca() {
     assert_eq!(cert.common_name.as_deref(), Some("localhost"));
     // The same fetch through a URL string works too.
     let via_url = Downloader::new()
+        .allow_private_addresses(true)
         .with_ca_pem(&ca_pem)
         .for_url(&format!("https://127.0.0.1:{port}/some/path"))
         .unwrap();
@@ -321,6 +342,7 @@ fn local_server_chain_download_returns_leaf_then_intermediate() {
         return;
     };
     let chain = Downloader::new()
+        .allow_private_addresses(true)
         .verify(false)
         .chain_for_host_port("127.0.0.1", port)
         .unwrap();
@@ -349,13 +371,15 @@ fn downloader_zero_timeout_is_clamped_not_a_panic() {
     // valid certificate, a ConnectionFailed, or a HandshakeFailed are
     // all accepted; anything else is a bug.
     match Downloader::new()
+        .allow_private_addresses(true)
         .timeout(Duration::ZERO)
         .verify(false)
         .for_host_port("127.0.0.1", port)
     {
         Ok(cert) => assert!(cert.is_valid()),
-        Err(SslCertificateError::ConnectionFailed { .. })
-        | Err(SslCertificateError::HandshakeFailed(..)) => {}
+        Err(Error::ConnectionFailed { .. })
+        | Err(Error::Timeout { .. })
+        | Err(Error::HandshakeFailed(..)) => {}
         Err(other) => panic!("unexpected error for zero timeout: {other:?}"),
     }
     let _ = server.kill();
@@ -370,6 +394,7 @@ fn short_timeout_reports_connection_failed() {
     // the call must return promptly and must not return a certificate.
     let started = std::time::Instant::now();
     let err = Downloader::new()
+        .allow_private_addresses(true)
         .timeout(Duration::from_secs(1))
         .for_host_port("192.0.2.1", 81)
         .unwrap_err();
@@ -381,7 +406,7 @@ fn short_timeout_reports_connection_failed() {
     assert!(
         matches!(
             err,
-            SslCertificateError::ConnectionFailed { .. } | SslCertificateError::HandshakeFailed(..)
+            Error::ConnectionFailed { .. } | Error::Timeout { .. } | Error::HandshakeFailed(..)
         ),
         "unexpected error: {err:?}"
     );

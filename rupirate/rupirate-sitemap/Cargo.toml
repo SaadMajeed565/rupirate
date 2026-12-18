@@ -3,17 +3,18 @@ name = "rupirate-sitemap"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
-description = "XML sitemaps for Laravel Rust: build urlsets and sitemap indexes by hand or by crawling the site, Spatie Sitemap style."
+description = "XML sitemaps for Laravel Rust: build urlsets and sitemap indexes by hand or by crawling the site."
 keywords = ["laravel", "laravel-rust", "sitemap", "seo", "xml"]
 # What ships in the published crate. `tests/` is not shipped: consumers
 # do not run this crate's tests.
 include = [
     "src/**/*",
     "README.md",
+    "DOCUMENTATION.md",
     "CHANGELOG.md",
     "LICENSE",
 ]
@@ -23,10 +24,10 @@ name = "rupirate_sitemap"
 path = "src/lib.rs"
 
 [dependencies]
-laravel-rust = { version = "0.3", default-features = false }
+laravel-rust = { version = "0.4", default-features = false }
 thiserror = "2"
 # Gzip output for `.xml.gz` paths. Already in the workspace lockfile.
 flate2 = "1"
 
 [dev-dependencies]
-laravel-rust = { version = "0.3", default-features = false }
+laravel-rust = { version = "0.4", default-features = false }

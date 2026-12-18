@@ -17,7 +17,7 @@ You build a sitemap by hand or by crawling your site, and serve it at `GET /site
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["sitemap"] }
+rupirate = { version = "0.4", features = ["sitemap"] }
 ```
 
 ```bash
@@ -30,7 +30,7 @@ Examples use the facade paths (`rupirate::sitemap::`). If you installed the crat
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-sitemap = "0.2.1"
+rupirate-sitemap = "0.3.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -83,7 +83,7 @@ The sitemap is now served at `GET /sitemap.xml`. To crawl the site instead of li
 | `SITEMAP_CRAWL_CONCURRENCY` | `10` | Concurrent requests the crawler makes. |
 | `SITEMAP_CRAWL_MAX_DEPTH` | `0` | How deep the crawler follows links. `0` means no limit. |
 | `SITEMAP_RESPECT_ROBOTS` | `true` | Whether the crawler honours `robots.txt`. |
-| `SITEMAP_USER_AGENT` | `rupirate-sitemap/0.1.0` | User-Agent sent by the crawler. |
+| `SITEMAP_USER_AGENT` | `rupirate-sitemap/<crate version>` | User-Agent sent by the crawler. The default tracks the crate version. |
 | `SITEMAP_SERVE_INDEX` | `false` | Serve the shared sitemap index at `GET /sitemap-index.xml`. |
 
 ## Documentation

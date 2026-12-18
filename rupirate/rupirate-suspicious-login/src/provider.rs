@@ -41,6 +41,7 @@ impl ServiceProvider for SuspiciousLoginServiceProvider {
         // The risk-scored monitor (database attempt history).
         app.singleton(|app| async move {
             let config = app.config().section::<SuspiciousLoginConfig>();
+            config.validate().map_err(|err| laravel::Error::msg(err))?;
             let monitor = SuspiciousLoginMonitor::new(config);
             monitor
                 .policy()
@@ -53,5 +54,16 @@ impl ServiceProvider for SuspiciousLoginServiceProvider {
 
         // Discovers the `#[command]` functions in this crate.
         app.discover(env!("CARGO_CRATE_NAME"));
+    }
+    /// Validate configuration at boot, so a typo fails startup
+    /// instead of the first request. The monitor itself is not
+    /// resolved here: an application may bind a customised monitor
+    /// (locator, reputation, policy) and that binding must win.
+    async fn boot(&self, app: &laravel::container::Container) -> laravel::Result<()> {
+        let config = app.config().section::<SuspiciousLoginConfig>();
+        config.validate().map_err(laravel::Error::msg)?;
+        crate::policy::Policy::from_config(config)
+            .validate()
+            .map_err(laravel::Error::msg)
     }
 }

@@ -63,7 +63,7 @@ monitor unless you have a reason not to.
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["suspicious_login"] }
+rupirate = { version = "0.4", features = ["suspicious_login"] }
 ```
 
 ```bash
@@ -76,10 +76,10 @@ Examples use the facade paths (`rupirate::suspicious_login::`). If you installed
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-suspicious-login = "0.2.1"
+rupirate-suspicious-login = "0.3.0"
 ```
 
-The snippet installs version 0.2.1.
+The snippet installs version 0.3.0.
 
 Register the provider in your application setup:
 
@@ -160,8 +160,13 @@ Her first login scores 0 even though everything about it is new.
 ### Presets
 
 You pick a preset with the `SUSPICIOUS_LOGIN_PRESET` env var, or
-with `Policy::from_preset`. The names are `default`, `monitor_only`,
-and `none`. Anything else falls back to `default`.
+with `Policy::try_from_preset`. The names are `default`,
+`monitor_only`, and `none`. An unknown name is an error, and the
+provider validates the config at boot, so a typo such as
+`monitor-only` fails fast instead of silently enabling
+notifications. `Policy::from_preset` keeps the old fall-back
+behaviour for callers that want it. Policies also build with
+`with_check`, `on_medium`, `on_high`, and `thresholds`.
 
 `monitor_only` keeps the checks and the events but runs no actions.
 Use it to roll the package out on an existing application and watch
@@ -220,8 +225,9 @@ country, city, coordinates, success, blocked, device cookie, risk
 score, reasons as JSON, properties as JSON, and the observed time
 as Unix seconds.
 
-History queries return at most 200 rows, oldest first. Checks only
-need the recent past, so the cap keeps the queries cheap.
+History queries return the most recent 200 rows, oldest first
+within that window. Checks only need the recent past, so the cap
+keeps the queries cheap.
 
 ### The In-Memory Store
 
@@ -244,10 +250,14 @@ with no account attached.
 
 ### Reading and Forgetting History
 
-You read an account's attempts, oldest first, with
-`monitor.attempts_for(user_id, limit)`. You forget everything
-known about a user with `monitor.forget_user(user_id)`. It returns
-the rows deleted. The next login is the baseline again.
+You read an account's most recent attempts, oldest first within
+the window, with `monitor.attempts_for(user_id, limit)`. You
+forget everything known about a user with
+`monitor.forget_user(user_id)`. It returns the rows deleted. The
+next login is the baseline again. Pair it with
+`monitor.forget_identifier(email)` for a full erasure: failures
+typed against an email may carry no user id, so forgetting the
+user alone leaves them behind.
 
 You delete attempts older than the configured retention with
 `monitor.prune()`. It deletes rows older than `prune_after_days`
@@ -268,7 +278,10 @@ The call persists the failure and fires `LoginAttemptRecorded`.
 It never scores, looks a location up, or runs actions. Failures
 have no risk score and no reasons.
 
-The identifier is the login name as typed, usually the email. Pass
+The identifier is the login name as typed, usually the email.
+Email-like identifiers are trimmed and lowercased before storage,
+so failures typed as `ANNA@example.com` still match the success
+recorded as `anna@example.com`. Pass
 the known account in `options.user_id` when your authentication
 provider exposes it. The failed-attempts check counts failures
 matching the account or the identifier, so a failure recorded
@@ -440,11 +453,20 @@ even when the user agent changes. `src/device_cookie.rs` holds it.
 The cookie is named `suspicious_login_device`. It lasts 365 days,
 is HttpOnly, SameSite=Lax, and Secure on HTTPS requests.
 
-The value is a plain JSON payload: the user id, the device, and a
-random token. It carries no secret. The web group's
-`EncryptCookies` middleware encrypts every cookie on the way out
-and decrypts it on the way back, so only the application can mint
-or read one.
+The value is a plain JSON payload: the user id, the device, a
+random token, and the issued-at time. It carries no secret. The
+web group's `EncryptCookies` middleware encrypts every cookie on
+the way out and decrypts it on the way back, so only the
+application can mint or read one. Expiry is enforced from the
+payload as well as by the browser, so a replayed year-old cookie
+counts as no cookie.
+
+When cookie encryption is not available, use the signed form:
+`DeviceCookie::issue_signed(key, user_id, device)` HMAC-signs the
+payload with an application key, and
+`monitor.with_device_cookie_key(key)` makes the monitor accept
+only signed cookies. Unsigned or wrongly signed cookies then
+count as no cookie.
 
 You set the cookie on the login response (or any response after a
 successful login) with `DeviceCookie::cookie_for`:
@@ -475,8 +497,15 @@ high-risk login should also notify.
 ### Notify
 
 `Notify` queues the warning mail to the user's address. It skips
-the login when no address is known, or when notifications are
-disabled in config. The mail is queued, so a queue worker (or the
+the login when no address is known, when the address is malformed
+or carries header-injection characters, or when notifications are
+disabled in config. A second suspicious login for the same user
+inside `notify_cooldown_minutes` (60 by default, `0` disables it)
+does not mail again, so an attacker with the password cannot flood
+the inbox; the login is still recorded and `Block` still runs.
+Attacker-influenced fields in the mail body
+and the console commands are stripped of control characters, so a
+crafted device string cannot forge extra lines. The mail is queued, so a queue worker (or the
 sync connection) delivers it. See [Events](#events) for the mail
 contents.
 
@@ -487,6 +516,9 @@ and stops later actions. Put `Block` last, and put `Notify` before
 it when the user should get the warning before the login is cut
 off. A blocked attempt never establishes familiarity, so the
 attacker gains nothing by retrying from the same device and IP.
+Blocking fails closed: a failing event listener or a failing
+`Notify` action does not stop `Block`, and the `attempt` / `login`
+helpers log the session out when assessment itself errors.
 
 ### Custom Actions
 
@@ -631,6 +663,7 @@ holds it. Every field has an env default.
 | `impossible_travel_max_speed_kmh` | `SUSPICIOUS_LOGIN_IMPOSSIBLE_TRAVEL_MAX_SPEED_KMH` | `900` |
 | `impossible_travel_min_distance_km` | `SUSPICIOUS_LOGIN_IMPOSSIBLE_TRAVEL_MIN_DISTANCE_KM` | `300` |
 | `unusual_time_utc_offset_hours` | `SUSPICIOUS_LOGIN_UNUSUAL_TIME_UTC_OFFSET_HOURS` | `0` |
+| `notify_cooldown_minutes` | `SUSPICIOUS_LOGIN_NOTIFY_COOLDOWN_MINUTES` | `60` |
 
 The preset names are `default`, `monitor_only`, and `none`. The
 thresholds and check windows come from the config when the monitor
@@ -644,9 +677,13 @@ check is opt-in.
   null defaults, country, travel, and reputation checks never fire.
   You wire a backend through the `Locator` and `ReputationLookup`
   traits.
-- The device cookie only works on routes behind the web group's
-  `EncryptCookies`. Outside it, the cookie travels in the clear and
-  anyone can forge it.
+- The unsigned device cookie only works on routes behind the web
+  group's `EncryptCookies`. Outside it, the cookie travels in the
+  clear and anyone can forge it; use the signed form there.
+- Identifiers (usually emails) are stored as typed, normalized for
+  case. If that is too much personal data for your retention
+  policy, shorten `prune_after_days` and forget identifiers on
+  account deletion.
 - A blocked login through the helpers returns 403, not the 422
   validation error upstream PHP returns.
 - The lightweight sync service keeps known logins in memory, so a

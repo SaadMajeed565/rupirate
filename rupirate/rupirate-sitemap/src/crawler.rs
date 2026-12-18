@@ -90,7 +90,7 @@ impl Default for CrawlOptions {
             concurrency: 10,
             timeout: Duration::from_secs(10),
             respect_robots: true,
-            user_agent: "rupirate-sitemap/0.1.0".to_string(),
+            user_agent: crate::config::DEFAULT_USER_AGENT.to_string(),
             max_body_bytes: 10_000_000,
             should_crawl: None,
             has_crawled: None,

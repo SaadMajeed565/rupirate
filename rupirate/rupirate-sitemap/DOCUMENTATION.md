@@ -56,7 +56,7 @@ You run a blog at `https://example.com`. It has a home page, an about page, a pr
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["sitemap"] }
+rupirate = { version = "0.4", features = ["sitemap"] }
 ```
 
 ```bash
@@ -69,7 +69,7 @@ Examples use the facade paths (`rupirate::sitemap::`). If you installed the crat
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-sitemap = "0.2.1"
+rupirate-sitemap = "0.3.0"
 ```
 
 Or depend on a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -572,7 +572,7 @@ The config section lives in `src/config.rs`. Every value comes from an environme
 | `SITEMAP_CRAWL_CONCURRENCY` | `10` | Concurrent requests the crawler makes. |
 | `SITEMAP_CRAWL_MAX_DEPTH` | `0` | How deep the crawler follows links. `0` means no limit. |
 | `SITEMAP_RESPECT_ROBOTS` | `true` | Whether the crawler honours `robots.txt`. |
-| `SITEMAP_USER_AGENT` | `rupirate-sitemap/0.1.0` | User-Agent sent by the crawler. |
+| `SITEMAP_USER_AGENT` | `rupirate-sitemap/<crate version>` | User-Agent sent by the crawler. The default tracks the crate version. |
 | `SITEMAP_SERVE_INDEX` | `false` | Serve the shared sitemap index at `GET /sitemap-index.xml`. |
 
 You read the section in your own code with `app.config().section::<SitemapConfig>()`. The provider builds the `Sitemap` and `SitemapGenerator` services from it, so a changed base URL flows into the route, the command, and the generator.
