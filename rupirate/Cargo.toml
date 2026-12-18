@@ -1,15 +1,22 @@
 [workspace]
 resolver = "2"
+# 57 packages + the `rupirate` facade. The 11 crates merged away in
+# the unified-merge program live under deprecation/ as final
+# deprecation releases; they are deliberately not workspace members.
 members = [
-    "rupirate-activitylog", "rupirate-analytics", "rupirate-backup", "rupirate-browsershot",
-    "rupirate-cashier", "rupirate-crawler", "rupirate-db-dumper", "rupirate-dompdf",
-    "rupirate-excel", "rupirate-feed", "rupirate-holidays", "rupirate-honeypot",
-    "rupirate-image", "rupirate-image-optimizer", "rupirate-mailcoach-mailer",
-    "rupirate-mailcoach-sdk", "rupirate-medialibrary", "rupirate-og-image",
-    "rupirate-opening-hours", "rupirate-passport", "rupirate-pdf", "rupirate-pdf-to-text",
-    "rupirate-period", "rupirate-permission", "rupirate-response-cache", "rupirate-robots-txt",
-    "rupirate", "rupirate-sanctum", "rupirate-scramble", "rupirate-settings",
-    "rupirate-simple-excel", "rupirate-site-search", "rupirate-sitemap", "rupirate-spatie-image",
-    "rupirate-spreadsheet-ods", "rupirate-ssl-certificate", "rupirate-suspicious-login",
-    "rupirate-tenancy",
+    "rupirate", "rupirate-activitylog", "rupirate-analytics", "rupirate-backup",
+    "rupirate-browsershot", "rupirate-captcha", "rupirate-cashier", "rupirate-codes",
+    "rupirate-comments", "rupirate-crawler", "rupirate-csp", "rupirate-db-dumper",
+    "rupirate-excel", "rupirate-feed", "rupirate-ffmpeg", "rupirate-fortify",
+    "rupirate-geoip", "rupirate-health", "rupirate-holidays", "rupirate-image",
+    "rupirate-impersonate", "rupirate-localization", "rupirate-mailbox", "rupirate-mailcoach-sdk",
+    "rupirate-markdown", "rupirate-mcp", "rupirate-medialibrary", "rupirate-model-states",
+    "rupirate-money", "rupirate-nestedset", "rupirate-newsletter", "rupirate-opening-hours",
+    "rupirate-passkeys", "rupirate-passport", "rupirate-pdf", "rupirate-pdf-to-text",
+    "rupirate-period", "rupirate-permission", "rupirate-phone", "rupirate-pulse",
+    "rupirate-push-notifications", "rupirate-query-builder", "rupirate-response-cache", "rupirate-robots-txt",
+    "rupirate-sanctum", "rupirate-scramble", "rupirate-settings", "rupirate-site-search",
+    "rupirate-sitemap", "rupirate-sluggable", "rupirate-smtp", "rupirate-socialite",
+    "rupirate-sortable", "rupirate-ssl-certificate", "rupirate-suspicious-login", "rupirate-tags",
+    "rupirate-tenancy", "rupirate-webhook",
 ]

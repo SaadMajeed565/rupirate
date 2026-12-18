@@ -151,3 +151,13 @@ pre-release state. They are flagged here anyway:
 - NOT published to crates.io. NOT pushed to GitHub. Local commit
   follows this report.
 - Version stays 0.1.0 (first publish).
+
+## Phase A finisher pass, 0.2.2 (2026-12-15, local only)
+
+Partial work re-audited and finished: `try_with_scope`,
+`HoneypotFields` / `RejectSpamResponder` aliases, 16-byte secret
+minimum, impossible-timing boot failure, trap-field-bound tokens,
+canonical signatures, oversized-token refusal, trap-shape scan when
+timing is off, escaped `Fields::html`. Tests: 28 unit + 12 package +
+10 redteam, green in an isolated copy; facade feature compiles.
+Not published, not pushed, no commit.

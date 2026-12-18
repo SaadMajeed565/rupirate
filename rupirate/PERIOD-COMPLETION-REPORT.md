@@ -137,3 +137,7 @@ Red-team findings (all proven live by `tests/redteam.rs`):
   reports seconds. This is documented in both doc files, but it is the
   easiest thing for a user porting from Spatie to get wrong: the
   Spatie-like default is `from_date_strs` / `make` with day precision.
+
+## Phase A quality sweep (batch F1, 2026-12-15) — 0.2.0 prepared, not published
+
+`PeriodDuration`/`PeriodIter` split into `duration`/`iter` modules (`PeriodIter` is now `FusedIterator`). `PeriodError` non-exhaustive with a dedicated `Overflow` variant replacing misleading equal-endpoint `EndBeforeStart` on timeline overflow. `Precision::add_units` returns `None` for negative/hostile counts instead of panicking or wrapping. `visualize` clamps width to `1..=10_000` and sanitizes control characters in labels. `subtract` merges cutters before sweeping (linearithmic). Added `Period::shift`, `PeriodCollection::covered_duration`/`get`/`into_periods`, and `as_str`/`Display`/`FromStr` for `Precision` and `Boundaries`. `DOCUMENTATION.md` added to the published include list, docs link fixed, facade constraint moved to 0.2. UTC-only and cross-precision comparison remain deliberate, documented deviations.

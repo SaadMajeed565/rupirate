@@ -2,3 +2,12 @@ target/
 .tmpdir/
 .qa-log.lock
 target-audit/
+*.log
+mutants.out/
+mutants.out.old/
+.*.lock
+.tmpdir-*/
+.env
+.env.*
+*.sqlite
+*.sqlite3

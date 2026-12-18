@@ -1,80 +1,22 @@
-# rupirate-analytics — completion report
+# rupirate-analytics — completion report (Phase A batch E, 2026-12-15)
 
-Loop worker report, 2026-12-08. Version 0.1.0, first publish. The loop ran
-twice over the whole package (source, tests, README, DOCUMENTATION.md,
-CHANGELOG, Cargo.toml); the second full re-read found three overflow
-clamps, all fixed with regression tests, and nothing else remained.
+Version 0.2.1 -> 0.3.0 (local only, not published/pushed). Facade constraint for this crate updated 0.2 -> 0.3 in `rupirate/Cargo.toml`.
 
-## Verdict
+## API before/after
+- Before: `Analytics::new(property, token, base)` positional strings; tuple totals; row types + parsers inside the 1120-line `analytics.rs`; any http endpoint accepted.
+- After: `Analytics::builder()` (validated), `fetch_totals() -> PeriodTotals`, `set_property_id()`/`clear_cache()`/`property_id()`, row types + parsers in `reports` (re-exported, paths unchanged). Breaking: https-only endpoints (http loopback only), query caps (10 metrics/9 dimensions, no duplicates, identifier field names, object filters), strict zero-padded period dates.
 
-- Rich featured: YES. All 12 upstream gaps built (see
-  ANALYTICS-FEATURES-REPORT.md). The only deviations are documented:
-  `pagePath` instead of upstream `fullPageUrl` for most visited pages,
-  in-process-only cache, no `Analytics::fake()` (framework `client::fake()`
-  covers it).
-- Production ready: YES, against the loop's bar. 47 tests pass, clippy 0,
-  fmt clean, `cargo publish --dry-run` passes, testbed builds and its
-  `/admin/analytics` route renders against the mock GA4 server.
-- Clean docs: YES. README 82 lines (spec 80-150), DOCUMENTATION.md 414
-  lines, install snippets say 0.1.0 in both files, 0 em-dashes, 0 testbed
-  mentions, TOC slugs verified against headings, every claim checked
-  against the code.
+## Defects fixed
+- `ServiceAccountCredentials` derived `Debug` printed the private key. Now redacted; config too.
+- Bearer token / signed JWT could go to plaintext or userinfo/query-bearing URLs, follow redirects, and be echoed back in framework status errors (body summary) into logs. All closed: endpoint validation incl. `token_uri`, no redirects, URL redaction, status-only errors.
+- Unbounded response parsing/caching (16 MiB cap), unbounded credentials file (1 MiB), hand-built `MinuteRange` bypassed validation in `get_realtime`, short-lived tokens re-exchanged every report, daily-total sums could overflow.
 
-## What was built
-
-- Service-account authentication: RS256 JWT grant, token exchange, token
-  cached until shortly before expiry, config from file path or inline JSON.
-- Six new named reports: by-date visitors, user types, browsers, countries,
-  operating systems, distinct period totals.
-- Generic `get()` with a `Query` builder, filters, ordering, and typed
-  `ReportRow` values; realtime `get_realtime()` with `MinuteRange`.
-- In-process report cache (24 h default, 256-entry cap, TTL 0 disables).
-- Periods: `months`, `years`, validated `create`, validation before every
-  request.
-- `fetch_top_referrers` corrected to upstream semantics (`pageReferrer` +
-  `screenPageViews`); `Referrer` fields are now `referrer`/`views`.
-- Red-team pass: 7 hostile-caller tests (property-id injection, lying API
-  responses, JSON-injection in query names, cache cross-property leakage,
-  token/key leakage in errors, overflow clamps).
+## Features
+- Added above. Blocked: live Google proof (below); multi-property concurrent reporting beyond `set_property_id` is upstream-shaped already.
 
 ## Tests
+51 passed (23 unit, 1 live_http loopback, 20 package, 7 redteam, 0 doc + 1 ignored). Facade feature `analytics` compiles (check).
 
-Before: 8 (4 unit + 4 integration). After: 47 (19 unit + 20 integration +
-7 red-team + 1 live-HTTP against a real socket mock). The live-HTTP test
-proves the bearer token is sent on real requests; the testbed route test
-proves the whole path against the mock GA4 server on port 18082.
-
-## Docs
-
-- README.md: 82 lines, two-file spec order, install snippet 0.1.0.
-- DOCUMENTATION.md: 414 lines, Laravel-docs style, running blog-dashboard
-  example throughout, one section per feature, config table, limitations.
-- CHANGELOG.md: 0.1.0 entry dated 2026-12-08 describing the release.
-
-## Genuinely blocked / not built
-
-- Live Google verification: the service-account token exchange has never
-  run against Google. Tests fake the token endpoint and use a throwaway
-  test RSA key. A real service-account JSON against the live API is the
-  one proof this loop could not do.
-- No persistent/shared cache store: framework has no reusable cache store
-  for this crate, Redis never tested live here.
-- Postgres proofs are SQLite-only by nature of this package (it makes no
-  database calls at all); no database backend is needed.
-
-## Honest caveats
-
-- This crate has never run in a real app and never against the live Google
-  API.
-- The audit was mine, not independent.
-- The design defaults (service account wins over static token, lenient
-  named parsers vs strict generic `get()`, realtime never cached, cache cap
-  256, token skew 60 s) are mine, not the user's.
-- New dependency `jsonwebtoken = "9"`, already in the workspace lock via
-  passport; justified in the features report.
-
-## Local commit
-
-- `eec067c` — rupirate-analytics 0.1.0 loop (crate + both reports).
-  Cargo.lock left uncommitted per program convention; no crates.io publish
-  and no GitHub push done by this worker (coordinator handles publishing).
+## Caveats / live proof needed
+- Never run against live Google. User must provide: a GA4 property id and either a service-account JSON whose account has Viewer access to that property, or a static OAuth access token, then run one named report + one realtime report and confirm rows match the GA4 UI.
+- Audit was my own, not independent; crate not run in a real app. Framework client reads whole response bodies, so the 16 MiB cap bounds parsing/caching, not download memory.

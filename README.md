@@ -1,6 +1,6 @@
 # rupirate
 
-Native Rust packages for [Laravel Rust](https://laravel.com/rust): the Laravel PHP ecosystem, rebuilt as Rust crates. Auth, billing, permissions, media, tenancy, PDFs, spreadsheets and more — 38 packages behind one dependency.
+Native Rust packages for [Laravel Rust](https://laravel.com/rust): the Laravel PHP ecosystem, rebuilt as Rust crates. Auth, billing, permissions, media, tenancy, PDFs, spreadsheets and more — 57 packages behind one dependency.
 
 Not affiliated with Laravel or Taylor Otwell.
 
@@ -10,7 +10,7 @@ Add the facade with only the features you need. Each feature enables one package
 
 ```toml
 [dependencies]
-rupirate = { version = "0.3.1", features = ["sanctum", "permission", "medialibrary"] }
+rupirate = { version = "0.5", features = ["sanctum", "permission", "medialibrary"] }
 ```
 
 ```rust
@@ -19,50 +19,80 @@ use rupirate::sanctum::{Sanctum, SanctumConfig};
 
 Prefer a single crate? Every package also works on its own, for example `cargo add rupirate-sanctum`. Code examples in each package guide use the facade paths; direct-install users replace `rupirate::<module>::` with `rupirate_<name>::`.
 
+## Dependency manager
+
+The facade also ships a `cargo rupirate` command for managing these packages in your project: list, add, remove, update, outdated, info, search, doctor and init, editing your `Cargo.toml` while preserving its comments and formatting.
+
+```bash
+cargo install rupirate --features cli
+cargo rupirate add sanctum medialibrary
+cargo rupirate list
+cargo rupirate doctor
+```
+
 ## Packages
 
 | Package | Version | What it does | Docs |
 |---|---|---|---|
-| [rupirate-activitylog](rupirate/rupirate-activitylog/) | 0.2.1 | Audit log of model changes with diffs | [Guide](rupirate/rupirate-activitylog/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-activitylog) |
-| [rupirate-analytics](rupirate/rupirate-analytics/) | 0.2.1 | Google Analytics 4 reporting | [Guide](rupirate/rupirate-analytics/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-analytics) |
-| [rupirate-backup](rupirate/rupirate-backup/) | 0.2.1 | App and database backups to local disk | [Guide](rupirate/rupirate-backup/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-backup) |
-| [rupirate-browsershot](rupirate/rupirate-browsershot/) | 0.1.5 | Headless-Chrome screenshots and PDFs via the Chrome CLI | [Guide](rupirate/rupirate-browsershot/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-browsershot) |
-| [rupirate-cashier](rupirate/rupirate-cashier/) | 0.4.1 | Subscriptions and billing for Laravel Rust: a fluent wrapper over the Stripe HTTP API… | [Guide](rupirate/rupirate-cashier/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-cashier) |
-| [rupirate-crawler](rupirate/rupirate-crawler/) | 0.1.5 | A small web crawler: fetch pages, follow links, observe responses | [Guide](rupirate/rupirate-crawler/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-crawler) |
-| [rupirate-db-dumper](rupirate/rupirate-db-dumper/) | 0.1.5 | Dump MySQL, PostgreSQL, SQLite and MongoDB databases via their CLI tools | [Guide](rupirate/rupirate-db-dumper/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-db-dumper) |
-| [rupirate-dompdf](rupirate/rupirate-dompdf/) | 0.2.1 | PDFs from HTML for Laravel Rust, in the spirit of barryvdh/laravel-dompdf — rendered with… | [Guide](rupirate/rupirate-dompdf/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-dompdf) |
-| [rupirate-excel](rupirate/rupirate-excel/) | 0.2.1 | Spreadsheet import/export for Laravel Rust: XLSX/XLS/ODS/CSV/TSV read, XLSX/CSV/TSV write,… | [Guide](rupirate/rupirate-excel/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-excel) |
-| [rupirate-feed](rupirate/rupirate-feed/) | 0.2.1 | RSS, Atom and JSON feeds | [Guide](rupirate/rupirate-feed/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-feed) |
-| [rupirate-holidays](rupirate/rupirate-holidays/) | 0.1.5 | Holiday calendars: country and year to holiday dates, regions, business days, and custom… | [Guide](rupirate/rupirate-holidays/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-holidays) |
-| [rupirate-honeypot](rupirate/rupirate-honeypot/) | 0.2.1 | Spam protection for forms with a honeypot field and a time check | [Guide](rupirate/rupirate-honeypot/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-honeypot) |
-| [rupirate-image](rupirate/rupirate-image/) | 0.2.1 | Image manipulation for Laravel Rust: read an image, chain operations on it, encode it | [Guide](rupirate/rupirate-image/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-image) |
-| [rupirate-image-optimizer](rupirate/rupirate-image-optimizer/) | 0.1.5 | Optimize images via CLI tools | [Guide](rupirate/rupirate-image-optimizer/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-image-optimizer) |
-| [rupirate-mailcoach-mailer](rupirate/rupirate-mailcoach-mailer/) | 0.2.1 | Transactional mail through Mailcoach | [Guide](rupirate/rupirate-mailcoach-mailer/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-mailcoach-mailer) |
-| [rupirate-mailcoach-sdk](rupirate/rupirate-mailcoach-sdk/) | 0.2.1 | Mailcoach API client | [Guide](rupirate/rupirate-mailcoach-sdk/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-mailcoach-sdk) |
-| [rupirate-medialibrary](rupirate/rupirate-medialibrary/) | 0.3.1 | Attach files and image conversions to models | [Guide](rupirate/rupirate-medialibrary/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-medialibrary) |
-| [rupirate-og-image](rupirate/rupirate-og-image/) | 0.2.1 | Open Graph images for Laravel Rust: render 1200x630 social-share images (PNG or SVG) with a… | [Guide](rupirate/rupirate-og-image/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-og-image) |
-| [rupirate-opening-hours](rupirate/rupirate-opening-hours/) | 0.1.5 | Business opening-hours logic: is it open now, when does it open next | [Guide](rupirate/rupirate-opening-hours/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-opening-hours) |
-| [rupirate-passport](rupirate/rupirate-passport/) | 0.3.1 | A full OAuth2 server for Laravel Rust: authorization codes (+PKCE), client credentials,… | [Guide](rupirate/rupirate-passport/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-passport) |
-| [rupirate-pdf](rupirate/rupirate-pdf/) | 0.2.1 | PDF from HTML, a view, or a URL via headless Chrome, Browsershot-style, for Laravel Rust | [Guide](rupirate/rupirate-pdf/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-pdf) |
-| [rupirate-pdf-to-text](rupirate/rupirate-pdf-to-text/) | 0.1.5 | Extract plain text from PDF files | [Guide](rupirate/rupirate-pdf-to-text/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-pdf-to-text) |
-| [rupirate-period](rupirate/rupirate-period/) | 0.1.5 | Date periods and intervals: overlap, contains, boundaries | [Guide](rupirate/rupirate-period/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-period) |
-| [rupirate-permission](rupirate/rupirate-permission/) | 0.4.1 | Database-backed roles and permissions with checks, route middleware, and audit logging | [Guide](rupirate/rupirate-permission/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-permission) |
-| [rupirate-response-cache](rupirate/rupirate-response-cache/) | 0.2.1 | Full-page response caching for Laravel Rust: cache GET/HEAD responses in the app cache and… | [Guide](rupirate/rupirate-response-cache/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-response-cache) |
-| [rupirate-robots-txt](rupirate/rupirate-robots-txt/) | 0.1.5 | Parse robots.txt, robots meta tags and X-Robots-Tag headers | [Guide](rupirate/rupirate-robots-txt/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-robots-txt) |
-| [rupirate-sanctum](rupirate/rupirate-sanctum/) | 0.4.1 | API-token authentication for Laravel Rust, in the spirit of laravel/sanctum — personal… | [Guide](rupirate/rupirate-sanctum/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-sanctum) |
-| [rupirate-scramble](rupirate/rupirate-scramble/) | 0.2.1 | Auto-generated OpenAPI documentation for Laravel Rust, in the spirit of dedoc/scramble:… | [Guide](rupirate/rupirate-scramble/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-scramble) |
-| [rupirate-settings](rupirate/rupirate-settings/) | 0.2.1 | Typed, cached key-value settings for Laravel Rust, backed by the database | [Guide](rupirate/rupirate-settings/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-settings) |
-| [rupirate-simple-excel](rupirate/rupirate-simple-excel/) | 0.1.5 | Simple spreadsheet read/write: CSV, XLSX, XLS, and ODS | [Guide](rupirate/rupirate-simple-excel/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-simple-excel) |
-| [rupirate-site-search](rupirate/rupirate-site-search/) | 0.2.1 | Site search for Laravel Rust: index pages and models in an in-memory inverted index and… | [Guide](rupirate/rupirate-site-search/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-site-search) |
-| [rupirate-sitemap](rupirate/rupirate-sitemap/) | 0.2.1 | XML sitemaps for Laravel Rust: build urlsets and sitemap indexes by hand or by crawling the… | [Guide](rupirate/rupirate-sitemap/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-sitemap) |
-| [rupirate-spatie-image](rupirate/rupirate-spatie-image/) | 0.1.5 | Image manipulation with a Spatie-style fluent API | [Guide](rupirate/rupirate-spatie-image/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-spatie-image) |
-| [rupirate-spreadsheet-ods](rupirate/rupirate-spreadsheet-ods/) | 0.1.6 | ODS spreadsheet read/write | [Guide](rupirate/rupirate-spreadsheet-ods/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-spreadsheet-ods) |
-| [rupirate-ssl-certificate](rupirate/rupirate-ssl-certificate/) | 0.1.5 | Fetch and validate SSL certificates for a host | [Guide](rupirate/rupirate-ssl-certificate/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-ssl-certificate) |
-| [rupirate-suspicious-login](rupirate/rupirate-suspicious-login/) | 0.2.1 | Detect logins from new devices or locations for Laravel Rust, Spatie Suspicious Login style | [Guide](rupirate/rupirate-suspicious-login/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-suspicious-login) |
-| [rupirate-tenancy](rupirate/rupirate-tenancy/) | 0.5.1 | Multi-tenancy for Laravel Rust, in the spirit of stancl/tenancy: tenant identification,… | [Guide](rupirate/rupirate-tenancy/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-tenancy) |
-| rupirate-socialite | 0.2.2 | OAuth login providers (Google, GitHub, Microsoft, Facebook) | [crates.io](https://crates.io/crates/rupirate-socialite) |
+| [rupirate-activitylog](rupirate/rupirate-activitylog/) | 0.3.0 | Audit log of model changes with diffs | [Guide](rupirate/rupirate-activitylog/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-activitylog) |
+| [rupirate-analytics](rupirate/rupirate-analytics/) | 0.3.0 | Google Analytics 4 reporting | [Guide](rupirate/rupirate-analytics/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-analytics) |
+| [rupirate-backup](rupirate/rupirate-backup/) | 0.3.0 | App and database backups to local disk | [Guide](rupirate/rupirate-backup/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-backup) |
+| [rupirate-browsershot](rupirate/rupirate-browsershot/) | 0.1.6 | Headless-Chrome screenshots and PDFs via the Chrome CLI | [Guide](rupirate/rupirate-browsershot/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-browsershot) |
+| [rupirate-captcha](rupirate/rupirate-captcha/) | 0.2.0 | reCAPTCHA, Turnstile and hCaptcha bot checks plus a self-hosted honeypot strategy, with validation rules and middleware | [Guide](rupirate/rupirate-captcha/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-captcha) |
+| [rupirate-cashier](rupirate/rupirate-cashier/) | 0.5.0 | Subscriptions and billing over Stripe and Paddle, plus verified webhooks | [Guide](rupirate/rupirate-cashier/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-cashier) |
+| [rupirate-codes](rupirate/rupirate-codes/) | 0.1.0 | QR codes and 1D barcodes as SVG and PNG, with signed image URLs | [Guide](rupirate/rupirate-codes/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-codes) |
+| [rupirate-comments](rupirate/rupirate-comments/) | 0.1.0 | Polymorphic comments: threaded replies, moderation, reactions, spam hooks | [Guide](rupirate/rupirate-comments/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-comments) |
+| [rupirate-crawler](rupirate/rupirate-crawler/) | 0.2.0 | A small web crawler: fetch pages, follow links, observe responses | [Guide](rupirate/rupirate-crawler/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-crawler) |
+| [rupirate-csp](rupirate/rupirate-csp/) | 0.1.0 | Content-Security-Policy headers with nonces, report-only mode and violation reporting | [Guide](rupirate/rupirate-csp/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-csp) |
+| [rupirate-db-dumper](rupirate/rupirate-db-dumper/) | 0.2.0 | Dump MySQL, PostgreSQL, SQLite and MongoDB via their CLI tools | [Guide](rupirate/rupirate-db-dumper/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-db-dumper) |
+| [rupirate-excel](rupirate/rupirate-excel/) | 0.5.0 | Spreadsheet import/export: one typed API, XLSX/XLS/ODS/CSV/TSV read, XLSX/ODS/CSV/TSV write, fluent builders | [Guide](rupirate/rupirate-excel/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-excel) |
+| [rupirate-feed](rupirate/rupirate-feed/) | 0.3.0 | RSS, Atom and JSON feeds | [Guide](rupirate/rupirate-feed/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-feed) |
+| [rupirate-ffmpeg](rupirate/rupirate-ffmpeg/) | 0.1.0 | Video and audio transcoding through FFmpeg and FFprobe | [Guide](rupirate/rupirate-ffmpeg/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-ffmpeg) |
+| [rupirate-fortify](rupirate/rupirate-fortify/) | 0.1.0 | Headless auth flows: registration, login, password reset, 2FA | [Guide](rupirate/rupirate-fortify/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-fortify) |
+| [rupirate-geoip](rupirate/rupirate-geoip/) | 0.1.0 | IP geolocation over MaxMind, IP-API, IPinfo and ipapi.co drivers | [Guide](rupirate/rupirate-geoip/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-geoip) |
+| [rupirate-health](rupirate/rupirate-health/) | 0.1.0 | Health checks with timeouts, stored results, alerting and a status endpoint | [Guide](rupirate/rupirate-health/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-health) |
+| [rupirate-holidays](rupirate/rupirate-holidays/) | 0.2.0 | Holiday calendars: country and year to dates, regions, business days | [Guide](rupirate/rupirate-holidays/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-holidays) |
+| [rupirate-image](rupirate/rupirate-image/) | 0.5.0 | One image package: manipulate, optimize, draw text, and render Open Graph images | [Guide](rupirate/rupirate-image/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-image) |
+| [rupirate-impersonate](rupirate/rupirate-impersonate/) | 0.1.0 | Admin impersonation with session safety and audit events | [Guide](rupirate/rupirate-impersonate/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-impersonate) |
+| [rupirate-localization](rupirate/rupirate-localization/) | 0.2.0 | Message catalogs, pluralization, locale negotiation, localized URLs, per-locale model attributes | [Guide](rupirate/rupirate-localization/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-localization) |
+| [rupirate-mailbox](rupirate/rupirate-mailbox/) | 0.1.0 | Inbound email via Mailgun, Postmark, SendGrid, SES and Resend webhooks | [Guide](rupirate/rupirate-mailbox/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-mailbox) |
+| [rupirate-mailcoach-sdk](rupirate/rupirate-mailcoach-sdk/) | 0.4.0 | Mailcoach API client and mail transport | [Guide](rupirate/rupirate-mailcoach-sdk/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-mailcoach-sdk) |
+| [rupirate-markdown](rupirate/rupirate-markdown/) | 0.1.0 | Markdown to safe HTML with anchors, front matter and a .md view engine | [Guide](rupirate/rupirate-markdown/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-markdown) |
+| [rupirate-mcp](rupirate/rupirate-mcp/) | 0.1.0 | Model Context Protocol servers over stdio and Streamable HTTP | [Guide](rupirate/rupirate-mcp/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-mcp) |
+| [rupirate-medialibrary](rupirate/rupirate-medialibrary/) | 0.4.0 | Attach files and image conversions to models | [Guide](rupirate/rupirate-medialibrary/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-medialibrary) |
+| [rupirate-model-states](rupirate/rupirate-model-states/) | 0.1.0 | Typed state machines: allowed transitions, guards, hooks | [Guide](rupirate/rupirate-model-states/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-model-states) |
+| [rupirate-money](rupirate/rupirate-money/) | 0.1.0 | Currency-safe money: minor units, checked arithmetic, exchange rates | [Guide](rupirate/rupirate-money/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-money) |
+| [rupirate-nestedset](rupirate/rupirate-nestedset/) | 0.1.0 | Nested-set trees: range queries, transactional moves, repair | [Guide](rupirate/rupirate-nestedset/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-nestedset) |
+| [rupirate-newsletter](rupirate/rupirate-newsletter/) | 0.1.0 | Mailing lists over Mailchimp, MailerLite, Brevo and Mailcoach | [Guide](rupirate/rupirate-newsletter/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-newsletter) |
+| [rupirate-opening-hours](rupirate/rupirate-opening-hours/) | 0.2.0 | Business opening-hours logic: open now, opens next | [Guide](rupirate/rupirate-opening-hours/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-opening-hours) |
+| [rupirate-passkeys](rupirate/rupirate-passkeys/) | 0.1.0 | Passkeys (WebAuthn) registration and passwordless authentication | [Guide](rupirate/rupirate-passkeys/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-passkeys) |
+| [rupirate-passport](rupirate/rupirate-passport/) | 0.4.0 | A full OAuth2 server: codes + PKCE, client credentials, refresh, PATs | [Guide](rupirate/rupirate-passport/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-passport) |
+| [rupirate-pdf](rupirate/rupirate-pdf/) | 0.4.0 | PDF generation from HTML, a view, a file, or a URL: Chrome or printpdf engine | [Guide](rupirate/rupirate-pdf/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-pdf) |
+| [rupirate-pdf-to-text](rupirate/rupirate-pdf-to-text/) | 0.2.0 | Extract plain text from PDF files | [Guide](rupirate/rupirate-pdf-to-text/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-pdf-to-text) |
+| [rupirate-period](rupirate/rupirate-period/) | 0.2.0 | Date periods and intervals: overlap, contains, boundaries | [Guide](rupirate/rupirate-period/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-period) |
+| [rupirate-permission](rupirate/rupirate-permission/) | 0.5.0 | Database-backed roles and permissions with middleware | [Guide](rupirate/rupirate-permission/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-permission) |
+| [rupirate-phone](rupirate/rupirate-phone/) | 0.1.0 | Phone parsing, validation and formatting (E.164, national, international) | [Guide](rupirate/rupirate-phone/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-phone) |
+| [rupirate-pulse](rupirate/rupirate-pulse/) | 0.2.0 | Performance and queue-operations dashboard: slow routes, queries and jobs, exceptions, usage, failed jobs | [Guide](rupirate/rupirate-pulse/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-pulse) |
+| [rupirate-push-notifications](rupirate/rupirate-push-notifications/) | 0.1.0 | Push notifications over FCM, APNs and Web Push (VAPID) | [Guide](rupirate/rupirate-push-notifications/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-push-notifications) |
+| [rupirate-query-builder](rupirate/rupirate-query-builder/) | 0.1.0 | Allow-listed filter, sort, include and fields query parameters | [Guide](rupirate/rupirate-query-builder/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-query-builder) |
+| [rupirate-response-cache](rupirate/rupirate-response-cache/) | 0.3.0 | Full-page response caching for GET/HEAD responses | [Guide](rupirate/rupirate-response-cache/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-response-cache) |
+| [rupirate-robots-txt](rupirate/rupirate-robots-txt/) | 0.2.0 | Parse robots.txt, robots meta tags and X-Robots-Tag headers | [Guide](rupirate/rupirate-robots-txt/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-robots-txt) |
+| [rupirate-sanctum](rupirate/rupirate-sanctum/) | 0.5.0 | API-token authentication: personal access tokens with abilities and expiry | [Guide](rupirate/rupirate-sanctum/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-sanctum) |
+| [rupirate-scramble](rupirate/rupirate-scramble/) | 0.3.0 | Auto-generated OpenAPI documentation from the route table | [Guide](rupirate/rupirate-scramble/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-scramble) |
+| [rupirate-settings](rupirate/rupirate-settings/) | 0.3.0 | Typed, cached key-value settings backed by the database | [Guide](rupirate/rupirate-settings/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-settings) |
+| [rupirate-site-search](rupirate/rupirate-site-search/) | 0.3.0 | Site search over an in-memory inverted index | [Guide](rupirate/rupirate-site-search/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-site-search) |
+| [rupirate-sitemap](rupirate/rupirate-sitemap/) | 0.3.0 | XML sitemaps: urlsets and sitemap indexes by hand or by crawling | [Guide](rupirate/rupirate-sitemap/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-sitemap) |
+| [rupirate-sluggable](rupirate/rupirate-sluggable/) | 0.1.0 | Unique URL slugs generated from model fields on save | [Guide](rupirate/rupirate-sluggable/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-sluggable) |
+| [rupirate-smtp](rupirate/rupirate-smtp/) | 0.1.0 | SMTP mail transport with STARTTLS, implicit TLS and AUTH mechanisms | [Guide](rupirate/rupirate-smtp/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-smtp) |
+| [rupirate-socialite](rupirate/rupirate-socialite/) | 0.4.0 | OAuth login in the Socialite style: Google, GitHub, Microsoft built in, Facebook and extra drivers feature-gated, redirect and callback routes | [Guide](rupirate/rupirate-socialite/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-socialite) |
+| [rupirate-sortable](rupirate/rupirate-sortable/) | 0.1.0 | Ordered models: order column, move up/down/to position, reorder API | [Guide](rupirate/rupirate-sortable/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-sortable) |
+| [rupirate-ssl-certificate](rupirate/rupirate-ssl-certificate/) | 0.2.0 | Fetch and validate SSL certificates for a host | [Guide](rupirate/rupirate-ssl-certificate/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-ssl-certificate) |
+| [rupirate-suspicious-login](rupirate/rupirate-suspicious-login/) | 0.3.0 | Detect logins from new devices or locations | [Guide](rupirate/rupirate-suspicious-login/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-suspicious-login) |
+| [rupirate-tags](rupirate/rupirate-tags/) | 0.1.0 | Typed, ordered tags for any model: attach, detach, sync, query | [Guide](rupirate/rupirate-tags/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-tags) |
+| [rupirate-tenancy](rupirate/rupirate-tenancy/) | 0.6.0 | Multi-tenancy: identification, per-tenant databases, scoping | [Guide](rupirate/rupirate-tenancy/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-tenancy) |
+| [rupirate-webhook](rupirate/rupirate-webhook/) | 0.1.0 | Send and receive signed webhooks: one HMAC-SHA256 scheme, retries, SSRF policy, dedup | [Guide](rupirate/rupirate-webhook/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate-webhook) |
 
-The facade itself is [`rupirate` 0.3.1](rupirate/rupirate/) — [full guide](rupirate/rupirate/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate).
+The facade itself is [`rupirate` 0.5.0](rupirate/rupirate/) — [full guide](rupirate/rupirate/DOCUMENTATION.md) · [crates.io](https://crates.io/crates/rupirate). All 57 packages live in this repository and are wired into the facade. One package for one purpose: the eleven crates that duplicated a survivor (dompdf, honeypot, horizon, image-optimizer, mailcoach-mailer, og-image, socialite-providers, spreadsheet-ods, translatable, webhook-client, webhook-server) merged into their survivors in 0.5.0 and were removed, each with one final deprecation release and a ~90-day grace window before yanking. Social login itself is built into Laravel Rust (Google, GitHub, Microsoft); `rupirate-socialite` adds the Socialite-style API, the Facebook driver, the extra drivers as features, and ready-made routes.
 
 ## How it is built
 

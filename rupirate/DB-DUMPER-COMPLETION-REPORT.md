@@ -177,3 +177,7 @@ was needed for the change.
   feature set)
 - `DB-DUMPER-FEATURES-REPORT.md` (gap analysis, this pass)
 - `DB-DUMPER-COMPLETION-REPORT.md` (this file)
+
+## Phase A quality sweep (batch F1, 2026-12-15) — 0.2.0 prepared, not published
+
+Split the single-file crate by concept (error, compressor, validate, url, runner, mysql, postgres, sqlite, mongo). Mongo URI passwords redacted in `Debug`/`command_line()`, URL errors no longer echo passwords, secure unique `O_EXCL` 0600 temp files with rename-on-success (failed dumps preserve existing targets, including Mongo), stderr capped, password env scrubbed from children that do not need it, `timeout()` on all dumpers with `DbDumperError::Timeout`, `dump_to_bytes()`, `ZstdCompressor`, getters, `sqlite_binary` deprecated for `binary()`, SQLite quoted `.dump` patterns (space/quote table names), missing SQLite file is an error, empty binary/port 0 rejected, docs link fixed. Facade and `rupirate-backup` sibling constraints moved to 0.2. Caveats: the Mongo password still travels on the spawned command line; MySQL/Postgres/Mongo not proven against live servers on this VM (SQLite proven live).

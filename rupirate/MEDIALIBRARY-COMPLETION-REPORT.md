@@ -248,3 +248,42 @@ conversions, in the Conversions section):
   from this VM). Redis is never tested live.
 - The Dec 3 path-traversal fix still holds against every re-attack
   (R-T1, R-T2, R-T18, R-T19 all still blocked).
+
+## Phase A quality sweep addendum (2026-12-15)
+
+State found: previous worker had bumped to 0.4.0 and added concept
+classes (`MediaAdder`, `MediaQuery`, `MediaUrls`, `MediaFiles`,
+`MediaEditor`, `ConversionRegenerator`, `MediaLibraryBuilder`) but
+left the flat API merely "supported", docs with a doubled
+`rupirate/rupirate-medialibrary` URL segment, and no verification.
+
+Finished: 40 flat methods are `#[deprecated(since = "0.4.0")]` with
+warnings naming the concept-class replacement; internal callers use
+the concept classes. Hostile pass added: SSRF blocks for 0.0.0.0/8,
+192.88.99.0/24, Teredo-embedded, discard, benchmarking, ORCHID, and
+SRv6 addresses; fetch errors no longer echo the client error (full
+URL with credentials/query); stored-file reads capped at 64 MiB;
+conversion output capped at 16.7 megapixels and watermark images at
+8 MiB; queued conversion definitions validated before image work;
+custom-property keys capped at every depth with nesting capped at
+32; active SVG/HTML markup refused under an image MIME claim;
+responsive file names sanitized before URL generation; PDF/video
+renderers capped at 1920 pixels with an ffmpeg file-only protocol
+whitelist. Docs rewritten concept-class-first, facade-first, with
+single-segment absolute URLs.
+
+Verified in the workspace (warm shared target, offline):
+lib 30, dx 7, features 31, package 13, redteam 20, doctests 1
+passed (1 ignored); clippy --all-targets clean; cargo fmt clean;
+facade `cargo check -p rupirate --features activitylog,medialibrary`
+clean. Facade constraint `rupirate-medialibrary = "0.4"` was already
+present; not edited by this worker.
+
+Caveats unchanged: DNS-rebinding TOCTOU on add-from-URL,
+authorization is the application's job, SQLite-only DB proof, never
+run in a real app, own audit not independent, PDF/video rendering
+needs external binaries. Nothing published, pushed, or committed.
+
+`cargo publish --dry-run --allow-dirty` passes from an isolated
+copy of the crate (workspace resolution is currently broken by
+another worker's facade excel constraint, unrelated to this crate).

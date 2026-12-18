@@ -105,3 +105,15 @@ documented in code, README, and DOCUMENTATION.md.
 `bc98400` (code) — covers the backup crate only (plus these two reports).
 Cargo.lock left uncommitted per the skill (it carries pre-existing
 workspace-wide dirty state plus the serde_json 1.0.157 bump).
+
+## Phase A finisher pass, 0.2.2 (2026-12-15, local only)
+
+Partial work re-audited and finished: `BackupArchive` concept class
+(deprecated `zip_entry_*` aliases), `check_health()` /
+`cleanup_strategy()`, fail-closed encryption config, empty-archive
+failure, duplicate-entry and depth caps, symlink-safe atomic copies,
+`clean_with` restricted to listed archives, Slack webhook secret
+redaction, safe database labels, owner-only dump temp files. Finisher
+fixes: database-name sanitizer trim, clippy `inspect_err`. Tests:
+64 unit + 14 package, green in an isolated copy; facade feature
+compiles. Not published, not pushed, no commit.

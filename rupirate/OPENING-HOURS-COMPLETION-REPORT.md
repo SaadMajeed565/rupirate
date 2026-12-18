@@ -108,3 +108,7 @@ the feature list and the pre-release API changes).
 0.1.0 in Cargo.toml, README.md, DOCUMENTATION.md (including the
 `holidays` feature example), and CHANGELOG.md. The version was not
 bumped; the coordinator publishes at 0.1.0.
+
+## Phase A quality sweep (batch F1, 2026-12-15) — 0.2.0 prepared, not published
+
+Split the 3,167-line single file into `time`, `schedule`, `builder`, `definition`, `structured_data`, and `error` modules. Filters must be `Send + Sync` so `OpeningHours` is `Send + Sync` (`OpeningHoursFilter` alias added); `OpeningHoursError` non-exhaustive; stricter time/date/JSON/structured-data parsing (signs, single-digit minutes, unknown metadata keys, invalid seconds, non-string structured fields all error); search horizon clamped at `MAX_DAY_LIMIT` 3660; `diff_*` counts whole weeks arithmetically on plain weekly schedules and streams the union otherwise; structured export of a full-day `00:00-00:00` range now closes at `24:00` so it round-trips; duplicate `dayOfWeek` entries deduped; `TimeRange::is_full_day`, `OpeningHoursForDay::ranges`/`is_full_day`, `SearchOptions` constructors added; docs link fixed. Facade constraint moved to 0.2; the holidays dependency constraint moved to 0.2 with the holidays bump.

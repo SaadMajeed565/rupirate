@@ -100,3 +100,15 @@ rich featured, production ready, clean docs.
 - The feed-level JSON `authors` list comes from unique item author
   names, matching upstream PHP; author emails are not included there
   because JSON Feed author objects have no email field.
+
+## Phase A finisher pass, 0.2.2 (2026-12-15, local only)
+
+Partial work re-audited and finished: `FeedFormat::try_from_name`
+(unknown `?format=` is a 400), credential-URL refusal with redacted
+errors, item-id scheme allowlist, required-field and media-type
+validation, `MAX_FEED_ITEMS` / `MAX_FEED_BYTES` caps, registry name
+validation. Finisher fixes: the partial tree did not compile (stray
+validation block pasted into `to_atom`); protocol-relative credential
+URLs leaked the password in the error; changelog variant notes.
+Tests: 32 unit + 10 package, green in an isolated copy; facade
+feature compiles. Not published, not pushed, no commit.

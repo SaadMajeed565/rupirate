@@ -130,3 +130,7 @@ running in this VM).
   Reconciliation, BR Black Consciousness Day). Check official
   announcements before using results for legal or payroll
   decisions.
+
+## Phase A quality sweep (batch F1, 2026-12-15) — 0.2.0 prepared, not published
+
+Split `lib.rs` into `calendar`, `holiday`, and `easter` modules. Cross-year observed/substitute days now belong to the year they fall in (US New Year 2022 observed 2021-12-31 is in the 2021 list and `is_holiday` agrees). `add_business_days`/`business_days_between` use whole-week arithmetic with per-year holiday sets instead of day-by-day table rebuilds. Added `previous_business_day`, `get_names`, `with_custom_holiday_typed`, `locale_code`, `Holiday::new`/`with_region`, `HolidayType` string conversions; `locale()` accepts full tags (`de-DE`). `HolidaysError` is non-exhaustive. Facade and `rupirate-opening-hours` sibling constraints moved to 0.2. Caveats: country data not re-verified rule-by-rule against live upstream in this pass; region codes case-sensitive; unknown locales fall back to English.

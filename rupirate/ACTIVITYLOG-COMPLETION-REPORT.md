@@ -114,3 +114,43 @@
 - `4d0b972` — rupirate-activitylog 0.1.0: full loop (crate + both reports).
   Cargo.lock left uncommitted (pre-existing dirty state, not this crate's).
 - Follow-up commit (this SHA record): see `git log`.
+
+## Phase A quality sweep addendum (2026-12-15)
+
+State found: previous worker had bumped to 0.3.0 and added concept
+classes (`ActivityQuery`, `ActivityCleaner`, `ActivityBatch`,
+`ModelEventLogger`, `ActivityLoggerBuilder`) but left the flat API
+merely "supported", docs with a doubled
+`rupirate/rupirate-activitylog` URL segment, a `tests/dx.rs` that did
+not compile (missing `MakesConsoleRequests` import), and no
+verification.
+
+Finished: 13 flat methods are `#[deprecated(since = "0.3.0")]` with
+warnings naming the concept-class replacement. Hostile pass added:
+log-injection validation (control characters rejected in log names,
+subject/causer types, events, batch ids, and property keys at every
+depth; descriptions allow only tab/newline/carriage-return;
+property nesting capped at 32; an empty log name still stores as
+before); sensitive-named attributes redacted by default in
+automatic model logging, with `LogOptions::redact([...])` and
+`allow_sensitive_values()`. Fixed `older_than(0)` /
+`activitylog:clean --days 0 --force` not deleting same-second
+entries. Docs rewritten concept-class-first, facade-first, with
+single-segment absolute URLs.
+
+Verified in the workspace (warm shared target, offline):
+lib 13, dx 5, package 16, redteam 4, doctests 0 passed (3 ignored);
+clippy --all-targets clean; cargo fmt clean; facade
+`cargo check -p rupirate --features activitylog,medialibrary`
+clean. Facade constraint `rupirate-activitylog = "0.3"` was already
+present; not edited by this worker.
+
+Caveats unchanged: JSON columns read as null in automatic logging,
+queued Updated listeners hold column names only, non-i64
+subject/causer ids unsupported, manual entries store exactly the
+properties passed, SQLite-only DB proof, never run in a real app,
+own audit not independent. Nothing published, pushed, or committed.
+
+`cargo publish --dry-run --allow-dirty` passes from an isolated
+copy of the crate (workspace resolution is currently broken by
+another worker's facade excel constraint, unrelated to this crate).

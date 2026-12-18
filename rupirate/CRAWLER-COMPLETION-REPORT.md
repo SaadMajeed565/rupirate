@@ -192,3 +192,7 @@ rendering support. It is now split into modules (`src/crawler.rs`,
 
 NOT published to crates.io, NOT pushed to GitHub, per the task. Ready for
 the user's ship approval: `cargo publish --dry-run` passes, docs say 0.1.0.
+
+## Phase A quality sweep (batch F1, 2026-12-15) — 0.2.0 prepared, not published
+
+Hostile re-read and DX pass. SSRF logic split to `src/ssrf.rs` with connect-time DNS filtering (proxy mode documented as trusted), expanded non-public ranges, bounded redirects (`max_redirects`, default 10) and discovered URLs (`max_discovered_urls`, default 100,000), concurrency clamped to 64, credentials/custom headers scoped to the start origin by default (`credentials_for_all_hosts` opts out), URL-embedded credentials stripped, hostile robots `Crawl-delay` and anchored patterns fixed, `<base href>`/entities/`srcset` parser fixes, body cap on fake/rendered bodies, `CrawlerError` non-exhaustive, `Page`/`CrawlUrl`/`ExtractedUrl` helpers added, `DOCUMENTATION.md` added to the published include list and the doubled-path docs link fixed. Facade constraint and the `rupirate-site-search` sibling constraint moved to 0.2. Caveats: proxy mode cannot filter DNS at connect time; cross-host redirects can still carry non-sensitive custom headers; the JS renderer is caller-supplied.
