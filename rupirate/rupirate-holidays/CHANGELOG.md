@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0] - 2026-12-15
+
+- Fixed: observed/substitute days that fall in the neighbouring calendar year now belong to the year they fall in. US New Year's Day 2022 (a Saturday, observed Friday 31 December 2021) is in the 2021 list and `is_holiday(2021-12-31)` agrees; previously it appeared in the 2022 list with a 2021 date. Every holiday returned for a year now falls inside that year.
+- Fixed: `add_business_days` and `business_days_between` no longer walk day by day rebuilding the year's holiday table for every step; whole weeks are jumped/counted arithmetically with each year's set built once, so large counts stay fast.
+- Added: `previous_business_day`, `get_names` (every holiday on a date), `with_custom_holiday_typed`, `locale_code`, `Holiday::new`/`with_region`, and `HolidayType::as_str` with `Display`/`FromStr`. `locale()` accepts full tags such as `de-DE` and uses the primary subtag.
+- Breaking: `HolidaysError` is now `#[non_exhaustive]`, and the cross-year observed-day placement above. The crate is split by concept (`calendar`, `holiday`, `easter`, `countries`, `i18n`); the public API is otherwise unchanged.
+- Docs: README documentation links fixed (they pointed at a non-existent `rupirate/rupirate-holidays/` path).
+
 ## [0.1.5] - 2026-12-09
 
 - Docs only: DOCUMENTATION.md and LICENSE links in the README and DOCUMENTATION.md are now absolute GitHub URLs so they work from crates.io. No code changes.

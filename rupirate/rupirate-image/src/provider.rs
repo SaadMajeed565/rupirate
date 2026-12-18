@@ -4,7 +4,10 @@ use laravel::foundation::ServiceProvider;
 
 use crate::{ImageConfig, ImageManager};
 
-/// Entry point for the image package.
+/// Entry point for the image package in a Laravel Rust app. Only
+/// available with the `laravel` feature; a plain install is
+/// framework-free and uses [`crate::Image`] / [`crate::ImageManager`]
+/// directly.
 ///
 /// Install it in an application with:
 ///

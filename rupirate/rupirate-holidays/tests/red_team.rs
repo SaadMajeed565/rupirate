@@ -278,3 +278,97 @@ fn every_region_every_year_is_sane() {
         }
     }
 }
+
+#[test]
+fn cross_year_observed_day_belongs_to_the_year_it_falls_in() {
+    // US New Year's Day 2022 fell on a Saturday and was observed on
+    // Friday 31 December 2021: it is a 2021 holiday, not a 2022 one.
+    let us2021 = Holidays::list("US", 2021);
+    assert!(
+        us2021.iter().any(|h| h.date == d("2021-12-31")),
+        "2021 list must contain the observed day: {us2021:?}"
+    );
+    let us2022 = Holidays::list("US", 2022);
+    assert!(us2022.iter().all(|h| h.date.year() == 2022));
+    assert!(!us2022.iter().any(|h| h.name == "New Year's Day"));
+    let cal = Holidays::for_country("US", 2022).unwrap();
+    assert!(cal.is_holiday(d("2021-12-31")).unwrap());
+    assert!(!cal.is_business_day(d("2021-12-31")).unwrap());
+    // Every listed holiday falls inside its own year, all countries.
+    for country in Holidays::countries() {
+        for year in [1, 1900, 2021, 2022, 2026, 9999] {
+            for h in Holidays::list(country, year) {
+                assert_eq!(h.date.year(), year, "{country} {year}: {h:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn business_day_arithmetic_matches_brute_force() {
+    let cal = Holidays::for_country("DE", 2026).unwrap().locale("en");
+    for (from, days) in [
+        ("2026-01-01", 1),
+        ("2026-01-01", 30),
+        ("2026-12-24", 10),
+        ("2026-06-15", -45),
+        ("2025-03-01", 260),
+        ("2026-01-01", 1000),
+        ("2026-01-01", -1000),
+    ] {
+        let start = d(from);
+        let fast = cal.add_business_days(start, days).unwrap();
+        // Brute force one day at a time.
+        let step = if days > 0 { 1 } else { -1 };
+        let mut remaining = days.abs();
+        let mut cur = start;
+        while remaining > 0 {
+            cur += chrono::Duration::days(step);
+            if cal.is_business_day(cur).unwrap() {
+                remaining -= 1;
+            }
+        }
+        assert_eq!(fast, cur, "add_business_days({from}, {days})");
+        if days > 0 {
+            // Half-open count from the day after start to the day
+            // after the result equals the days added.
+            let between = cal
+                .business_days_between(
+                    start + chrono::Duration::days(1),
+                    fast + chrono::Duration::days(1),
+                )
+                .unwrap();
+            assert_eq!(between, days as i64, "between for {from} +{days}");
+        }
+    }
+    assert_eq!(
+        cal.previous_business_day(d("2026-01-05")).unwrap(),
+        d("2026-01-02")
+    );
+}
+
+#[test]
+fn locale_tags_and_typed_custom_holidays() {
+    let de = Holidays::for_country("DE", 2026)
+        .unwrap()
+        .locale("de-DE")
+        .get()
+        .unwrap();
+    assert!(de.iter().any(|h| h.name == "Neujahr"));
+    let cal = Holidays::for_country("US", 2026)
+        .unwrap()
+        .with_custom_holiday_typed(
+            "Company Day",
+            d("2026-08-14"),
+            rupirate_holidays::HolidayType::Bank,
+        );
+    let bank = cal
+        .get_by_type(rupirate_holidays::HolidayType::Bank)
+        .unwrap();
+    assert_eq!(bank.len(), 1);
+    assert_eq!(bank[0].name, "Company Day");
+    assert_eq!(
+        cal.get_names(d("2026-08-14")).unwrap(),
+        vec!["Company Day".to_string()]
+    );
+}

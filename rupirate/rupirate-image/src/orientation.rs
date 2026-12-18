@@ -1,12 +1,14 @@
 //! Minimal EXIF orientation reading: the orientation tag (0x0112) of a
 //! JPEG APP1 segment or a bare TIFF file. Nothing else from EXIF is
-//! parsed, and every read is bounds-checked, so truncated or hostile
-//! metadata returns `None` instead of panicking.
+//! parsed, and every read is bounds-checked, so truncated or
+//! hostile metadata returns `None` instead of panicking.
 //!
-//! The `image` crate decodes pixels but never applies EXIF orientation,
-//! so a phone photo stored sideways stays sideways unless the caller
-//! rotates it. [`orientation_from_bytes`] finds the tag;
-//! [`Image::read_oriented`](crate::Image::read_oriented) applies it.
+//! The `image` crate decodes pixels but never applies EXIF
+//! orientation, so a phone photo stored sideways stays sideways
+//! unless the caller rotates it. [`Orientation::from_bytes`] finds
+//! the tag; [`Image::from_bytes_oriented`](crate::Image::from_bytes_oriented)
+//! and [`Image::open_oriented`](crate::Image::open_oriented) apply
+//! it.
 
 fn read_u16(bytes: &[u8], at: usize, little_endian: bool) -> Option<u16> {
     let pair = bytes.get(at..at.checked_add(2)?)?;
@@ -104,13 +106,73 @@ fn orientation_from_jpeg(jpeg: &[u8]) -> Option<u8> {
 /// The EXIF orientation tag (1-8) of JPEG or TIFF bytes, or `None` when
 /// the bytes carry no orientation. Other formats have no EXIF
 /// orientation and always return `None`.
-pub fn orientation_from_bytes(bytes: &[u8]) -> Option<u8> {
+pub(crate) fn orientation_from_bytes(bytes: &[u8]) -> Option<u8> {
     if bytes.starts_with(&[0xFF, 0xD8]) {
         orientation_from_jpeg(bytes)
     } else if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
         orientation_from_tiff(bytes)
     } else {
         None
+    }
+}
+
+/// An EXIF orientation: how stored pixels map to the displayed
+/// image. The named form of the 1-8 tag values, so call sites read
+/// `Orientation::Rotate90` instead of a magic `6`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Orientation {
+    /// 1: stored as displayed.
+    Normal,
+    /// 2: mirrored left-right.
+    FlipHorizontal,
+    /// 3: upside down.
+    Rotate180,
+    /// 4: mirrored top-bottom.
+    FlipVertical,
+    /// 5: transposed (mirrored and rotated 90 counter-clockwise).
+    Transpose,
+    /// 6: rotate 90 clockwise to display (most phone photos).
+    Rotate90,
+    /// 7: transverse (mirrored and rotated 90 clockwise).
+    Transverse,
+    /// 8: rotate 90 counter-clockwise to display.
+    Rotate270,
+}
+
+impl Orientation {
+    /// The orientation for an EXIF tag value, or `None` outside 1-8.
+    pub fn from_exif(value: u8) -> Option<Self> {
+        Some(match value {
+            1 => Self::Normal,
+            2 => Self::FlipHorizontal,
+            3 => Self::Rotate180,
+            4 => Self::FlipVertical,
+            5 => Self::Transpose,
+            6 => Self::Rotate90,
+            7 => Self::Transverse,
+            8 => Self::Rotate270,
+            _ => return None,
+        })
+    }
+
+    /// The EXIF tag value (1-8) for this orientation.
+    pub fn to_exif(self) -> u8 {
+        match self {
+            Self::Normal => 1,
+            Self::FlipHorizontal => 2,
+            Self::Rotate180 => 3,
+            Self::FlipVertical => 4,
+            Self::Transpose => 5,
+            Self::Rotate90 => 6,
+            Self::Transverse => 7,
+            Self::Rotate270 => 8,
+        }
+    }
+
+    /// The orientation tag of JPEG or TIFF bytes, or `None` when the
+    /// bytes carry no usable tag.
+    pub fn from_bytes(bytes: impl AsRef<[u8]>) -> Option<Self> {
+        orientation_from_bytes(bytes.as_ref()).and_then(Self::from_exif)
     }
 }
 
@@ -201,6 +263,20 @@ mod tests {
             orientation_from_bytes(&jpeg_with_orientation(0, true)),
             None
         );
+    }
+
+    #[test]
+    fn orientation_enum_round_trips_the_tag_values() {
+        for value in 1..=8u8 {
+            assert_eq!(Orientation::from_exif(value).unwrap().to_exif(), value);
+        }
+        assert_eq!(Orientation::from_exif(0), None);
+        assert_eq!(Orientation::from_exif(9), None);
+        assert_eq!(
+            Orientation::from_bytes(jpeg_with_orientation(6, true)),
+            Some(Orientation::Rotate90)
+        );
+        assert_eq!(Orientation::from_bytes(b"not an image"), None);
     }
 
     #[test]

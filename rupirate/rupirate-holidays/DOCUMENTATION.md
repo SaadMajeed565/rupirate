@@ -48,7 +48,7 @@ You run a rota for a US team through 2026 in the examples below. You build the c
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["holidays"] }
+rupirate = { version = "0.4", features = ["holidays"] }
 ```
 
 ```bash
@@ -61,7 +61,7 @@ Examples use the facade paths (`rupirate::holidays::`). If you installed the cra
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-holidays = "0.1.5"
+rupirate-holidays = "0.2"
 ```
 
 Or point at a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -92,7 +92,7 @@ You get a `Vec<Holiday>` sorted by date. Each holiday carries its name, its date
 
 ## Getting holidays for a country
 
-`src/lib.rs` holds the calendar API. You pass an ISO 3166-1 alpha-2 code, case-insensitively.
+`src/calendar.rs` holds the calendar API. You pass an ISO 3166-1 alpha-2 code, case-insensitively.
 
 ```rust
 let holidays = Holidays::for_country("US", 2026)?.get()?;
@@ -137,7 +137,7 @@ assert!(Holidays::for_country("US", 10000).is_err());
 
 ## Checking a date
 
-`src/lib.rs` holds the date checks. You ask whether a date is a holiday, what its name is, and whether today is one.
+`src/calendar.rs` holds the date checks. You ask whether a date is a holiday, what its name is, and whether today is one. When several holidays share a date, `get_name` returns the first and `get_names` returns all of them.
 
 ```rust
 let calendar = Holidays::for_country("US", 2026)?;
@@ -166,7 +166,7 @@ let today_is_holiday = calendar.is_today_holiday()?;
 
 ## Getting holidays between two dates
 
-`src/lib.rs` holds the range queries. You pass two dates and you get every holiday between them, inclusive.
+`src/calendar.rs` holds the range queries. You pass two dates and you get every holiday between them, inclusive.
 
 ```rust
 let calendar = Holidays::for_country("US", 2026)?;
@@ -208,7 +208,7 @@ A partial start expands to the first day of the period. A partial end expands to
 
 ## Getting upcoming holidays
 
-`src/lib.rs` holds the upcoming queries. You ask for the next few holidays from today, or from a date you choose.
+`src/calendar.rs` holds the upcoming queries. You ask for the next few holidays from today, or from a date you choose.
 
 ```rust
 let calendar = Holidays::for_country("US", 2026)?;
@@ -230,7 +230,7 @@ assert_eq!(from_today.len(), 3);
 
 ## Getting long weekends
 
-`src/lib.rs` holds the long-weekend query. You pass a minimum number of days, and you get groups of at least two holidays close enough together to form a long weekend.
+`src/calendar.rs` holds the long-weekend query. You pass a minimum number of days, and you get groups of at least two holidays close enough together to form a long weekend.
 
 ```rust
 let calendar = Holidays::for_country("DE", 2026)?;
@@ -248,7 +248,7 @@ Successive holidays separated by no more than the minimum are grouped. Only grou
 
 ## Getting holidays by type
 
-`src/lib.rs` holds the type filter. Holiday types are national, regional, observed, religious, and bank.
+`src/calendar.rs` holds the type filter. Holiday types are national, regional, observed, religious, and bank.
 
 ```rust
 let calendar = Holidays::for_country("DE", 2026)?
@@ -354,7 +354,7 @@ let paris = Holidays::for_country("FR", 2026)?.get()?;
 assert!(paris.iter().any(|h| h.name == "Noël"));
 ```
 
-You pick a locale with the consuming `locale` builder. The default locale is the country's own when one exists, otherwise English. Any other locale falls back to English names.
+You pick a locale with the consuming `locale` builder. A full language tag works too: `locale("de-DE")` and `locale("en_US")` use their primary subtag. `locale_code()` returns the stored code. The default locale is the country's own when one exists, otherwise English. Any other locale falls back to English names.
 
 ```rust
 let english = Holidays::for_country("DE", 2026)?.locale("en").get()?;
@@ -374,7 +374,7 @@ assert!(fallback.iter().any(|h| h.name == "New Year's Day"));
 
 ## Custom holidays
 
-`src/lib.rs` holds the custom-holiday builder. You add a company day or another local closure, and it merges into every query.
+`src/calendar.rs` holds the custom-holiday builder. You add a company day or another local closure, and it merges into every query.
 
 ```rust
 let calendar = Holidays::for_country("US", 2026)?
@@ -390,11 +390,11 @@ assert!(!calendar.is_business_day(
 )?);
 ```
 
-Custom holidays are never translated and are always typed national. A custom holiday with the same date and name as an existing holiday is dropped. The same date under a different name is kept alongside the original.
+Custom holidays are never translated. `with_custom_holiday` types them national; `with_custom_holiday_typed(name, date, HolidayType::Regional)` sets another type, so `get_by_type` and the serialized form carry it. A custom holiday with the same date and name as an existing holiday is dropped. The same date under a different name is kept alongside the original.
 
 ## Business days
 
-`src/lib.rs` holds the business-day helpers. A business day is a Monday to Friday that is not a holiday in the calendar's country and region.
+`src/calendar.rs` holds the business-day helpers. A business day is a Monday to Friday that is not a holiday in the calendar's country and region.
 
 ```rust
 let calendar = Holidays::for_country("US", 2026)?;
@@ -417,11 +417,11 @@ assert_eq!(
 );
 ```
 
-`next_business_day` returns the next business day strictly after the date you pass. `add_business_days` never counts the start date, and adding zero returns the date unchanged even on a holiday. Negative counts go backwards. `business_days_between` counts the half-open interval `[from, to)` when `from` is first, and it returns the negated count when the interval is reversed.
+`next_business_day` returns the next business day strictly after the date you pass, and `previous_business_day` returns the one strictly before it. `add_business_days` never counts the start date, and adding zero returns the date unchanged even on a holiday. Negative counts go backwards. `business_days_between` counts the half-open interval `[from, to)` when `from` is first, and it returns the negated count when the interval is reversed.
 
 ## Serializing holidays
 
-`src/lib.rs` defines the `Holiday` shape. A holiday serializes to the upstream JSON form, with the type as a lowercase string and the region as a string or null.
+`src/holiday.rs` defines the `Holiday` shape. `Holiday::new(name, date, type)` builds one, `with_region` attaches a region, and `HolidayType` converts to and from its lowercase string form with `as_str`, `Display`, and `FromStr`. A holiday serializes to the upstream JSON form, with the type as a lowercase string and the region as a string or null.
 
 ```rust
 let holidays = Holidays::for_country("US", 2026)?.get()?;
@@ -437,7 +437,7 @@ assert_eq!(&back, christmas);
 
 ## Checking support
 
-`src/lib.rs` holds the support checks. You list the supported countries and you test a code before you use it.
+`src/calendar.rs` holds the support checks. You list the supported countries and you test a code before you use it.
 
 ```rust
 assert!(Holidays::has("be"));
@@ -481,7 +481,7 @@ assert_eq!(supported.len(), 26);
 
 ## Errors
 
-`src/lib.rs` defines `HolidaysError`. Every fallible call returns one of four errors.
+`src/holiday.rs` defines `HolidaysError`. Every fallible call returns one of four errors.
 
 | Error | When it happens |
 | --- | --- |
