@@ -22,33 +22,13 @@ use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
 use crate::models::{CheckoutSession, Customer, Invoice, PortalSession, Subscription};
+use crate::support::{percent_encode, validate_limit, validate_quantity, validate_url};
+
+pub use crate::models::{CheckoutMode, CheckoutOptions, ProrationBehavior};
 
 /// The Stripe API version this client sends. Pinning it keeps Stripe from
 /// changing the response shape under the package.
 pub const API_VERSION: &str = "2025-08-27.basil";
-
-/// How a price change is prorated. Stripe's `proration_behavior`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ProrationBehavior {
-    /// Prorate the change, the usual case.
-    #[default]
-    CreateProrations,
-    /// Do not prorate: the change takes effect at the next invoice.
-    None,
-    /// Prorate and invoice the difference immediately.
-    AlwaysInvoice,
-}
-
-impl ProrationBehavior {
-    /// The value Stripe expects in the form.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::CreateProrations => "create_prorations",
-            Self::None => "none",
-            Self::AlwaysInvoice => "always_invoice",
-        }
-    }
-}
 
 /// A client for the Stripe API, authenticated with one secret key.
 ///
@@ -246,6 +226,7 @@ impl StripeClient {
         customer_id: &str,
         limit: u64,
     ) -> laravel::Result<Vec<Subscription>> {
+        validate_limit(limit)?;
         let path = format!(
             "/subscriptions?customer={}&limit={limit}",
             percent_encode(customer_id)
@@ -505,6 +486,7 @@ impl StripeClient {
         customer_id: &str,
         limit: u64,
     ) -> laravel::Result<Vec<Invoice>> {
+        validate_limit(limit)?;
         let path = format!(
             "/invoices?customer={}&limit={limit}",
             percent_encode(customer_id)
@@ -518,37 +500,6 @@ impl StripeClient {
         self.get(&format!("/invoices/{}", percent_encode(invoice_id)))
             .await
     }
-}
-
-/// What a Checkout session collects: a subscription, or a one-time
-/// payment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum CheckoutMode {
-    /// The session creates a subscription.
-    #[default]
-    Subscription,
-    /// The session takes a one-time payment.
-    Payment,
-}
-
-impl CheckoutMode {
-    /// The value Stripe expects in the form.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Subscription => "subscription",
-            Self::Payment => "payment",
-        }
-    }
-}
-
-/// Options for a Checkout session beyond the basics. The default is a
-/// subscription session without promotion codes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct CheckoutOptions {
-    /// What the session collects.
-    pub mode: CheckoutMode,
-    /// Whether the customer may enter a promotion code at Checkout.
-    pub allow_promotion_codes: bool,
 }
 
 /// A list response from Stripe: the objects under `data`.
@@ -570,45 +521,6 @@ fn new_idempotency_key() -> String {
     let mut bytes = [0u8; 16];
     rand::rng().fill_bytes(&mut bytes);
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// Percent-encode a Stripe id for use in a URL path or query string.
-/// Unreserved characters pass through; anything else (including `/`,
-/// `?`, `&`, `#`) is encoded, so an id can never break out of its
-/// path segment or inject a query parameter.
-fn percent_encode(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(byte as char);
-            }
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    out
-}
-
-/// A quantity must not be negative. Stripe rejects a negative quantity,
-/// so the crate fails first with its own message; `0` is allowed and
-/// removes the item, per Stripe's semantics.
-fn validate_quantity(quantity: i64) -> laravel::Result<()> {
-    if quantity < 0 {
-        return Err(laravel::Error::msg(format!(
-            "quantity must not be negative, got {quantity}"
-        )));
-    }
-    Ok(())
-}
-
-/// A Checkout URL must be absolute, or Stripe rejects the session.
-fn validate_url(url: &str, field: &str) -> laravel::Result<()> {
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return Err(laravel::Error::msg(format!(
-            "{field} must be an absolute http(s) URL, got {url:?}"
-        )));
-    }
-    Ok(())
 }
 
 /// Turn a Stripe error response into a readable error. Stripe answers a
@@ -639,37 +551,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn percent_encode_keeps_ids_and_escapes_breakouts() {
-        assert_eq!(percent_encode("cus_123"), "cus_123");
-        assert_eq!(
-            percent_encode("sub_1/2?x=1&y=2#z"),
-            "sub_1%2F2%3Fx%3D1%26y%3D2%23z"
-        );
-        assert_eq!(percent_encode("a b"), "a%20b");
-    }
-
-    #[test]
     fn idempotency_keys_are_random_and_hex() {
         let first = new_idempotency_key();
         let second = new_idempotency_key();
         assert_eq!(first.len(), 32);
         assert!(first.chars().all(|c| c.is_ascii_hexdigit()));
         assert_ne!(first, second);
-    }
-
-    #[test]
-    fn negative_quantity_is_rejected() {
-        assert!(validate_quantity(-1).is_err());
-        assert!(validate_quantity(0).is_ok());
-        assert!(validate_quantity(3).is_ok());
-    }
-
-    #[test]
-    fn checkout_urls_must_be_absolute() {
-        assert!(validate_url("https://example.com/success", "success_url").is_ok());
-        assert!(validate_url("http://localhost:8000/ok", "success_url").is_ok());
-        assert!(validate_url("/relative/path", "success_url").is_err());
-        assert!(validate_url("", "success_url").is_err());
     }
 
     #[test]

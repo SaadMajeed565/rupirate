@@ -1,5 +1,12 @@
 //! Headless-Chrome screenshots and PDFs via the Chrome CLI.
 //!
+//! Which one should you use? `rupirate-browsershot` is the low-level Chrome
+//! engine: screenshots and PDFs you drive yourself through the Chrome CLI.
+//! `rupirate-pdf` builds on it with a Laravel-shaped builder for HTML,
+//! view, and URL PDFs with headers, footers, and metadata, and also needs a
+//! Chrome binary. `rupirate-dompdf` renders HTML to PDF with printpdf and
+//! no browser, so it runs anywhere, but its CSS support is approximate.
+//!
 //! Mirrors the idea of Spatie's Browsershot: a fluent builder that shells
 //! out to a headless Chrome binary. Unlike the PHP original this crate does
 //! not need Node or Puppeteer: it drives Chrome directly through the flags

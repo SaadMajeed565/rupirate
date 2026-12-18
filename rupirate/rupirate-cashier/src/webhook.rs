@@ -29,6 +29,9 @@ use subtle::ConstantTimeEq;
 
 use crate::models::{CheckoutSession, Customer, Invoice, Subscription};
 
+/// The header Stripe sends the webhook signature in.
+pub const STRIPE_SIGNATURE_HEADER: &str = "Stripe-Signature";
+
 /// The framework event a verified webhook dispatches.
 #[derive(Debug, Clone)]
 pub struct WebhookReceived {
@@ -234,6 +237,41 @@ pub fn verify_and_parse(
     verify_signature(payload, header, secret, tolerance_secs)?;
     let value: Json = serde_json::from_slice(payload)?;
     WebhookEvent::from_json(&value)
+}
+
+/// Verify and parse a Stripe webhook straight from the framework
+/// request: the request-based path for your own endpoint.
+///
+/// The exact raw body bytes and the `Stripe-Signature` header are
+/// read from `request` for you, so the signature is checked over
+/// the bytes Stripe sent, never over a re-serialized body. In a
+/// handler the framework has already read the body; in
+/// middleware this reads it first, under the route's body limit.
+/// A multipart body has no raw bytes to verify and is refused.
+///
+/// For the full path (configured secret, deduplication, event
+/// dispatch) use `cashier.webhooks().handle_request(request)`
+/// instead; this function only verifies and parses, with the
+/// secret and tolerance you pass.
+///
+/// # Errors
+///
+/// Fails with a 400 when the request has no raw body or no
+/// `Stripe-Signature` header, and otherwise exactly as
+/// [`verify_and_parse`] does.
+pub async fn verify_and_parse_request(
+    request: &mut laravel::http::Request,
+    secret: &str,
+    tolerance_secs: u64,
+) -> laravel::Result<WebhookEvent> {
+    crate::http::load_webhook_body(request).await?;
+    let payload = request
+        .content()
+        .ok_or_else(|| laravel::abort_with(400, "the webhook has no body"))?;
+    let signature = request
+        .header(STRIPE_SIGNATURE_HEADER)
+        .ok_or_else(|| laravel::abort_with(400, "the webhook has no Stripe-Signature header"))?;
+    verify_and_parse(payload, signature, secret, tolerance_secs)
 }
 
 /// Decode lowercase or uppercase hex into bytes.

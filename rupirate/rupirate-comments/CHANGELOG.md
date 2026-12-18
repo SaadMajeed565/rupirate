@@ -1,0 +1,7 @@
+# Changelog
+
+All notable changes to `rupirate-comments` will be documented in this file.
+
+## 0.1.0 - 2026-12-15
+
+- First release. Polymorphic comments for Laravel Rust in the shape of `spatie/laravel-comments`, rebuilt headless: threaded replies with a depth cap, a moderation state machine (`pending`, `approved`, `rejected`, `spam`) with a pending queue, toggle reactions with per-author caps, a spam/rate gate hook, an edit/delete policy hook with an owner-only default, guest comments behind a config switch, and soft delete with moderator restore and hard purge. Bodies are stored raw and escaped on render with `body_html`. No bundled routes or components; the application owns its endpoints and authorization.

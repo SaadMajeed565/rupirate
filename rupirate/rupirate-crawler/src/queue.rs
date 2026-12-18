@@ -126,8 +126,12 @@ impl CrawlQueue for ArrayCrawlQueue {
             self.processed.insert(url);
         }
         for item in pending {
-            self.seen.insert(normalize_url(&item.url).to_string());
-            self.pending.push_back(item);
+            // Restored state is caller-supplied and may contain
+            // duplicates or URLs already processed; the queue's
+            // deduplication invariant must hold either way.
+            if self.seen.insert(normalize_url(&item.url).to_string()) {
+                self.pending.push_back(item);
+            }
         }
     }
 }

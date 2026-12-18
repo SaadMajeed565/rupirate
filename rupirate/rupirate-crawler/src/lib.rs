@@ -58,10 +58,11 @@ mod profile;
 mod queue;
 mod renderer;
 mod robots;
+mod ssrf;
 mod throttle;
 mod types;
 
-pub use crawler::{CrawlReport, Crawler, FakeResponse};
+pub use crawler::Crawler;
 pub use error::CrawlerError;
 pub use observer::Observer;
 pub use parser::{extract_links, LinkUrlParser, SitemapUrlParser, UrlParser};
@@ -71,5 +72,6 @@ pub use renderer::{JavaScriptRenderer, RenderedPage};
 pub use robots::RobotsRules;
 pub use throttle::{AdaptiveThrottle, Throttle};
 pub use types::{
-    CrawlProgress, CrawlUrl, ExtractedUrl, FinishReason, FoundUrl, Page, ResourceType,
+    CrawlProgress, CrawlReport, CrawlUrl, ExtractedUrl, FakeResponse, FinishReason, FoundUrl, Page,
+    ResourceType,
 };

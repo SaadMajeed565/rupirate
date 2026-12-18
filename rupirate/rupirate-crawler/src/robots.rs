@@ -82,9 +82,17 @@ impl RobotsRules {
                 }
                 "crawl-delay" => {
                     if let Some(idx) = current {
+                        // A hostile robots.txt must not panic the
+                        // crawler (`Duration::from_secs_f64` panics
+                        // on negative / infinite values) or park it
+                        // for geological time: only finite,
+                        // non-negative delays count, capped at 1h.
                         if let Ok(delay) = value.parse::<f64>() {
-                            robots.groups[idx].crawl_delay = Some(delay);
+                            if delay.is_finite() && delay >= 0.0 {
+                                robots.groups[idx].crawl_delay = Some(delay.min(3600.0));
+                            }
                         }
+                        saw_rule_in_group = true;
                     }
                 }
                 _ => {}
@@ -130,7 +138,7 @@ impl RobotsRules {
         self.matching_groups(user_agent)
             .into_iter()
             .find_map(|g| g.crawl_delay)
-            .map(Duration::from_secs_f64)
+            .map(|secs| Duration::from_secs_f64(secs.clamp(0.0, 3600.0)))
     }
 
     /// Groups that apply to `user_agent`: groups whose agent token
@@ -187,11 +195,14 @@ fn robots_pattern_matches(pattern: &str, path: &str) -> bool {
         if seg.is_empty() {
             continue;
         }
+        if last && anchored {
+            // The final segment must end the path; an earlier
+            // occurrence does not count (`/*.pdf$` must match
+            // `/x.pdf.pdf` via its second `.pdf`).
+            return rest.ends_with(seg);
+        }
         match rest.find(seg) {
             Some(idx) => {
-                if last && anchored && idx + seg.len() != rest.len() {
-                    return false;
-                }
                 rest = &rest[idx + seg.len()..];
             }
             None => return false,
@@ -308,6 +319,26 @@ Crawl-delay: 10
         assert!(!robots.is_allowed("*", "/files/doc.pdf"));
         assert!(robots.is_allowed("*", "/files/doc.pdf?page=1"));
         assert!(!robots.is_allowed("*", "/tmp/anything"));
+    }
+
+    #[test]
+    fn hostile_crawl_delay_never_panics_or_parks_forever() {
+        for text in [
+            "User-agent: *\nCrawl-delay: -1\n",
+            "User-agent: *\nCrawl-delay: inf\n",
+            "User-agent: *\nCrawl-delay: NaN\n",
+        ] {
+            assert_eq!(RobotsRules::parse(text).crawl_delay("Bot"), None, "{text}");
+        }
+        let huge = RobotsRules::parse("User-agent: *\nCrawl-delay: 999999999\n");
+        assert_eq!(huge.crawl_delay("Bot"), Some(Duration::from_secs(3600)));
+    }
+
+    #[test]
+    fn anchored_pattern_matches_the_last_occurrence() {
+        let robots = RobotsRules::parse("User-agent: *\nDisallow: /*.pdf$\n");
+        assert!(!robots.is_allowed("Bot", "/x.pdf.pdf"));
+        assert!(robots.is_allowed("Bot", "/x.pdfx"));
     }
 
     #[test]

@@ -1,0 +1,10 @@
+# Changelog
+
+## 0.2.0
+
+- The honeypot strategy joins the package: the former `rupirate-honeypot` crate is now the opt-in `honeypot` feature (`rupirate_captcha::honeypot`), so form bot protection is one package with two strategies — external provider drivers and the self-hosted trap field + signed timestamp — that compose on the same form. `CaptchaServiceProvider` registers the honeypot alongside the provider service when the feature is on. Default features and the provider API are unchanged, and provider-only installs gain no dependencies; honeypot-only installs use `default-features = false, features = ["honeypot"]`.
+- Migrating from `rupirate-honeypot` 0.3.0: replace the dependency, change `rupirate_honeypot::X` paths to `rupirate_captcha::honeypot::X`, register `CaptchaServiceProvider` instead of `HoneypotServiceProvider`, and rename `Fields` to `HoneypotFields` and `RejectSpam` to `RejectSpamResponder` (the duplicate aliases are removed). `HONEYPOT_*` environment variables, field names, defaults, responders, the spam event, the validation rule, the MiniJinja helper, and the signed-token format are unchanged.
+
+## 0.1.0
+
+- Initial release: reCAPTCHA (v2 and v3), Cloudflare Turnstile, and hCaptcha as feature-gated drivers of one package, behind one verification API. Fail-closed verification with hostname, action, and score policy checks, a `CaptchaRule` validation rule, a `verify_captcha` middleware, fixed provider endpoints with no redirect following, response size caps, secret redaction in errors and `Debug`, Turnstile idempotency keys, hCaptcha site-key binding, and a `CaptchaFake` recording transport for tests.

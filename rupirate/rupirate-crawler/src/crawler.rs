@@ -7,6 +7,8 @@
 //! (1 by default: sequential, deterministic, breadth-first).
 
 use crate::robots::{page_disallows_following, RobotsRules};
+use crate::ssrf::{host_block_reason, redirect_allowed, PublicOnlyResolver};
+use crate::types::{CrawlReport, FakeResponse};
 use crate::{
     ArrayCrawlQueue, CrawlProfile, CrawlProgress, CrawlUrl, CrawlerError, ExtractedUrl,
     FinishReason, FoundUrl, JavaScriptRenderer, LinkUrlParser, Observer, Page, ResourceType,
@@ -14,166 +16,14 @@ use crate::{
 };
 use reqwest::blocking::Client;
 use std::collections::{HashMap, HashSet};
-use std::net::{IpAddr, ToSocketAddrs};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use url::Url;
-
-/// A faked response for [`Crawler::fake`]: no HTTP is performed for
-/// URLs in the fake map.
-#[derive(Debug, Clone)]
-pub struct FakeResponse {
-    /// HTTP status code.
-    pub status: u16,
-    /// Response body.
-    pub body: String,
-    /// Content type, e.g. `"text/html"`. Defaults to no header,
-    /// which is treated as HTML.
-    pub content_type: Option<String>,
-}
-
-impl FakeResponse {
-    /// A 200 HTML response.
-    pub fn html(body: impl Into<String>) -> Self {
-        Self {
-            status: 200,
-            body: body.into(),
-            content_type: Some("text/html".to_string()),
-        }
-    }
-
-    /// A response with a status and a body.
-    pub fn new(status: u16, body: impl Into<String>) -> Self {
-        Self {
-            status,
-            body: body.into(),
-            content_type: None,
-        }
-    }
-
-    /// Set the content type.
-    pub fn with_content_type(mut self, content_type: impl Into<String>) -> Self {
-        self.content_type = Some(content_type.into());
-        self
-    }
-}
-
-/// Summary of a finished crawl.
-#[derive(Debug, Clone, Default)]
-pub struct CrawlReport {
-    /// Pages fetched (including error pages that still got a response).
-    pub pages_crawled: usize,
-    /// Requests that failed outright.
-    pub pages_failed: usize,
-    /// Unique URLs seen (visited or queued).
-    pub urls_seen: usize,
-    /// Why the crawl stopped.
-    pub finish_reason: FinishReason,
-}
 
 /// Lock a mutex, recovering from poisoning instead of panicking:
 /// a panicking observer must not take the whole crawl down.
 pub(crate) fn lock<'a, T: ?Sized>(mutex: &'a Mutex<T>) -> MutexGuard<'a, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// Whether an IP address is non-public: loopback, private (RFC-1918 /
-/// unique-local), link-local, multicast, unspecified, reserved, or
-/// benchmarking (CGNAT) space. Such addresses are never valid crawl
-/// targets on the public internet.
-fn is_non_public_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => {
-            let o = ip.octets();
-            ip.is_loopback()
-                || ip.is_private()
-                || ip.is_link_local()
-                || ip.is_multicast()
-                || ip.is_unspecified()
-                // Reserved 240.0.0.0/4 and benchmarking 198.18.0.0/15
-                // (no stable std helpers for these yet).
-                || o[0] >= 240
-                || (o[0] == 198 && (18..=19).contains(&o[1]))
-        }
-        IpAddr::V6(ip) => {
-            // Loopback / multicast / unspecified first: `to_ipv4`
-            // maps `::1` to the IPv4-compatible `0.0.0.1`, which
-            // the IPv4 checks below would call public.
-            if ip.is_loopback() || ip.is_multicast() || ip.is_unspecified() {
-                return true;
-            }
-            // IPv4-mapped and IPv4-compatible addresses
-            // (`::ffff:127.0.0.1`, `::127.0.0.1`) hide an IPv4
-            // address inside an IPv6 literal; check the IPv4
-            // address, or the mapping is an SSRF bypass.
-            if let Some(v4) = ip.to_ipv4() {
-                return is_non_public_ip(IpAddr::V4(v4));
-            }
-            // Unique-local fc00::/7.
-            (ip.segments()[0] & 0xfe00) == 0xfc00
-                // Link-local fe80::/10.
-                || (ip.segments()[0] & 0xffc0) == 0xfe80
-        }
-    }
-}
-
-/// Why `url` must not be fetched, or `None` when it is a public
-/// HTTP(S) URL. Checks the scheme, IP literals, and — for hostnames —
-/// every address the name resolves to (fail-closed: unresolvable
-/// names are blocked, so DNS rebinding cannot smuggle a private
-/// address past the check).
-fn host_block_reason(url: &Url) -> Option<String> {
-    if !matches!(url.scheme(), "http" | "https") {
-        return Some(format!("unsupported scheme {}", url.scheme()));
-    }
-    let port = url.port_or_known_default().unwrap_or(80);
-    // Match on `url.host()`, not `host_str()`: the latter returns
-    // IPv6 literals with brackets ("[::1]"), which never parses as
-    // an `IpAddr`, so IPv6 literals used to fall through to DNS
-    // resolution instead of the literal check.
-    match url.host()? {
-        url::Host::Ipv4(ip) => {
-            if is_non_public_ip(IpAddr::V4(ip)) {
-                return Some(format!("IP {ip} is non-public"));
-            }
-            None
-        }
-        url::Host::Ipv6(ip) => {
-            if is_non_public_ip(IpAddr::V6(ip)) {
-                return Some(format!("IP {ip} is non-public"));
-            }
-            None
-        }
-        url::Host::Domain(host) => match (host, port).to_socket_addrs() {
-            Ok(addrs) => {
-                let mut resolved = false;
-                for addr in addrs {
-                    resolved = true;
-                    if is_non_public_ip(addr.ip()) {
-                        return Some(format!("{host} resolves to non-public {addr}"));
-                    }
-                }
-                if resolved {
-                    None
-                } else {
-                    Some(format!("{host} did not resolve"))
-                }
-            }
-            Err(_) => Some(format!("{host} did not resolve")),
-        },
-    }
-}
-
-/// Whether a redirect to `url` may be followed. Non-HTTP(S)
-/// targets are never followed, even when private hosts are allowed.
-fn redirect_allowed(url: &Url, allow_private: bool) -> bool {
-    if !matches!(url.scheme(), "http" | "https") {
-        return false;
-    }
-    if allow_private {
-        return true;
-    }
-    host_block_reason(url).is_none()
 }
 
 /// Parse a start URL, adding the default scheme when the URL has
@@ -189,11 +39,27 @@ fn parse_start_url(start_url: &str, default_scheme: &str) -> Result<Url, url::Pa
     }
 }
 
-/// Normalize a URL for the seen-set: drop the fragment.
+/// Normalize a URL for the seen-set: drop the fragment and any
+/// embedded credentials. A `user:password@` in a start URL or a
+/// discovered link must never be stored in the queue, echoed to
+/// observers, or written to logs; use
+/// [`Crawler::basic_auth`] for authentication instead.
 fn normalize(url: &Url) -> String {
     let mut url = url.clone();
     url.set_fragment(None);
+    let _ = url.set_username("");
+    let _ = url.set_password(None);
     url.to_string()
+}
+
+/// The origin identity used to scope credentials and custom
+/// headers: scheme, host and effective port.
+fn origin_of(url: &Url) -> (String, String, u16) {
+    (
+        url.scheme().to_string(),
+        url.host_str().unwrap_or_default().to_ascii_lowercase(),
+        url.port_or_known_default().unwrap_or(0),
+    )
 }
 
 struct EngineState {
@@ -224,6 +90,7 @@ struct CrawlCtx<'a, 'b> {
     total_deadline: Option<Instant>,
     per_execution_deadline: Option<Instant>,
     base_url: String,
+    base_origin: (String, String, u16),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -247,22 +114,32 @@ type FailedCallback = dyn Fn(&str, &CrawlerError, &CrawlProgress, Option<&str>, 
 /// Callback invoked once when the crawl finishes.
 type FinishedCallback = dyn Fn(FinishReason, &CrawlProgress) + Send + Sync;
 
-/// A configurable web crawler.
-pub struct Crawler {
+/// Crawl bounds: how far, how many, how long, how big.
+#[derive(Debug, Clone)]
+struct Limits {
     max_depth: usize,
     max_pages: usize,
     limit_per_execution: Option<usize>,
     time_limit: Option<Duration>,
     time_limit_per_execution: Option<Duration>,
+    /// Maximum response body size in bytes (default 10 MiB).
+    max_body_bytes: usize,
+    /// Cap on unique URLs held in the discovered set / queue.
+    /// `None` uses the default of 100,000.
+    max_discovered_urls: Option<usize>,
+    /// Maximum redirects followed per request (default 10).
+    max_redirects: usize,
+}
+
+/// HTTP behaviour: identity, pacing, authentication, SSRF posture.
+#[derive(Clone)]
+struct HttpConfig {
     user_agent: String,
     delay: Duration,
     timeout: Duration,
-    /// Whether non-public hosts (loopback, RFC-1918, link-local, cloud
-    /// metadata) may be fetched. Default `false` (SSRF protection).
+    /// Whether non-public hosts may be fetched. Default `false`.
     allow_private_hosts: bool,
-    /// Maximum response body size in bytes (default 10 MiB).
-    max_body_bytes: usize,
-    /// Worker threads (default 1: sequential, deterministic).
+    /// Worker threads (default 1, clamped to 64).
     concurrency: usize,
     /// Whether `robots.txt` is respected (default `true`).
     respect_robots: bool,
@@ -273,89 +150,81 @@ pub struct Crawler {
     basic_auth: Option<(String, String)>,
     proxy: Option<String>,
     headers: Vec<(String, String)>,
+    /// Send basic-auth credentials and custom headers to hosts
+    /// other than the start origin too. Default `false`: they are
+    /// scoped to the start origin so a crawl that wanders (or a
+    /// redirect) cannot leak them to a third party.
+    credentials_all_hosts: bool,
+}
+
+/// Which discovered URLs are in scope.
+#[derive(Clone)]
+struct Scope {
     always_patterns: Vec<String>,
     never_patterns: Vec<String>,
     profile: Option<Arc<dyn CrawlProfile>>,
     internal_only: bool,
     match_www: bool,
     include_subdomains: bool,
+}
+
+/// Caller callbacks, invoked alongside the observer.
+#[derive(Clone, Default)]
+struct Hooks {
+    should_stop: Option<Arc<StopCallback>>,
+    on_will_crawl: Option<Arc<WillCrawlCallback>>,
+    on_crawled: Option<Arc<CrawledCallback>>,
+    on_failed: Option<Arc<FailedCallback>>,
+    on_finished: Option<Arc<FinishedCallback>>,
+}
+
+/// Pluggable components and state shared across `crawl` calls.
+/// Cloning a [`Crawler`] shares these (queue, throttle, total-time
+/// clock): a clone resumes the same crawl state rather than
+/// starting a fresh one. Build a new `Crawler` for a fresh crawl.
+#[derive(Clone)]
+struct Components {
     parser: Arc<dyn UrlParser>,
     throttle: Option<Arc<Mutex<dyn Throttle>>>,
     renderer: Option<Arc<dyn JavaScriptRenderer>>,
     queue: Arc<Mutex<Box<dyn crate::CrawlQueue>>>,
     queue_is_custom: bool,
     fake: Option<Arc<HashMap<String, FakeResponse>>>,
-    should_stop: Option<Arc<StopCallback>>,
-    on_will_crawl: Option<Arc<WillCrawlCallback>>,
-    on_crawled: Option<Arc<CrawledCallback>>,
-    on_failed: Option<Arc<FailedCallback>>,
-    on_finished: Option<Arc<FinishedCallback>>,
     total_start: Arc<Mutex<Option<Instant>>>,
 }
 
-impl std::fmt::Debug for Crawler {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Crawler")
-            .field("max_depth", &self.max_depth)
-            .field("max_pages", &self.max_pages)
-            .field("limit_per_execution", &self.limit_per_execution)
-            .field("time_limit", &self.time_limit)
-            .field("time_limit_per_execution", &self.time_limit_per_execution)
-            .field("user_agent", &self.user_agent)
-            .field("delay", &self.delay)
-            .field("timeout", &self.timeout)
-            .field("allow_private_hosts", &self.allow_private_hosts)
-            .field("max_body_bytes", &self.max_body_bytes)
-            .field("concurrency", &self.concurrency)
-            .field("respect_robots", &self.respect_robots)
-            .field("default_scheme", &self.default_scheme)
-            .field("allowed_mime_types", &self.allowed_mime_types)
-            .field("internal_only", &self.internal_only)
-            .field("match_www", &self.match_www)
-            .field("include_subdomains", &self.include_subdomains)
-            .finish_non_exhaustive()
-    }
+/// A configurable web crawler. Build one with the chained builder
+/// methods, then call [`Crawler::crawl`] or
+/// [`Crawler::found_urls`]. Configuration is grouped internally
+/// into limits, HTTP behaviour, URL scope, callbacks and pluggable
+/// components; the builder is the only surface you need.
+#[derive(Clone)]
+pub struct Crawler {
+    limits: Limits,
+    http: HttpConfig,
+    scope: Scope,
+    hooks: Hooks,
+    components: Components,
 }
 
-impl Clone for Crawler {
-    fn clone(&self) -> Self {
-        Self {
-            max_depth: self.max_depth,
-            max_pages: self.max_pages,
-            limit_per_execution: self.limit_per_execution,
-            time_limit: self.time_limit,
-            time_limit_per_execution: self.time_limit_per_execution,
-            user_agent: self.user_agent.clone(),
-            delay: self.delay,
-            timeout: self.timeout,
-            allow_private_hosts: self.allow_private_hosts,
-            max_body_bytes: self.max_body_bytes,
-            concurrency: self.concurrency,
-            respect_robots: self.respect_robots,
-            default_scheme: self.default_scheme.clone(),
-            allowed_mime_types: self.allowed_mime_types.clone(),
-            basic_auth: self.basic_auth.clone(),
-            proxy: self.proxy.clone(),
-            headers: self.headers.clone(),
-            always_patterns: self.always_patterns.clone(),
-            never_patterns: self.never_patterns.clone(),
-            profile: self.profile.clone(),
-            internal_only: self.internal_only,
-            match_www: self.match_www,
-            include_subdomains: self.include_subdomains,
-            parser: self.parser.clone(),
-            throttle: self.throttle.clone(),
-            renderer: self.renderer.clone(),
-            queue: self.queue.clone(),
-            queue_is_custom: self.queue_is_custom,
-            fake: self.fake.clone(),
-            should_stop: self.should_stop.clone(),
-            on_will_crawl: self.on_will_crawl.clone(),
-            on_crawled: self.on_crawled.clone(),
-            on_failed: self.on_failed.clone(),
-            on_finished: self.on_finished.clone(),
-            total_start: self.total_start.clone(),
-        }
+impl std::fmt::Debug for Crawler {
+    // Credentials, headers and the proxy URL are deliberately not
+    // printed: a `{:?}` of the crawler must never leak secrets.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Crawler")
+            .field("limits", &self.limits)
+            .field("user_agent", &self.http.user_agent)
+            .field("delay", &self.http.delay)
+            .field("timeout", &self.http.timeout)
+            .field("allow_private_hosts", &self.http.allow_private_hosts)
+            .field("concurrency", &self.http.concurrency)
+            .field("respect_robots", &self.http.respect_robots)
+            .field("default_scheme", &self.http.default_scheme)
+            .field("allowed_mime_types", &self.http.allowed_mime_types)
+            .field("internal_only", &self.scope.internal_only)
+            .field("match_www", &self.scope.match_www)
+            .field("include_subdomains", &self.scope.include_subdomains)
+            .finish_non_exhaustive()
     }
 }
 
@@ -372,41 +241,48 @@ impl Crawler {
     /// `robots.txt` respected, `https` as the default scheme.
     pub fn new() -> Self {
         Self {
-            max_depth: 3,
-            max_pages: 100,
-            limit_per_execution: None,
-            time_limit: None,
-            time_limit_per_execution: None,
-            user_agent: "rupirate-crawler/0.1".to_string(),
-            delay: Duration::from_millis(100),
-            timeout: Duration::from_secs(10),
-            allow_private_hosts: false,
-            max_body_bytes: 10 * 1024 * 1024,
-            concurrency: 1,
-            respect_robots: true,
-            default_scheme: "https".to_string(),
-            allowed_mime_types: None,
-            basic_auth: None,
-            proxy: None,
-            headers: vec![],
-            always_patterns: vec![],
-            never_patterns: vec![],
-            profile: None,
-            internal_only: true,
-            match_www: false,
-            include_subdomains: false,
-            parser: Arc::new(LinkUrlParser::new()),
-            throttle: None,
-            renderer: None,
-            queue: Arc::new(Mutex::new(Box::new(ArrayCrawlQueue::new()))),
-            queue_is_custom: false,
-            fake: None,
-            should_stop: None,
-            on_will_crawl: None,
-            on_crawled: None,
-            on_failed: None,
-            on_finished: None,
-            total_start: Arc::new(Mutex::new(None)),
+            limits: Limits {
+                max_depth: 3,
+                max_pages: 100,
+                limit_per_execution: None,
+                time_limit: None,
+                time_limit_per_execution: None,
+                max_body_bytes: 10 * 1024 * 1024,
+                max_discovered_urls: None,
+                max_redirects: 10,
+            },
+            http: HttpConfig {
+                user_agent: concat!("rupirate-crawler/", env!("CARGO_PKG_VERSION")).to_string(),
+                delay: Duration::from_millis(100),
+                timeout: Duration::from_secs(10),
+                allow_private_hosts: false,
+                concurrency: 1,
+                respect_robots: true,
+                default_scheme: "https".to_string(),
+                allowed_mime_types: None,
+                basic_auth: None,
+                proxy: None,
+                headers: vec![],
+                credentials_all_hosts: false,
+            },
+            scope: Scope {
+                always_patterns: vec![],
+                never_patterns: vec![],
+                profile: None,
+                internal_only: true,
+                match_www: false,
+                include_subdomains: false,
+            },
+            hooks: Hooks::default(),
+            components: Components {
+                parser: Arc::new(LinkUrlParser::new()),
+                throttle: None,
+                renderer: None,
+                queue: Arc::new(Mutex::new(Box::new(ArrayCrawlQueue::new()))),
+                queue_is_custom: false,
+                fake: None,
+                total_start: Arc::new(Mutex::new(None)),
+            },
         }
     }
 
@@ -414,27 +290,57 @@ impl Crawler {
     /// cloud metadata). Default `false`. Only enable for trusted local
     /// test servers — allowing it on user-supplied URLs is an SSRF hole.
     pub fn allow_private_hosts(mut self, allow: bool) -> Self {
-        self.allow_private_hosts = allow;
+        self.http.allow_private_hosts = allow;
         self
     }
 
     /// Maximum response body size in bytes (default 10 MiB). Larger
     /// responses are rejected without being fully read into memory.
     pub fn max_body_bytes(mut self, bytes: usize) -> Self {
-        self.max_body_bytes = bytes.max(1);
+        self.limits.max_body_bytes = bytes.max(1);
+        self
+    }
+
+    /// Maximum redirects followed for one request (default 10).
+    /// A redirect loop stops at this bound instead of spinning
+    /// until the request timeout; the redirect response itself is
+    /// then delivered to the observer. `0` follows no redirects.
+    pub fn max_redirects(mut self, redirects: usize) -> Self {
+        self.limits.max_redirects = redirects;
+        self
+    }
+
+    /// Cap on unique URLs held in the discovered set and queue
+    /// (default 100,000). A hostile or enormous site cannot grow
+    /// crawler memory without bound through link spam; URLs past
+    /// the cap are not queued. Raise it for very large crawls.
+    pub fn max_discovered_urls(mut self, urls: usize) -> Self {
+        self.limits.max_discovered_urls = Some(urls.max(1));
+        self
+    }
+
+    /// Send basic-auth credentials and custom headers to every
+    /// host, not just the start origin (default `false`).
+    ///
+    /// By default credentials and headers are scoped to the start
+    /// URL's origin, so an external link or a cross-host redirect
+    /// cannot leak them to a third party. Only enable this when
+    /// every host the crawl may reach is trusted with them.
+    pub fn credentials_for_all_hosts(mut self, all_hosts: bool) -> Self {
+        self.http.credentials_all_hosts = all_hosts;
         self
     }
 
     /// Maximum link depth from the start URL (0 = only the start page).
     pub fn max_depth(mut self, depth: usize) -> Self {
-        self.max_depth = depth;
+        self.limits.max_depth = depth;
         self
     }
 
     /// Maximum number of pages to fetch in total across all
     /// executions of this crawler. Default 100.
     pub fn max_pages(mut self, pages: usize) -> Self {
-        self.max_pages = pages;
+        self.limits.max_pages = pages;
         self
     }
 
@@ -442,21 +348,21 @@ impl Crawler {
     /// With a custom queue, the next call resumes where this one
     /// stopped. `None` (the default) means no per-execution limit.
     pub fn limit_per_execution(mut self, pages: usize) -> Self {
-        self.limit_per_execution = Some(pages);
+        self.limits.limit_per_execution = Some(pages);
         self
     }
 
     /// Maximum total execution time across all `crawl` calls of this
     /// crawler. `None` (the default) means no total time limit.
     pub fn time_limit(mut self, limit: Duration) -> Self {
-        self.time_limit = Some(limit);
+        self.limits.time_limit = Some(limit);
         self
     }
 
     /// Maximum execution time of a single `crawl` call. `None` (the
     /// default) means no per-execution time limit.
     pub fn time_limit_per_execution(mut self, limit: Duration) -> Self {
-        self.time_limit_per_execution = Some(limit);
+        self.limits.time_limit_per_execution = Some(limit);
         self
     }
 
@@ -465,55 +371,55 @@ impl Crawler {
     /// profile installed with [`Crawler::crawl_profile`] takes
     /// precedence over this setting.
     pub fn same_host_only(mut self, same_host_only: bool) -> Self {
-        self.internal_only = same_host_only;
+        self.scope.internal_only = same_host_only;
         self
     }
 
     /// Only crawl URLs on the same host as the start URL.
     pub fn internal_only(mut self) -> Self {
-        self.internal_only = true;
+        self.scope.internal_only = true;
         self
     }
 
     /// Also crawl subdomains of the start host. Implies
     /// [`Crawler::internal_only`].
     pub fn include_subdomains(mut self) -> Self {
-        self.internal_only = true;
-        self.include_subdomains = true;
+        self.scope.internal_only = true;
+        self.scope.include_subdomains = true;
         self
     }
 
     /// Treat `example.com` and `www.example.com` as the same host.
     /// Implies [`Crawler::internal_only`].
     pub fn match_www(mut self) -> Self {
-        self.internal_only = true;
-        self.match_www = true;
+        self.scope.internal_only = true;
+        self.scope.match_www = true;
         self
     }
 
     /// Install a custom [`CrawlProfile`]. It takes precedence over
     /// the same-host settings.
     pub fn crawl_profile(mut self, profile: impl CrawlProfile + 'static) -> Self {
-        self.profile = Some(Arc::new(profile));
+        self.scope.profile = Some(Arc::new(profile));
         self
     }
 
     /// Always crawl URLs matching these `*` wildcard patterns, even
     /// when the profile says no. A `never_crawl` pattern still wins.
     pub fn always_crawl(mut self, patterns: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        self.always_patterns = patterns.into_iter().map(|p| p.into()).collect();
+        self.scope.always_patterns = patterns.into_iter().map(|p| p.into()).collect();
         self
     }
 
     /// Never crawl URLs matching these `*` wildcard patterns.
     pub fn never_crawl(mut self, patterns: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        self.never_patterns = patterns.into_iter().map(|p| p.into()).collect();
+        self.scope.never_patterns = patterns.into_iter().map(|p| p.into()).collect();
         self
     }
 
     /// The `User-Agent` header sent with every request.
     pub fn user_agent(mut self, user_agent: impl Into<String>) -> Self {
-        self.user_agent = user_agent.into();
+        self.http.user_agent = user_agent.into();
         self
     }
 
@@ -522,24 +428,26 @@ impl Crawler {
     /// throttle installed with [`Crawler::throttle`] takes
     /// precedence over this delay.
     pub fn delay(mut self, delay: Duration) -> Self {
-        self.delay = delay;
+        self.http.delay = delay;
         self
     }
 
     /// Per-request timeout.
     pub fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
+        self.http.timeout = timeout;
         self
     }
 
     /// How many URLs to fetch at once (default 1: sequential,
     /// deterministic, breadth-first). Higher values fetch in
     /// parallel; the order pages reach the observer is then no
-    /// longer deterministic. The page limit is approximate under
+    /// longer deterministic. Values above 64 are clamped to 64 so a
+    /// hostile or mistaken value cannot spawn unbounded threads.
+    /// The page limit is approximate under
     /// concurrency: up to `concurrency - 1` extra pages can be in
     /// flight when the limit is hit.
     pub fn concurrency(mut self, concurrency: usize) -> Self {
-        self.concurrency = concurrency.max(1);
+        self.http.concurrency = concurrency.clamp(1, 64);
         self
     }
 
@@ -547,13 +455,13 @@ impl Crawler {
     /// disabled, the crawler fetches `robots.txt` never and crawls
     /// disallowed paths.
     pub fn respect_robots(mut self, respect: bool) -> Self {
-        self.respect_robots = respect;
+        self.http.respect_robots = respect;
         self
     }
 
     /// Scheme added to start URLs without one (default `https`).
     pub fn default_scheme(mut self, scheme: impl Into<String>) -> Self {
-        self.default_scheme = scheme.into();
+        self.http.default_scheme = scheme.into();
         self
     }
 
@@ -564,13 +472,13 @@ impl Crawler {
         mut self,
         mime_types: impl IntoIterator<Item = impl Into<String>>,
     ) -> Self {
-        self.allowed_mime_types = Some(mime_types.into_iter().map(|m| m.into()).collect());
+        self.http.allowed_mime_types = Some(mime_types.into_iter().map(|m| m.into()).collect());
         self
     }
 
     /// HTTP Basic authentication for every request.
     pub fn basic_auth(mut self, username: impl Into<String>, password: impl Into<String>) -> Self {
-        self.basic_auth = Some((username.into(), password.into()));
+        self.http.basic_auth = Some((username.into(), password.into()));
         self
     }
 
@@ -578,27 +486,27 @@ impl Crawler {
     /// (`http://user:pass@proxy:8080`). The SSRF host check still
     /// runs on the target URL; the proxy itself is trusted.
     pub fn proxy(mut self, proxy_url: impl Into<String>) -> Self {
-        self.proxy = Some(proxy_url.into());
+        self.http.proxy = Some(proxy_url.into());
         self
     }
 
     /// Send an extra header with every request.
     pub fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
-        self.headers.push((name.into(), value.into()));
+        self.http.headers.push((name.into(), value.into()));
         self
     }
 
     /// Install a [`Throttle`]. It takes precedence over the fixed
     /// `delay` and adapts pacing to measured response times.
     pub fn throttle(mut self, throttle: impl Throttle + 'static) -> Self {
-        self.throttle = Some(Arc::new(Mutex::new(throttle)));
+        self.components.throttle = Some(Arc::new(Mutex::new(throttle)));
         self
     }
 
     /// Extract URLs with this parser instead of the default
     /// [`LinkUrlParser`].
     pub fn url_parser(mut self, parser: impl UrlParser + 'static) -> Self {
-        self.parser = Arc::new(parser);
+        self.components.parser = Arc::new(parser);
         self
     }
 
@@ -606,7 +514,7 @@ impl Crawler {
     /// before extracting links. No renderer is bundled; implement
     /// [`JavaScriptRenderer`] on top of a headless browser.
     pub fn execute_javascript(mut self, renderer: impl JavaScriptRenderer + 'static) -> Self {
-        self.renderer = Some(Arc::new(renderer));
+        self.components.renderer = Some(Arc::new(renderer));
         self
     }
 
@@ -614,8 +522,8 @@ impl Crawler {
     /// queue is kept between `crawl` calls, so a second call with a
     /// per-execution limit resumes where the first stopped.
     pub fn crawl_queue(mut self, queue: impl crate::CrawlQueue + 'static) -> Self {
-        self.queue = Arc::new(Mutex::new(Box::new(queue)));
-        self.queue_is_custom = true;
+        self.components.queue = Arc::new(Mutex::new(Box::new(queue)));
+        self.components.queue_is_custom = true;
         self
     }
 
@@ -624,7 +532,7 @@ impl Crawler {
     /// requests are made, and SSRF and `robots.txt` checks are
     /// skipped.
     pub fn fake(mut self, responses: HashMap<String, FakeResponse>) -> Self {
-        self.fake = Some(Arc::new(responses));
+        self.components.fake = Some(Arc::new(responses));
         self
     }
 
@@ -636,7 +544,7 @@ impl Crawler {
         mut self,
         callback: impl Fn(&Crawler) -> bool + Send + Sync + 'static,
     ) -> Self {
-        self.should_stop = Some(Arc::new(callback));
+        self.hooks.should_stop = Some(Arc::new(callback));
         self
     }
 
@@ -645,7 +553,7 @@ impl Crawler {
         mut self,
         callback: impl Fn(&str, Option<&str>, Option<ResourceType>) + Send + Sync + 'static,
     ) -> Self {
-        self.on_will_crawl = Some(Arc::new(callback));
+        self.hooks.on_will_crawl = Some(Arc::new(callback));
         self
     }
 
@@ -654,7 +562,7 @@ impl Crawler {
         mut self,
         callback: impl Fn(&str, &Page, &CrawlProgress) + Send + Sync + 'static,
     ) -> Self {
-        self.on_crawled = Some(Arc::new(callback));
+        self.hooks.on_crawled = Some(Arc::new(callback));
         self
     }
 
@@ -672,7 +580,7 @@ impl Crawler {
             + Sync
             + 'static,
     ) -> Self {
-        self.on_failed = Some(Arc::new(callback));
+        self.hooks.on_failed = Some(Arc::new(callback));
         self
     }
 
@@ -681,27 +589,27 @@ impl Crawler {
         mut self,
         callback: impl Fn(FinishReason, &CrawlProgress) + Send + Sync + 'static,
     ) -> Self {
-        self.on_finished = Some(Arc::new(callback));
+        self.hooks.on_finished = Some(Arc::new(callback));
         self
     }
 
     /// The URLs still pending in the queue (for resuming a crawl
     /// after a per-execution limit stopped it).
     pub fn queue_snapshot(&self) -> Vec<CrawlUrl> {
-        lock(&self.queue).snapshot()
+        lock(&self.components.queue).snapshot()
     }
 
     /// The URLs already processed by this crawler's queue.
     pub fn queue_processed_urls(&self) -> Vec<String> {
-        lock(&self.queue).processed_urls()
+        lock(&self.components.queue).processed_urls()
     }
 
     /// Replace the queue contents (pending + processed), e.g. after
     /// loading them from storage. The queue is then kept between
     /// `crawl` calls.
     pub fn restore_queue(mut self, pending: Vec<CrawlUrl>, processed: Vec<String>) -> Self {
-        lock(&self.queue).restore(pending, processed);
-        self.queue_is_custom = true;
+        lock(&self.components.queue).restore(pending, processed);
+        self.components.queue_is_custom = true;
         self
     }
 
@@ -737,9 +645,20 @@ impl Crawler {
         start_url: &str,
         observer: &mut dyn Observer,
     ) -> Result<CrawlReport, CrawlerError> {
-        let start = parse_start_url(start_url, &self.default_scheme)
+        if !matches!(self.http.default_scheme.as_str(), "http" | "https") {
+            return Err(CrawlerError::InvalidConfiguration(format!(
+                "default scheme {:?} is not http or https",
+                self.http.default_scheme
+            )));
+        }
+        if self.http.timeout.is_zero() {
+            return Err(CrawlerError::InvalidConfiguration(
+                "timeout must be greater than zero".to_string(),
+            ));
+        }
+        let start = parse_start_url(start_url, &self.http.default_scheme)
             .map_err(|e| CrawlerError::InvalidUrl(start_url.to_string(), e))?;
-        let fake_mode = self.fake.is_some();
+        let fake_mode = self.components.fake.is_some();
         if !fake_mode {
             self.check_host(&start)?;
         }
@@ -748,20 +667,20 @@ impl Crawler {
         } else {
             Some(self.build_client()?)
         };
-        if !self.queue_is_custom {
-            *lock(&self.queue) = Box::new(ArrayCrawlQueue::new());
+        if !self.components.queue_is_custom {
+            *lock(&self.components.queue) = Box::new(ArrayCrawlQueue::new());
         }
         let start_item = CrawlUrl::new(normalize(&start), 0);
         let discovered = Mutex::new(HashSet::from([normalize(&start)]));
-        lock(&self.queue).push(start_item);
+        lock(&self.components.queue).push(start_item);
 
         let call_start = Instant::now();
         let total_start = {
-            let mut guard = lock(&self.total_start);
+            let mut guard = lock(&self.components.total_start);
             *guard.get_or_insert(call_start)
         };
-        let total_deadline = self.time_limit.map(|d| total_start + d);
-        let per_execution_deadline = self.time_limit_per_execution.map(|d| call_start + d);
+        let total_deadline = self.limits.time_limit.map(|d| total_start + d);
+        let per_execution_deadline = self.limits.time_limit_per_execution.map(|d| call_start + d);
 
         let state = Mutex::new(EngineState {
             in_flight: 0,
@@ -776,7 +695,7 @@ impl Crawler {
             let ctx = CrawlCtx {
                 client: client.as_ref(),
                 observer: &observer_slot,
-                queue: &self.queue,
+                queue: &self.components.queue,
                 state: &state,
                 condvar: &condvar,
                 discovered: &discovered,
@@ -784,10 +703,11 @@ impl Crawler {
                 robots: &robots,
                 total_deadline,
                 per_execution_deadline,
+                base_origin: origin_of(&start),
                 base_url: start.to_string(),
             };
             std::thread::scope(|s| {
-                for _ in 0..self.concurrency {
+                for _ in 0..self.http.concurrency {
                     s.spawn(|| self.worker_loop(&ctx));
                 }
             });
@@ -809,7 +729,7 @@ impl Crawler {
             // past a time limit (a slow final request) or past a
             // stop request that arrived mid-fetch. Say so: the
             // limit is a bound on the crawl, not just on scheduling.
-            if let Some(callback) = &self.should_stop {
+            if let Some(callback) = &self.hooks.should_stop {
                 if callback(self) {
                     reason = FinishReason::Interrupted;
                 }
@@ -827,7 +747,7 @@ impl Crawler {
             .into_inner()
             .unwrap_or_else(|e| e.into_inner());
         observer.on_finished(reason, &progress);
-        if let Some(callback) = &self.on_finished {
+        if let Some(callback) = &self.hooks.on_finished {
             callback(reason, &progress);
         }
         Ok(CrawlReport {
@@ -886,7 +806,7 @@ impl Crawler {
     /// Why the crawl should stop now, if it should: the stop
     /// callback, a time limit, or a page limit.
     fn stop_reason(&self, ctx: &CrawlCtx) -> Option<FinishReason> {
-        if let Some(callback) = &self.should_stop {
+        if let Some(callback) = &self.hooks.should_stop {
             if callback(self) {
                 return Some(FinishReason::Interrupted);
             }
@@ -906,10 +826,10 @@ impl Crawler {
             let c = lock(ctx.counters);
             c.crawled + c.failed
         };
-        if processed >= self.max_pages {
+        if processed >= self.limits.max_pages {
             return Some(FinishReason::CrawlLimitReached);
         }
-        if let Some(limit) = self.limit_per_execution {
+        if let Some(limit) = self.limits.limit_per_execution {
             if processed >= limit {
                 return Some(FinishReason::CrawlLimitReached);
             }
@@ -920,14 +840,14 @@ impl Crawler {
     /// The effective profile: the custom one when installed, else
     /// same-host or all-URLs from the scope settings.
     fn effective_profile(&self) -> Arc<dyn CrawlProfile> {
-        if let Some(profile) = &self.profile {
+        if let Some(profile) = &self.scope.profile {
             return profile.clone();
         }
-        if self.internal_only {
+        if self.scope.internal_only {
             Arc::new(
                 crate::CrawlInternalUrls::new()
-                    .match_www(self.match_www)
-                    .include_subdomains(self.include_subdomains),
+                    .match_www(self.scope.match_www)
+                    .include_subdomains(self.scope.include_subdomains),
             )
         } else {
             Arc::new(crate::CrawlAllUrls)
@@ -954,7 +874,7 @@ impl Crawler {
             let mut observer = lock(ctx.observer);
             observer.on_error(&item.url, &error);
         }
-        if let Some(callback) = &self.on_failed {
+        if let Some(callback) = &self.hooks.on_failed {
             callback(
                 &item.url,
                 &error,
@@ -995,7 +915,7 @@ impl Crawler {
                 return ItemOutcome::Attempted;
             }
         }
-        if ctx.client.is_some() && self.respect_robots && !self.robots_allowed(ctx, &url) {
+        if ctx.client.is_some() && self.http.respect_robots && !self.robots_allowed(ctx, &url) {
             return ItemOutcome::Skipped;
         }
         {
@@ -1006,7 +926,7 @@ impl Crawler {
                 Some(item.resource_type),
             );
         }
-        if let Some(callback) = &self.on_will_crawl {
+        if let Some(callback) = &self.hooks.on_will_crawl {
             callback(
                 &url_str,
                 item.link_text.as_deref(),
@@ -1016,7 +936,7 @@ impl Crawler {
         let started = Instant::now();
         let fetched = self.fetch_item(ctx, &url, item);
         let elapsed = started.elapsed();
-        if let Some(throttle) = &self.throttle {
+        if let Some(throttle) = &self.components.throttle {
             lock(throttle).record_response_time(elapsed.as_secs_f64());
         }
         match fetched {
@@ -1028,7 +948,7 @@ impl Crawler {
                     let mut observer = lock(ctx.observer);
                     observer.on_page(&page);
                 }
-                if let Some(callback) = &self.on_crawled {
+                if let Some(callback) = &self.hooks.on_crawled {
                     callback(&url_str, &page, &progress);
                 }
             }
@@ -1036,25 +956,25 @@ impl Crawler {
                 self.report_error(ctx, item, e);
             }
         }
-        if let Some(throttle) = &self.throttle {
+        if let Some(throttle) = &self.components.throttle {
             lock(throttle).sleep();
-        } else if ctx.client.is_some() && !self.delay.is_zero() {
+        } else if ctx.client.is_some() && !self.http.delay.is_zero() {
             // A robots.txt Crawl-delay larger than the configured
             // delay wins for this host. With robots disabled there
             // is no robots.txt fetch at all.
-            let robots_delay = if self.respect_robots {
+            let robots_delay = if self.http.respect_robots {
                 self.robots_delay(ctx, &url)
             } else {
                 Duration::ZERO
             };
-            let delay = self.delay.max(robots_delay);
+            let delay = self.http.delay.max(robots_delay);
             std::thread::sleep(delay);
         }
         ItemOutcome::Attempted
     }
 
     fn process_links(&self, ctx: &CrawlCtx, extracted: &[ExtractedUrl], item: &CrawlUrl) {
-        if item.depth >= self.max_depth {
+        if item.depth >= self.limits.max_depth {
             return;
         }
         let profile = self.effective_profile();
@@ -1071,7 +991,7 @@ impl Crawler {
                     let mut observer = lock(ctx.observer);
                     observer.on_error(&ex.url, &error);
                 }
-                if let Some(callback) = &self.on_failed {
+                if let Some(callback) = &self.hooks.on_failed {
                     callback(
                         &ex.url,
                         &error,
@@ -1083,9 +1003,23 @@ impl Crawler {
                 }
                 continue;
             }
-            let normalized = crate::queue::normalize_url(&ex.url).to_string();
-            lock(ctx.discovered).insert(normalized.clone());
+            // Strip fragment and embedded credentials before the
+            // URL is stored, queued or reported.
+            let normalized = match Url::parse(&ex.url) {
+                Ok(parsed) => normalize(&parsed),
+                Err(_) => crate::queue::normalize_url(&ex.url).to_string(),
+            };
+            {
+                let mut discovered = lock(ctx.discovered);
+                if !discovered.contains(&normalized)
+                    && discovered.len() >= self.limits.max_discovered_urls.unwrap_or(100_000)
+                {
+                    continue;
+                }
+                discovered.insert(normalized.clone());
+            }
             if self
+                .scope
                 .never_patterns
                 .iter()
                 .any(|p| crate::wildcard_matches(p, &normalized))
@@ -1093,6 +1027,7 @@ impl Crawler {
                 continue;
             }
             let always = self
+                .scope
                 .always_patterns
                 .iter()
                 .any(|p| crate::wildcard_matches(p, &normalized));
@@ -1103,7 +1038,7 @@ impl Crawler {
                 ctx,
                 CrawlUrl {
                     url: normalized,
-                    depth: item.depth + 1,
+                    depth: item.depth.saturating_add(1),
                     found_on_url: Some(item.url.clone()),
                     link_text: ex.link_text.clone(),
                     resource_type: ex.resource_type,
@@ -1118,11 +1053,17 @@ impl Crawler {
         url: &Url,
         item: &CrawlUrl,
     ) -> Result<(Page, Vec<ExtractedUrl>), CrawlerError> {
-        if let Some(fake) = &self.fake {
+        if let Some(fake) = &self.components.fake {
             let key = crate::queue::normalize_url(&item.url);
             let Some(response) = fake.get(&item.url).or_else(|| fake.get(key)) else {
                 return Err(CrawlerError::FakeUrlMissing(item.url.clone()));
             };
+            if response.body.len() > self.limits.max_body_bytes {
+                return Err(CrawlerError::BodyTooLarge {
+                    url: item.url.clone(),
+                    limit: self.limits.max_body_bytes,
+                });
+            }
             let headers = response
                 .content_type
                 .clone()
@@ -1137,8 +1078,14 @@ impl Crawler {
                 Duration::ZERO,
             ));
         }
-        if let Some(renderer) = &self.renderer {
+        if let Some(renderer) = &self.components.renderer {
             let rendered = renderer.render(&item.url)?;
+            if rendered.body.len() > self.limits.max_body_bytes {
+                return Err(CrawlerError::BodyTooLarge {
+                    url: item.url.clone(),
+                    limit: self.limits.max_body_bytes,
+                });
+            }
             return Ok(self.make_page(
                 url,
                 rendered.status,
@@ -1149,19 +1096,30 @@ impl Crawler {
             ));
         }
         let client = ctx.client.expect("a client exists outside fake mode");
-        self.fetch_http(client, url, item)
+        self.fetch_http(ctx, client, url, item)
     }
 
     fn fetch_http(
         &self,
+        ctx: &CrawlCtx,
         client: &Client,
         url: &Url,
         item: &CrawlUrl,
     ) -> Result<(Page, Vec<ExtractedUrl>), CrawlerError> {
         let started = Instant::now();
         let mut request = client.get(url.clone());
-        if let Some((user, pass)) = &self.basic_auth {
-            request = request.basic_auth(user, Some(pass));
+        // Credentials and custom headers go only to the start
+        // origin unless the caller opted into all hosts. Note a
+        // cross-host redirect still carries non-sensitive custom
+        // headers (reqwest strips Authorization/Cookie itself);
+        // the docs call this out.
+        if self.http.credentials_all_hosts || origin_of(url) == ctx.base_origin {
+            if let Some((user, pass)) = &self.http.basic_auth {
+                request = request.basic_auth(user, Some(pass));
+            }
+            for (name, value) in &self.http.headers {
+                request = request.header(name.as_str(), value.as_str());
+            }
         }
         let response = request.send().map_err(|e| CrawlerError::RequestFailed {
             url: url.to_string(),
@@ -1181,17 +1139,17 @@ impl Crawler {
             .collect();
         // Refuse oversized bodies without loading them fully into memory.
         if let Some(len) = response.content_length() {
-            if len > self.max_body_bytes as u64 {
+            if len > self.limits.max_body_bytes as u64 {
                 return Err(CrawlerError::BodyTooLarge {
                     url: url.to_string(),
-                    limit: self.max_body_bytes,
+                    limit: self.limits.max_body_bytes,
                 });
             }
         }
         let mut bytes: Vec<u8> = Vec::new();
         {
             use std::io::Read as _;
-            let mut limited = response.take(self.max_body_bytes as u64 + 1);
+            let mut limited = response.take(self.limits.max_body_bytes as u64 + 1);
             limited
                 .read_to_end(&mut bytes)
                 .map_err(|e| CrawlerError::ReadFailed {
@@ -1199,10 +1157,10 @@ impl Crawler {
                     source: e,
                 })?;
         }
-        if bytes.len() > self.max_body_bytes {
+        if bytes.len() > self.limits.max_body_bytes {
             return Err(CrawlerError::BodyTooLarge {
                 url: url.to_string(),
-                limit: self.max_body_bytes,
+                limit: self.limits.max_body_bytes,
             });
         }
         let body = String::from_utf8_lossy(&bytes).into_owned();
@@ -1233,7 +1191,7 @@ impl Crawler {
                 .trim()
                 .to_ascii_lowercase()
         });
-        let mime_allowed = match (&self.allowed_mime_types, &mime) {
+        let mime_allowed = match (&self.http.allowed_mime_types, &mime) {
             (Some(allowed), Some(mime)) => allowed.iter().any(|a| a.eq_ignore_ascii_case(mime)),
             _ => true,
         };
@@ -1244,7 +1202,7 @@ impl Crawler {
         let mut extracted = Vec::new();
         let mut links = Vec::new();
         if mime_allowed && is_html && !page_disallows_following(body, &headers) {
-            extracted = self.parser.extract_urls(body, url.as_str());
+            extracted = self.components.parser.extract_urls(body, url.as_str());
             for ex in &extracted {
                 if ex.malformed_reason.is_none() && ex.resource_type == ResourceType::Link {
                     links.push(ex.url.clone());
@@ -1274,7 +1232,7 @@ impl Crawler {
     /// Reject a URL whose host is non-public, unless private hosts are
     /// allowed. Runs before any connection is attempted.
     fn check_host(&self, url: &Url) -> Result<(), CrawlerError> {
-        if self.allow_private_hosts {
+        if self.http.allow_private_hosts {
             return Ok(());
         }
         match host_block_reason(url) {
@@ -1287,43 +1245,51 @@ impl Crawler {
     }
 
     fn build_client(&self) -> Result<Client, CrawlerError> {
-        let allow_private = self.allow_private_hosts;
+        let allow_private = self.http.allow_private_hosts;
+        let max_redirects = self.limits.max_redirects;
+        // Validate custom headers up front so a bad name/value is a
+        // configuration error before any request, even though they
+        // are now applied per request (origin scoping).
+        for (name, value) in &self.http.headers {
+            reqwest::header::HeaderName::from_bytes(name.as_bytes()).map_err(|e| {
+                CrawlerError::InvalidConfiguration(format!("invalid header name {name:?}: {e}"))
+            })?;
+            reqwest::header::HeaderValue::from_str(value).map_err(|e| {
+                CrawlerError::InvalidConfiguration(format!(
+                    "invalid header value for {name:?}: {e}"
+                ))
+            })?;
+        }
         let mut builder = Client::builder()
-            .user_agent(&self.user_agent)
-            .timeout(self.timeout)
-            // Redirects are re-checked: a public URL that redirects to
-            // a loopback / metadata address is stopped, not followed,
-            // and a redirect to a non-HTTP(S) scheme is never followed.
+            .user_agent(&self.http.user_agent)
+            .timeout(self.http.timeout)
+            // Redirects are re-checked and bounded: a public URL
+            // that redirects to a loopback / metadata address is
+            // stopped, a redirect to a non-HTTP(S) scheme is never
+            // followed, and a redirect loop stops at the limit.
             .redirect(reqwest::redirect::Policy::custom(move |attempt| {
-                if redirect_allowed(attempt.url(), allow_private) {
+                if attempt.previous().len() >= max_redirects {
+                    attempt.stop()
+                } else if redirect_allowed(attempt.url(), allow_private) {
                     attempt.follow()
                 } else {
                     attempt.stop()
                 }
             }));
-        if let Some(proxy_url) = &self.proxy {
+        if !allow_private && self.http.proxy.is_none() {
+            // Connect-time SSRF guard: the client only ever
+            // connects to public addresses, closing the DNS
+            // rebinding gap between the pre-flight check and the
+            // connect. With a proxy the proxy resolves names, so
+            // the pre-flight check is the guard and the proxy is
+            // trusted (documented).
+            builder = builder.dns_resolver(std::sync::Arc::new(PublicOnlyResolver));
+        }
+        if let Some(proxy_url) = &self.http.proxy {
             let proxy = reqwest::Proxy::all(proxy_url).map_err(|e| {
                 CrawlerError::InvalidConfiguration(format!("invalid proxy {proxy_url:?}: {e}"))
             })?;
             builder = builder.proxy(proxy);
-        }
-        if !self.headers.is_empty() {
-            let mut map = reqwest::header::HeaderMap::new();
-            for (name, value) in &self.headers {
-                let name =
-                    reqwest::header::HeaderName::from_bytes(name.as_bytes()).map_err(|e| {
-                        CrawlerError::InvalidConfiguration(format!(
-                            "invalid header name {name:?}: {e}"
-                        ))
-                    })?;
-                let value = reqwest::header::HeaderValue::from_str(value).map_err(|e| {
-                    CrawlerError::InvalidConfiguration(format!(
-                        "invalid header value for {name:?}: {e}"
-                    ))
-                })?;
-                map.insert(name, value);
-            }
-            builder = builder.default_headers(map);
         }
         builder.build().map_err(|e| {
             CrawlerError::InvalidConfiguration(format!("could not build HTTP client: {e}"))
@@ -1354,7 +1320,16 @@ impl Crawler {
         };
         let robots_url =
             Url::parse(&format!("{}://{host}{port_part}/robots.txt", url.scheme())).ok()?;
-        let response = client.get(robots_url).send().ok()?;
+        let mut request = client.get(robots_url.clone());
+        if self.http.credentials_all_hosts || origin_of(&robots_url) == ctx.base_origin {
+            if let Some((user, pass)) = &self.http.basic_auth {
+                request = request.basic_auth(user, Some(pass));
+            }
+            for (name, value) in &self.http.headers {
+                request = request.header(name.as_str(), value.as_str());
+            }
+        }
+        let response = request.send().ok()?;
         if !response.status().is_success() {
             return None;
         }
@@ -1385,12 +1360,12 @@ impl Crawler {
             Some(query) => format!("{}?{query}", url.path()),
             None => url.path().to_string(),
         };
-        rules.is_allowed(&self.user_agent, &path)
+        rules.is_allowed(&self.http.user_agent, &path)
     }
 
     fn robots_delay(&self, ctx: &CrawlCtx, url: &Url) -> Duration {
         self.robots_rules_for(ctx, url)
-            .and_then(|rules| rules.crawl_delay(&self.user_agent))
+            .and_then(|rules| rules.crawl_delay(&self.http.user_agent))
             .unwrap_or(Duration::ZERO)
     }
 }

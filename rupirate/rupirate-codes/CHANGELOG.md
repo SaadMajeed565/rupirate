@@ -1,0 +1,7 @@
+# Changelog
+
+All notable changes to `rupirate-codes` will be documented in this file.
+
+## 0.1.0 — 2026-12-15
+
+- First release. QR codes and 1D barcodes for Laravel Rust, a port of `simplesoftwareio/simple-qrcode` and `milon/barcode`: `QrCode` with error correction, size, margin, colors, transparency, Wi-Fi (including hidden networks), contact-card, email, phone, SMS, and geo payload constructors, and a center logo overlay at Quartile or High correction; `Barcode` with Code 128, Code 39 (optional modulo-43 checksum), EAN-13, EAN-8, UPC-A (check digits computed and verified), Interleaved 2 of 5, and Codabar. Both render to SVG (run-merged paths, escaped text, validated colors) and PNG (whole-module scaling, compressed, in-crate encoder). Optional HMAC-signed image route, off by default, capped by `CODES_MAX_SIZE`, refusing to boot without `CODES_SIGNING_KEY`. Content, size, margin, and logo dimensions are capped and low-contrast color pairs are refused.

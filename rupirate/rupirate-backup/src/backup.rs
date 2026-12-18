@@ -2,8 +2,9 @@
 //! into a timestamped archive, copy it to every destination, and
 //! prune old archives with the default cleanup strategy.
 
+use std::collections::HashSet;
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
@@ -15,6 +16,9 @@ use crate::cleanup::{CleanupStrategy, DefaultStrategy};
 use crate::config::BackupConfig;
 use crate::database::dump_database;
 use crate::monitor::MonitorConfig;
+
+#[allow(deprecated)]
+pub use crate::archive::{zip_entry_bytes, zip_entry_bytes_decrypt, zip_entry_names};
 
 /// One finished backup archive.
 #[derive(Debug, Clone)]
@@ -161,8 +165,12 @@ impl Backup {
         }
         std::fs::create_dir_all(&destinations[0])?;
         let filename = self.archive_filename(options)?;
-        let path = unique_path(&destinations[0].join(filename));
-        let result = match self.write_archive(&path, options, &destinations) {
+        // create_new, never File::create: a pre-planted symlink at the
+        // archive path must not redirect the backup (database and all)
+        // over some other file, and two same-second runs must not
+        // overwrite each other.
+        let (path, file) = create_unique_archive(&destinations[0].join(filename))?;
+        let result = match self.write_archive(&path, file, options, &destinations) {
             Ok(result) => result,
             Err(error) => {
                 // Never leave a half-written archive that looks like a
@@ -184,16 +192,8 @@ impl Backup {
                 continue;
             };
             let target = destination.join(name);
-            let copy = std::fs::create_dir_all(destination)
-                .and_then(|()| std::fs::copy(&path, &target).map(|_| ()))
-                .and_then(|()| {
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt;
-                        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600))?;
-                    }
-                    Ok(())
-                });
+            let copy =
+                std::fs::create_dir_all(destination).and_then(|()| copy_archive(&path, &target));
             if let Err(error) = copy {
                 copy_errors.push(format!("{}: {error}", destination.display()));
             }
@@ -219,6 +219,7 @@ impl Backup {
             || self.name.contains('/')
             || self.name.contains('\\')
             || self.name.contains("..")
+            || self.name.chars().any(char::is_control)
         {
             return Err(laravel::Error::msg(format!(
                 "BACKUP_NAME must be a plain name without path separators, got {:?}",
@@ -226,7 +227,11 @@ impl Backup {
             )));
         }
         let suffix = options.filename_suffix.clone().unwrap_or_default();
-        if suffix.contains('/') || suffix.contains('\\') || suffix.contains("..") {
+        if suffix.contains('/')
+            || suffix.contains('\\')
+            || suffix.contains("..")
+            || suffix.chars().any(char::is_control)
+        {
             return Err(laravel::Error::msg(
                 "filename suffix must not contain a path separator or ..",
             ));
@@ -251,6 +256,31 @@ impl Backup {
         let mut options = SimpleFileOptions::default()
             .compression_method(CompressionMethod::Deflated)
             .compression_level(Some(i64::from(self.compression_level)));
+        // Fail closed on a contradictory encryption config: a password
+        // with encryption=none, or an explicit AES mode with no
+        // password, would otherwise silently write a plaintext archive
+        // the operator believes is encrypted.
+        if self.archive_password.is_empty()
+            && matches!(self.encryption.as_str(), "aes128" | "aes192" | "aes256")
+        {
+            return Err(laravel::Error::msg(
+                "BACKUP_ENCRYPTION asks for AES encryption but BACKUP_ARCHIVE_PASSWORD is empty",
+            ));
+        }
+        if !self.archive_password.is_empty() && self.encryption == "none" {
+            return Err(laravel::Error::msg(
+                "BACKUP_ARCHIVE_PASSWORD is set but BACKUP_ENCRYPTION is none; remove one of them",
+            ));
+        }
+        if !matches!(
+            self.encryption.as_str(),
+            "none" | "default" | "aes128" | "aes192" | "aes256"
+        ) {
+            return Err(laravel::Error::msg(format!(
+                "BACKUP_ENCRYPTION must be none, default, aes128, aes192 or aes256, got {:?}",
+                self.encryption
+            )));
+        }
         if !self.archive_password.is_empty() {
             let mode = match self.encryption.as_str() {
                 "none" => None,
@@ -273,20 +303,18 @@ impl Backup {
     fn write_archive(
         &self,
         path: &Path,
+        file: File,
         options: &RunOptions,
         destinations: &[PathBuf],
     ) -> laravel::Result<BackupResult> {
-        let file = File::create(path)?;
-        // The archive contains the database — never leave it
-        // group/world-readable under a permissive umask.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-        }
         let zip_options = self.file_options()?;
         let mut zip = ZipWriter::new(file);
         let mut count = 0usize;
+        let mut entries = 0usize;
+        // Two sources (or a source and the database dump) producing
+        // the same entry name would make the archive ambiguous on
+        // restore; refuse instead of writing duplicates.
+        let mut seen: HashSet<String> = HashSet::new();
 
         let exclude: Vec<String> = self
             .exclude
@@ -319,12 +347,18 @@ impl Backup {
                         if is_excluded(&name, &exclude) {
                             continue;
                         }
+                        if !seen.insert(name.clone()) {
+                            return Err(duplicate_entry(&name));
+                        }
                         if add_file(&mut zip, source, &name, zip_options, self.ignore_unreadable)? {
                             count += 1;
+                            entries += 1;
+                        } else {
+                            seen.remove(&name);
                         }
                     }
                 } else if source.is_dir() {
-                    count += add_dir(
+                    let (files, dirs) = add_dir(
                         &mut zip,
                         source,
                         source,
@@ -332,7 +366,11 @@ impl Backup {
                         &exclude,
                         self.ignore_unreadable,
                         zip_options,
+                        &mut seen,
+                        0,
                     )?;
+                    count += files;
+                    entries += files + dirs;
                 } else if !self.ignore_unreadable {
                     return Err(laravel::Error::msg(format!(
                         "backup source {} does not exist",
@@ -346,16 +384,31 @@ impl Backup {
             if let Some(dump) =
                 dump_database(&self.database_url, &self.exclude_tables, &self.temp_dir)?
             {
+                if !seen.insert(dump.entry.clone()) {
+                    if dump.owned {
+                        let _ = std::fs::remove_file(&dump.path);
+                    }
+                    return Err(duplicate_entry(&dump.entry));
+                }
                 let added = add_file(&mut zip, &dump.path, &dump.entry, zip_options, false);
                 if dump.owned {
                     let _ = std::fs::remove_file(&dump.path);
                 }
                 if added? {
                     count += 1;
+                    entries += 1;
                 }
             }
         }
 
+        if entries == 0 {
+            // An empty archive reported as success is a silent data
+            // loss: --only-db with no database configured, or sources
+            // that all excluded away, must fail loudly.
+            return Err(laravel::Error::msg(
+                "nothing to back up: no files and no database dump were added to the archive",
+            ));
+        }
         zip.finish()?;
         if self.verify {
             let password = if self.archive_password.is_empty() {
@@ -414,17 +467,22 @@ impl Backup {
         out
     }
 
-    /// Delete old backups with the default retention strategy. Returns
-    /// how many were removed. The newest backup is never deleted.
-    pub fn clean(&self) -> laravel::Result<usize> {
-        self.clean_with(&DefaultStrategy {
+    /// The retention strategy `clean()` uses, built from the config.
+    pub fn cleanup_strategy(&self) -> DefaultStrategy {
+        DefaultStrategy {
             keep_all_days: self.keep_days,
             keep_daily_days: self.keep_daily_days,
             keep_weekly_weeks: self.keep_weekly_weeks,
             keep_monthly_months: self.keep_monthly_months,
             keep_yearly_years: self.keep_yearly_years,
             max_storage_mb: self.max_storage_mb,
-        })
+        }
+    }
+
+    /// Delete old backups with the default retention strategy. Returns
+    /// how many were removed. The newest backup is never deleted.
+    pub fn clean(&self) -> laravel::Result<usize> {
+        self.clean_with(&self.cleanup_strategy())
     }
 
     /// Delete old backups with a custom strategy. Returns how many were
@@ -435,7 +493,16 @@ impl Backup {
         let mut removed = 0usize;
         for destination in &self.destinations {
             let backups = self.list_in(destination);
+            // Only ever delete archives this destination actually
+            // listed. A buggy or hostile custom strategy returning
+            // arbitrary paths must not turn backup:clean into an
+            // arbitrary file deletion.
+            let known: HashSet<&Path> = backups.iter().map(|b| b.path.as_path()).collect();
+            let mut done: HashSet<PathBuf> = HashSet::new();
             for path in strategy.backups_to_delete(&backups) {
+                if !known.contains(path.as_path()) || !done.insert(path.clone()) {
+                    continue;
+                }
                 std::fs::remove_file(&path)?;
                 removed += 1;
             }
@@ -470,7 +537,10 @@ fn validate_filename(filename: &str) -> laravel::Result<()> {
         || filename.contains('/')
         || filename.contains('\\')
         || filename.contains("..")
+        || filename.chars().any(char::is_control)
         || !filename.ends_with(".zip")
+        || filename.trim_end_matches(".zip").is_empty()
+        || filename.starts_with('.')
     {
         return Err(laravel::Error::msg(format!(
             "invalid backup filename {filename:?}: use a plain name ending in .zip"
@@ -479,24 +549,102 @@ fn validate_filename(filename: &str) -> laravel::Result<()> {
     Ok(())
 }
 
-/// When two backups run in the same second they share a timestamped
-/// filename; suffix the second one instead of overwriting the first.
-fn unique_path(path: &Path) -> PathBuf {
-    if !path.exists() {
-        return path.to_path_buf();
-    }
+fn duplicate_entry(name: &str) -> laravel::Error {
+    laravel::Error::msg(format!(
+        "backup would contain two entries named {name:?}; rename a source or exclude one of them"
+    ))
+}
+
+/// Create the archive file exclusively, suffixing the name when two
+/// backups run in the same second. `create_new` means a pre-planted
+/// symlink or file at the target is never followed or overwritten.
+fn create_unique_archive(path: &Path) -> laravel::Result<(PathBuf, File)> {
     let stem = path
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let mut n = 2;
+    let mut candidate = path.to_path_buf();
+    let mut n = 1;
     loop {
-        let candidate = path.with_file_name(format!("{stem}-{n}.zip"));
-        if !candidate.exists() {
-            return candidate;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            // The archive contains the database: owner-only from the
+            // first byte, never group/world-readable under a
+            // permissive umask.
+            options.mode(0o600);
         }
-        n += 1;
+        match options.open(&candidate) {
+            Ok(file) => return Ok((candidate, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                n += 1;
+                candidate = path.with_file_name(format!("{stem}-{n}.zip"));
+            }
+            Err(error) => return Err(error.into()),
+        }
     }
+}
+
+/// Copy a finished archive to another destination without ever
+/// following a symlink at the target: a planted link must not let the
+/// copy truncate some other file. An existing regular file is
+/// replaced (re-copying the same backup); a symlink is an error.
+fn copy_archive(source: &Path, target: &Path) -> std::io::Result<()> {
+    if let Ok(meta) = std::fs::symlink_metadata(target) {
+        if meta.file_type().is_symlink() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!(
+                    "{} is a symlink; refusing to copy over it",
+                    target.display()
+                ),
+            ));
+        }
+        if !meta.is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!("{} exists and is not a file", target.display()),
+            ));
+        }
+    }
+    // Copy to a unique sibling first, then rename over the target: a
+    // failed copy must not destroy the previous backup at the target,
+    // and rename replaces a symlink itself rather than following it.
+    let dir = target.parent().unwrap_or_else(|| Path::new("."));
+    let stem = target
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut n = 0u32;
+    let (temp, mut output) = loop {
+        n += 1;
+        let candidate = dir.join(format!(".{stem}.copy-{}-{n}.tmp", std::process::id()));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&candidate) {
+            Ok(file) => break (candidate, file),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && n < 100 => continue,
+            Err(error) => return Err(error),
+        }
+    };
+    let copied = (|| -> std::io::Result<()> {
+        let mut input = File::open(source)?;
+        std::io::copy(&mut input, &mut output)?;
+        output.sync_all()?;
+        drop(output);
+        std::fs::rename(&temp, target)
+    })();
+    if copied.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    copied
 }
 
 /// Whether `path` is `dir` itself or sits inside it. `Path::starts_with`
@@ -508,6 +656,7 @@ fn is_within(path: &Path, dir: &Path) -> bool {
 /// Absolutize a path and resolve `.` / `..` lexically, without touching
 /// the filesystem, so a destination written relatively still matches
 /// the absolute paths found while walking a source tree.
+#[doc(hidden)]
 pub fn normalize_path(path: &Path) -> PathBuf {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
@@ -559,8 +708,9 @@ fn verify_archive(path: &Path, password: Option<&[u8]>) -> laravel::Result<()> {
             Some(password) => archive.by_index_decrypt(i, password)?,
             None => archive.by_index(i)?,
         };
-        let mut sink = Vec::new();
-        entry.read_to_end(&mut sink)?;
+        // Discard, never buffer: verifying a huge archive must not
+        // load every entry into memory.
+        std::io::copy(&mut entry, &mut std::io::sink())?;
     }
     Ok(())
 }
@@ -585,6 +735,10 @@ fn add_file<W: Write + std::io::Seek>(
     Ok(true)
 }
 
+/// Deepest directory nesting a backup will walk. Bounds recursion so
+/// a hostile or pathological tree cannot overflow the stack.
+const MAX_DEPTH: usize = 128;
+
 #[allow(clippy::too_many_arguments)]
 fn add_dir<W: Write + std::io::Seek>(
     zip: &mut ZipWriter<W>,
@@ -594,13 +748,22 @@ fn add_dir<W: Write + std::io::Seek>(
     exclude: &[String],
     ignore_unreadable: bool,
     options: zip::write::FileOptions<'_, '_, ()>,
-) -> laravel::Result<usize> {
+    seen: &mut HashSet<String>,
+    depth: usize,
+) -> laravel::Result<(usize, usize)> {
+    if depth > MAX_DEPTH {
+        return Err(laravel::Error::msg(format!(
+            "backup source {} is nested more than {MAX_DEPTH} directories deep",
+            dir.display()
+        )));
+    }
     let mut count = 0usize;
+    let mut dirs = 0usize;
     let read = match std::fs::read_dir(dir) {
         Ok(read) => read,
         Err(error) => {
             if ignore_unreadable {
-                return Ok(0);
+                return Ok((0, 0));
             }
             return Err(error.into());
         }
@@ -632,70 +795,56 @@ fn add_dir<W: Write + std::io::Seek>(
             continue;
         }
         let relative = path.strip_prefix(root).unwrap_or(&path);
-        let name = relative.to_string_lossy().replace('\\', "/");
+        let name = relative
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/");
         if is_excluded(&name, exclude) {
             continue;
         }
         if file_type.is_dir() {
+            if !seen.insert(format!("{name}/")) {
+                return Err(duplicate_entry(&name));
+            }
             zip.add_directory(format!("{name}/"), options)?;
-            count += add_dir(zip, root, &path, skips, exclude, ignore_unreadable, options)?;
+            dirs += 1;
+            let (files, subdirs) = add_dir(
+                zip,
+                root,
+                &path,
+                skips,
+                exclude,
+                ignore_unreadable,
+                options,
+                seen,
+                depth + 1,
+            )?;
+            count += files;
+            dirs += subdirs;
         } else if file_type.is_file() {
+            if !seen.insert(name.clone()) {
+                return Err(duplicate_entry(&name));
+            }
             match File::open(&path) {
                 Ok(mut file) => {
                     zip.start_file(name, options)?;
                     std::io::copy(&mut file, zip)?;
                     count += 1;
                 }
-                Err(_) if ignore_unreadable => continue,
+                Err(_) if ignore_unreadable => {
+                    seen.remove(&name);
+                    continue;
+                }
                 Err(error) => return Err(error.into()),
             }
         }
     }
-    Ok(count)
-}
-
-/// Read a zip archive's entry names (for tests and verification).
-/// Names come from the central directory, so they stay readable on an
-/// AES-encrypted archive (only the contents are encrypted).
-pub fn zip_entry_names(path: &Path) -> laravel::Result<Vec<String>> {
-    let file = File::open(path)?;
-    let archive = zip::ZipArchive::new(file)?;
-    let mut names = Vec::with_capacity(archive.len());
-    for i in 0..archive.len() {
-        let name = archive
-            .name_for_index(i)
-            .ok_or_else(|| laravel::Error::msg("zip entry index out of range"))??;
-        names.push(name.into_owned());
-    }
-    Ok(names)
-}
-
-/// Read one entry's bytes from a zip archive.
-pub fn zip_entry_bytes(path: &Path, name: &str) -> laravel::Result<Vec<u8>> {
-    let file = File::open(path)?;
-    let mut archive = zip::ZipArchive::new(file)?;
-    let mut entry = archive.by_name(name)?;
-    let mut bytes = Vec::new();
-    entry.read_to_end(&mut bytes)?;
-    Ok(bytes)
-}
-
-/// Read one entry's bytes from an AES-encrypted zip archive. Fails
-/// without the right password; entry names stay readable without it.
-pub fn zip_entry_bytes_decrypt(
-    path: &Path,
-    name: &str,
-    password: &[u8],
-) -> laravel::Result<Vec<u8>> {
-    let file = File::open(path)?;
-    let mut archive = zip::ZipArchive::new(file)?;
-    let mut entry = archive.by_name_decrypt(name, password)?;
-    let mut bytes = Vec::new();
-    entry.read_to_end(&mut bytes)?;
-    Ok(bytes)
+    Ok((count, dirs))
 }
 
 #[cfg(test)]
+#[allow(deprecated)]
 mod tests {
     use super::*;
     use std::process::Command;
@@ -1016,8 +1165,10 @@ mod tests {
             ..Default::default()
         };
         let backup = Backup::new(&config);
-        let result = backup.run().unwrap();
-        assert_eq!(result.files, 0);
+        // The only source is skipped, so nothing remains to archive:
+        // that fails loudly instead of writing an empty archive.
+        let err = backup.run().unwrap_err();
+        assert!(err.to_string().contains("nothing to back up"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1146,6 +1297,12 @@ mod tests {
         assert!(backup
             .run_with(&RunOptions {
                 filename: Some("no-extension".to_string()),
+                ..Default::default()
+            })
+            .is_err());
+        assert!(backup
+            .run_with(&RunOptions {
+                filename: Some(".zip".to_string()),
                 ..Default::default()
             })
             .is_err());
@@ -1388,7 +1545,172 @@ mod tests {
             ignore_unreadable: true,
             ..config
         };
-        assert!(Backup::new(&tolerant).run().is_ok());
+        // Tolerating the missing source must not produce an empty
+        // archive reported as success.
+        let err = Backup::new(&tolerant).run().unwrap_err();
+        assert!(err.to_string().contains("nothing to back up"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    struct DeleteEverything;
+    impl CleanupStrategy for DeleteEverything {
+        fn backups_to_delete(&self, _backups: &[BackupFile]) -> Vec<PathBuf> {
+            vec![PathBuf::from("/etc/hostname")]
+        }
+    }
+
+    #[test]
+    fn clean_never_deletes_paths_the_destination_did_not_list() {
+        let dir = test_dir("rupirate-backup-test-clean-hostile");
+        let victim = dir.join("victim.txt");
+        std::fs::write(&victim, b"keep me").unwrap();
+        struct DeleteVictim(PathBuf);
+        impl CleanupStrategy for DeleteVictim {
+            fn backups_to_delete(&self, backups: &[BackupFile]) -> Vec<PathBuf> {
+                let mut paths: Vec<PathBuf> = backups.iter().map(|b| b.path.clone()).collect();
+                paths.push(self.0.clone());
+                paths.push(self.0.clone());
+                paths
+            }
+        }
+        let config = BackupConfig {
+            sources: dir.join("src").to_string_lossy().into_owned(),
+            destination: dir.join("out").to_string_lossy().into_owned(),
+            include_database: false,
+            ..Default::default()
+        };
+        let backup = Backup::new(&config);
+        backup.run().unwrap();
+        assert_eq!(backup.clean_with(&DeleteVictim(victim.clone())).unwrap(), 1);
+        assert!(victim.exists(), "clean deleted a non-backup file");
+        assert_eq!(backup.clean_with(&DeleteEverything).unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn contradictory_encryption_config_fails_closed() {
+        let dir = test_dir("rupirate-backup-test-encryption-contradiction");
+        let base = BackupConfig {
+            sources: dir.join("src").to_string_lossy().into_owned(),
+            destination: dir.join("out").to_string_lossy().into_owned(),
+            include_database: false,
+            ..Default::default()
+        };
+        // Explicit AES mode, no password: was a silent plaintext archive.
+        let no_password = BackupConfig {
+            encryption: "aes256".to_string(),
+            ..base.clone()
+        };
+        assert!(Backup::new(&no_password)
+            .run()
+            .unwrap_err()
+            .to_string()
+            .contains("BACKUP_ARCHIVE_PASSWORD is empty"));
+        // Password set, encryption none: same silent plaintext.
+        let none = BackupConfig {
+            archive_password: "secret".to_string(),
+            encryption: "none".to_string(),
+            ..base.clone()
+        };
+        assert!(Backup::new(&none).run().is_err());
+        // A typo'd mode with no password must not pass silently either.
+        let typo = BackupConfig {
+            encryption: "aes-256".to_string(),
+            ..base
+        };
+        assert!(Backup::new(&typo).run().is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_db_without_a_database_fails_instead_of_empty_archive() {
+        let dir = test_dir("rupirate-backup-test-empty-archive");
+        let config = BackupConfig {
+            sources: dir.join("src").to_string_lossy().into_owned(),
+            destination: dir.join("out").to_string_lossy().into_owned(),
+            include_database: true,
+            database_url: String::new(),
+            ..Default::default()
+        };
+        let err = Backup::new(&config)
+            .run_with(&RunOptions {
+                only_db: true,
+                ..Default::default()
+            })
+            .unwrap_err();
+        assert!(err.to_string().contains("nothing to back up"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn duplicate_entry_names_are_refused() {
+        let dir = test_dir("rupirate-backup-test-duplicate-entries");
+        std::fs::create_dir_all(dir.join("other")).unwrap();
+        std::fs::write(dir.join("other/a.txt"), b"other").unwrap();
+        let config = BackupConfig {
+            sources: format!(
+                "{},{}",
+                dir.join("src/a.txt").display(),
+                dir.join("other/a.txt").display()
+            ),
+            destination: dir.join("out").to_string_lossy().into_owned(),
+            include_database: false,
+            ..Default::default()
+        };
+        let err = Backup::new(&config).run().unwrap_err();
+        assert!(err.to_string().contains("two entries named"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn planted_symlink_at_archive_path_is_not_followed() {
+        let dir = test_dir("rupirate-backup-test-planted-symlink");
+        let out = dir.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let victim = dir.join("victim.txt");
+        std::fs::write(&victim, b"keep me").unwrap();
+        std::os::unix::fs::symlink(&victim, out.join("fixed.zip")).unwrap();
+        let config = BackupConfig {
+            sources: dir.join("src").to_string_lossy().into_owned(),
+            destination: out.to_string_lossy().into_owned(),
+            include_database: false,
+            ..Default::default()
+        };
+        let result = Backup::new(&config)
+            .run_with(&RunOptions {
+                filename: Some("fixed.zip".to_string()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_ne!(result.path, out.join("fixed.zip"));
+        assert_eq!(std::fs::read(&victim).unwrap(), b"keep me");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn planted_symlink_on_second_destination_is_not_copied_over() {
+        let dir = test_dir("rupirate-backup-test-copy-symlink");
+        let out2 = dir.join("out2");
+        std::fs::create_dir_all(&out2).unwrap();
+        let victim = dir.join("victim.txt");
+        std::fs::write(&victim, b"keep me").unwrap();
+        std::os::unix::fs::symlink(&victim, out2.join("fixed.zip")).unwrap();
+        let config = BackupConfig {
+            sources: dir.join("src").to_string_lossy().into_owned(),
+            destination: format!("{},{}", dir.join("out").display(), out2.display()),
+            include_database: false,
+            ..Default::default()
+        };
+        let err = Backup::new(&config)
+            .run_with(&RunOptions {
+                filename: Some("fixed.zip".to_string()),
+                ..Default::default()
+            })
+            .unwrap_err();
+        assert!(err.to_string().contains("symlink"));
+        assert_eq!(std::fs::read(&victim).unwrap(), b"keep me");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

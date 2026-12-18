@@ -1,5 +1,95 @@
 # Changelog
 
+## 0.5.0 - 2026-12-15
+
+Paddle joins Stripe inside this package (no separate
+`rupirate-cashier-paddle`), and the API is split into concept
+classes. Stripe stays the default provider and the default Cargo
+feature, so existing installs keep working; Paddle is opt-in.
+
+### Added
+
+- **Paddle provider** behind the `paddle` Cargo feature, selected
+  at runtime with `CASHIER_PROVIDER=paddle` (`PADDLE_API_KEY`,
+  `PADDLE_WEBHOOK_SECRET`, `PADDLE_SANDBOX`,
+  `PADDLE_WEBHOOK_TOLERANCE`). A Paddle-only build
+  (`default-features = false, features = ["paddle"]`) compiles no
+  Stripe code; enabling neither provider is a compile error.
+  Selecting a provider whose feature is not compiled in, or an
+  unknown provider name, fails every billing call with a clear
+  error instead of silently using the other provider.
+- **One billing API over both providers.** The concept classes
+  call an internal provider trait; Paddle responses map into the
+  same `Customer` / `Subscription` / `Invoice` / `CheckoutSession`
+  / `PortalSession` models (amounts from Paddle's string minor
+  units, times from RFC 3339, `custom_data` as `metadata`).
+- **Merchant-of-record differences surfaced, not faked.**
+  Paddle subscriptions start at Checkout, so
+  `subscriptions().create(...)` and `create_with_trial(...)` fail
+  with a pointer to Checkout / price-level trials. Checkout is a
+  transaction with a hosted URL and no server-side success or
+  cancel redirect (that is Paddle.js configuration); promotion
+  codes are rejected instead of ignored. Invoices are Paddle
+  transactions; the Paddle-issued PDF is
+  `PaddleClient::transaction_invoice_url`. Pausing is Paddle-only
+  (`subscriptions().pause(...)`); on Stripe it fails with a
+  pointer to cancel-plus-resume. Paddle has no idempotency-key
+  header, so `with_idempotency_key` logs a warning and changes
+  nothing on Paddle.
+- **Typed Paddle escape hatches** in `src/paddle.rs`:
+  `PaddleClient` (customers, subscriptions incl. pause/resume/
+  activate/scheduled-change removal, item updates with the full
+  `PaddleProrationMode`, one-off charges, checkout transactions
+  with `custom_data`, portal sessions with deep links,
+  transactions, invoice PDFs), `PaddleTransaction`,
+  `PaddlePortalSession`, and `PaddleWebhookEvent` /
+  `PaddleWebhookReceived` with `verify_paddle_signature`.
+- **Paddle webhooks** at `POST /paddle/webhook`:
+  `Paddle-Signature` verification (`ts=...;h1=...`, HMAC-SHA256
+  over `{ts}:{payload}`, constant-time, rotation-aware,
+  fail-closed empty secret), the exact leased dedup semantics of
+  the Stripe handler (namespaced keys), and provider-confusion
+  rejection in both directions.
+- **Request-based webhook helpers.** `cashier.webhooks().handle_request(&mut request)`
+  and `handle_paddle_request(&mut request)` receive a Stripe or Paddle
+  webhook straight from the framework request, reading the exact raw
+  body and the signature header internally; `verify_and_parse_request`
+  and `verify_and_parse_paddle_request` are the verify-only forms, and
+  `STRIPE_SIGNATURE_HEADER` / `PADDLE_SIGNATURE_HEADER` name the headers.
+  The byte-slice APIs (`handle`, `handle_paddle`, `verify_and_parse`,
+  `verify_and_parse_paddle`) keep working unchanged.
+- **Concept classes.** `cashier.customers()`,
+  `cashier.subscriptions()`, `cashier.checkout()`,
+  `cashier.portal()`, `cashier.invoices()`, and
+  `cashier.webhooks()` replace the flat `Cashier` methods. The
+  flat methods remain as deprecated aliases, except
+  `checkout(...)` and `invoices(...)`, whose names are now the
+  accessors.
+- `Billable::paddle_customer_id()` / `billing_customer_id(provider)`,
+  `Cashier::provider()`, `Cashier::paddle(...)`,
+  `Cashier::paddle_client()`, `Subscription::paused()`, and
+  `cashier:info` reporting the selected provider.
+
+### Changed (breaking)
+
+- `Cashier::client()` returns `Option<&StripeClient>` (`None`
+  when the provider is not Stripe).
+- `CashierConfig` gained fields; exhaustive struct literals need
+  `..Default::default()` (a `Default` impl was added).
+- `ProrationBehavior`, `CheckoutMode`, and `CheckoutOptions`
+  moved to `models` (re-exported from `stripe`, so
+  `rupirate_cashier::stripe::ProrationBehavior` still works).
+
+### Caveats
+
+- Neither driver has run against its live provider. Paddle is
+  verified against HTTP fakes shaped like the documented Paddle
+  Billing API; Stripe idempotency remains header-level only.
+- Webhook deduplication is verified on the `database` store
+  and live against Redis (real route, two deliveries, one
+  dispatch, dedup key present; env-gated test in
+  `tests/live_redis.rs`). Other stores are untested.
+
 ## 0.4.1 - 2026-12-09
 
 - Docs only: fixed the DOCUMENTATION.md and LICENSE links to absolute GitHub URLs so they work from crates.io. No code changes.

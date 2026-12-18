@@ -175,7 +175,9 @@ impl CleanupStrategy for DefaultStrategy {
                 .max_storage_mb
                 .saturating_mul(1024)
                 .saturating_mul(1024);
-            let mut total: u64 = keep.iter().map(|b| b.size_bytes).sum();
+            let mut total: u64 = keep
+                .iter()
+                .fold(0u64, |a, b| a.saturating_add(b.size_bytes));
             // `keep` is newest first, so the oldest are at the end.
             let mut index = keep.len();
             while total > cap && index > 1 {

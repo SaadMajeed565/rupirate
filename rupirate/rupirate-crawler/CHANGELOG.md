@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.0] - 2026-12-15
+
+- Security: SSRF guard now also filters DNS answers at connect time (DNS rebinding), and blocks CGNAT (100.64.0.0/10), documentation, benchmarking, discard and site-local ranges it previously allowed.
+- Security: basic-auth credentials and custom headers are scoped to the start origin by default; opt into the old send-everywhere behaviour with `credentials_for_all_hosts(true)`. Credentials embedded in start or discovered URLs are stripped before storage or reporting.
+- Fixed: redirect loops are bounded by the new `max_redirects` (default 10); a hostile `robots.txt` `Crawl-delay` (negative, infinite, huge) no longer panics or parks the crawler; anchored robots patterns match the last occurrence; `<base href>` applies to links; `&amp;` and numeric entities in URLs are decoded; `srcset` image candidates are extracted; empty `href` is skipped instead of counted malformed; queue restore deduplicates.
+- Added: `max_discovered_urls` cap (default 100,000), concurrency clamped to 64, `Page::header`/`content_type`/`is_success`/`is_redirect`, `CrawlUrl` and `ExtractedUrl` constructors, body cap applied to fake and rendered bodies, invalid `default_scheme`/`timeout` rejected as `InvalidConfiguration`.
+- Breaking: `CrawlerError` is now `#[non_exhaustive]`; credential/header scoping above; default user agent now carries the crate version. Internally the crawler configuration is grouped into limits, HTTP, scope, hooks and components, and the SSRF guard lives in `src/ssrf.rs`.
+- Docs: README documentation links fixed (they pointed at a non-existent `rupirate/rupirate-crawler/` path); `DOCUMENTATION.md` now ships in the published crate.
+
 ## [0.1.5] - 2026-12-09
 
 - Docs only: DOCUMENTATION.md and LICENSE links in the README and DOCUMENTATION.md are now absolute GitHub URLs so they work from crates.io. No code changes.

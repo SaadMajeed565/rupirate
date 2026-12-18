@@ -1,3 +1,5 @@
+#![cfg(feature = "stripe")]
+
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::event;
 use laravel::http::client::{self, Request};
@@ -107,9 +109,11 @@ async fn create_customer_and_subscribe(app: Application) {
         webhook_secret: "whsec_test".to_string(),
         currency: "usd".to_string(),
         webhook_tolerance: 300,
+        ..Default::default()
     });
     let customer = cashier
-        .create_customer_for(&User {
+        .customers()
+        .create_for(&User {
             stripe_id: None,
             email: "taylor@example.com".to_string(),
         })
@@ -118,7 +122,11 @@ async fn create_customer_and_subscribe(app: Application) {
     assert_eq!(customer.id, "cus_123");
     assert_eq!(customer.email.as_deref(), Some("taylor@example.com"));
 
-    let subscription = cashier.subscribe("cus_123", "price_monthly").await.unwrap();
+    let subscription = cashier
+        .subscriptions()
+        .create("cus_123", "price_monthly")
+        .await
+        .unwrap();
     assert_eq!(subscription.id, "sub_123");
     assert_eq!(subscription.status, SubscriptionStatus::Active);
     assert!(subscription.active());
@@ -152,8 +160,13 @@ async fn cancel_resume_and_swap(app: Application) {
         webhook_secret: "whsec_test".to_string(),
         currency: "usd".to_string(),
         webhook_tolerance: 300,
+        ..Default::default()
     });
-    let cancelled = cashier.cancel_subscription("sub_123", true).await.unwrap();
+    let cancelled = cashier
+        .subscriptions()
+        .cancel("sub_123", true)
+        .await
+        .unwrap();
     assert!(cancelled.on_grace_period());
 
     // The fake answers every call to the subscription with the same body, so
@@ -164,7 +177,7 @@ async fn cancel_resume_and_swap(app: Application) {
             subscription_json("active", false),
         )
         .prevent_stray_requests();
-    cashier.resume_subscription("sub_123").await.unwrap();
+    cashier.subscriptions().resume("sub_123").await.unwrap();
     let resumed: Vec<Request> = http
         .sent()
         .into_iter()
@@ -175,6 +188,7 @@ async fn cancel_resume_and_swap(app: Application) {
     let subscription: rupirate_cashier::Subscription =
         serde_json::from_value(subscription_json("active", false)).unwrap();
     cashier
+        .subscriptions()
         .swap_price(&subscription, "price_yearly")
         .await
         .unwrap();
@@ -207,9 +221,11 @@ async fn checkout_and_portal_sessions(app: Application) {
         webhook_secret: "whsec_test".to_string(),
         currency: "usd".to_string(),
         webhook_tolerance: 300,
+        ..Default::default()
     });
     let session = cashier
-        .checkout(
+        .checkout()
+        .create(
             Some("cus_123"),
             "price_monthly",
             1,
@@ -224,7 +240,8 @@ async fn checkout_and_portal_sessions(app: Application) {
     );
 
     let portal = cashier
-        .billing_portal("cus_123", "https://example.com/account")
+        .portal()
+        .create("cus_123", "https://example.com/account")
         .await
         .unwrap();
     assert_eq!(portal.url, "https://billing.stripe.com/session/bps_123");
@@ -252,8 +269,9 @@ async fn invoices_list_for_a_customer(app: Application) {
         webhook_secret: "whsec_test".to_string(),
         currency: "usd".to_string(),
         webhook_tolerance: 300,
+        ..Default::default()
     });
-    let invoices = cashier.invoices("cus_123", 10).await.unwrap();
+    let invoices = cashier.invoices().list("cus_123", 10).await.unwrap();
     assert_eq!(invoices.len(), 2);
     assert!(invoices[0].paid());
     assert!(invoices[1].open());
@@ -277,9 +295,11 @@ async fn stripe_errors_surface_their_message(app: Application) {
         webhook_secret: "whsec_test".to_string(),
         currency: "usd".to_string(),
         webhook_tolerance: 300,
+        ..Default::default()
     });
     let error = cashier
-        .create_customer("taylor@example.com", None)
+        .customers()
+        .create("taylor@example.com", None)
         .await
         .unwrap_err();
     assert!(error.to_string().contains("Your card was declined."));
@@ -352,6 +372,7 @@ fn cashier() -> Cashier {
         webhook_secret: "whsec_test".to_string(),
         currency: "usd".to_string(),
         webhook_tolerance: 300,
+        ..Default::default()
     })
 }
 
@@ -366,7 +387,8 @@ async fn subscribe_with_trial_sends_trial_days(app: Application) {
         .prevent_stray_requests();
 
     let subscription = cashier()
-        .subscribe_with_trial("cus_123", "price_monthly", 3, 14)
+        .subscriptions()
+        .create_with_trial("cus_123", "price_monthly", 3, 14)
         .await
         .unwrap();
     assert!(subscription.on_trial());
@@ -389,7 +411,11 @@ async fn set_quantity_sends_the_item_and_quantity(app: Application) {
 
     let subscription: rupirate_cashier::Subscription =
         serde_json::from_value(subscription_json("active", false)).unwrap();
-    cashier().set_quantity(&subscription, 5).await.unwrap();
+    cashier()
+        .subscriptions()
+        .set_quantity(&subscription, 5)
+        .await
+        .unwrap();
 
     let posts: Vec<Request> = http
         .sent()
@@ -484,8 +510,12 @@ async fn subscribed_and_subscription_for(app: Application) {
         stripe_id: Some("cus_123".to_string()),
         email: "taylor@example.com".to_string(),
     };
-    assert!(cashier().subscribed(&user).await.unwrap());
-    let subscription = cashier().subscription_for(&user).await.unwrap();
+    assert!(cashier()
+        .subscriptions()
+        .is_subscribed(&user)
+        .await
+        .unwrap());
+    let subscription = cashier().subscriptions().for_billable(&user).await.unwrap();
     assert_eq!(subscription.map(|sub| sub.id), Some("sub_123".to_string()));
 
     // No Stripe customer id: not subscribed, no subscription.
@@ -493,8 +523,17 @@ async fn subscribed_and_subscription_for(app: Application) {
         stripe_id: None,
         email: "guest@example.com".to_string(),
     };
-    assert!(!cashier().subscribed(&guest).await.unwrap());
-    assert!(cashier().subscription_for(&guest).await.unwrap().is_none());
+    assert!(!cashier()
+        .subscriptions()
+        .is_subscribed(&guest)
+        .await
+        .unwrap());
+    assert!(cashier()
+        .subscriptions()
+        .for_billable(&guest)
+        .await
+        .unwrap()
+        .is_none());
 }
 
 #[laravel::test(app = create)]
@@ -511,8 +550,17 @@ async fn subscribed_is_false_when_nothing_is_current(app: Application) {
         stripe_id: Some("cus_123".to_string()),
         email: "taylor@example.com".to_string(),
     };
-    assert!(!cashier().subscribed(&user).await.unwrap());
-    assert!(cashier().subscription_for(&user).await.unwrap().is_none());
+    assert!(!cashier()
+        .subscriptions()
+        .is_subscribed(&user)
+        .await
+        .unwrap());
+    assert!(cashier()
+        .subscriptions()
+        .for_billable(&user)
+        .await
+        .unwrap()
+        .is_none());
 }
 
 #[laravel::test(app = create)]
@@ -532,12 +580,13 @@ async fn update_customer_and_get_invoice_wrappers(app: Application) {
         .prevent_stray_requests();
 
     let updated = cashier()
-        .update_customer("cus_123", Some("new@example.com"), None)
+        .customers()
+        .update("cus_123", Some("new@example.com"), None)
         .await
         .unwrap();
     assert_eq!(updated.email.as_deref(), Some("new@example.com"));
 
-    let invoice = cashier().invoice("in_1").await.unwrap();
+    let invoice = cashier().invoices().get("in_1").await.unwrap();
     assert!(invoice.paid());
     assert_eq!(invoice.total_major(), 20.0);
 
@@ -556,7 +605,8 @@ async fn checkout_payment_uses_payment_mode(app: Application) {
         .prevent_stray_requests();
 
     let session = cashier()
-        .checkout_payment(
+        .checkout()
+        .create_payment(
             Some("cus_123"),
             "price_once",
             1,
@@ -583,7 +633,8 @@ async fn checkout_with_options_sends_promotion_codes(app: Application) {
         .prevent_stray_requests();
 
     cashier()
-        .checkout_with_options(
+        .checkout()
+        .create_with_options(
             Some("cus_123"),
             "price_monthly",
             1,
@@ -612,11 +663,13 @@ async fn mutating_calls_send_an_idempotency_key(app: Application) {
         .prevent_stray_requests();
 
     cashier()
-        .create_customer("taylor@example.com", None)
+        .customers()
+        .create("taylor@example.com", None)
         .await
         .unwrap();
     cashier()
-        .create_customer("taylor@example.com", None)
+        .customers()
+        .create("taylor@example.com", None)
         .await
         .unwrap();
 
@@ -634,14 +687,17 @@ async fn mutating_calls_send_an_idempotency_key(app: Application) {
         webhook_secret: "whsec_test".to_string(),
         currency: "usd".to_string(),
         webhook_tolerance: 300,
+        ..Default::default()
     })
     .with_idempotency_key("order_42_subscribe");
     keyed
-        .create_customer("taylor@example.com", None)
+        .customers()
+        .create("taylor@example.com", None)
         .await
         .unwrap();
     keyed
-        .create_customer("taylor@example.com", None)
+        .customers()
+        .create("taylor@example.com", None)
         .await
         .unwrap();
     let posts: Vec<Request> = http.sent();
@@ -663,7 +719,8 @@ async fn negative_quantity_is_rejected_before_any_http_call(app: Application) {
     let _http = client::fake().prevent_stray_requests();
 
     let error = cashier()
-        .subscribe_with_trial("cus_123", "price_monthly", -2, 14)
+        .subscriptions()
+        .create_with_trial("cus_123", "price_monthly", -2, 14)
         .await
         .unwrap_err();
     assert!(error.to_string().contains("must not be negative"));
@@ -679,7 +736,7 @@ async fn stripe_ids_are_percent_encoded_in_urls(app: Application) {
         )
         .prevent_stray_requests();
 
-    cashier().customer("cus_1/2?x=1&y=2").await.unwrap();
+    cashier().customers().get("cus_1/2?x=1&y=2").await.unwrap();
 
     let gets: Vec<Request> = http.sent();
     assert_eq!(gets.len(), 1);

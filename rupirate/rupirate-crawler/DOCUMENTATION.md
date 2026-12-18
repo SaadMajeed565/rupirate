@@ -91,7 +91,7 @@ The crawl returns a report, and `docs.pages` holds every page the crawler fetche
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["crawler"] }
+rupirate = { version = "0.4", features = ["crawler"] }
 ```
 
 ```bash
@@ -105,7 +105,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-crawler = "0.1.5"
+rupirate-crawler = "0.2"
 ```
 
 Or depend on a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -599,7 +599,7 @@ let report = Crawler::new()
     .unwrap();
 ```
 
-The example sends a custom user agent, one extra header, and Basic credentials. A bad header name or value fails the crawl with `CrawlerError::InvalidConfiguration` before any request is made. The default user agent is `rupirate-crawler/0.1`.
+The example sends a custom user agent, one extra header, and Basic credentials. A bad header name or value fails the crawl with `CrawlerError::InvalidConfiguration` before any request is made. The default user agent is `rupirate-crawler/<version>` with the crate version filled in. Credentials and custom headers are sent only to the start URL's origin (scheme, host and port), so an external link cannot collect them; call `credentials_for_all_hosts(true)` only when every host the crawl may reach is trusted with them. Note that a cross-host redirect starting on the start origin still carries non-sensitive custom headers, because the HTTP client only strips `Authorization` and `Cookie` on cross-host redirects.
 
 ### Proxy
 
@@ -642,7 +642,7 @@ let report = Crawler::new()
     .unwrap();
 ```
 
-The example caps bodies at 1 MiB. The cap also bounds the `robots.txt` fetch, which is capped at 1 MiB separately.
+The example caps bodies at 1 MiB. The cap also applies to fake and JavaScript-rendered bodies, and the `robots.txt` fetch is capped at 1 MiB separately. Redirects are bounded by `max_redirects` (default 10): a redirect loop stops at the limit and the redirect response reaches your observer, where `page.is_redirect()` identifies it. The discovered-URL set is bounded by `max_discovered_urls` (default 100,000) so link spam cannot grow memory without bound.
 
 ## Stopping a crawl
 
@@ -693,7 +693,10 @@ This crate reads no environment variables. You configure everything on the `Craw
 | Same-host only | `same_host_only` | true |
 | Include subdomains | `include_subdomains` | false |
 | Match www | `match_www` | false |
-| User agent | `user_agent` | `rupirate-crawler/0.1` |
+| User agent | `user_agent` | `rupirate-crawler/<version>` |
+| Redirect limit | `max_redirects` | 10 |
+| Discovered-URL cap | `max_discovered_urls` | 100,000 |
+| Credentials on all hosts | `credentials_for_all_hosts` | false (start origin only) |
 | Delay | `delay` | 100ms |
 | Timeout | `timeout` | 10s |
 | Private hosts | `allow_private_hosts` | false |
@@ -709,7 +712,7 @@ This crate reads no environment variables. You configure everything on the `Craw
 
 - The crawler is blocking and single-process: it has no async API.
 - Link parsing is regex based, not a full HTML parser: a `>` inside an attribute value is not handled.
-- DNS is resolved twice (once for the SSRF check, once by the HTTP client), so a record that changes between the two can bypass the check.
+- With a proxy configured, the proxy resolves hostnames and the connect-time DNS filter cannot run; the pre-flight SSRF check still runs and the proxy is trusted. Without a proxy, DNS answers are filtered again at connect time, so a record that changes between the check and the connect (DNS rebinding) cannot smuggle a private address in.
 - No retry logic: a failed request is reported once through `on_error` and never retried.
 - Requests do not keep cookies between pages: there is no cookie store.
 - JavaScript rendering needs a renderer you provide; no browser is bundled.

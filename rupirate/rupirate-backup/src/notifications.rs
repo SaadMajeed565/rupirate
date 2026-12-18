@@ -223,6 +223,9 @@ async fn post_slack_webhook(
     }
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
+        // A webhook endpoint must not redirect the secret-bearing
+        // request somewhere else; a 3xx is reported as a failure.
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| laravel::Error::msg(format!("Slack client failed: {e}")))?;
     let body = serde_json::json!({ "text": slack_text(kind, detail) }).to_string();
@@ -232,7 +235,11 @@ async fn post_slack_webhook(
         .body(body)
         .send()
         .await
-        .map_err(|e| laravel::Error::msg(format!("Slack webhook request failed: {e}")))?;
+        // without_url: reqwest errors embed the request URL, and the
+        // webhook URL is a secret that must never reach a log line.
+        .map_err(|e| {
+            laravel::Error::msg(format!("Slack webhook request failed: {}", e.without_url()))
+        })?;
     if !response.status().is_success() {
         return Err(laravel::Error::msg(format!(
             "Slack webhook returned HTTP {}",
@@ -298,5 +305,17 @@ mod tests {
         .await
         .unwrap_err();
         assert!(!err.to_string().is_empty());
+    }
+
+    #[tokio::test]
+    async fn slack_error_never_contains_the_webhook_url() {
+        let err = post_slack_webhook(
+            "https://127.0.0.1:1/hooks/TOPSECRETTOKEN",
+            NotificationKind::BackupFailed,
+            "boom",
+        )
+        .await
+        .unwrap_err();
+        assert!(!err.to_string().contains("TOPSECRETTOKEN"), "got: {err}");
     }
 }

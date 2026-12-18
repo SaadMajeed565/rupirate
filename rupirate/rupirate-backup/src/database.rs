@@ -45,17 +45,21 @@ pub fn dump_database(
     if database_url.is_empty() {
         return Ok(None);
     }
-    let scheme = database_url.split(':').next().unwrap_or("");
+    let scheme = database_url
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
     // The dumpers echo a malformed URL in one of their errors, and a
     // URL can hold a password. Reject a URL without `://` here, with a
     // message that never repeats the URL. SQLite is exempt: `sqlite:`
     // with a bare path is a valid form.
-    if !matches!(scheme, "sqlite" | "sqlite3") && !database_url.contains("://") {
+    if !matches!(scheme.as_str(), "sqlite" | "sqlite3") && !database_url.contains("://") {
         return Err(laravel::Error::msg(
             "DATABASE_URL must look like scheme://host/database (for example mysql://127.0.0.1:3306/shop)",
         ));
     }
-    match scheme {
+    match scheme.as_str() {
         "sqlite" | "sqlite3" => dump_sqlite(database_url, exclude_tables, temp_dir),
         "mysql" | "mariadb" => dump_mysql(database_url, exclude_tables, temp_dir),
         "postgres" | "postgresql" => dump_postgres(database_url, exclude_tables, temp_dir),
@@ -78,12 +82,26 @@ fn database_name(database_url: &str) -> String {
     // the dump after the query string.
     let without_query = after_scheme.split('?').next().unwrap_or("");
     let name = without_query.split('/').nth(1).unwrap_or("").trim();
-    // The name is only a zip entry label, and an odd name must not
-    // break the backup.
-    if name.is_empty() {
+    // The name becomes a zip entry label and part of a temp filename,
+    // so it is reduced to a safe alphabet: a URL path carrying
+    // backslashes, control characters, or `..` must not turn into a
+    // traversal entry or a hostile temp path. An odd name must not
+    // break the backup either.
+    let safe: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let safe = safe.trim_matches(|c| c == '.' || c == '_');
+    if safe.is_empty() {
         "database".to_string()
     } else {
-        name.to_string()
+        safe.to_string()
     }
 }
 
@@ -120,21 +138,51 @@ fn restrict_permissions(_path: &Path) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Create a fresh temporary file exclusively (retrying with a new
+/// name on collision), owner-only on Unix from creation.
+fn create_temp_file(temp_dir: &Path, label: &str) -> laravel::Result<(PathBuf, std::fs::File)> {
+    for _ in 0..16 {
+        let path = temp_path(temp_dir, label);
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(laravel::Error::msg(
+        "could not create a unique temporary file for the database dump",
+    ))
+}
+
 fn dump_mysql(
     database_url: &str,
     exclude_tables: &[String],
     temp_dir: &Path,
 ) -> laravel::Result<Option<DatabaseDump>> {
     let name = database_name(database_url);
-    let path = temp_path(temp_dir, &format!("mysql-{name}.sql"));
+    let (path, placeholder) = create_temp_file(temp_dir, &format!("mysql-{name}.sql"))?;
+    drop(placeholder);
     let dumper = MysqlDumper::create()
         .set_database_url(database_url)
-        .map_err(|e| laravel::Error::msg(format!("invalid MySQL DATABASE_URL: {e}")))?
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&path);
+            laravel::Error::msg(format!("invalid MySQL DATABASE_URL: {e}"))
+        })?
         .exclude_tables_data_csv(&exclude_tables.join(","));
-    dumper
-        .dump_to_file(&path)
-        .map_err(|e| laravel::Error::msg(format!("MySQL dump failed: {e}")))?;
-    restrict_permissions(&path)?;
+    dumper.dump_to_file(&path).map_err(|e| {
+        let _ = std::fs::remove_file(&path);
+        laravel::Error::msg(format!("MySQL dump failed: {e}"))
+    })?;
+    restrict_permissions(&path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&path);
+    })?;
     Ok(Some(DatabaseDump {
         path,
         entry: format!("db-dumps/mysql-{name}.sql"),
@@ -148,7 +196,8 @@ fn dump_postgres(
     temp_dir: &Path,
 ) -> laravel::Result<Option<DatabaseDump>> {
     let name = database_name(database_url);
-    let path = temp_path(temp_dir, &format!("postgres-{name}.sql"));
+    let (path, placeholder) = create_temp_file(temp_dir, &format!("postgres-{name}.sql"))?;
+    drop(placeholder);
     // PostgreSQL's dumper has no data-only exclusion (no
     // `--exclude-table-data` option), so excluded tables are omitted
     // from the dump entirely. Live sessions still stay out of the
@@ -156,12 +205,18 @@ fn dump_postgres(
     // by migrations on restore.
     let dumper = PostgresDumper::create()
         .set_database_url(database_url)
-        .map_err(|e| laravel::Error::msg(format!("invalid PostgreSQL DATABASE_URL: {e}")))?
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&path);
+            laravel::Error::msg(format!("invalid PostgreSQL DATABASE_URL: {e}"))
+        })?
         .exclude_tables_csv(&exclude_tables.join(","));
-    dumper
-        .dump_to_file(&path)
-        .map_err(|e| laravel::Error::msg(format!("PostgreSQL dump failed: {e}")))?;
-    restrict_permissions(&path)?;
+    dumper.dump_to_file(&path).map_err(|e| {
+        let _ = std::fs::remove_file(&path);
+        laravel::Error::msg(format!("PostgreSQL dump failed: {e}"))
+    })?;
+    restrict_permissions(&path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&path);
+    })?;
     Ok(Some(DatabaseDump {
         path,
         entry: format!("db-dumps/postgres-{name}.sql"),
@@ -171,14 +226,21 @@ fn dump_postgres(
 
 fn dump_mongo(database_url: &str, temp_dir: &Path) -> laravel::Result<Option<DatabaseDump>> {
     let name = database_name(database_url);
-    let path = temp_path(temp_dir, &format!("mongo-{name}.archive"));
+    let (path, placeholder) = create_temp_file(temp_dir, &format!("mongo-{name}.archive"))?;
+    drop(placeholder);
     let dumper = MongoDumper::create()
         .set_database_url(database_url)
-        .map_err(|e| laravel::Error::msg(format!("invalid MongoDB DATABASE_URL: {e}")))?;
-    dumper
-        .dump_to_file(&path)
-        .map_err(|e| laravel::Error::msg(format!("MongoDB dump failed: {e}")))?;
-    restrict_permissions(&path)?;
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&path);
+            laravel::Error::msg(format!("invalid MongoDB DATABASE_URL: {e}"))
+        })?;
+    dumper.dump_to_file(&path).map_err(|e| {
+        let _ = std::fs::remove_file(&path);
+        laravel::Error::msg(format!("MongoDB dump failed: {e}"))
+    })?;
+    restrict_permissions(&path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&path);
+    })?;
     Ok(Some(DatabaseDump {
         path,
         entry: format!("db-dumps/mongo-{name}.archive"),
@@ -188,9 +250,14 @@ fn dump_mongo(database_url: &str, temp_dir: &Path) -> laravel::Result<Option<Dat
 
 /// Path of the SQLite database file for a `sqlite:` URL, if any.
 pub fn sqlite_path(database_url: &str) -> Option<PathBuf> {
-    let rest = database_url
-        .strip_prefix("sqlite://")
-        .or_else(|| database_url.strip_prefix("sqlite:"))?;
+    let lower = database_url.to_ascii_lowercase();
+    let rest = ["sqlite://", "sqlite3://", "sqlite:", "sqlite3:"]
+        .iter()
+        .find_map(|prefix| {
+            lower
+                .strip_prefix(prefix)
+                .map(|_| &database_url[prefix.len()..])
+        })?;
     let path = rest.split('?').next()?;
     if path.is_empty() || path == ":memory:" {
         return None;
@@ -260,17 +327,33 @@ fn sanitized_database_copy(
             )));
         }
     }
-    let temp = temp_path(temp_dir, "sanitized.sqlite");
-    std::fs::copy(db_path, &temp)?;
-    restrict_permissions(&temp)?;
-    for table in tables {
-        if !sqlite_table_exists(&temp, table)? {
-            continue;
+    // Create exclusively with owner-only permissions from the first
+    // byte: fs::copy to a predictable temp path would follow a
+    // pre-planted symlink and start out world-readable under a
+    // permissive umask.
+    let (temp, mut output) = create_temp_file(temp_dir, "sanitized.sqlite")?;
+    // The copy holds the whole database: any failure deletes it
+    // instead of leaving it in the temp directory.
+    let result = (|| -> laravel::Result<()> {
+        let mut input = std::fs::File::open(db_path)?;
+        std::io::copy(&mut input, &mut output)?;
+        drop(output);
+        for table in tables {
+            if !sqlite_table_exists(&temp, table)? {
+                continue;
+            }
+            run_sqlite3(&temp, &format!("DELETE FROM \"{table}\";"))?;
         }
-        run_sqlite3(&temp, &format!("DELETE FROM \"{table}\";"))?;
+        run_sqlite3(&temp, "VACUUM;")?;
+        Ok(())
+    })();
+    match result {
+        Ok(()) => Ok(temp),
+        Err(error) => {
+            let _ = std::fs::remove_file(&temp);
+            Err(error)
+        }
     }
-    run_sqlite3(&temp, "VACUUM;")?;
-    Ok(temp)
 }
 
 fn sqlite_table_exists(db_path: &Path, table: &str) -> laravel::Result<bool> {
@@ -311,6 +394,14 @@ mod tests {
             Some(PathBuf::from("database/database.sqlite"))
         );
         assert_eq!(sqlite_path("sqlite::memory:"), None);
+        assert_eq!(
+            sqlite_path("sqlite3://database/app.sqlite"),
+            Some(PathBuf::from("database/app.sqlite"))
+        );
+        assert_eq!(
+            sqlite_path("SQLITE://database/app.sqlite"),
+            Some(PathBuf::from("database/app.sqlite"))
+        );
         assert_eq!(sqlite_path("postgres://localhost/app"), None);
         assert_eq!(sqlite_path(""), None);
     }
@@ -366,5 +457,12 @@ mod tests {
         // mongodump is not installed on this machine.
         let err = dump_database("mongodb://127.0.0.1:27017/app", &[], Path::new("")).unwrap_err();
         assert!(err.to_string().contains("MongoDB dump failed"));
+    }
+
+    #[test]
+    fn database_name_is_reduced_to_a_safe_label() {
+        assert_eq!(database_name("mysql://host/..\\..\\evil"), "evil");
+        assert_eq!(database_name("mysql://host/a b\nc"), "a_b_c");
+        assert_eq!(database_name("mysql://host/.."), "database");
     }
 }

@@ -59,7 +59,14 @@ impl Throttle for AdaptiveThrottle {
     }
 
     fn record_response_time(&mut self, seconds: f64) {
-        let latency = Duration::from_secs_f64(seconds.max(0.0));
+        // `Duration::from_secs_f64` panics on infinite or negative
+        // input; a hostile or buggy measurement must not.
+        let seconds = if seconds.is_finite() {
+            seconds.clamp(0.0, 3600.0)
+        } else {
+            0.0
+        };
+        let latency = Duration::from_secs_f64(seconds);
         let average = (self.current_delay + latency) / 2;
         self.current_delay = average.clamp(self.min_delay, self.max_delay);
     }

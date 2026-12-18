@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.6] - 2026-12-15
+
+- Docs: a "which one should you use?" note now compares this crate with `rupirate-pdf` (the Laravel-shaped builder on top of it) and `rupirate-dompdf` (no browser, approximate CSS) in the README, guide, and crate docs.
+- Live-Chrome proof attempted and still blocked on the development
+  machine (egress policy denies downloading Chromium, the platform
+  Chromium refuses headless startup, and the sandboxed Chromium
+  wrapper writes no file for CLI `--screenshot` capture). The
+  stub-only caveat stays, now with the exact blockers recorded in
+  README.md and DOCUMENTATION.md. Added `tests/live_chrome.rs`: an
+  env-gated live proof (screenshot PNG, PDF, DOM dump) that runs
+  when `BROWSERSHOT_TEST_CHROME_BINARY` names a real Chrome binary
+  and skips otherwise. No API changes.
+
 ## [0.1.5] - 2026-12-09
 
 - Docs only: DOCUMENTATION.md and LICENSE links in the README and DOCUMENTATION.md are now absolute GitHub URLs so they work from crates.io. No code changes.

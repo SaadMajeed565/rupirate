@@ -4,6 +4,7 @@ use thiserror::Error;
 
 /// Errors that can occur while crawling.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum CrawlerError {
     /// The start URL could not be parsed.
     #[error("invalid start URL {0:?}: {1}")]

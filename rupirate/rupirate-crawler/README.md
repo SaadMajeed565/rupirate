@@ -13,13 +13,14 @@ Crawl a website from one start URL: fetch pages, extract links, and handle each 
 - Custom URL parsers: links, images, scripts, stylesheets, Open Graph images, and sitemaps.
 - Fake mode for tests, custom queues for resuming crawls, and a JavaScript rendering hook.
 - Response handling: status codes, headers, MIME filtering, and a body size cap.
-- SSRF protection: non-public hosts are blocked unless you opt in.
+- SSRF protection: non-public hosts are blocked at the pre-flight check and again at connect time (DNS rebinding), unless you opt in.
+- Bounded by default: redirect limit, discovered-URL cap, body cap, and credentials scoped to the start origin.
 
 ## Installation
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["crawler"] }
+rupirate = { version = "0.4", features = ["crawler"] }
 ```
 
 ```bash
@@ -32,7 +33,7 @@ Examples use the facade paths (`rupirate::crawler::`). If you installed the crat
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-crawler = "0.1.5"
+rupirate-crawler = "0.2"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -87,7 +88,8 @@ See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupir
 
 - The crawler is blocking and single-process: one HTTP client per crawl, no async API.
 - Link parsing is regex based, not a full HTML parser: a `>` inside an attribute value is not handled.
-- DNS is resolved twice (once for the SSRF check, once by the HTTP client), so a record that changes between the two can bypass the check.
+- With a proxy, the proxy resolves hostnames, so the connect-time DNS filter cannot run; the pre-flight SSRF check still does, and the proxy is trusted.
+- Custom headers are scoped to the start origin, but a cross-host redirect from the start origin still carries non-sensitive custom headers (the HTTP client strips `Authorization` and `Cookie` itself).
 - JavaScript rendering needs a renderer you provide; no browser is bundled.
 
 ## License

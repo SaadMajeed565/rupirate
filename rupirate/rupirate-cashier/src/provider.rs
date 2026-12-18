@@ -18,13 +18,16 @@ use crate::config::CashierConfig;
 /// });
 /// ```
 ///
-/// It registers the [`Cashier`] service (Stripe client + config), the
-/// `POST /stripe/webhook` endpoint, and the `cashier:*` commands.
+/// It registers the [`Cashier`] service (provider client + config),
+/// the webhook endpoints for the compiled-in providers
+/// (`POST /stripe/webhook`, `POST /paddle/webhook`), and the
+/// `cashier:*` commands. `CASHIER_PROVIDER` selects which provider
+/// bills; a delivery for the other provider is rejected.
 ///
-/// The webhook route is throttled (120 requests a minute, its own
-/// bucket, per client IP) so a flood costs one cache counter per
-/// request instead of an HMAC and a parse each. Over-limit requests
-/// get a 429, which Stripe retries.
+/// The webhook routes are throttled (120 requests a minute, their
+/// own buckets, per client IP) so a flood costs one cache counter
+/// per request instead of an HMAC and a parse each. Over-limit
+/// requests get a 429, which the provider retries.
 pub struct CashierServiceProvider;
 
 impl ServiceProvider for CashierServiceProvider {
@@ -40,9 +43,14 @@ impl ServiceProvider for CashierServiceProvider {
         });
 
         app.routing().routes(|route| {
+            #[cfg(feature = "stripe")]
             route
                 .post("/stripe/webhook", crate::http::stripe_webhook)
                 .middleware(Throttle::per_minute(120).bucket("stripe-webhooks"));
+            #[cfg(feature = "paddle")]
+            route
+                .post("/paddle/webhook", crate::http::paddle_webhook)
+                .middleware(Throttle::per_minute(120).bucket("paddle-webhooks"));
         });
 
         // Discovers the `#[command]` functions in this crate.

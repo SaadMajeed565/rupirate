@@ -49,12 +49,28 @@ struct Stub {
 
 impl Stub {
     fn new(name: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("browsershot-stub-{}-{name}", std::process::id()));
+        // Unique per call: parallel tests must never write a stub
+        // script another test is executing (ETXTBSY), and a fork in
+        // a sibling thread can briefly hold the write fd open, so
+        // the write itself retries on ExecutableFileBusy.
+        static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!(
+            "browsershot-stub-{}-{name}-{n}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("fake-chrome.sh");
-        std::fs::write(&script, STUB_SCRIPT).unwrap();
+        for attempt in 0..50 {
+            match std::fs::write(&script, STUB_SCRIPT) {
+                Ok(()) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < 49 => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(e) => panic!("write stub script: {e}"),
+            }
+        }
         std::fs::write(dir.join("fake.png"), STUB_PNG).unwrap();
         std::fs::write(dir.join("fake.pdf"), STUB_PDF).unwrap();
         #[cfg(unix)]

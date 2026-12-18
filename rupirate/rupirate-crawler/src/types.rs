@@ -87,6 +87,74 @@ impl CrawlUrl {
             resource_type: ResourceType::Link,
         }
     }
+
+    /// Record the page this URL was found on.
+    pub fn with_found_on_url(mut self, found_on_url: impl Into<String>) -> Self {
+        self.found_on_url = Some(found_on_url.into());
+        self
+    }
+
+    /// Record the link text that pointed at this URL.
+    pub fn with_link_text(mut self, link_text: impl Into<String>) -> Self {
+        self.link_text = Some(link_text.into());
+        self
+    }
+
+    /// Set what kind of resource this URL is.
+    pub fn with_resource_type(mut self, resource_type: ResourceType) -> Self {
+        self.resource_type = resource_type;
+        self
+    }
+}
+
+impl ExtractedUrl {
+    /// A successfully extracted URL of the given resource type.
+    pub fn new(url: impl Into<String>, resource_type: ResourceType) -> Self {
+        Self {
+            url: url.into(),
+            link_text: None,
+            resource_type,
+            malformed_reason: None,
+        }
+    }
+
+    /// A successfully extracted navigable link.
+    pub fn link(url: impl Into<String>) -> Self {
+        Self::new(url, ResourceType::Link)
+    }
+
+    /// Whether this extraction failed to parse into a URL.
+    pub fn is_malformed(&self) -> bool {
+        self.malformed_reason.is_some()
+    }
+}
+
+impl Page {
+    /// Whether the status is 2xx.
+    pub fn is_success(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
+
+    /// Whether the status is 3xx (a redirect that was not
+    /// followed, e.g. past the redirect limit or to a blocked
+    /// host).
+    pub fn is_redirect(&self) -> bool {
+        (300..400).contains(&self.status)
+    }
+
+    /// The first value of response header `name`
+    /// (case-insensitive), if present.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// The response `Content-Type`, if the server sent one.
+    pub fn content_type(&self) -> Option<&str> {
+        self.header("content-type")
+    }
 }
 
 /// One crawled URL, as returned by [`crate::Crawler::found_urls`].
@@ -131,4 +199,56 @@ pub enum FinishReason {
     TimeLimitReached,
     /// The `should_stop` callback asked to stop.
     Interrupted,
+}
+
+/// A faked response for [`Crawler::fake`]: no HTTP is performed for
+/// URLs in the fake map.
+#[derive(Debug, Clone)]
+pub struct FakeResponse {
+    /// HTTP status code.
+    pub status: u16,
+    /// Response body.
+    pub body: String,
+    /// Content type, e.g. `"text/html"`. Defaults to no header,
+    /// which is treated as HTML.
+    pub content_type: Option<String>,
+}
+
+impl FakeResponse {
+    /// A 200 HTML response.
+    pub fn html(body: impl Into<String>) -> Self {
+        Self {
+            status: 200,
+            body: body.into(),
+            content_type: Some("text/html".to_string()),
+        }
+    }
+
+    /// A response with a status and a body.
+    pub fn new(status: u16, body: impl Into<String>) -> Self {
+        Self {
+            status,
+            body: body.into(),
+            content_type: None,
+        }
+    }
+
+    /// Set the content type.
+    pub fn with_content_type(mut self, content_type: impl Into<String>) -> Self {
+        self.content_type = Some(content_type.into());
+        self
+    }
+}
+
+/// Summary of a finished crawl.
+#[derive(Debug, Clone, Default)]
+pub struct CrawlReport {
+    /// Pages fetched (including error pages that still got a response).
+    pub pages_crawled: usize,
+    /// Requests that failed outright.
+    pub pages_failed: usize,
+    /// Unique URLs seen (visited or queued).
+    pub urls_seen: usize,
+    /// Why the crawl stopped.
+    pub finish_reason: FinishReason,
 }

@@ -3,17 +3,18 @@ name = "rupirate-cashier"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.4.1"
+version = "0.5.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
-description = "Subscriptions and billing for Laravel Rust: a fluent wrapper over the Stripe HTTP API (customers, subscriptions, checkout, billing portal, invoices) plus verified Stripe webhooks that dispatch framework events."
-keywords = ["laravel", "laravel-rust", "stripe", "billing", "subscriptions"]
+description = "Subscriptions and billing for Laravel Rust: one fluent billing API over Stripe and Paddle (customers, subscriptions, checkout, customer portal, invoices) plus verified webhooks that dispatch framework events. Stripe is the default provider; Paddle (merchant of record) is behind the `paddle` feature."
+keywords = ["laravel", "laravel-rust", "stripe", "paddle", "billing"]
 # What ships in the published crate. `tests/` is not shipped: consumers
 # do not run this crate's tests.
 include = [
     "src/**/*",
     "README.md",
+    "DOCUMENTATION.md",
     "CHANGELOG.md",
     "LICENSE",
 ]
@@ -22,8 +23,17 @@ include = [
 name = "rupirate_cashier"
 path = "src/lib.rs"
 
+[features]
+# Stripe is the default provider, so existing installs keep working
+# unchanged. Paddle is opt-in: enabling `paddle` compiles the Paddle
+# driver in; disabling `stripe` (with `paddle` on) leaves Stripe code
+# out entirely. At least one provider feature must be enabled.
+default = ["stripe"]
+stripe = []
+paddle = []
+
 [dependencies]
-laravel-rust = { version = "0.3", default-features = false }
+laravel-rust = { version = "0.4", default-features = false }
 log = "0.4"
 rand = "0.9"
 serde = { version = "1", features = ["derive"] }
@@ -33,6 +43,8 @@ sha2 = "0.11"
 subtle = "2"
 
 [dev-dependencies]
-laravel-rust = { version = "0.3", default-features = false }
+# `redis` so tests/live_redis.rs can run the webhook dedup proof
+# against a real Redis-backed cache store (env-gated, see that file).
+laravel-rust = { version = "0.4", default-features = false, features = ["redis"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

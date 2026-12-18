@@ -26,9 +26,8 @@ pub struct BackupHasFailed {
     pub error: String,
 }
 
-/// The zip archive was created, before it is copied to the extra
-/// destinations. Listen for this to run last-minute work on the
-/// archive, such as an extra encryption pass.
+/// The zip archive was created and copied to every destination.
+/// Dispatched by `backup:run` just before `BackupWasSuccessful`.
 #[derive(Debug, Clone)]
 pub struct BackupZipWasCreated {
     /// Path of the finished archive (first destination).

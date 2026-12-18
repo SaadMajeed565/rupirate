@@ -1,0 +1,49 @@
+[package]
+name = "rupirate-codes"
+# Standalone: version, edition, and license are set here, not inherited
+# from the workspace, so this crate publishes on its own with
+# `cargo publish`. Keep them in step with the workspace when it changes.
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/SaadMajeed565/rupirate"
+description = "QR codes and 1D barcodes (Code 128, Code 39, EAN-13, EAN-8, UPC-A, ITF, Codabar) as SVG and PNG for Laravel Rust, with signed image URLs. A port of simple-qrcode and milon/barcode."
+keywords = ["laravel", "laravel-rust", "qrcode", "barcode", "svg"]
+
+# What ships in the published crate. `tests/` is not shipped: consumers
+# do not run this crate's tests.
+include = [
+    "src/**/*",
+    "README.md",
+    "DOCUMENTATION.md",
+    "CHANGELOG.md",
+    "LICENSE",
+]
+
+[lib]
+name = "rupirate_codes"
+path = "src/lib.rs"
+
+[dependencies]
+# No framework features: the config Section machinery, routing, and
+# responses are always available.
+laravel-rust = { version = "0.4", default-features = false }
+# The QR encoder itself (Reed-Solomon, masking, version selection) is
+# the `qrcode` crate with no rendering features: this package renders
+# the module grid to SVG and PNG itself, so colors, margins, logos,
+# and output caps stay under its control. `barcoders` provides the
+# 1D symbology encodings the same way, as bar patterns this package
+# renders. `hmac` + `sha2` sign the image URLs.
+qrcode = { version = "0.14", default-features = false }
+barcoders = "2"
+hmac = "0.12"
+sha2 = "0.10"
+# PNG IDAT compression. Stored (uncompressed) PNGs made a
+# 1024-pixel QR code a 4 MB file; flate2 with the pure-Rust
+# miniz backend compresses the flat two-color scanlines to a
+# few kilobytes with no C dependency.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+[dev-dependencies]
+laravel-rust = { version = "0.4", default-features = false }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

@@ -5,6 +5,7 @@
 //! and prunes old archives with Spatie's default retention strategy,
 //! in the shape of Spatie Backup.
 
+pub mod archive;
 pub mod backup;
 pub mod cleanup;
 pub mod commands;
@@ -15,10 +16,9 @@ pub mod monitor;
 pub mod notifications;
 pub mod provider;
 
-pub use backup::{
-    zip_entry_bytes, zip_entry_bytes_decrypt, zip_entry_names, Backup, BackupFile, BackupResult,
-    RunOptions,
-};
+#[allow(deprecated)]
+pub use archive::{zip_entry_bytes, zip_entry_bytes_decrypt, zip_entry_names, BackupArchive};
+pub use backup::{Backup, BackupFile, BackupResult, RunOptions};
 pub use cleanup::{CleanupStrategy, DefaultStrategy};
 pub use config::BackupConfig;
 pub use database::{dump_database, sqlite_path, DatabaseDump};

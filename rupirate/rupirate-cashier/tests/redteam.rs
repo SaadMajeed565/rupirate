@@ -2,6 +2,8 @@
 //! so the fixed holes stay fixed. Every test here proves a finding from
 //! CASHIER-AUDIT.md by attacking the crate the way the audit did.
 
+#![cfg(feature = "stripe")]
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -123,11 +125,13 @@ async fn empty_webhook_secret_fails_closed_at_the_service_level(app: Application
         webhook_secret: String::new(),
         currency: "usd".to_string(),
         webhook_tolerance: 300,
+        ..Default::default()
     });
     let payload = subscription_deleted_payload("evt_forged");
     let signature = sign_with(&payload, "");
     let error = cashier
-        .handle_webhook(&payload, &signature)
+        .webhooks()
+        .handle(&payload, &signature)
         .await
         .unwrap_err();
     assert!(error
@@ -157,7 +161,8 @@ async fn discard_cache_store_fails_at_the_service_level(app: Application) {
     let payload = subscription_deleted_payload("evt_discard");
     let signature = sign_with(&payload, "whsec_test");
     let error = cashier
-        .handle_webhook(&payload, &signature)
+        .webhooks()
+        .handle(&payload, &signature)
         .await
         .unwrap_err();
     assert!(error.to_string().contains("not durable"));

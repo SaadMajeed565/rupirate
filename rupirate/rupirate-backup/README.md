@@ -18,7 +18,7 @@ You zip your app's files and a database dump into a timestamped archive, copy it
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["backup"] }
+rupirate = { version = "0.4", features = ["backup"] }
 ```
 
 ```bash
@@ -31,7 +31,7 @@ Examples use the facade paths (`rupirate::backup::`). If you installed the crate
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-backup = "0.2.1"
+rupirate-backup = "0.3.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:

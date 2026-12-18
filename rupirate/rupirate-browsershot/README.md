@@ -4,6 +4,8 @@ Headless-Chrome screenshots and PDFs via the Chrome CLI.
 
 The library shells out to a headless Chrome binary and captures a page as a PNG screenshot or a PDF. It is inspired by Spatie `spatie/browsershot` for Laravel PHP, rebuilt natively in Rust with no Node and no Puppeteer: it drives Chrome directly through the flags the Chrome CLI understands. It is not affiliated with Spatie or Laravel.
 
+Which one should you use? `rupirate-browsershot` is the low-level Chrome engine: screenshots and PDFs you drive yourself through the Chrome CLI. `rupirate-pdf` builds on it with a Laravel-shaped builder for HTML, view, and URL PDFs with headers, footers, and metadata, and also needs a Chrome binary. `rupirate-dompdf` renders HTML to PDF with printpdf and no browser, so it runs anywhere, but its CSS support is approximate.
+
 ## Features
 
 - PNG screenshots and PDFs from any public URL or from raw HTML.
@@ -19,7 +21,7 @@ The library shells out to a headless Chrome binary and captures a page as a PNG 
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["browsershot"] }
+rupirate = { version = "0.4", features = ["browsershot"] }
 ```
 
 ```bash
@@ -32,7 +34,7 @@ Examples use the facade paths (`rupirate::browsershot::`). If you installed the 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-browsershot = "0.1.5"
+rupirate-browsershot = "0.1.6"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -85,7 +87,7 @@ See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupir
 
 ## Limitations
 
-- Live rendering needs a real headless Chrome binary; the crate was verified against a stub Chrome only, because no runnable Chrome exists on this machine.
+- Live rendering needs a real headless Chrome binary; the crate was verified against a stub Chrome only, because no runnable Chrome exists on this machine. A live proof was attempted again on 2026-12-15 and is still blocked here: downloading Chrome is denied by the machine's egress policy, the platform Chromium refuses headless startup from a plain shell, and the sandboxed Chromium wrapper produces no screenshot file for CLI capture. `tests/live_chrome.rs` runs the live screenshot/PDF/DOM proof on any machine with Chrome: set `BROWSERSHOT_TEST_CHROME_BINARY` to the binary.
 - Full-page capture, element clips, waiting for a selector, clicking, cookies, extra HTTP headers, and PDF paper size and margins need the DevTools protocol and are not supported.
 - Chrome writes PNG screenshots only; JPEG output is a conversion of that PNG.
 - Hostname checks cannot see through DNS: a hostname that resolves to a private IP is not blocked, so only pass URLs you trust or run Chrome behind network egress controls.

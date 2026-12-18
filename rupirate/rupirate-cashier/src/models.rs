@@ -1,6 +1,11 @@
-//! The Stripe objects Cashier works with, as serde structs, plus the status
-//! helpers Cashier adds. Stripe is the source of truth: these are the API
-//! objects themselves, not local tables.
+//! The billing objects Cashier works with, as serde structs, plus the
+//! status helpers Cashier adds. The provider is the source of truth:
+//! these are the API objects themselves, not local tables. Stripe
+//! responses deserialize into them directly; Paddle responses are
+//! mapped into the same shapes by the Paddle driver, so app code
+//! reads one model whichever provider bills. Where Paddle's
+//! merchant-of-record model has no equivalent field, the mapping is
+//! documented on the field.
 //!
 //! Money is in the currency's minor unit (cents for USD); `Invoice::total`
 //! of `2000` is $20.00. Times are Unix seconds.
@@ -200,7 +205,14 @@ impl Subscription {
             || self.status == SubscriptionStatus::Canceled && self.current_period_end <= now()
     }
 
-    /// Whether the latest payment failed and Stripe is retrying.
+    /// Whether the subscription is paused. Stripe pauses rarely;
+    /// Paddle subscriptions pause and resume as a normal operation
+    /// (`subscriptions().pause(...)` on Paddle).
+    pub fn paused(&self) -> bool {
+        self.status == SubscriptionStatus::Paused
+    }
+
+    /// Whether the latest payment failed and the provider is retrying.
     pub fn past_due(&self) -> bool {
         self.status == SubscriptionStatus::PastDue
     }
@@ -500,4 +512,74 @@ mod tests {
         .unwrap();
         assert!(customer.metadata.is_empty());
     }
+}
+
+/// How a price or quantity change is prorated.
+///
+/// On Stripe this is `proration_behavior`. On Paddle it maps to
+/// `proration_billing_mode`: `CreateProrations` bills the prorated
+/// difference immediately, `None` bills nothing for the change
+/// (`do_not_bill`), and `AlwaysInvoice` bills the full new amount
+/// immediately. Paddle's remaining modes are available through the
+/// typed escape hatch, `PaddleProrationMode`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ProrationBehavior {
+    /// Prorate the change, the usual case.
+    #[default]
+    CreateProrations,
+    /// Do not prorate: the change takes effect at the next invoice.
+    None,
+    /// Prorate and invoice the difference immediately.
+    AlwaysInvoice,
+}
+
+impl ProrationBehavior {
+    /// The value Stripe expects in the form.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::CreateProrations => "create_prorations",
+            Self::None => "none",
+            Self::AlwaysInvoice => "always_invoice",
+        }
+    }
+}
+
+/// What a Checkout session collects: a subscription, or a one-time
+/// payment. On Paddle both are a transaction; whether it becomes a
+/// subscription depends on whether the price recurs, so the mode is
+/// a statement of intent the driver checks the price against only
+/// loosely (Paddle decides).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CheckoutMode {
+    /// The session creates a subscription.
+    #[default]
+    Subscription,
+    /// The session takes a one-time payment.
+    Payment,
+}
+
+impl CheckoutMode {
+    /// The value Stripe expects in the form.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Subscription => "subscription",
+            Self::Payment => "payment",
+        }
+    }
+}
+
+/// Options for a Checkout session beyond the basics. The default is a
+/// subscription session without promotion codes.
+///
+/// `allow_promotion_codes` is Stripe-only: Paddle discounts are
+/// applied by discount id at checkout, not by a customer-entered
+/// code toggle, so the Paddle driver rejects the option instead of
+/// silently ignoring it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CheckoutOptions {
+    /// What the session collects.
+    pub mode: CheckoutMode,
+    /// Whether the customer may enter a promotion code at Checkout.
+    /// Stripe only; see the type docs.
+    pub allow_promotion_codes: bool,
 }

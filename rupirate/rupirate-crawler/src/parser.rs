@@ -106,10 +106,69 @@ pub fn extract_links(html: &str, base: &Url) -> Vec<String> {
 /// Returns `Ok(None)` for links that resolve but are not HTTP(S)
 /// (they are skipped, not malformed), and `Err(reason)` when the
 /// link cannot be resolved at all.
+/// Decode the HTML entities that legitimately appear in attribute
+/// values (`&amp;` above all: `?a=1&amp;b=2` is the URL
+/// `?a=1&b=2`). Unknown entities are left as-is.
+fn decode_entities(raw: &str) -> String {
+    if !raw.contains('&') {
+        return raw.to_string();
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(idx) = rest.find('&') {
+        out.push_str(&rest[..idx]);
+        let tail = &rest[idx..];
+        let decoded = [
+            ("&amp;", "&"),
+            ("&quot;", "\""),
+            ("&#39;", "'"),
+            ("&apos;", "'"),
+            ("&lt;", "<"),
+            ("&gt;", ">"),
+        ]
+        .iter()
+        .find(|(entity, _)| tail.starts_with(entity));
+        match decoded {
+            Some((entity, replacement)) => {
+                out.push_str(replacement);
+                rest = &tail[entity.len()..];
+            }
+            None => {
+                // Numeric character reference, decimal or hex.
+                let numeric = tail
+                    .strip_prefix("&#")
+                    .and_then(|t| t.split_once(';'))
+                    .and_then(|(digits, _)| {
+                        let code = match digits.strip_prefix(['x', 'X']) {
+                            Some(hex) => u32::from_str_radix(hex, 16).ok(),
+                            None => digits.parse::<u32>().ok(),
+                        }?;
+                        char::from_u32(code)
+                    });
+                match numeric {
+                    Some(ch) => {
+                        out.push(ch);
+                        rest = &tail[tail.find(';').unwrap() + 1..];
+                    }
+                    None => {
+                        out.push('&');
+                        rest = &tail[1..];
+                    }
+                }
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn resolve_link(base: &Url, raw: &str) -> Result<Option<Url>, String> {
-    let raw = raw.trim();
+    let decoded = decode_entities(raw);
+    let raw = decoded.trim();
     if raw.is_empty() {
-        return Err("empty URL".to_string());
+        // An empty href is a valid same-page link in HTML, not a
+        // malformed URL: skip it like other non-navigable schemes.
+        return Ok(None);
     }
     if raw.chars().any(|c| c.is_control()) {
         return Err("URL contains control characters".to_string());
@@ -242,7 +301,7 @@ impl UrlParser for LinkUrlParser {
                         Some(m) => clean_link_text(&html[after_open..m.start()]),
                         None => None,
                     };
-                    match resolve_link(&base, &href) {
+                    match resolve_link(&resource_base, &href) {
                         Ok(Some(url)) => push(
                             &mut out,
                             &mut seen,
@@ -325,28 +384,40 @@ impl UrlParser for LinkUrlParser {
                     if !self.resource_types.contains(&ResourceType::Image) {
                         continue;
                     }
-                    let Some(src) =
+                    // `src` (or lazy-load `data-src`) plus every
+                    // `srcset` candidate URL.
+                    let mut candidates: Vec<String> = Vec::new();
+                    if let Some(src) =
                         attr_value(attrs, "src").or_else(|| attr_value(attrs, "data-src"))
-                    else {
-                        continue;
-                    };
-                    match resolve_link(&resource_base, &src) {
-                        Ok(Some(url)) => push(
-                            &mut out,
-                            &mut seen,
-                            ExtractedUrl {
-                                url: url.to_string(),
-                                link_text: None,
-                                resource_type: ResourceType::Image,
-                                malformed_reason: None,
-                            },
-                        ),
-                        Ok(None) => {}
-                        Err(reason) => push(
-                            &mut out,
-                            &mut seen,
-                            malformed(&src, None, ResourceType::Image, reason),
-                        ),
+                    {
+                        candidates.push(src);
+                    }
+                    if let Some(srcset) = attr_value(attrs, "srcset") {
+                        for entry in srcset.split(',') {
+                            if let Some(url) = entry.split_whitespace().next() {
+                                candidates.push(url.to_string());
+                            }
+                        }
+                    }
+                    for src in candidates {
+                        match resolve_link(&resource_base, &src) {
+                            Ok(Some(url)) => push(
+                                &mut out,
+                                &mut seen,
+                                ExtractedUrl {
+                                    url: url.to_string(),
+                                    link_text: None,
+                                    resource_type: ResourceType::Image,
+                                    malformed_reason: None,
+                                },
+                            ),
+                            Ok(None) => {}
+                            Err(reason) => push(
+                                &mut out,
+                                &mut seen,
+                                malformed(&src, None, ResourceType::Image, reason),
+                            ),
+                        }
                     }
                 }
                 "script" => {
@@ -554,14 +625,15 @@ mod tests {
     }
 
     #[test]
-    fn link_parser_honours_base_href_for_resources() {
+    fn link_parser_honours_base_href_for_resources_and_links() {
         let parser =
             LinkUrlParser::new().with_resource_types(vec![ResourceType::Image, ResourceType::Link]);
         let html = r#"<base href="https://cdn.example.com/assets/"><img src="pic.png"><a href="page.html">P</a>"#;
         let urls = parser.extract_urls(html, base().as_str());
         assert_eq!(urls[0].url, "https://cdn.example.com/assets/pic.png");
-        // Links keep resolving against the page URL, not <base>.
-        assert_eq!(urls[1].url, "https://example.com/docs/page.html");
+        // Per the HTML spec, <base> sets the base URL for every
+        // relative URL in the document, links included.
+        assert_eq!(urls[1].url, "https://cdn.example.com/assets/page.html");
     }
 
     #[test]

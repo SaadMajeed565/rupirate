@@ -33,6 +33,8 @@
 
 `rupirate-browsershot` captures web pages with a headless Chrome binary. You build a capture with the `Browsershot` builder in `src/lib.rs`, and the crate shells out to Chrome with the flags the Chrome CLI understands. There is no Node, no Puppeteer, and no DevTools connection in this crate.
 
+Which one should you use? `rupirate-browsershot` is the low-level Chrome engine: screenshots and PDFs you drive yourself through the Chrome CLI. `rupirate-pdf` builds on it with a Laravel-shaped builder for HTML, view, and URL PDFs with headers, footers, and metadata, and also needs a Chrome binary. `rupirate-dompdf` renders HTML to PDF with printpdf and no browser, so it runs anywhere, but its CSS support is approximate.
+
 The package has three ideas you use together:
 
 - A builder holds the target and every capture option.
@@ -45,7 +47,7 @@ The running example in this guide captures a monthly report page at `https://exa
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["browsershot"] }
+rupirate = { version = "0.4", features = ["browsershot"] }
 ```
 
 ```bash
@@ -59,7 +61,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-browsershot = "0.1.5"
+rupirate-browsershot = "0.1.6"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -410,7 +412,7 @@ The variable is read when a `Browsershot` is built, so set it before constructin
 
 ## Limitations
 
-- Live rendering needs a real headless Chrome binary. The crate was verified against a stub Chrome only, because no runnable Chrome exists on this machine: the platform build at `/opt/meta-chromium/chrome` refuses to start headless from a plain shell, and no `google-chrome` or `chromium` binary is installed.
+- Live rendering needs a real headless Chrome binary. The crate was verified against a stub Chrome only, because no runnable Chrome exists on this machine: the platform build at `/opt/meta-chromium/chrome` refuses to start headless from a plain shell (`Hatch WebGL domain policy is required for browser startup`), and no `google-chrome` or `chromium` binary is installed. This was re-checked on 2026-12-15: downloading Google Chrome is denied by the machine's egress policy (`downloading Chromium into the runtime cell is blocked`), Ubuntu's `chromium-browser` package is a snap wrapper, and the sanctioned sandboxed Chromium at `/opt/hatch/bin/hatch-chromium-sandbox` does not serve CLI capture: `--screenshot` exits 0 but writes no file, and with the `--` separator this crate appends before the URL it fails with `Multiple targets are not supported in headless mode`. The live proof is ready to run anywhere Chrome exists: `tests/live_chrome.rs` (screenshot PNG, PDF, and DOM dump) runs when `BROWSERSHOT_TEST_CHROME_BINARY` names a real binary, and skips otherwise.
 - These upstream features need the DevTools protocol, which this crate does not speak, so they are not supported: full-page capture, element clips (`clip`, `select`), waiting for a selector or a JavaScript function, waiting for network idle, clicking, typing, selecting options, cookies, extra HTTP headers, media and device emulation, dismissing dialogs, and script or style injection.
 - PDF paper size, margins, orientation, scale, page ranges, and custom header and footer HTML are not available through the Chrome CLI, so this crate does not offer them. Page size follows the print CSS of the page.
 - Chrome writes PNG screenshots only. JPEG output is a conversion of that PNG, done after Chrome exits.
@@ -421,7 +423,7 @@ The variable is read when a `Browsershot` is built, so set it before constructin
 
 ### Behaviors to verify
 
-These behaviors were checked at the argument level only, because no runnable Chrome exists on this machine. Verify them against a real Chrome before relying on them in production:
+These behaviors were checked at the argument level only, because no runnable Chrome exists on this machine (re-checked 2026-12-15; see the limitation above for the exact blockers). Verify them against a real Chrome before relying on them in production:
 
 - `--virtual-time-budget` waits the way `delay_ms()` promises on a JavaScript-heavy page.
 - `--host-resolver-rules` with `~NOTFOUND` blocks the domain and its subdomains without breaking the rest of the page.

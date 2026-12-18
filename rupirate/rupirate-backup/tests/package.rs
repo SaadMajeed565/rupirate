@@ -3,8 +3,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use laravel::testing::MakesConsoleRequests;
 use laravel::Application;
 use rupirate_backup::{
-    zip_entry_bytes, zip_entry_names, Backup, BackupHasFailed, BackupServiceProvider,
-    BackupWasSuccessful, BackupZipWasCreated, HealthyBackupWasFound, UnhealthyBackupWasFound,
+    Backup, BackupArchive, BackupHasFailed, BackupServiceProvider, BackupWasSuccessful,
+    BackupZipWasCreated, HealthyBackupWasFound, UnhealthyBackupWasFound,
 };
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -61,11 +61,11 @@ async fn backup_run_creates_a_zip(app: Application) {
     assert_eq!(result.files, 2);
     assert!(result.size_bytes > 0);
 
-    let names = zip_entry_names(&result.path).unwrap();
+    let names = BackupArchive::open(&result.path).entry_names().unwrap();
     assert!(names.contains(&"a.txt".to_string()));
     assert!(names.contains(&"sub/b.txt".to_string()));
     assert_eq!(
-        zip_entry_bytes(&result.path, "sub/b.txt").unwrap(),
+        BackupArchive::open(&result.path).read("sub/b.txt").unwrap(),
         b"world"
     );
     assert_eq!(backup.list().len(), 1);
@@ -143,7 +143,9 @@ async fn run_with_exclude_flag(app: Application) {
         .await
         .assert_successful();
     let backup = app.resolve::<Backup>().await;
-    let names = zip_entry_names(&backup.list()[0].path).unwrap();
+    let names = BackupArchive::open(&backup.list()[0].path)
+        .entry_names()
+        .unwrap();
     assert!(names.contains(&"a.txt".to_string()));
     assert!(!names.iter().any(|n| n.contains("sub")));
 }
@@ -206,12 +208,14 @@ async fn run_with_sqlite_database(app: Application) {
     app.command("backup:run").await.assert_successful();
     let backup = app.resolve::<Backup>().await;
     let result = backup.run().unwrap();
-    let names = zip_entry_names(&result.path).unwrap();
+    let names = BackupArchive::open(&result.path).entry_names().unwrap();
     assert!(names.contains(&"database.sqlite".to_string()));
     assert!(names.contains(&"a.txt".to_string()));
     // The default `sessions` exclusion is a no-op here (no sessions
     // table), and the users table survives intact.
-    let db_bytes = zip_entry_bytes(&result.path, "database.sqlite").unwrap();
+    let db_bytes = BackupArchive::open(&result.path)
+        .read("database.sqlite")
+        .unwrap();
     let archived = std::env::temp_dir().join(format!(
         "rupirate-backup-test-archived-{}",
         std::process::id()

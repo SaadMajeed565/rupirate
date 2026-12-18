@@ -138,7 +138,7 @@ pub async fn monitor_backups(
     backup: Inject<Backup>,
     notifier: Inject<Notifier>,
 ) -> laravel::Result<()> {
-    let report = backup.monitor(backup.monitor_config());
+    let report = backup.check_health();
     if report.healthy {
         dispatch(HealthyBackupWasFound {
             total_count: report.total_count,

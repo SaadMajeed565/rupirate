@@ -38,12 +38,23 @@ pub struct MonitorConfig {
 }
 
 impl Backup {
+    /// Check backup health against the configured thresholds
+    /// (`BACKUP_MONITOR_*`). This is the call most code wants;
+    /// [`Backup::monitor`] takes explicit thresholds instead.
+    pub fn check_health(&self) -> HealthReport {
+        self.monitor(self.monitor_config())
+    }
+
     /// Check the health of the backups on every destination. Each
     /// destination is checked on its own: a backup copied to two
     /// destinations counts once per destination, and the newest backup
     /// on each destination must be fresh enough.
     pub fn monitor(&self, config: &MonitorConfig) -> HealthReport {
         let mut failures = Vec::new();
+        if self.destinations().is_empty() {
+            // No destination configured must never read as healthy.
+            failures.push("no backup destination configured; set BACKUP_DESTINATION".to_string());
+        }
         let mut total_count = 0usize;
         let mut total_size_bytes = 0u64;
         let mut newest: Option<BackupFile> = None;
@@ -70,8 +81,10 @@ impl Backup {
 
             let backups = self.list_in(destination);
             total_count += backups.len();
-            let size_bytes: u64 = backups.iter().map(|b| b.size_bytes).sum();
-            total_size_bytes += size_bytes;
+            let size_bytes: u64 = backups
+                .iter()
+                .fold(0u64, |a, b| a.saturating_add(b.size_bytes));
+            total_size_bytes = total_size_bytes.saturating_add(size_bytes);
 
             match backups.first() {
                 None => {
@@ -137,6 +150,7 @@ impl Backup {
 }
 
 /// The default monitor destinations, for display in `backup:list`.
+#[doc(hidden)]
 pub fn destination_display(destinations: &[PathBuf]) -> String {
     destinations
         .iter()
@@ -270,5 +284,20 @@ mod tests {
         let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
         file.set_times(std::fs::FileTimes::new().set_modified(when))
             .unwrap();
+    }
+
+    #[test]
+    fn monitor_with_no_destination_is_unhealthy() {
+        let backup = Backup::new(&BackupConfig {
+            destination: String::new(),
+            include_database: false,
+            ..Default::default()
+        });
+        let report = backup.check_health();
+        assert!(!report.healthy);
+        assert!(report
+            .failures
+            .iter()
+            .any(|f| f.contains("no backup destination")));
     }
 }
