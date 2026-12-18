@@ -8,9 +8,9 @@ The middleware stores successful public responses and serves them again with an 
 
 - Caches GET and HEAD `200` responses; repeat requests get `X-Cache: HIT`.
 - Query strings are hashed into the key, with tracking parameters ignored, so secrets never land in the key.
-- Authenticated, cookie, AJAX, and bypass-header requests never read or write the cache.
+- Authenticated, cookie, API-key, AJAX, range, and bypass-header requests never read or write the cache.
 - Responses that set a cookie, or say `private`, `no-store`, or `no-cache`, are never stored or served.
-- `Vary` aware: `Vary: *` is never cached, and other variants are checked on every hit.
+- `Vary` aware: `Vary: *` is never cached, variant values are stored hashed, and hits answer conditional requests with `304`.
 - Per-route lifetimes, a `DoNotCacheResponse` opt-out, minimum requests, debug headers, and events.
 - `response-cache:clear` and `response-cache:forget` commands, plus a direct `ResponseCache` service.
 
@@ -18,7 +18,7 @@ The middleware stores successful public responses and serves them again with an 
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["response_cache"] }
+rupirate = { version = "0.4", features = ["response_cache"] }
 ```
 
 ```bash
@@ -31,7 +31,7 @@ Examples use the facade paths (`rupirate::response_cache::`). If you installed t
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-response-cache = "0.2.1"
+rupirate-response-cache = "0.3.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:

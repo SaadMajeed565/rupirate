@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 — 2026-12-15
+
+- Phase A quality sweep. `forget_url`, `CachedResponse::is_cacheable`/`header`/`is_expired`/`strip_hop_by_hop`, entry expiry stamps, `Age` on hits, `304` answers to matching `If-None-Match`, and config validation at boot.
+- Hostile fixes: cache keys normalize method/host/port/dot-segments and percent-decoding so spelling variants share one entry and one forget; `Vary` values are stored hashed, never in plain text; hop-by-hop/framing headers are stripped at store and serve; `private="..."`/`no-cache="..."` field forms count and invalid `max-age` refuses storage; API-key and range requests bypass; content-encoded responses without `Vary: Accept-Encoding` are not stored; event URLs drop the query string; a stale in-flight miss cannot store over a same-process forget/flush.
+- Follow-up hardening in the same sweep: `Cache-Control` whitespace around `=` is honoured, a past or unparseable `Expires` is never stored for the default TTL, `Vary` value hashing is length-prefixed, cache keys unify backslash/trailing-dot/default-port spellings and hash very long paths, invalidation stamps are millisecond-granular and bounded, entries are stamped at miss start so a forget during the handler wins, `304` answers carry the stored cache headers, and config validation rejects zero lifetime/body/minimum-requests.
+
 ## 0.2.1 — 2026-12-09
 
 - Docs only: DOCUMENTATION.md and LICENSE links in README.md and DOCUMENTATION.md are now absolute GitHub URLs so they work from crates.io.

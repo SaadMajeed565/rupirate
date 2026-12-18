@@ -7,13 +7,14 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
-description = "API filtering, sorting, includes and pagination over collections, Spatie Query Builder style, for Laravel Rust."
-keywords = ["laravel", "laravel-rust", "query-builder", "api", "filtering"]
+description = "Allow-listed filter, sort, include, and fields query parameters turned into model queries, for Laravel Rust."
+keywords = ["laravel", "laravel-rust", "query-builder", "api", "filter"]
 # What ships in the published crate. `tests/` is not shipped: consumers
 # do not run this crate's tests.
 include = [
     "src/**/*",
     "README.md",
+    "DOCUMENTATION.md",
     "CHANGELOG.md",
     "LICENSE",
 ]
@@ -23,10 +24,13 @@ name = "rupirate_query_builder"
 path = "src/lib.rs"
 
 [dependencies]
-laravel-rust = { version = "0.1", default-features = false }
-serde = { version = "1", features = ["derive"] }
+# `database` for the model layer, with `database-sqlite`
+# because the framework database crate does not compile
+# without a driver. Applications add `database-postgres` or
+# `database-mysql` for those servers; nothing here is
+# SQLite-specific.
+laravel-rust = { version = "0.4", default-features = false, features = ["database", "database-sqlite"] }
 
 [dev-dependencies]
-proptest = "1"
-laravel-rust = { version = "0.1", default-features = false }
-serde_json = "1"
+laravel-rust = { version = "0.4", default-features = false, features = ["database", "database-sqlite"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

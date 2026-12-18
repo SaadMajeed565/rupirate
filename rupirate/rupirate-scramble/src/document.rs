@@ -42,6 +42,106 @@ impl OpenApi {
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string_pretty(self)
     }
+
+    /// Check the document for the mistakes OpenAPI consumers reject:
+    /// duplicate or missing operation ids, path parameters that are
+    /// not declared (or declared but absent from the path), parameter
+    /// locations outside `path`/`query`/`header`/`cookie`, response
+    /// keys that are not a status code or `default`, operations with
+    /// no responses, and server URLs with a non-http(s) scheme.
+    /// Returns every problem found; an empty list means the document
+    /// passes these checks. It is not a full OpenAPI validator.
+    pub fn validate(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        if self.info.title.trim().is_empty() {
+            problems.push("info.title is empty".to_string());
+        }
+        if self.info.version.trim().is_empty() {
+            problems.push("info.version is empty".to_string());
+        }
+        for server in &self.servers {
+            check_server_url(&server.url, &mut problems);
+        }
+        let mut operation_ids: std::collections::HashSet<&str> = Default::default();
+        for (path, item) in &self.paths {
+            if !path.starts_with('/') {
+                problems.push(format!("path {path:?} does not start with '/'"));
+            }
+            let declared_in_path: Vec<&str> = path
+                .split('/')
+                .filter_map(|s| s.strip_prefix('{').and_then(|r| r.strip_suffix('}')))
+                .collect();
+            for (method, operation) in item.operations() {
+                let where_ = format!("{method} {path}");
+                match &operation.operation_id {
+                    None => problems.push(format!("{where_}: missing operationId")),
+                    Some(id) if !operation_ids.insert(id.as_str()) => {
+                        problems.push(format!("{where_}: duplicate operationId {id:?}"));
+                    }
+                    _ => {}
+                }
+                if operation.responses.is_empty() {
+                    problems.push(format!("{where_}: no responses"));
+                }
+                for status in operation.responses.keys() {
+                    let valid = status == "default"
+                        || status
+                            .parse::<u16>()
+                            .map(|code| (100..=599).contains(&code))
+                            .unwrap_or(false);
+                    if !valid {
+                        problems.push(format!(
+                            "{where_}: response key {status:?} is not a status code or 'default'"
+                        ));
+                    }
+                }
+                for parameter in &operation.parameters {
+                    if !matches!(
+                        parameter.location.as_str(),
+                        "path" | "query" | "header" | "cookie"
+                    ) {
+                        problems.push(format!(
+                            "{where_}: parameter {:?} has invalid location {:?}",
+                            parameter.name, parameter.location
+                        ));
+                    }
+                    if parameter.location == "path" {
+                        if !parameter.required {
+                            problems.push(format!(
+                                "{where_}: path parameter {:?} is not required",
+                                parameter.name
+                            ));
+                        }
+                        if !declared_in_path.contains(&parameter.name.as_str()) {
+                            problems.push(format!(
+                                "{where_}: path parameter {:?} is not in the path",
+                                parameter.name
+                            ));
+                        }
+                    }
+                }
+                for name in &declared_in_path {
+                    if !operation
+                        .parameters
+                        .iter()
+                        .any(|p| p.location == "path" && p.name == *name)
+                    {
+                        problems.push(format!("{where_}: path parameter {name:?} is not declared"));
+                    }
+                }
+                for server in &operation.servers {
+                    check_server_url(&server.url, &mut problems);
+                }
+            }
+        }
+        problems
+    }
+}
+
+fn check_server_url(url: &str, problems: &mut Vec<String>) {
+    if !(url.starts_with('/') || url.starts_with("https://") || url.starts_with("http://")) {
+        problems.push(format!("server URL {url:?} is not http(s) or relative"));
+    }
 }
 
 /// The document's `info` block.
@@ -93,6 +193,8 @@ pub struct PathItem {
     pub options: Option<Operation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub patch: Option<Operation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trace: Option<Operation>,
 }
 
 impl PathItem {
@@ -106,8 +208,25 @@ impl PathItem {
             "delete" => self.delete = Some(operation),
             "options" => self.options = Some(operation),
             "patch" => self.patch = Some(operation),
+            "trace" => self.trace = Some(operation),
             _ => {}
         }
+    }
+
+    /// Every operation set on this path, with its method name.
+    pub fn operations(&self) -> Vec<(&'static str, &Operation)> {
+        [
+            ("get", &self.get),
+            ("put", &self.put),
+            ("post", &self.post),
+            ("delete", &self.delete),
+            ("options", &self.options),
+            ("patch", &self.patch),
+            ("trace", &self.trace),
+        ]
+        .into_iter()
+        .filter_map(|(method, operation)| operation.as_ref().map(|op| (method, op)))
+        .collect()
     }
 
     /// The operation for `method`, if one is set.
@@ -119,6 +238,7 @@ impl PathItem {
             "delete" => self.delete.as_mut(),
             "options" => self.options.as_mut(),
             "patch" => self.patch.as_mut(),
+            "trace" => self.trace.as_mut(),
             _ => None,
         }
     }

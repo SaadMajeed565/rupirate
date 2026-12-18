@@ -45,7 +45,7 @@ impl Export {
                 std::fs::create_dir_all(parent)?;
             }
         }
-        std::fs::write(&path, format!("{json}\n"))?;
+        write_atomically(&path, &format!("{json}\n"))?;
         console.info(format!(
             "Exported {} route{} to `{}`.",
             document.paths.len(),
@@ -59,13 +59,22 @@ impl Export {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "openapi.json".to_owned());
-            std::fs::write(
+            write_atomically(
                 &ui_path,
-                crate::ui::docs_page(&file_name, &scramble.config().ui_title),
+                &crate::ui::docs_page(&file_name, &scramble.config().ui_title),
             )?;
             console.info(format!("Wrote the docs page to `{}`.", ui_path.display()));
         }
 
         Ok(())
     }
+}
+
+/// Write via a sibling temp file and rename, so a reader (or a crash
+/// mid-export) never sees a half-written document.
+fn write_atomically(path: &std::path::Path, contents: &str) -> laravel::Result<()> {
+    let temp = path.with_extension("tmp");
+    std::fs::write(&temp, contents)?;
+    std::fs::rename(&temp, path)?;
+    Ok(())
 }

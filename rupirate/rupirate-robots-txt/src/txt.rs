@@ -12,6 +12,8 @@
 //! combines every group whose name occurs inside the supplied user agent,
 //! plus the wildcard group.
 
+use std::collections::{HashMap, HashSet};
+
 use crate::Error;
 
 /// A specific Disallow entry in a robots.txt document.
@@ -23,9 +25,75 @@ pub struct Disallow {
     pub base_path: String,
 }
 
-/// A single allow/disallow rule.
+/// Whether a [`Rule`] allows or disallows fetching.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RuleKind {
+    /// An `Allow:` rule.
+    Allow,
+    /// A `Disallow:` rule.
+    Disallow,
+}
+
+impl RuleKind {
+    /// The directive name as written in a document (`"Allow"`/`"Disallow"`).
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            RuleKind::Allow => "Allow",
+            RuleKind::Disallow => "Disallow",
+        }
+    }
+}
+impl std::fmt::Display for RuleKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// One allow/disallow rule from a group, as a public snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Rule {
+pub struct Rule {
+    /// Whether this rule allows or disallows.
+    pub kind: RuleKind,
+    /// The path pattern (`*` matches any sequence, `$` anchors the end).
+    pub pattern: String,
+}
+impl Rule {
+    /// `true` for an `Allow:` rule.
+    pub fn is_allow(&self) -> bool {
+        self.kind == RuleKind::Allow
+    }
+    /// `true` for a `Disallow:` rule.
+    pub fn is_disallow(&self) -> bool {
+        self.kind == RuleKind::Disallow
+    }
+}
+
+/// One user-agent group, as a public snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentGroup {
+    /// Lowercased agent name (`"*"` for the wildcard group).
+    pub user_agent: String,
+    /// Rules in document order.
+    pub rules: Vec<Rule>,
+    /// Crawl delay exactly as written, if declared.
+    pub crawl_delay: Option<String>,
+}
+
+/// The outcome of checking one URL for one agent, with the rule that
+/// decided it (the longest matching rule; `Allow` wins ties).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decision {
+    /// Whether fetching is allowed.
+    pub allowed: bool,
+    /// The deciding rule, if any rule matched.
+    pub matched_rule: Option<Rule>,
+    /// The group the deciding rule came from, if any.
+    pub matched_group: Option<String>,
+}
+
+/// A single allow/disallow rule (internal storage).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct RuleEntry {
     /// The path pattern (`*` matches any sequence, `$` anchors the end).
     pattern: String,
     /// `true` for Allow, `false` for Disallow.
@@ -40,7 +108,7 @@ struct Group {
     /// Lowercased agent name (`"*"` for the wildcard group).
     agent: String,
     /// Rules in the order they appeared.
-    rules: Vec<Rule>,
+    rules: Vec<RuleEntry>,
     /// Crawl delay exactly as written (e.g. `"1.5"`), if one was declared.
     delay: Option<String>,
 }
@@ -53,6 +121,7 @@ pub struct RobotsTxt {
     content: String,
     groups: Vec<Group>,
     sitemaps: Vec<String>,
+    host: Option<String>,
     match_exactly: bool,
     include_global: bool,
 }
@@ -63,6 +132,7 @@ impl Default for RobotsTxt {
             content: String::new(),
             groups: Vec::new(),
             sitemaps: Vec::new(),
+            host: None,
             match_exactly: true,
             include_global: true,
         }
@@ -102,10 +172,18 @@ impl RobotsTxt {
         // (upstream PHP and Rust behaviour).
         let mut agents: Vec<usize> = Vec::new();
         let mut delay_agents: Vec<usize> = Vec::new();
+        // Index maps keep parsing linear on hostile documents with tens of
+        // thousands of groups, rules, or sitemaps (the naive scans were
+        // quadratic inside the 500 KiB source cap).
+        let mut group_index: HashMap<String, usize> = HashMap::new();
+        let mut seen_rules: HashMap<usize, HashSet<RuleEntry>> = HashMap::new();
+        let mut seen_sitemaps: HashSet<String> = HashSet::new();
         let mut seen_rule = false;
         let mut agent_list = false;
 
-        for raw_line in content.lines() {
+        // A UTF-8 BOM must not swallow the first directive.
+        let parse_text = content.strip_prefix('\u{feff}').unwrap_or(&content);
+        for raw_line in parse_text.lines() {
             let line = match raw_line.find('#') {
                 Some(idx) => &raw_line[..idx],
                 None => raw_line,
@@ -129,19 +207,22 @@ impl RobotsTxt {
                         delay_agents.clear();
                         agent_list = true;
                     }
-                    let index = match robots.groups.iter().position(|g| g.agent == agent) {
-                        Some(index) => {
+                    let index = match group_index.get(&agent) {
+                        Some(&index) => {
                             // A repeated group replaces the agent's rules.
                             robots.groups[index].rules.clear();
+                            seen_rules.remove(&index);
                             index
                         }
                         None => {
                             robots.groups.push(Group {
-                                agent,
+                                agent: agent.clone(),
                                 rules: Vec::new(),
                                 delay: None,
                             });
-                            robots.groups.len() - 1
+                            let index = robots.groups.len() - 1;
+                            group_index.insert(agent, index);
+                            index
                         }
                     };
                     agents.push(index);
@@ -161,11 +242,11 @@ impl RobotsTxt {
                     seen_rule = true;
                     agent_list = false;
                     for &index in &agents {
-                        let rule = Rule {
+                        let rule = RuleEntry {
                             pattern: value.to_string(),
                             allow: key == "allow",
                         };
-                        if !robots.groups[index].rules.contains(&rule) {
+                        if seen_rules.entry(index).or_default().insert(rule.clone()) {
                             robots.groups[index].rules.push(rule);
                         }
                     }
@@ -181,8 +262,15 @@ impl RobotsTxt {
                 }
                 "sitemap" => {
                     agent_list = false;
-                    if !value.is_empty() && !robots.sitemaps.iter().any(|s| s == value) {
+                    if !value.is_empty() && seen_sitemaps.insert(value.to_string()) {
                         robots.sitemaps.push(value.to_string());
+                    }
+                }
+                "host" => {
+                    // Yandex `Host:` preferred-mirror directive.
+                    agent_list = false;
+                    if !value.is_empty() {
+                        robots.host = Some(value.to_string());
                     }
                 }
                 _ => {
@@ -195,6 +283,7 @@ impl RobotsTxt {
 
     /// Parse literal content. Use [`RobotsTxt::read_from`] to load a file
     /// or URL instead.
+    #[deprecated(since = "0.2.0", note = "use RobotsTxt::parse")]
     pub fn create(content: impl Into<String>) -> Self {
         Self::new(content)
     }
@@ -216,6 +305,38 @@ impl RobotsTxt {
         Ok(Self::new(
             crate::read_source(source, "rupirate-robots-txt")?.0,
         ))
+    }
+
+    /// Read only an HTTP(S) URL, refusing local file paths. Use this when
+    /// the source comes from a caller you do not fully trust: the
+    /// file-or-URL [`RobotsTxt::try_read_from`] would happily read a local
+    /// path such as `/etc/passwd` (path traversal by design there, a hole
+    /// here).
+    ///
+    /// # Errors
+    /// Returns [`Error::UnsupportedScheme`] for non-HTTP(S) sources, plus
+    /// the same read errors as [`RobotsTxt::try_read_from`].
+    pub fn try_read_from_url(source: &str) -> Result<Self, Error> {
+        crate::require_http_url(source)?;
+        Self::try_read_from(source)
+    }
+
+    /// Read only a local file, refusing URLs.
+    ///
+    /// # Errors
+    /// Returns [`Error::UnsupportedScheme`] for HTTP(S) sources, plus the
+    /// same read errors as [`RobotsTxt::try_read_from`].
+    pub fn try_read_from_file(source: &str) -> Result<Self, Error> {
+        if crate::is_http_url(source) {
+            return Err(Error::UnsupportedScheme(source.to_string()));
+        }
+        Self::try_read_from(source)
+    }
+
+    /// Start building a document to render with
+    /// [`RobotsTxtBuilder::build`].
+    pub fn builder() -> RobotsTxtBuilder {
+        RobotsTxtBuilder::new()
     }
 
     /// Return the unmodified source content.
@@ -263,15 +384,20 @@ impl RobotsTxt {
     pub fn allows_for(&self, url: &str, user_agent: &str) -> bool {
         let agent = normalize_agent(user_agent);
         let uri = request_uri(url);
-        let allows = self.selected_rules(&agent, true);
+        let allows: Vec<String> = self
+            .selected_rules(&agent, true)
+            .iter()
+            .map(|rule| normalize_unreserved(rule))
+            .collect();
         // An Allow rule that equals the request URI exactly short-circuits
         // the decision, even against a longer Disallow rule.
-        if allows.iter().any(|rule| *rule == uri) {
+        if allows.iter().any(|rule| rule.as_str() == uri.as_ref()) {
             return true;
         }
         let denied = self
             .selected_rules(&agent, false)
             .iter()
+            .map(|rule| normalize_unreserved(rule))
             .filter(|rule| path_matches(&uri, rule))
             .map(|rule| rule.len())
             .max()
@@ -297,30 +423,155 @@ impl RobotsTxt {
         self.allows_for(url, user_agent)
     }
 
-    /// Return `None` for an allowed path, otherwise the disallow rules
-    /// behind the decision, specific group first, as literal prefix
-    /// matches. A denial caused only by a wildcard pattern (e.g.
-    /// `/*.pdf$`) can return `Some` with an empty list; use
-    /// [`RobotsTxt::allows_for`] for the decision itself.
+    /// Whether `user_agent` is disallowed from fetching `url`.
+    /// The inverse of [`RobotsTxt::is_allowed`], same argument order.
+    pub fn is_disallowed(&self, user_agent: &str, url: &str) -> bool {
+        !self.allows_for(url, user_agent)
+    }
+
+    /// Check `url` for `user_agent` and report the deciding rule.
+    /// Argument order matches [`RobotsTxt::is_allowed`].
+    pub fn check(&self, user_agent: &str, url: &str) -> Decision {
+        let agent = normalize_agent(user_agent);
+        let uri = request_uri(url);
+        // Recompute with group attribution: longest match per kind.
+        let mut best: Option<(usize, bool, String, String)> = None; // len, allow, pattern, group
+        for (group_agent, rule) in self.governing_rules(&agent) {
+            let pattern = normalize_unreserved(&rule.pattern);
+            if !path_matches(&uri, &pattern) {
+                continue;
+            }
+            // An exact Allow short-circuits, mirroring allows_for.
+            if rule.allow && pattern == uri.as_ref() {
+                return Decision {
+                    allowed: true,
+                    matched_rule: Some(Rule {
+                        kind: RuleKind::Allow,
+                        pattern: rule.pattern.clone(),
+                    }),
+                    matched_group: Some(group_agent.to_string()),
+                };
+            }
+            let better = match &best {
+                None => true,
+                Some((len, allow, _, _)) => {
+                    pattern.len() > *len || (pattern.len() == *len && rule.allow && !allow)
+                }
+            };
+            if better {
+                best = Some((
+                    pattern.len(),
+                    rule.allow,
+                    rule.pattern.clone(),
+                    group_agent.to_string(),
+                ));
+            }
+        }
+        match best {
+            None => Decision {
+                allowed: true,
+                matched_rule: None,
+                matched_group: None,
+            },
+            Some((_, allow, pattern, group)) => Decision {
+                allowed: allow,
+                matched_rule: Some(Rule {
+                    kind: if allow {
+                        RuleKind::Allow
+                    } else {
+                        RuleKind::Disallow
+                    },
+                    pattern,
+                }),
+                matched_group: Some(group),
+            },
+        }
+    }
+
+    /// Rules that govern `agent`, with their group names, honouring
+    /// exact/partial matching, the global-group flag, and the independent
+    /// allow/disallow fallback.
+    fn governing_rules(&self, agent: &str) -> Vec<(&str, &RuleEntry)> {
+        let mut out = Vec::new();
+        for allow in [true, false] {
+            let groups = self.selected_groups(agent, allow);
+            for group in groups {
+                for rule in group.rules.iter().filter(|r| r.allow == allow) {
+                    out.push((group.agent.as_str(), rule));
+                }
+            }
+        }
+        out
+    }
+
+    fn selected_groups(&self, agent: &str, allow: bool) -> Vec<&Group> {
+        let candidates: Vec<&Group> = self
+            .groups
+            .iter()
+            .filter(|g| self.include_global || g.agent != "*")
+            .filter(|g| !allow || g.rules.iter().any(|r| r.allow))
+            .collect();
+        if self.match_exactly {
+            if let Some(g) = candidates.iter().find(|g| g.agent == agent) {
+                return vec![g];
+            }
+            if let Some(g) = candidates.iter().find(|g| g.agent == "*") {
+                return vec![g];
+            }
+            Vec::new()
+        } else {
+            candidates
+                .into_iter()
+                .filter(|g| {
+                    !g.agent.is_empty() && (g.agent == "*" || agent.contains(g.agent.as_str()))
+                })
+                .collect()
+        }
+    }
+
+    /// Return `None` for an allowed path, otherwise the governing
+    /// disallow rules that match, specific group first, including
+    /// wildcard patterns such as `/*.pdf$`.
     pub fn why_disallows(&self, url: &str, user_agent: &str) -> Option<Vec<Disallow>> {
         if self.allows_for(url, user_agent) {
             return None;
         }
         let uri = request_uri(url);
         let agent = normalize_agent(user_agent);
+        // Every governing Disallow rule that actually matches, specific
+        // groups first. Wildcard-pattern denials report their pattern too
+        // (before 0.2.0 they returned an empty list), and the
+        // global-group / partial-match settings are honoured.
+        let mut groups = self.selected_groups(&agent, false);
+        groups.sort_by_key(|g| g.agent == "*");
         let mut reasons = Vec::new();
-        let mut names: Vec<&str> = vec![agent.as_str()];
-        if agent != "*" {
-            names.push("*");
+        for group in groups {
+            for rule in group.rules.iter().filter(|r| !r.allow) {
+                if path_matches(&uri, &normalize_unreserved(&rule.pattern)) {
+                    reasons.push(Disallow {
+                        user_agent: group.agent.clone(),
+                        base_path: rule.pattern.clone(),
+                    });
+                }
+            }
         }
-        for name in names {
-            if let Some(group) = self.groups.iter().find(|g| g.agent == name) {
-                for rule in group.rules.iter().filter(|r| !r.allow) {
-                    if uri.starts_with(&rule.pattern) {
-                        reasons.push(Disallow {
-                            user_agent: name.to_owned(),
-                            base_path: rule.pattern.clone(),
-                        });
+        // Also list a matching wildcard literal when an exact group
+        // governs, matching upstream's explanatory list, unless the
+        // global group was excluded.
+        if self.include_global && self.match_exactly && agent != "*" {
+            if let Some(group) = self.groups.iter().find(|g| g.agent == "*") {
+                if !self
+                    .selected_groups(&agent, false)
+                    .iter()
+                    .any(|g| g.agent == "*")
+                {
+                    for rule in group.rules.iter().filter(|r| !r.allow) {
+                        if uri.starts_with(&rule.pattern) {
+                            reasons.push(Disallow {
+                                user_agent: "*".to_string(),
+                                base_path: rule.pattern.clone(),
+                            });
+                        }
                     }
                 }
             }
@@ -356,6 +607,61 @@ impl RobotsTxt {
         &self.sitemaps
     }
 
+    /// The wildcard group's crawl delay in seconds, parsed and validated
+    /// (finite, non-negative). `None` when absent or not a valid delay
+    /// such as `"abc"` or `"-5"`, which [`RobotsTxt::crawl_delay`]
+    /// returns as written.
+    pub fn crawl_delay_seconds(&self) -> Option<f64> {
+        self.crawl_delay_seconds_for("*")
+    }
+
+    /// [`RobotsTxt::crawl_delay_seconds`] for one agent, with wildcard
+    /// fallback.
+    pub fn crawl_delay_seconds_for(&self, user_agent: &str) -> Option<f64> {
+        self.crawl_delay_for(user_agent)
+            .and_then(|d| d.parse::<f64>().ok())
+            .filter(|d| d.is_finite() && *d >= 0.0)
+    }
+
+    /// Agent names with a group in the document, lowercased, in order.
+    pub fn agents(&self) -> Vec<&str> {
+        self.groups.iter().map(|g| g.agent.as_str()).collect()
+    }
+
+    /// Every group as a public snapshot, in document order.
+    pub fn groups(&self) -> Vec<AgentGroup> {
+        self.groups
+            .iter()
+            .map(|g| AgentGroup {
+                user_agent: g.agent.clone(),
+                rules: g
+                    .rules
+                    .iter()
+                    .map(|r| Rule {
+                        kind: if r.allow {
+                            RuleKind::Allow
+                        } else {
+                            RuleKind::Disallow
+                        },
+                        pattern: r.pattern.clone(),
+                    })
+                    .collect(),
+                crawl_delay: g.delay.clone(),
+            })
+            .collect()
+    }
+
+    /// The group for one agent (case-insensitive, no wildcard fallback).
+    pub fn group_for(&self, user_agent: &str) -> Option<AgentGroup> {
+        let agent = normalize_agent(user_agent);
+        self.groups().into_iter().find(|g| g.user_agent == agent)
+    }
+
+    /// The Yandex `Host:` preferred-mirror value, if declared.
+    pub fn host(&self) -> Option<&str> {
+        self.host.as_deref()
+    }
+
     /// Serialize the document back to robots.txt text. Groups are written
     /// one per agent, rules in their original order, sitemaps last.
     pub fn to_text(&self) -> String {
@@ -374,6 +680,9 @@ impl RobotsTxt {
         for sitemap in &self.sitemaps {
             out.push_str(&format!("Sitemap: {sitemap}\n"));
         }
+        if let Some(host) = &self.host {
+            out.push_str(&format!("Host: {host}\n"));
+        }
         out
     }
 
@@ -383,29 +692,10 @@ impl RobotsTxt {
     /// without Allow entries falls back to the wildcard group's Allows,
     /// while an exact group without Disallow entries does not fall back.
     fn selected_rules(&self, agent: &str, allow: bool) -> Vec<&str> {
-        let mut candidates: Vec<&Group> = self
-            .groups
+        self.selected_groups(agent, allow)
             .iter()
-            .filter(|g| self.include_global || g.agent != "*")
-            .filter(|g| !allow || g.rules.iter().any(|r| r.allow))
-            .collect();
-        if self.match_exactly {
-            if let Some(group) = candidates.iter().find(|g| g.agent == agent) {
-                return rules_of_kind(group, allow);
-            }
-            if let Some(group) = candidates.iter().find(|g| g.agent == "*") {
-                return rules_of_kind(group, allow);
-            }
-            Vec::new()
-        } else {
-            candidates.retain(|g| {
-                !g.agent.is_empty() && (g.agent == "*" || agent.contains(g.agent.as_str()))
-            });
-            candidates
-                .iter()
-                .flat_map(|g| rules_of_kind(g, allow))
-                .collect()
-        }
+            .flat_map(|g| rules_of_kind(g, allow))
+            .collect()
     }
 }
 
@@ -437,31 +727,134 @@ fn split_directive(line: &str) -> (String, &str) {
 /// becoming `/`, as an HTTP request target requires.
 fn request_uri(url: &str) -> std::borrow::Cow<'_, str> {
     let without_fragment = url.split('#').next().unwrap_or_default();
+    // Full special-scheme URLs go through the WHATWG parser, so forms a
+    // crawler normalizes before fetching cannot bypass a rule:
+    // `https:example.com/admin`, backslash separators, and dot segments
+    // all resolve to the path that will actually be requested.
+    if let Ok(parsed) = url::Url::parse(without_fragment) {
+        if matches!(parsed.scheme(), "http" | "https" | "ws" | "wss" | "ftp") {
+            let mut uri = parsed.path().to_string();
+            if uri.is_empty() {
+                uri.push('/');
+            }
+            if let Some(query) = parsed.query() {
+                uri.push('?');
+                uri.push_str(query);
+            } else if without_fragment.contains('?') && parsed.query().is_none() {
+                // Preserve an explicitly empty query (`/search?`).
+                let after = without_fragment.split('?').nth(1).unwrap_or_default();
+                if after.is_empty() {
+                    uri.push('?');
+                }
+            }
+            return std::borrow::Cow::Owned(normalize_uri_unreserved(&uri));
+        }
+    }
     let path = without_fragment
         .split_once(':')
         .filter(|(scheme, _)| {
             !scheme.is_empty()
                 && scheme
                     .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"+-.".contains(&byte))
+                    .all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))
         })
         .map_or(without_fragment, |(_, rest)| rest);
-    if let Some(rest) = path.strip_prefix("//") {
-        let path = rest
-            .find(['/', '?'])
-            .map(|index| &rest[index..])
-            .unwrap_or("/");
-        return if path.starts_with('?') {
-            std::borrow::Cow::Owned(format!("/{path}"))
-        } else {
-            std::borrow::Cow::Borrowed(path)
-        };
-    }
-    std::borrow::Cow::Borrowed(path)
+    let path_owned;
+    let path = if let Some(rest) = path.strip_prefix("//") {
+        match rest.find(['/', '?']) {
+            Some(index) => &rest[index..],
+            None => "/",
+        }
+    } else {
+        path
+    };
+    let path = if path.starts_with('?') {
+        path_owned = format!("/{path}");
+        &path_owned
+    } else if path.is_empty() {
+        "/"
+    } else if !path.starts_with('/') {
+        path_owned = format!("/{path}");
+        &path_owned
+    } else {
+        path
+    };
+    std::borrow::Cow::Owned(normalize_uri_unreserved(&normalize_path(path)))
 }
 
-/// Match a robots.txt path pattern against a path. `*` matches any run of
-/// characters except a newline, a trailing `$` anchors the end.
+/// Resolve `.`/`..` segments (including `%2e` spellings) and backslash
+/// separators in the path part, preserving any query string. Without
+/// this, `/public/../admin` evades `Disallow: /admin` even though every
+/// crawler fetches `/admin`.
+fn normalize_path(path_and_query: &str) -> String {
+    let (path, query) = match path_and_query.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (path_and_query, None),
+    };
+    let path = path.replace('\\', "/");
+    let trailing_slash = path.ends_with('/') || path.ends_with("/.") || path.ends_with("/..");
+    let mut segments: Vec<&str> = Vec::new();
+    for segment in path.split('/') {
+        let decoded = segment.replace("%2e", ".").replace("%2E", ".");
+        match decoded.as_str() {
+            "" | "." => {}
+            ".." => {
+                segments.pop();
+            }
+            _ => segments.push(segment),
+        }
+    }
+    let mut out = String::from("/");
+    out.push_str(&segments.join("/"));
+    if trailing_slash && !out.ends_with('/') {
+        out.push('/');
+    }
+    if let Some(query) = query {
+        out.push('?');
+        out.push_str(query);
+    }
+    out
+}
+
+/// Decode percent escapes that spell unreserved characters
+/// (`%61` to `a`, `%7E` to `~`) so an encoded spelling cannot evade
+/// a rule, or a rule cannot miss its plain spelling. Reserved
+/// escapes such as `%2F` stay encoded: they are not path separators.
+fn normalize_unreserved(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(byte) =
+                u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""), 16)
+            {
+                if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+                    out.push(byte);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// [`normalize_unreserved`] on the path part of a request URI; the
+/// query string keeps its spelling.
+fn normalize_uri_unreserved(uri: &str) -> String {
+    match uri.split_once('?') {
+        Some((path, query)) => format!("{}?{query}", normalize_unreserved(path)),
+        None => normalize_unreserved(uri),
+    }
+}
+
+/// Match a robots.txt path pattern against a path. `*` matches any run
+/// of characters except a newline, a trailing `$` anchors the end.
+/// Segment search keeps this near-linear: a hostile pattern with many
+/// stars cannot make matching quadratic in the path length.
 fn path_matches(path: &str, rule: &str) -> bool {
     if rule.is_empty() {
         return false;
@@ -471,32 +864,53 @@ fn path_matches(path: &str, rule: &str) -> bool {
         &rule[..rule.len() - 1]
     } else {
         rule
-    }
-    .as_bytes();
+    };
     let path = path.as_bytes();
-    let (mut p, mut s) = (0, 0);
-    let mut star = None;
-    let mut retry = 0;
-    loop {
-        if p == pattern.len() && (!anchored || s == path.len()) {
-            return true;
-        }
-        if pattern.get(p) == Some(&b'*') {
-            star = Some(p);
-            p += 1;
-            retry = s;
-        } else if s < path.len() && pattern.get(p) == Some(&path[s]) {
-            p += 1;
-            s += 1;
-        } else if let Some(index) = star.filter(|_| retry < path.len() && path[retry] != b'\n') {
-            retry += 1;
-            s = retry;
-            p = index + 1;
-        } else {
-            // PCRE's `$` also matches immediately before a final newline.
-            return anchored && p == pattern.len() && &path[s..] == b"\n";
+    let segments: Vec<&[u8]> = pattern.as_bytes().split(|b| *b == b'*').collect();
+    if !path.starts_with(segments[0]) {
+        return false;
+    }
+    let mut pos = segments[0].len();
+    if segments.len() == 1 {
+        // PCRE's `$` also matches immediately before a final newline.
+        return !anchored || pos == path.len() || &path[pos..] == b"\n";
+    }
+    for segment in &segments[1..segments.len() - 1] {
+        match find_from(path, segment, pos) {
+            Some(at) if !path[pos..at].contains(&b'\n') => pos = at + segment.len(),
+            _ => return false,
         }
     }
+    let last = segments[segments.len() - 1];
+    if anchored {
+        let mut ends = vec![path.len()];
+        if path.last() == Some(&b'\n') {
+            ends.push(path.len() - 1);
+        }
+        ends.iter().any(|&end| {
+            end >= pos + last.len()
+                && &path[end - last.len()..end] == last
+                && !path[pos..end - last.len()].contains(&b'\n')
+        })
+    } else {
+        match find_from(path, last, pos) {
+            Some(at) => !path[pos..at].contains(&b'\n'),
+            None => false,
+        }
+    }
+}
+
+/// First occurrence of `needle` in `haystack` at or after `from`.
+fn find_from(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    if needle.is_empty() {
+        return Some(from);
+    }
+    if from + needle.len() > haystack.len() {
+        return None;
+    }
+    (from..=haystack.len() - needle.len())
+        .filter(|&at| haystack[at] == needle[0])
+        .find(|&at| &haystack[at..at + needle.len()] == needle)
 }
 
 /// Builder for generating a robots.txt document.
@@ -504,15 +918,76 @@ fn path_matches(path: &str, rule: &str) -> bool {
 pub struct RobotsTxtBuilder {
     groups: Vec<Group>,
     sitemaps: Vec<String>,
+    host: Option<String>,
 }
 
-/// Reject values that would break the generated document: a newline or
-/// carriage return smuggles a fake directive line into the output.
-fn check_value(kind: &str, value: &str) {
-    assert!(
-        !value.contains(['\n', '\r']),
-        "{kind} must not contain a newline or carriage return: {value:?}"
-    );
+/// Why a builder value was rejected. Returned by the `try_*` builder
+/// methods; the plain methods panic with the same message, for literal
+/// values in source code.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum BuildError {
+    /// Empty, whitespace-edged, or control/`#`-carrying value. A `#`
+    /// starts a comment on re-parse and a newline smuggles a whole fake
+    /// directive, so both are injection, not content.
+    InvalidValue { kind: &'static str, value: String },
+    /// Agent names are product tokens: letters, digits, `-`, `_`, `.`,
+    /// or the single `*` wildcard.
+    InvalidAgent(String),
+    /// Patterns must start with `/` or `*` (an empty `Disallow` is the
+    /// one exception: it means allow everything).
+    InvalidPattern(String),
+    /// Sitemaps must be absolute HTTP(S) URLs.
+    InvalidSitemap(String),
+    /// Crawl delays must be finite and non-negative.
+    InvalidCrawlDelay(f64),
+}
+impl std::fmt::Display for BuildError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BuildError::InvalidValue { kind, value } => write!(
+                f, "{kind} must not be empty, whitespace-edged, or contain a newline, carriage return, control character, or '#': {value:?}"),
+            BuildError::InvalidAgent(v) => write!(f, "user-agent must be a product token or '*': {v:?}"),
+            BuildError::InvalidPattern(v) => write!(f, "pattern must start with '/' or '*': {v:?}"),
+            BuildError::InvalidSitemap(v) => write!(f, "sitemap must be an absolute http(s) URL: {v:?}"),
+            BuildError::InvalidCrawlDelay(v) => write!(f, "crawl delay must be finite and non-negative: {v}"),
+        }
+    }
+}
+impl std::error::Error for BuildError {}
+
+fn check_value(kind: &'static str, value: &str) -> Result<(), BuildError> {
+    if value.is_empty()
+        || value.trim() != value
+        || value.chars().any(|c| c.is_control() || c == '#')
+    {
+        return Err(BuildError::InvalidValue {
+            kind,
+            value: value.to_string(),
+        });
+    }
+    Ok(())
+}
+fn check_agent(agent: &str) -> Result<(), BuildError> {
+    check_value("user-agent", agent)?;
+    if agent != "*"
+        && !agent
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    {
+        return Err(BuildError::InvalidAgent(agent.to_string()));
+    }
+    Ok(())
+}
+fn check_pattern(pattern: &str, allow_empty: bool) -> Result<(), BuildError> {
+    if pattern.is_empty() && allow_empty {
+        return Ok(());
+    }
+    check_value("pattern", pattern)?;
+    if !pattern.starts_with('/') && !pattern.starts_with('*') {
+        return Err(BuildError::InvalidPattern(pattern.to_string()));
+    }
+    Ok(())
 }
 
 impl RobotsTxtBuilder {
@@ -521,17 +996,25 @@ impl RobotsTxtBuilder {
         Self::default()
     }
 
+    /// Start a rule group for `agent`, panicking on an invalid agent.
+    /// Prefer [`RobotsTxtBuilder::try_group`] for caller-supplied values.
+    ///
+    /// # Panics
+    /// Panics if the agent is not a product token or `*`.
+    pub fn group(self, agent: impl Into<String>) -> GroupBuilder {
+        self.try_group(agent).unwrap_or_else(|e| panic!("{e}"))
+    }
+
     /// Start a rule group for `agent` (e.g. `"*"` or `"Googlebot"`).
     /// Calling this twice for the same agent adds to the one group.
     ///
-    /// # Panics
-    ///
-    /// Panics if the agent is empty or contains a newline or carriage
-    /// return.
-    pub fn group(mut self, agent: impl Into<String>) -> GroupBuilder {
+    /// # Errors
+    /// Returns [`BuildError`] for an empty agent, whitespace, a `#`, a
+    /// newline/control character (directive injection), or characters
+    /// outside a product token.
+    pub fn try_group(mut self, agent: impl Into<String>) -> Result<GroupBuilder, BuildError> {
         let agent = agent.into();
-        check_value("user-agent", &agent);
-        assert!(!agent.trim().is_empty(), "user-agent must not be empty");
+        check_agent(&agent)?;
         let lower = agent.to_ascii_lowercase();
         let index = match self.groups.iter().position(|g| g.agent == lower) {
             Some(index) => index,
@@ -544,86 +1027,181 @@ impl RobotsTxtBuilder {
                 self.groups.len() - 1
             }
         };
-        GroupBuilder {
+        Ok(GroupBuilder {
             builder: self,
             index,
-        }
+        })
+    }
+
+    /// Add a sitemap URL, panicking on an invalid URL.
+    ///
+    /// # Panics
+    /// Panics if the URL is not an absolute HTTP(S) URL or carries an
+    /// injection character.
+    pub fn sitemap(self, url: impl Into<String>) -> Self {
+        self.try_sitemap(url).unwrap_or_else(|e| panic!("{e}"))
     }
 
     /// Add a sitemap URL to the document.
     ///
-    /// # Panics
-    ///
-    /// Panics if the URL contains a newline or carriage return.
-    pub fn sitemap(mut self, url: impl Into<String>) -> Self {
+    /// # Errors
+    /// Returns [`BuildError`] unless `url` is an absolute HTTP(S) URL
+    /// without whitespace, `#`, or control characters.
+    pub fn try_sitemap(mut self, url: impl Into<String>) -> Result<Self, BuildError> {
         let url = url.into();
-        check_value("sitemap URL", &url);
+        check_value("sitemap URL", &url)?;
+        match url::Url::parse(&url) {
+            Ok(parsed)
+                if matches!(parsed.scheme(), "http" | "https") && parsed.host().is_some() => {}
+            _ => return Err(BuildError::InvalidSitemap(url)),
+        }
         if !self.sitemaps.contains(&url) {
             self.sitemaps.push(url);
         }
-        self
+        Ok(self)
+    }
+
+    /// Set the Yandex `Host:` preferred mirror, panicking on an invalid
+    /// host name.
+    ///
+    /// # Panics
+    /// Panics on injection characters or whitespace.
+    pub fn host(self, host: impl Into<String>) -> Self {
+        self.try_host(host).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// Set the Yandex `Host:` preferred mirror.
+    ///
+    /// # Errors
+    /// Returns [`BuildError`] for anything that is not a bare host name.
+    pub fn try_host(mut self, host: impl Into<String>) -> Result<Self, BuildError> {
+        let host = host.into();
+        check_value("host", &host)?;
+        if !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-.".contains(&b))
+        {
+            return Err(BuildError::InvalidValue {
+                kind: "host",
+                value: host,
+            });
+        }
+        self.host = Some(host);
+        Ok(self)
     }
 
     /// Render the document.
     pub fn build(self) -> String {
-        RobotsTxt {
+        self.build_document().to_text()
+    }
+
+    /// Finish as a parsed [`RobotsTxt`] instead of text.
+    pub fn build_document(self) -> RobotsTxt {
+        let mut doc = RobotsTxt {
             content: String::new(),
             groups: self.groups,
             sitemaps: self.sitemaps,
+            host: self.host,
             match_exactly: true,
             include_global: true,
-        }
-        .to_text()
+        };
+        doc.content = doc.to_text();
+        doc
     }
 }
 
 /// A group under construction; call `.done()` to return to the document
-/// builder (or add another group).
+/// builder, `.group(...)` to start the next group directly, or
+/// `.build()` to render.
 pub struct GroupBuilder {
     builder: RobotsTxtBuilder,
     index: usize,
 }
 
 impl GroupBuilder {
-    /// Add a `Disallow` rule to this group.
+    fn add_rule(mut self, pattern: String, allow: bool) -> Result<Self, BuildError> {
+        check_pattern(&pattern, !allow)?;
+        let rule = RuleEntry { pattern, allow };
+        let group = &mut self.builder.groups[self.index];
+        if !group.rules.contains(&rule) {
+            group.rules.push(rule);
+        }
+        Ok(self)
+    }
+
+    /// Add a `Disallow` rule, panicking on an invalid pattern. An empty
+    /// pattern is allowed and means allow everything.
     ///
     /// # Panics
+    /// Panics on injection characters or a pattern not starting with
+    /// `/` or `*`.
+    pub fn disallow(self, pattern: impl Into<String>) -> Self {
+        self.try_disallow(pattern).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// Add a `Disallow` rule to this group.
     ///
-    /// Panics if the pattern contains a newline or carriage return.
-    pub fn disallow(mut self, pattern: impl Into<String>) -> Self {
-        let pattern = pattern.into();
-        check_value("disallow pattern", &pattern);
-        self.builder.groups[self.index].rules.push(Rule {
-            pattern,
-            allow: false,
-        });
-        self
+    /// # Errors
+    /// Returns [`BuildError`] for injection characters or a pattern not
+    /// starting with `/` or `*`.
+    pub fn try_disallow(self, pattern: impl Into<String>) -> Result<Self, BuildError> {
+        self.add_rule(pattern.into(), false)
+    }
+
+    /// Add an `Allow` rule, panicking on an invalid pattern.
+    ///
+    /// # Panics
+    /// Panics on injection characters, an empty pattern, or a pattern
+    /// not starting with `/` or `*`.
+    pub fn allow(self, pattern: impl Into<String>) -> Self {
+        self.try_allow(pattern).unwrap_or_else(|e| panic!("{e}"))
     }
 
     /// Add an `Allow` rule to this group.
     ///
-    /// # Panics
+    /// # Errors
+    /// Returns [`BuildError`] for injection characters, an empty
+    /// pattern, or a pattern not starting with `/` or `*`.
+    pub fn try_allow(self, pattern: impl Into<String>) -> Result<Self, BuildError> {
+        self.add_rule(pattern.into(), true)
+    }
+
+    /// Set the `Crawl-delay` for this group (seconds), panicking on an
+    /// invalid delay.
     ///
-    /// Panics if the pattern contains a newline or carriage return.
-    pub fn allow(mut self, pattern: impl Into<String>) -> Self {
-        let pattern = pattern.into();
-        check_value("allow pattern", &pattern);
-        self.builder.groups[self.index].rules.push(Rule {
-            pattern,
-            allow: true,
-        });
-        self
+    /// # Panics
+    /// Panics if the delay is negative or not finite.
+    pub fn crawl_delay(self, seconds: f64) -> Self {
+        self.try_crawl_delay(seconds)
+            .unwrap_or_else(|e| panic!("{e}"))
     }
 
     /// Set the `Crawl-delay` for this group (seconds).
     ///
-    /// # Panics
+    /// # Errors
+    /// Returns [`BuildError`] if the delay is negative or not finite.
+    pub fn try_crawl_delay(mut self, seconds: f64) -> Result<Self, BuildError> {
+        if !seconds.is_finite() || seconds < 0.0 {
+            return Err(BuildError::InvalidCrawlDelay(seconds));
+        }
+        self.builder.groups[self.index].delay = Some((seconds + 0.0).to_string());
+        Ok(self)
+    }
+
+    /// Start the next group without going through `.done()`.
     ///
-    /// Panics if the delay is not finite.
-    pub fn crawl_delay(mut self, seconds: f64) -> Self {
-        assert!(seconds.is_finite(), "crawl delay must be finite");
-        self.builder.groups[self.index].delay = Some(seconds.to_string());
-        self
+    /// # Panics
+    /// Panics on an invalid agent, like [`RobotsTxtBuilder::group`].
+    pub fn group(self, agent: impl Into<String>) -> GroupBuilder {
+        self.builder.group(agent)
+    }
+
+    /// Add a sitemap and return to the document builder.
+    ///
+    /// # Panics
+    /// Panics on an invalid sitemap URL.
+    pub fn sitemap(self, url: impl Into<String>) -> RobotsTxtBuilder {
+        self.builder.sitemap(url)
     }
 
     /// Finish this group and return to the document builder.
@@ -634,6 +1212,11 @@ impl GroupBuilder {
     /// Finish this group and render the document.
     pub fn build(self) -> String {
         self.builder.build()
+    }
+
+    /// Finish this group as a parsed [`RobotsTxt`].
+    pub fn build_document(self) -> RobotsTxt {
+        self.builder.build_document()
     }
 }
 
@@ -820,9 +1403,15 @@ Sitemap: https://example.com/sitemap.xml
             "User-agent: Googlebot\nDisallow: /admin\n\nUser-agent: *\nDisallow: /private/\n",
         );
         assert_eq!(robots.why_disallows("/private/page", "Googlebot"), None);
-        // A wildcard-pattern denial has no literal-prefix reason.
+        // A wildcard-pattern denial reports the pattern that matched.
         let wild = RobotsTxt::parse("User-agent: *\nDisallow: /*.pdf$\n");
-        assert_eq!(wild.why_disallows("/files/doc.pdf", "*"), Some(vec![]));
+        assert_eq!(
+            wild.why_disallows("/files/doc.pdf", "*"),
+            Some(vec![Disallow {
+                user_agent: "*".to_string(),
+                base_path: "/*.pdf$".to_string(),
+            }])
+        );
     }
 
     #[test]
@@ -889,7 +1478,7 @@ Sitemap: https://example.com/sitemap.xml
     }
 
     #[test]
-    #[should_panic(expected = "must not contain a newline")]
+    #[should_panic(expected = "must not be empty")]
     fn builder_rejects_newline_in_pattern() {
         let _ = RobotsTxtBuilder::new()
             .group("*")
@@ -898,7 +1487,7 @@ Sitemap: https://example.com/sitemap.xml
     }
 
     #[test]
-    #[should_panic(expected = "must be finite")]
+    #[should_panic(expected = "finite and non-negative")]
     fn builder_rejects_non_finite_crawl_delay() {
         let _ = RobotsTxtBuilder::new()
             .group("*")

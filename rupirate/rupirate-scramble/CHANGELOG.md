@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 — 2026-12-15
+
+- Quality sweep. Fixed: `$defs` hoisting now collects definitions nested inside other definitions and rewrites `#/$defs/...` references inside hoisted schemas too (previously left broken); operation ids can no longer collide with an existing suffixed id; `TRACE` operations are documented instead of dropped.
+- Security: configured server URLs with a non-http(s) scheme are dropped; a route domain that could reshape the server URL (`expected@evil.example`) is not turned into a server; live docs routes send `Cache-Control: no-store`, `nosniff`, and frame denial; docs paths are normalized and deduplicated; schema inlining is depth-capped; Scalar is pinned to the 1.x line; export writes atomically.
+- New: `OpenApi::validate()` (duplicate/missing operation ids, undeclared path parameters, invalid parameter locations and response keys, bad server schemes), `PathItem::operations()`, `Scramble::register_operations` / `remove_operation`. Auth-middleware detection no longer matches unrelated `Authenticate*` types. Route URIs without a leading slash and `{id:\\d+}` constraints normalize.
+
 ## 0.2.1 — 2026-12-09
 
 - Docs only: DOCUMENTATION.md and LICENSE links in README.md and DOCUMENTATION.md are now absolute GitHub URLs so they work from crates.io.

@@ -1,67 +1,99 @@
 //! Inspect `X-Robots-Tag` response headers, including user-agent-specific
 //! directives.
 //!
-//! Header names and directive values are case-insensitive. User-agent keys
-//! are case-sensitive, and the last header for an agent replaces earlier
-//! headers. A specific agent's directives replace the global directives.
+//! The header name must match exactly (`X-Robots-Tag-Extra` is a
+//! different header), directive tokens match exactly, agent keys are
+//! case-insensitive, and repeated headers merge most-restrictive-wins
+//! instead of the last one silently replacing an earlier `noindex`.
+//! Parameterized directives (`max-snippet:5`,
+//! `unavailable_after: <date>`) do not swallow the directives before
+//! them.
 
 use std::collections::HashMap;
 
-use crate::Error;
+use crate::{Error, RobotsDirectives};
 
-/// Whether one header value forbids indexing, following, or both.
-#[derive(Debug, Clone, Copy, Default)]
-struct Directives {
-    noindex: bool,
-    nofollow: bool,
-    none: bool,
-}
+/// Directive names that may carry a `:` parameter, so a colon after one
+/// is not an agent prefix.
+/// Directive names that are never an agent prefix: `noindex: ...`
+/// is a (malformed) global directive, not directives for an agent
+/// called `noindex`.
+const DIRECTIVES: &[&str] = &[
+    "noindex",
+    "nofollow",
+    "index",
+    "follow",
+    "none",
+    "all",
+    "noarchive",
+    "nosnippet",
+    "noimageindex",
+    "notranslate",
+    "nositelinkssearchbox",
+    "nopagereadaloud",
+];
+
+const PARAMETERIZED: &[&str] = &[
+    "max-snippet",
+    "max-image-preview",
+    "max-video-preview",
+    "unavailable_after",
+];
 
 /// Inspect `X-Robots-Tag` response headers.
 #[derive(Debug, Clone, Default)]
 #[must_use]
 pub struct RobotsHeaders {
-    directives: HashMap<String, Directives>,
+    directives: HashMap<String, RobotsDirectives>,
 }
 
 impl RobotsHeaders {
     /// Parse raw header lines such as `X-Robots-Tag: google: noindex,
-    /// nofollow`.
-    pub fn create(headers: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
-        let mut directives = HashMap::new();
+    /// nofollow`. Lines for other headers are ignored.
+    pub fn parse(headers: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
+        let mut directives: HashMap<String, RobotsDirectives> = HashMap::new();
         for header in headers {
             let header = header.as_ref();
-            if !header.to_ascii_lowercase().starts_with("x-robots-tag") {
+            let Some((name, value)) = header.split_once(':') else {
+                continue;
+            };
+            if !name.trim().eq_ignore_ascii_case("x-robots-tag") {
                 continue;
             }
-            let parts: Vec<_> = header.split(':').collect();
-            let agent = if parts.len() == 3 {
-                parts[1].trim()
-            } else {
-                "*"
+            let value = value.trim();
+            // Optional agent prefix: `googlebot: noindex`. A head with a
+            // space or comma, or a known parameterized directive, means
+            // the whole value is global directives.
+            let (agent, options) = match value.split_once(':') {
+                Some((head, rest))
+                    if !head.trim().is_empty()
+                        && !head.contains([' ', '\t', ','])
+                        && !PARAMETERIZED.contains(&head.trim().to_ascii_lowercase().as_str())
+                        && !DIRECTIVES.contains(&head.trim().to_ascii_lowercase().as_str()) =>
+                {
+                    (head.trim().to_ascii_lowercase(), rest.trim())
+                }
+                _ => ("*".to_string(), value),
             };
-            let options = parts
-                .last()
-                .copied()
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            directives.insert(
-                agent.to_owned(),
-                Directives {
-                    noindex: options.contains("noindex"),
-                    nofollow: options.contains("nofollow"),
-                    none: options.contains("none"),
-                },
-            );
+            directives
+                .entry(agent)
+                .or_default()
+                .merge(RobotsDirectives::parse(options));
         }
         Self { directives }
+    }
+
+    /// Parse raw header lines.
+    #[deprecated(since = "0.2.0", note = "use RobotsHeaders::parse")]
+    pub fn create(headers: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
+        Self::parse(headers)
     }
 
     /// Parse HTTP header name/value pairs, including repeated names.
     pub fn from_pairs<K: AsRef<str>, V: AsRef<str>>(
         headers: impl IntoIterator<Item = (K, V)>,
     ) -> Self {
-        Self::create(
+        Self::parse(
             headers
                 .into_iter()
                 .map(|(name, value)| format!("{}: {}", name.as_ref(), value.as_ref())),
@@ -69,23 +101,37 @@ impl RobotsHeaders {
     }
 
     /// Read response headers from an HTTP(S) URL. Local files have no
-    /// headers.
+    /// headers and are refused, so a caller-supplied path is never read.
     ///
     /// # Errors
-    ///
-    /// Returns an error if the source cannot be read.
+    /// Returns [`Error::UnsupportedScheme`] for non-HTTP(S) sources, or a
+    /// read error.
     pub fn read_from(source: &str) -> Result<Self, Error> {
-        Ok(Self::create(
+        crate::require_http_url(source)?;
+        Ok(Self::parse(
             crate::read_source(source, "rupirate-robots-txt")?.1,
         ))
     }
 
-    fn for_agent(&self, agent: &str) -> Directives {
+    /// Directives for `agent` (case-insensitive), falling back to the
+    /// global directives. An agent-specific set replaces the global set.
+    pub fn directives_for(&self, agent: &str) -> RobotsDirectives {
+        let agent = agent.trim().to_ascii_lowercase();
         self.directives
-            .get(agent)
+            .get(&agent)
             .or_else(|| self.directives.get("*"))
-            .copied()
+            .cloned()
             .unwrap_or_default()
+    }
+
+    /// The global directives.
+    pub fn directives(&self) -> RobotsDirectives {
+        self.directives_for("*")
+    }
+
+    /// Agent keys present, lowercased (`"*"` for global).
+    pub fn agents(&self) -> Vec<&str> {
+        self.directives.keys().map(String::as_str).collect()
     }
 
     /// Whether global headers permit indexing.
@@ -95,7 +141,7 @@ impl RobotsHeaders {
 
     /// Whether this agent's headers permit indexing.
     pub fn may_index_for(&self, agent: &str) -> bool {
-        !self.none_for(agent) && !self.noindex_for(agent)
+        self.directives_for(agent).may_index()
     }
 
     /// Whether global headers permit following links.
@@ -105,29 +151,27 @@ impl RobotsHeaders {
 
     /// Whether this agent's headers permit following links.
     pub fn may_follow_for(&self, agent: &str) -> bool {
-        !self.none_for(agent) && !self.nofollow_for(agent)
+        self.directives_for(agent).may_follow()
     }
 
-    /// Whether global headers contain `noindex`.
+    /// Whether global headers contain `noindex` (or `none`).
     pub fn noindex(&self) -> bool {
         self.noindex_for("*")
     }
 
-    /// Whether this agent's headers contain `noindex`, falling back to
-    /// global headers.
+    /// Whether this agent's headers contain `noindex`.
     pub fn noindex_for(&self, agent: &str) -> bool {
-        self.for_agent(agent).noindex
+        self.directives_for(agent).noindex
     }
 
-    /// Whether global headers contain `nofollow`.
+    /// Whether global headers contain `nofollow` (or `none`).
     pub fn nofollow(&self) -> bool {
         self.nofollow_for("*")
     }
 
-    /// Whether this agent's headers contain `nofollow`, falling back to
-    /// global headers.
+    /// Whether this agent's headers contain `nofollow`.
     pub fn nofollow_for(&self, agent: &str) -> bool {
-        self.for_agent(agent).nofollow
+        self.directives_for(agent).nofollow
     }
 
     /// Whether global headers contain `none`.
@@ -135,10 +179,9 @@ impl RobotsHeaders {
         self.none_for("*")
     }
 
-    /// Whether this agent's headers contain `none`, falling back to
-    /// global headers.
+    /// Whether this agent's headers contain `none`.
     pub fn none_for(&self, agent: &str) -> bool {
-        self.for_agent(agent).none
+        self.directives_for(agent).none
     }
 }
 
@@ -148,7 +191,7 @@ mod tests {
 
     #[test]
     fn global_nofollow_blocks_following_only() {
-        let headers = RobotsHeaders::create(["X-custom: test", "X-Robots-Tag: nofollow"]);
+        let headers = RobotsHeaders::parse(["X-custom: test", "X-Robots-Tag: nofollow"]);
         assert!(headers.may_index());
         assert!(!headers.may_follow());
         assert!(!headers.noindex());
@@ -156,8 +199,27 @@ mod tests {
     }
 
     #[test]
+    fn lookalike_header_names_are_ignored() {
+        let headers =
+            RobotsHeaders::parse(["X-Robots-Tag-Extra: noindex", "X-Robots-Tag2: nofollow"]);
+        assert!(headers.may_index());
+        assert!(headers.may_follow());
+    }
+
+    #[test]
+    fn parameterized_directives_do_not_swallow_noindex() {
+        let headers = RobotsHeaders::parse([
+            "X-Robots-Tag: noindex, unavailable_after: 25 Jun 2030 15:00:00 PST",
+        ]);
+        assert!(!headers.may_index());
+        let headers = RobotsHeaders::parse(["X-Robots-Tag: max-snippet:5, nofollow"]);
+        assert!(!headers.may_follow());
+        assert_eq!(headers.directives().parameter("max-snippet"), Some("5"));
+    }
+
+    #[test]
     fn agent_specific_directives_replace_global_ones() {
-        let headers = RobotsHeaders::create([
+        let headers = RobotsHeaders::parse([
             "X-Robots-Tag: nofollow",
             "X-Robots-Tag: google: noindex, nofollow",
         ]);
@@ -165,35 +227,35 @@ mod tests {
         assert!(!headers.may_follow_for("google"));
         assert!(headers.may_index_for("bing"));
         assert!(!headers.may_follow_for("bing"));
-        // An agent header with only noindex does not inherit the global
-        // nofollow: specific directives replace global ones entirely.
         let headers =
-            RobotsHeaders::create(["X-Robots-Tag: nofollow", "X-Robots-Tag: google: noindex"]);
+            RobotsHeaders::parse(["X-Robots-Tag: nofollow", "X-Robots-Tag: google: noindex"]);
         assert!(!headers.may_index_for("google"));
         assert!(headers.may_follow_for("google"));
     }
 
     #[test]
-    fn none_disables_both() {
-        let headers = RobotsHeaders::create(["X-Robots-Tag: none"]);
+    fn none_disables_both_and_substrings_do_not() {
+        let headers = RobotsHeaders::parse(["X-Robots-Tag: none"]);
         assert!(!headers.may_index());
         assert!(!headers.may_follow());
         assert!(headers.none());
-    }
-
-    #[test]
-    fn last_header_for_an_agent_wins() {
-        let headers =
-            RobotsHeaders::create(["X-Robots-Tag: noindex", "X-Robots-Tag: index, follow"]);
+        let headers = RobotsHeaders::parse(["X-Robots-Tag: nonexistent, noindexfoo"]);
         assert!(headers.may_index());
         assert!(headers.may_follow());
     }
 
     #[test]
-    fn names_and_directives_are_case_insensitive_agent_keys_are_not() {
-        let headers = RobotsHeaders::create(["x-robots-tag: Google: NOINDEX"]);
+    fn repeated_headers_merge_most_restrictive() {
+        let headers =
+            RobotsHeaders::parse(["X-Robots-Tag: noindex", "X-Robots-Tag: index, follow"]);
+        assert!(!headers.may_index());
+    }
+
+    #[test]
+    fn agent_keys_are_case_insensitive() {
+        let headers = RobotsHeaders::parse(["x-robots-tag: Google: NOINDEX"]);
         assert!(!headers.may_index_for("Google"));
-        assert!(headers.may_index_for("google"));
+        assert!(!headers.may_index_for("google"));
     }
 
     #[test]
@@ -210,8 +272,13 @@ mod tests {
 
     #[test]
     fn empty_headers_allow_everything() {
-        let headers = RobotsHeaders::create(Vec::<String>::new());
+        let headers = RobotsHeaders::parse(Vec::<String>::new());
         assert!(headers.may_index());
         assert!(headers.may_follow());
+    }
+
+    #[test]
+    fn read_from_refuses_local_paths() {
+        assert!(RobotsHeaders::read_from("/etc/passwd").is_err());
     }
 }

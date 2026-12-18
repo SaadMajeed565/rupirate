@@ -26,6 +26,8 @@ use crate::encrypted;
 use crate::events::{dispatch_if_in_app, SettingsDeleted, SettingsLoaded, SettingsSaved};
 use crate::groups::SettingsGroup;
 use crate::migrator::SettingsMigrator;
+#[cfg(feature = "redis")]
+use crate::stores::RedisStore;
 use crate::stores::{DatabaseStore, MemoryStore, SettingsStore};
 
 /// Why a settings call failed.
@@ -58,7 +60,14 @@ pub enum SettingsError {
     /// key, or a ciphertext that can't be decrypted.
     #[error("encryption is unavailable: {0}")]
     EncryptionUnavailable(String),
+    /// The configuration itself is invalid (unknown driver, unsafe
+    /// table name).
+    #[error("invalid settings configuration: {0}")]
+    InvalidConfiguration(String),
 }
+
+/// Largest setting value, as JSON bytes.
+pub const MAX_VALUE_BYTES: usize = 1024 * 1024;
 
 /// One cached snapshot: the values, and when they were loaded, so a
 /// cache TTL can expire them.
@@ -120,63 +129,92 @@ pub struct Settings {
 enum Store {
     Database(DatabaseStore),
     Memory(MemoryStore),
+    #[cfg(feature = "redis")]
+    Redis(RedisStore),
+    Custom(std::sync::Arc<dyn DynStore>),
+}
+
+/// Object-safe view of a [`SettingsStore`], so an application can
+/// plug in its own store through [`Settings::from_store`]. The trait
+/// itself returns `impl Future`, which is not dyn-compatible.
+type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+
+trait DynStore: Send + Sync {
+    fn all<'a>(&'a self) -> BoxFuture<'a, laravel::Result<HashMap<String, Value>>>;
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, laravel::Result<Option<Value>>>;
+    fn set<'a>(&'a self, key: &'a str, value: &'a Value) -> BoxFuture<'a, laravel::Result<()>>;
+    fn forget<'a>(&'a self, key: &'a str) -> BoxFuture<'a, laravel::Result<bool>>;
+    fn is_locked<'a>(&'a self, key: &'a str) -> BoxFuture<'a, laravel::Result<bool>>;
+    fn locked_keys<'a>(&'a self) -> BoxFuture<'a, laravel::Result<Vec<String>>>;
+    fn lock<'a>(&'a self, key: &'a str) -> BoxFuture<'a, laravel::Result<bool>>;
+    fn unlock<'a>(&'a self, key: &'a str) -> BoxFuture<'a, laravel::Result<bool>>;
+}
+
+impl<T: SettingsStore> DynStore for T {
+    fn all<'a>(&'a self) -> BoxFuture<'a, laravel::Result<HashMap<String, Value>>> {
+        Box::pin(SettingsStore::all(self))
+    }
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, laravel::Result<Option<Value>>> {
+        Box::pin(SettingsStore::get(self, key))
+    }
+    fn set<'a>(&'a self, key: &'a str, value: &'a Value) -> BoxFuture<'a, laravel::Result<()>> {
+        Box::pin(SettingsStore::set(self, key, value))
+    }
+    fn forget<'a>(&'a self, key: &'a str) -> BoxFuture<'a, laravel::Result<bool>> {
+        Box::pin(SettingsStore::forget(self, key))
+    }
+    fn is_locked<'a>(&'a self, key: &'a str) -> BoxFuture<'a, laravel::Result<bool>> {
+        Box::pin(SettingsStore::is_locked(self, key))
+    }
+    fn locked_keys<'a>(&'a self) -> BoxFuture<'a, laravel::Result<Vec<String>>> {
+        Box::pin(SettingsStore::locked_keys(self))
+    }
+    fn lock<'a>(&'a self, key: &'a str) -> BoxFuture<'a, laravel::Result<bool>> {
+        Box::pin(SettingsStore::lock(self, key))
+    }
+    fn unlock<'a>(&'a self, key: &'a str) -> BoxFuture<'a, laravel::Result<bool>> {
+        Box::pin(SettingsStore::unlock(self, key))
+    }
+}
+
+// Dispatch is fully qualified: the blanket `DynStore` impl gives
+// every built-in store both traits' methods under the same names.
+macro_rules! dispatch {
+    ($self:expr, $method:ident $(, $arg:expr)*) => {
+        match $self {
+            Store::Database(store) => SettingsStore::$method(store $(, $arg)*).await,
+            Store::Memory(store) => SettingsStore::$method(store $(, $arg)*).await,
+            #[cfg(feature = "redis")]
+            Store::Redis(store) => SettingsStore::$method(store $(, $arg)*).await,
+            Store::Custom(store) => DynStore::$method(&**store $(, $arg)*).await,
+        }
+    };
 }
 
 impl SettingsStore for Store {
     async fn all(&self) -> laravel::Result<HashMap<String, Value>> {
-        match self {
-            Store::Database(store) => store.all().await,
-            Store::Memory(store) => store.all().await,
-        }
+        dispatch!(self, all)
     }
-
     async fn get(&self, key: &str) -> laravel::Result<Option<Value>> {
-        match self {
-            Store::Database(store) => store.get(key).await,
-            Store::Memory(store) => store.get(key).await,
-        }
+        dispatch!(self, get, key)
     }
-
     async fn set(&self, key: &str, value: &Value) -> laravel::Result<()> {
-        match self {
-            Store::Database(store) => store.set(key, value).await,
-            Store::Memory(store) => store.set(key, value).await,
-        }
+        dispatch!(self, set, key, value)
     }
-
     async fn forget(&self, key: &str) -> laravel::Result<bool> {
-        match self {
-            Store::Database(store) => store.forget(key).await,
-            Store::Memory(store) => store.forget(key).await,
-        }
+        dispatch!(self, forget, key)
     }
-
     async fn is_locked(&self, key: &str) -> laravel::Result<bool> {
-        match self {
-            Store::Database(store) => store.is_locked(key).await,
-            Store::Memory(store) => store.is_locked(key).await,
-        }
+        dispatch!(self, is_locked, key)
     }
-
     async fn locked_keys(&self) -> laravel::Result<Vec<String>> {
-        match self {
-            Store::Database(store) => store.locked_keys().await,
-            Store::Memory(store) => store.locked_keys().await,
-        }
+        dispatch!(self, locked_keys)
     }
-
     async fn lock(&self, key: &str) -> laravel::Result<bool> {
-        match self {
-            Store::Database(store) => store.lock(key).await,
-            Store::Memory(store) => store.lock(key).await,
-        }
+        dispatch!(self, lock, key)
     }
-
     async fn unlock(&self, key: &str) -> laravel::Result<bool> {
-        match self {
-            Store::Database(store) => store.unlock(key).await,
-            Store::Memory(store) => store.unlock(key).await,
-        }
+        dispatch!(self, unlock, key)
     }
 }
 
@@ -185,17 +223,72 @@ impl Settings {
     /// the table from `table`, caching from `cache`, and the cache TTL
     /// from `cache_ttl`.
     pub fn new(config: SettingsConfig) -> Self {
-        let store = match config.driver.as_str() {
+        match Self::try_new(config) {
+            Ok(settings) => settings,
+            Err(error) => panic!("{error}"),
+        }
+    }
+
+    /// Build from config, returning the configuration error instead
+    /// of panicking. An unknown driver or an unsafe table name is
+    /// the error: a typo silently using another store or table is a
+    /// data-loss bug in waiting.
+    pub fn try_new(config: SettingsConfig) -> Result<Self, SettingsError> {
+        let driver = config.driver.trim().to_ascii_lowercase();
+        let store = match driver.as_str() {
             "memory" => Store::Memory(MemoryStore::new()),
-            _ => Store::Database(DatabaseStore::new(config.table)),
+            "database" => {
+                if !crate::stores::is_safe_table_name(&config.table) {
+                    return Err(SettingsError::InvalidConfiguration(format!(
+                        "SETTINGS_TABLE {:?} must be a plain SQL identifier \
+                         ([A-Za-z_][A-Za-z0-9_]*, at most 64 chars)",
+                        config.table
+                    )));
+                }
+                Store::Database(DatabaseStore::new(config.table))
+            }
+            #[cfg(feature = "redis")]
+            "redis" => {
+                if !crate::stores::is_safe_redis_prefix(&config.redis_prefix) {
+                    return Err(SettingsError::InvalidConfiguration(format!(
+                        "SETTINGS_REDIS_PREFIX {:?} must be letters, digits, `_`, `-`, or `:` (at most 128 chars)",
+                        config.redis_prefix
+                    )));
+                }
+                Store::Redis(RedisStore::new(
+                    config.redis_connection,
+                    config.redis_prefix,
+                ))
+            }
+            #[cfg(not(feature = "redis"))]
+            "redis" => {
+                return Err(SettingsError::InvalidConfiguration(
+                    "SETTINGS_DRIVER=redis needs the rupirate-settings `redis` feature".to_string(),
+                ))
+            }
+            other => {
+                return Err(SettingsError::InvalidConfiguration(format!(
+                    "SETTINGS_DRIVER must be \"database\", \"memory\", or \"redis\", got {other:?}"
+                )))
+            }
         };
-        Self {
+        Ok(Self {
             store,
             cache_enabled: config.cache,
             cache_ttl: Duration::from_secs(config.cache_ttl),
             cache: RwLock::new(None),
             cache_generation: AtomicU64::new(0),
-        }
+        })
+    }
+
+    /// Set the in-memory cache behavior, for services built with
+    /// [`Settings::on_table`], [`Settings::from_store`], or
+    /// [`Settings::in_memory`] (which default to caching on, no
+    /// expiry). `ttl` of zero never expires.
+    pub fn with_cache(mut self, enabled: bool, ttl: Duration) -> Self {
+        self.cache_enabled = enabled;
+        self.cache_ttl = ttl;
+        self
     }
 
     /// Build on a database table, with caching on and no cache expiry.
@@ -203,6 +296,18 @@ impl Settings {
     pub fn on_table(table: impl Into<String>) -> Self {
         Self {
             store: Store::Database(DatabaseStore::new(table)),
+            cache_enabled: true,
+            cache_ttl: Duration::ZERO,
+            cache: RwLock::new(None),
+            cache_generation: AtomicU64::new(0),
+        }
+    }
+
+    /// Build on your own [`SettingsStore`] implementation, with
+    /// caching on and no cache expiry.
+    pub fn from_store(store: impl SettingsStore + 'static) -> Self {
+        Self {
+            store: Store::Custom(std::sync::Arc::new(store)),
             cache_enabled: true,
             cache_ttl: Duration::ZERO,
             cache: RwLock::new(None),
@@ -255,11 +360,13 @@ impl Settings {
     pub async fn get_raw(&self, key: &str) -> laravel::Result<Option<Value>> {
         validate_key(key)?;
         if self.cache_enabled {
-            if let Some(cached) = self.fresh_cache() {
-                return Ok(cached.get(key).cloned());
+            // Look up just this key: cloning the whole cached table
+            // on every read would make a hot setting cost O(table).
+            if let Some(cached) = self.cached_value(key) {
+                return Ok(cached);
             }
         }
-        let value = self.store.get(key).await?;
+        let value = SettingsStore::get(&self.store, key).await?;
         Ok(value)
     }
 
@@ -345,12 +452,16 @@ impl Settings {
     /// row that breaks every later read.
     async fn store_raw(&self, key: &str, value: Value) -> laravel::Result<()> {
         validate_key(key)?;
+        // Settings are configuration, not blob storage: an unbounded
+        // value would live in the database text column and in every
+        // process's cache forever.
+        check_value_size(key, &value)?;
         self.require_unlocked(key).await?;
         // Bump before the write (see `cache_generation`): a concurrent
         // `all()` that loaded before this write sees the bump and
         // reloads instead of caching a snapshot that predates it.
         self.cache_generation.fetch_add(1, Ordering::AcqRel);
-        self.store.set(key, &value).await?;
+        SettingsStore::set(&self.store, key, &value).await?;
         if self.cache_enabled {
             let mut cache = self.cache.write().unwrap_or_else(|e| e.into_inner());
             if let Some(entry) = cache.as_mut() {
@@ -366,15 +477,27 @@ impl Settings {
 
     /// Store several settings at once.
     ///
-    /// Each key is written individually (not one DB transaction). Prefer
-    /// a single `set` when atomicity across keys matters. A locked key
-    /// stops the run: earlier keys are already stored.
+    /// Every key, value size, and lock is checked before anything is
+    /// written, so a bad or locked key late in the list does not
+    /// leave a half-applied batch behind. The writes themselves are
+    /// individual (not one DB transaction), so a store failure
+    /// mid-batch can still leave earlier keys stored.
     pub async fn set_many<T: Serialize>(
         &self,
         items: impl IntoIterator<Item = (&str, T)>,
     ) -> laravel::Result<()> {
+        let mut prepared: Vec<(&str, Value)> = Vec::new();
         for (key, value) in items {
-            self.set(key, value).await?;
+            validate_key(key)?;
+            let value = serde_json::to_value(value).map_err(|_| {
+                laravel::Error::msg(format!("setting `{key}` can't be stored as JSON"))
+            })?;
+            check_value_size(key, &value)?;
+            self.require_unlocked(key).await?;
+            prepared.push((key, value));
+        }
+        for (key, value) in prepared {
+            self.store_raw(key, value).await?;
         }
         Ok(())
     }
@@ -386,7 +509,7 @@ impl Settings {
         validate_key(key)?;
         self.require_unlocked(key).await?;
         self.cache_generation.fetch_add(1, Ordering::AcqRel);
-        let removed = self.store.forget(key).await?;
+        let removed = SettingsStore::forget(&self.store, key).await?;
         if self.cache_enabled {
             let mut cache = self.cache.write().unwrap_or_else(|e| e.into_inner());
             if let Some(entry) = cache.as_mut() {
@@ -444,26 +567,43 @@ impl Settings {
                 return Ok(cached);
             }
             let generation = self.cache_generation.load(Ordering::Acquire);
-            let loaded = self.store.all().await?;
+            let loaded = SettingsStore::all(&self.store).await?;
             if self.cache_generation.load(Ordering::Acquire) != generation {
                 // A write landed while this load was in flight, so the
                 // snapshot may predate it. Return a fresh load instead
                 // of caching the stale one; the next call populates
                 // the cache.
-                return self.store.all().await;
+                return SettingsStore::all(&self.store).await;
             }
-            let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
-            match guard.as_ref() {
-                Some(entry) if entry.fresh(self.cache_ttl) => {
-                    return Ok(entry.values.clone());
+            // The guard lives in its own scope: it must never be
+            // alive across an await, or the future stops being Send.
+            let cached = {
+                let mut guard = self.cache.write().unwrap_or_else(|e| e.into_inner());
+                if self.cache_generation.load(Ordering::Acquire) != generation {
+                    // A write landed after the check above but before
+                    // this lock: its cache update may already be in
+                    // the entry, and inserting the stale snapshot
+                    // would undo it. Drop the cache and reload.
+                    *guard = None;
+                    None
+                } else {
+                    Some(match guard.as_ref() {
+                        Some(entry) if entry.fresh(self.cache_ttl) => {
+                            Ok(entry.values.clone())
+                        }
+                        _ => {
+                            *guard = Some(CacheEntry::new(loaded.clone()));
+                            Ok(loaded)
+                        }
+                    })
                 }
-                _ => {
-                    *guard = Some(CacheEntry::new(loaded.clone()));
-                    return Ok(loaded);
-                }
+            };
+            match cached {
+                Some(result) => return result,
+                None => return SettingsStore::all(&self.store).await,
             }
         }
-        self.store.all().await
+        SettingsStore::all(&self.store).await
     }
 
     /// Every setting under `prefix` (same matching rules as
@@ -482,6 +622,18 @@ impl Settings {
     pub fn clear_cache(&self) {
         self.cache_generation.fetch_add(1, Ordering::AcqRel);
         *self.cache.write().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    /// One cached value: `Some(value)` when the cache is populated
+    /// and fresh (the inner `None` means the key is not set), `None`
+    /// when there is no usable cache.
+    fn cached_value(&self, key: &str) -> Option<Option<Value>> {
+        let guard = self.cache.read().unwrap_or_else(|e| e.into_inner());
+        let entry = guard.as_ref()?;
+        if !entry.fresh(self.cache_ttl) {
+            return None;
+        }
+        Some(entry.values.get(key).cloned())
     }
 
     /// The cached values when the cache is populated and its TTL has
@@ -506,7 +658,7 @@ impl Settings {
 
     /// Fail when `key` is locked.
     async fn require_unlocked(&self, key: &str) -> laravel::Result<()> {
-        if self.store.is_locked(key).await? {
+        if SettingsStore::is_locked(&self.store, key).await? {
             return Err(SettingsError::Locked(key.to_owned()).into());
         }
         Ok(())
@@ -519,24 +671,26 @@ impl Settings {
     /// lock: a write already in flight when you lock can still land.
     pub async fn lock(&self, key: &str) -> laravel::Result<bool> {
         validate_key(key)?;
-        self.store.lock(key).await
+        SettingsStore::lock(&self.store, key).await
     }
 
     /// Unlock `key`. Returns whether the key exists.
     pub async fn unlock(&self, key: &str) -> laravel::Result<bool> {
         validate_key(key)?;
-        self.store.unlock(key).await
+        SettingsStore::unlock(&self.store, key).await
     }
 
     /// Whether `key` is locked.
     pub async fn is_locked(&self, key: &str) -> laravel::Result<bool> {
         validate_key(key)?;
-        self.store.is_locked(key).await
+        SettingsStore::is_locked(&self.store, key).await
     }
 
     /// Every locked key.
     pub async fn locked_keys(&self) -> laravel::Result<Vec<String>> {
-        self.store.locked_keys().await
+        let mut keys = SettingsStore::locked_keys(&self.store).await?;
+        keys.sort();
+        Ok(keys)
     }
 
     /// Load a settings group: the struct's `Default` values, overlaid
@@ -549,9 +703,10 @@ impl Settings {
     /// A field stored encrypted can't load: keep secrets on
     /// `set_encrypted` / `get_encrypted`, not in groups.
     pub async fn load_group<G: SettingsGroup>(&self) -> laravel::Result<G> {
+        crate::migrator::validate_group(G::group())?;
         let from_cache = self.cache_is_fresh();
         let stored = self.all_with_prefix(G::group()).await?;
-        let object = crate::groups::group_object::<G>(&stored);
+        let object = crate::groups::group_object::<G>(&stored).map_err(laravel::Error::msg)?;
         let group: G = serde_json::from_value(object).map_err(|_| {
             laravel::Error::msg(format!(
                 "settings group `{}` can't be loaded: a stored value has the wrong type for its field",
@@ -573,6 +728,7 @@ impl Settings {
     /// spatie `save()` behavior for locked properties); the rest are
     /// saved.
     pub async fn save_group<G: SettingsGroup>(&self, group: &G) -> laravel::Result<()> {
+        crate::migrator::validate_group(G::group())?;
         let object = serde_json::to_value(group).map_err(|_| {
             laravel::Error::msg(format!(
                 "settings group `{}` can't be stored as JSON",
@@ -585,14 +741,25 @@ impl Settings {
                 G::group()
             ))
         })?;
-        let locked: std::collections::HashSet<String> =
-            self.store.locked_keys().await?.into_iter().collect();
+        let locked: std::collections::HashSet<String> = SettingsStore::locked_keys(&self.store)
+            .await?
+            .into_iter()
+            .collect();
+        // Validate every field key and value before writing any, so
+        // a renamed field that is not a valid key cannot leave a
+        // half-saved group behind.
+        let mut prepared: Vec<(String, Value)> = Vec::new();
         for (field, value) in object {
             let key = format!("{}.{}", G::group(), field);
             if locked.contains(&key) {
                 continue;
             }
-            self.store_raw(&key, value.clone()).await?;
+            validate_key(&key)?;
+            check_value_size(&key, value)?;
+            prepared.push((key, value.clone()));
+        }
+        for (key, value) in prepared {
+            self.store_raw(&key, value).await?;
         }
         Ok(())
     }
@@ -600,6 +767,7 @@ impl Settings {
     /// Delete every key in a settings group. Fails before deleting
     /// anything when a key in the group is locked.
     pub async fn forget_group<G: SettingsGroup>(&self) -> laravel::Result<usize> {
+        crate::migrator::validate_group(G::group())?;
         self.forget_with_prefix(G::group()).await
     }
 
@@ -608,6 +776,38 @@ impl Settings {
     /// `in_group`).
     pub fn migrator(&self) -> SettingsMigrator<'_> {
         SettingsMigrator::new(self)
+    }
+}
+
+/// Refuse a value over [`MAX_VALUE_BYTES`] as JSON.
+pub(crate) fn check_value_size(key: &str, value: &Value) -> laravel::Result<()> {
+    // Count serialized bytes with a writer that stops at the limit,
+    // so checking a huge value does not copy it first.
+    struct CountingWriter(usize);
+    impl std::io::Write for CountingWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(buf.len());
+            if self.0 > MAX_VALUE_BYTES {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "setting value over the size limit",
+                ));
+            }
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut writer = CountingWriter(0);
+    match serde_json::to_writer(&mut writer, value) {
+        Ok(()) => Ok(()),
+        Err(_) if writer.0 > MAX_VALUE_BYTES => Err(laravel::Error::msg(format!(
+            "setting `{key}` is over the {MAX_VALUE_BYTES} byte JSON limit"
+        ))),
+        Err(_) => Err(laravel::Error::msg(format!(
+            "setting `{key}` can't be stored as JSON"
+        ))),
     }
 }
 
@@ -636,7 +836,11 @@ fn key_matches_prefix(key: &str, prefix: &str) -> bool {
 /// assert!(validate_key("site name").is_err());
 /// ```
 pub fn validate_key(key: &str) -> Result<(), SettingsError> {
+    // 255 bytes fits the key column on every driver (MySQL's
+    // varchar(255) included); a longer key would fail or truncate
+    // there while working on SQLite.
     let valid = !key.is_empty()
+        && key.len() <= 255
         && key.split('.').all(|segment| {
             !segment.is_empty()
                 && segment
@@ -646,21 +850,24 @@ pub fn validate_key(key: &str) -> Result<(), SettingsError> {
     if valid {
         Ok(())
     } else {
-        Err(SettingsError::InvalidKey(key.to_owned()))
+        Err(SettingsError::InvalidKey(key.chars().take(64).collect()))
     }
 }
 
 /// Prefix rules match [`validate_key`], but a trailing `.` is allowed (`mail.`).
 fn validate_prefix(prefix: &str) -> Result<(), SettingsError> {
     if prefix.is_empty() {
-        return Err(SettingsError::InvalidPrefix(prefix.to_owned()));
+        return Err(SettingsError::InvalidPrefix(
+            prefix.chars().take(64).collect(),
+        ));
     }
     let probe = if prefix.ends_with('.') {
         format!("{prefix}x")
     } else {
         prefix.to_owned()
     };
-    validate_key(&probe).map_err(|_| SettingsError::InvalidPrefix(prefix.to_owned()))
+    validate_key(&probe)
+        .map_err(|_| SettingsError::InvalidPrefix(prefix.chars().take(64).collect()))
 }
 
 // `SettingsError` converts to `laravel::Error` via the framework's blanket
@@ -853,7 +1060,8 @@ mod tests {
             .await
             .expect_err("locked key must stop set_many");
         assert!(err.to_string().contains("locked"));
-        assert_eq!(settings.get::<i64>("a").await.unwrap(), Some(10));
+        // Locks are checked before writing anything.
+        assert_eq!(settings.get::<i64>("a").await.unwrap(), Some(1));
         assert_eq!(settings.get::<i64>("b").await.unwrap(), Some(2));
     }
 
@@ -871,10 +1079,9 @@ mod tests {
             assert!(settings.get::<i64>(key).await.is_err());
             assert!(settings.lock(key).await.is_err());
         }
-        // A very long but valid key stores fine.
+        // A key over the 255-byte cap is refused, not truncated.
         let long = "a".repeat(10_000);
-        settings.set(&long, 1).await.unwrap();
-        assert_eq!(settings.get::<i64>(&long).await.unwrap(), Some(1));
+        assert!(settings.set(&long, 1).await.is_err());
         // Non-finite floats store as JSON null: that is serde_json's
         // behavior, not an error, so a NaN round-trips as null.
         settings.set("f", f64::NAN).await.unwrap();
@@ -926,5 +1133,56 @@ mod tests {
         // A plain read sees the marker object, not a string.
         assert!(settings.get::<String>("auth.token").await.is_err());
         assert!(settings.get_raw("auth.token").await.unwrap().is_some());
+    }
+
+    #[test]
+    fn keys_are_capped_at_255_bytes() {
+        assert!(validate_key(&"a".repeat(255)).is_ok());
+        assert!(validate_key(&"a".repeat(256)).is_err());
+    }
+
+    #[tokio::test]
+    async fn oversized_values_are_refused() {
+        let settings = Settings::in_memory();
+        let big = "x".repeat(MAX_VALUE_BYTES + 1);
+        assert!(settings.set("site.blob", big).await.is_err());
+        assert!(!settings.has("site.blob").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn set_many_validates_before_writing_anything() {
+        let settings = Settings::in_memory();
+        let result = settings
+            .set_many([("site.name", "Acme"), ("bad key", "nope")])
+            .await;
+        assert!(result.is_err());
+        assert!(!settings.has("site.name").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn custom_store_plugs_in_through_from_store() {
+        let settings = Settings::from_store(MemoryStore::new());
+        settings.set("site.name", "Acme").await.unwrap();
+        assert_eq!(
+            settings.get::<String>("site.name").await.unwrap(),
+            Some("Acme".to_string())
+        );
+        assert!(settings.lock("site.name").await.unwrap());
+        // Unlocking an existing, unlocked key still reports existence.
+        assert!(settings.unlock("site.name").await.unwrap());
+        assert!(settings.unlock("site.name").await.unwrap());
+        assert!(!settings.unlock("missing.key").await.unwrap());
+    }
+
+    #[test]
+    #[should_panic(expected = "SETTINGS_DRIVER")]
+    fn unknown_driver_fails_at_boot() {
+        let _ = Settings::new(SettingsConfig {
+            table: "settings".to_string(),
+            cache: true,
+            cache_ttl: 0,
+            driver: "bogus".to_string(),
+            ..Default::default()
+        });
     }
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 — 2026-12-15
+
+- Phase A quality sweep. New concept types `Rule`/`RuleKind`, `AgentGroup`, `Decision` (via `check`), and shared `RobotsDirectives`; `crawl_delay_seconds`, `agents`/`groups`/`group_for`, `host` (Yandex `Host:`), builder `try_*` methods returning `BuildError`, `build_document`, strict `try_read_from_url`/`try_read_from_file`, `Robots::timeout`, `allow_local_files`, and agent-specific meta/header checks in `Robots`.
+- Hostile fixes: builder rejects `#`/control/whitespace injection, non-token agents, non-URL sitemaps, and negative crawl delays; meta and header directives tokenize exactly (`none` expands, `noindexfoo` does not block, lookalike `X-Robots-Tag-Extra` ignored, parameterized directives no longer swallow `noindex`, repeated headers merge most-restrictive, agent keys case-insensitive); dot-segment and backslash URL forms cannot bypass a rule; `why_disallows` reports wildcard patterns and honours global/partial settings; parsing is linear on hostile documents; `Robots` refuses local file paths by default; `DOCUMENTATION.md` now ships in the crate.
+- Deprecated: `RobotsTxt::create`, `RobotsMeta::create`, `RobotsHeaders::create`, `Robots::create`, `RobotsTxtError` (use `parse`/`new`/`Error`).
+- Follow-up hardening in the same sweep: BOM handling, percent-encoded unreserved spellings (`/%61dmin`) match plain rules, near-linear glob matching, meta tags inside `<script>`/`<title>` ignored, HTML entities in meta attributes decoded, repeated meta tags merge most-restrictive-wins (a later `index` no longer cancels `noindex`), standard meta names are not agents, and a directive-shaped `X-Robots-Tag` head is global, not an agent.
+
 ## [0.1.5] - 2026-12-09
 
 - Docs only: README.md and DOCUMENTATION.md links to DOCUMENTATION.md and LICENSE now use absolute GitHub URLs, so they work from crates.io. No code changes.

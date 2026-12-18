@@ -13,7 +13,7 @@ use std::future::Future;
 use laravel::db;
 use serde_json::Value;
 
-use crate::settings::validate_key;
+use crate::settings::{check_value_size, validate_key, MAX_VALUE_BYTES};
 
 /// One row of the settings table.
 #[derive(Debug, db::FromRow)]
@@ -36,10 +36,10 @@ struct KeyRow {
 
 /// The storage a [`Settings`](crate::Settings) service reads and writes.
 ///
-/// Every method is async because the database store is. The service
-/// holds one of the built-in stores ([`DatabaseStore`] or
-/// [`MemoryStore`]) directly; the trait is the seam between them, not
-/// a plug-in point for outside stores.
+/// Every method is async because the database store is. Implement
+/// it to plug in your own storage through
+/// [`Settings::from_store`](crate::Settings::from_store); the service
+/// adds key validation, lock checks, caching, and events on top.
 pub trait SettingsStore: Send + Sync {
     /// All settings, as key → JSON value.
     fn all(&self) -> impl Future<Output = laravel::Result<HashMap<String, Value>>> + Send;
@@ -86,12 +86,14 @@ impl DatabaseStore {
     /// `SETTINGS_TABLE` cannot inject into the query builder.
     pub fn new(table: impl Into<String>) -> Self {
         let table = table.into();
-        let safe = if is_safe_table_name(&table) {
-            table
-        } else {
-            "settings".to_owned()
-        };
-        Self { table: safe }
+        // Fail loudly at boot: silently falling back to the default
+        // table would read and write a different table than the one
+        // configured.
+        assert!(
+            is_safe_table_name(&table),
+            "settings table name {table:?} must be a plain SQL identifier ([A-Za-z_][A-Za-z0-9_]*, at most 64 chars)"
+        );
+        Self { table }
     }
 
     fn table(&self) -> db::Builder {
@@ -110,6 +112,7 @@ impl SettingsStore for DatabaseStore {
                     row.key, self.table
                 ))
             })?;
+            check_stored_size(&row.key, &self.table, &row.value)?;
             let value: Value = serde_json::from_str(&row.value).map_err(|_| {
                 laravel::Error::msg(format!(
                     "setting `{}` in `{}` has invalid JSON",
@@ -122,6 +125,7 @@ impl SettingsStore for DatabaseStore {
     }
 
     async fn get(&self, key: &str) -> laravel::Result<Option<Value>> {
+        validate_key(key)?;
         let row = self
             .table()
             .filter(db::col("key").eq(key))
@@ -136,6 +140,7 @@ impl SettingsStore for DatabaseStore {
                         row.key, self.table
                     ))
                 })?;
+                check_stored_size(&row.key, &self.table, &row.value)?;
                 let value: Value = serde_json::from_str(&row.value).map_err(|_| {
                     laravel::Error::msg(format!(
                         "setting `{}` in `{}` has invalid JSON",
@@ -148,8 +153,15 @@ impl SettingsStore for DatabaseStore {
     }
 
     async fn set(&self, key: &str, value: &Value) -> laravel::Result<()> {
+        validate_key(key)?;
         let json = serde_json::to_string(value)
             .map_err(|_| laravel::Error::msg(format!("setting `{key}` can't be stored as JSON")))?;
+        if json.len() > MAX_VALUE_BYTES {
+            return Err(laravel::Error::msg(format!(
+                "setting `{key}` is {} bytes as JSON, over the {MAX_VALUE_BYTES} byte limit",
+                json.len()
+            )));
+        }
         self.table()
             .update_or_insert(db::values! { key: key }, db::values! { value: json })
             .await?;
@@ -157,11 +169,13 @@ impl SettingsStore for DatabaseStore {
     }
 
     async fn forget(&self, key: &str) -> laravel::Result<bool> {
+        validate_key(key)?;
         let deleted = self.table().filter(db::col("key").eq(key)).delete().await?;
         Ok(deleted > 0)
     }
 
     async fn is_locked(&self, key: &str) -> laravel::Result<bool> {
+        validate_key(key)?;
         let row = self
             .table()
             .filter(db::col("key").eq(key))
@@ -180,21 +194,30 @@ impl SettingsStore for DatabaseStore {
     }
 
     async fn lock(&self, key: &str) -> laravel::Result<bool> {
-        let updated = self
-            .table()
+        validate_key(key)?;
+        // Existence is checked separately: an update that changes
+        // nothing (already locked) reports zero affected rows on
+        // some drivers, but the key still exists.
+        if self.get(key).await?.is_none() {
+            return Ok(false);
+        }
+        self.table()
             .filter(db::col("key").eq(key))
             .update(db::values! { locked: true })
             .await?;
-        Ok(updated > 0)
+        Ok(true)
     }
 
     async fn unlock(&self, key: &str) -> laravel::Result<bool> {
-        let updated = self
-            .table()
+        validate_key(key)?;
+        if self.get(key).await?.is_none() {
+            return Ok(false);
+        }
+        self.table()
             .filter(db::col("key").eq(key))
             .update(db::values! { locked: false })
             .await?;
-        Ok(updated > 0)
+        Ok(true)
     }
 }
 
@@ -241,6 +264,7 @@ impl SettingsStore for MemoryStore {
     }
 
     async fn get(&self, key: &str) -> laravel::Result<Option<Value>> {
+        validate_key(key)?;
         Ok(self
             .values
             .read()
@@ -250,6 +274,8 @@ impl SettingsStore for MemoryStore {
     }
 
     async fn set(&self, key: &str, value: &Value) -> laravel::Result<()> {
+        validate_key(key)?;
+        check_value_size(key, value)?;
         self.values
             .write()
             .unwrap_or_else(|e| e.into_inner())
@@ -258,6 +284,7 @@ impl SettingsStore for MemoryStore {
     }
 
     async fn forget(&self, key: &str) -> laravel::Result<bool> {
+        validate_key(key)?;
         self.locked
             .write()
             .unwrap_or_else(|e| e.into_inner())
@@ -271,6 +298,7 @@ impl SettingsStore for MemoryStore {
     }
 
     async fn is_locked(&self, key: &str) -> laravel::Result<bool> {
+        validate_key(key)?;
         Ok(self
             .locked
             .read()
@@ -289,6 +317,7 @@ impl SettingsStore for MemoryStore {
     }
 
     async fn lock(&self, key: &str) -> laravel::Result<bool> {
+        validate_key(key)?;
         if !self
             .values
             .read()
@@ -305,6 +334,7 @@ impl SettingsStore for MemoryStore {
     }
 
     async fn unlock(&self, key: &str) -> laravel::Result<bool> {
+        validate_key(key)?;
         if !self
             .values
             .read()
@@ -313,11 +343,12 @@ impl SettingsStore for MemoryStore {
         {
             return Ok(false);
         }
-        Ok(self
-            .locked
+        self.locked
             .write()
             .unwrap_or_else(|e| e.into_inner())
-            .remove(key))
+            .remove(key);
+        // The key exists (checked above), locked or not.
+        Ok(true)
     }
 }
 
@@ -338,7 +369,20 @@ mod store_security_tests {
     }
 }
 
-fn is_safe_table_name(table: &str) -> bool {
+/// A stored row far over the write cap was not written through this
+/// crate; refuse it instead of caching an unbounded value. The
+/// allowance covers an encrypted marker around a max-size value.
+fn check_stored_size(key: &str, table: &str, stored: &str) -> laravel::Result<()> {
+    if stored.len() > MAX_VALUE_BYTES * 2 {
+        return Err(laravel::Error::msg(format!(
+            "setting `{key}` in `{table}` is {} bytes, over the stored-value limit",
+            stored.len()
+        )));
+    }
+    Ok(())
+}
+
+pub(crate) fn is_safe_table_name(table: &str) -> bool {
     let mut chars = table.chars();
     match chars.next() {
         Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
@@ -359,12 +403,183 @@ mod table_name_tests {
         assert!(!is_safe_table_name("settings;drop"));
         assert!(!is_safe_table_name("settings-table"));
         assert!(!is_safe_table_name("1settings"));
-        let store = DatabaseStore::new("settings;drop table users");
-        // Falls back to the default rather than embedding the payload.
-        assert_eq!(store.table, "settings");
         assert_eq!(
             DatabaseStore::new("custom_settings").table,
             "custom_settings"
         );
+    }
+
+    #[test]
+    #[should_panic(expected = "plain SQL identifier")]
+    fn unsafe_table_name_fails_loudly_instead_of_falling_back() {
+        let _ = DatabaseStore::new("settings;drop table users");
+    }
+}
+
+/// The Redis store: values in one hash, locks in one set, on a named
+/// framework Redis connection. Needs the crate's `redis` feature and
+/// an application context (the connection comes from the app).
+///
+/// Keys are `{prefix}:values` and `{prefix}:locked`; the braces are
+/// a cluster hash tag, so both keys land in one slot.
+#[cfg(feature = "redis")]
+#[derive(Debug, Clone)]
+pub struct RedisStore {
+    connection: String,
+    prefix: String,
+}
+
+#[cfg(feature = "redis")]
+impl RedisStore {
+    /// A store on the named connection under `prefix`.
+    ///
+    /// Panics on an invalid prefix: it becomes part of every Redis
+    /// key, so it is restricted to letters, digits, `_`, `-`, and
+    /// `:` (at most 128 chars).
+    pub fn new(connection: impl Into<String>, prefix: impl Into<String>) -> Self {
+        let prefix = prefix.into();
+        assert!(
+            is_safe_redis_prefix(&prefix),
+            "settings redis prefix {prefix:?} must be letters, digits, `_`, `-`, or `:` (at most 128 chars)"
+        );
+        Self {
+            connection: connection.into(),
+            prefix,
+        }
+    }
+
+    fn values_key(&self) -> String {
+        format!("{{{}}}:values", self.prefix)
+    }
+
+    fn locked_key(&self) -> String {
+        format!("{{{}}}:locked", self.prefix)
+    }
+
+    fn connect(&self) -> laravel::Result<laravel::redis::Connection> {
+        if laravel::context::Context::current().is_none() {
+            return Err(laravel::Error::msg(
+                "the redis settings store needs an application context \
+                 (a request, a command, or app.scope)",
+            ));
+        }
+        laravel::redis::connection(&self.connection)
+    }
+}
+
+#[cfg(feature = "redis")]
+pub(crate) fn is_safe_redis_prefix(prefix: &str) -> bool {
+    !prefix.is_empty()
+        && prefix.len() <= 128
+        && prefix
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ':'))
+}
+
+#[cfg(feature = "redis")]
+impl SettingsStore for RedisStore {
+    async fn all(&self) -> laravel::Result<HashMap<String, Value>> {
+        use laravel::redis::Commands;
+        let mut conn = self.connect()?;
+        let rows: HashMap<String, String> = conn.hgetall(self.values_key()).await?;
+        let mut out = HashMap::with_capacity(rows.len());
+        for (key, stored) in rows {
+            validate_key(&key).map_err(|error| {
+                laravel::Error::msg(format!(
+                    "a setting field in redis hash `{}` has an invalid key: {error}",
+                    self.values_key()
+                ))
+            })?;
+            check_stored_size(&key, &self.values_key(), &stored)?;
+            let value: Value = serde_json::from_str(&stored).map_err(|_| {
+                laravel::Error::msg(format!(
+                    "setting `{key}` in redis hash `{}` has invalid JSON",
+                    self.values_key()
+                ))
+            })?;
+            out.insert(key, value);
+        }
+        Ok(out)
+    }
+
+    async fn get(&self, key: &str) -> laravel::Result<Option<Value>> {
+        validate_key(key)?;
+        use laravel::redis::Commands;
+        let mut conn = self.connect()?;
+        let stored: Option<String> = conn.hget(self.values_key(), key).await?;
+        match stored {
+            None => Ok(None),
+            Some(stored) => {
+                check_stored_size(key, &self.values_key(), &stored)?;
+                let value: Value = serde_json::from_str(&stored).map_err(|_| {
+                    laravel::Error::msg(format!(
+                        "setting `{key}` in redis hash `{}` has invalid JSON",
+                        self.values_key()
+                    ))
+                })?;
+                Ok(Some(value))
+            }
+        }
+    }
+
+    async fn set(&self, key: &str, value: &Value) -> laravel::Result<()> {
+        use laravel::redis::Commands;
+        validate_key(key)?;
+        let json = serde_json::to_string(value)
+            .map_err(|_| laravel::Error::msg(format!("setting `{key}` can't be stored as JSON")))?;
+        if json.len() > MAX_VALUE_BYTES {
+            return Err(laravel::Error::msg(format!(
+                "setting `{key}` is {} bytes as JSON, over the {MAX_VALUE_BYTES} byte limit",
+                json.len()
+            )));
+        }
+        let mut conn = self.connect()?;
+        conn.hset(self.values_key(), key, json).await?;
+        Ok(())
+    }
+
+    async fn forget(&self, key: &str) -> laravel::Result<bool> {
+        validate_key(key)?;
+        use laravel::redis::Commands;
+        let mut conn = self.connect()?;
+        let deleted: usize = conn.hdel(self.values_key(), key).await?;
+        conn.srem(self.locked_key(), key).await?;
+        Ok(deleted > 0)
+    }
+
+    async fn is_locked(&self, key: &str) -> laravel::Result<bool> {
+        validate_key(key)?;
+        use laravel::redis::Commands;
+        let mut conn = self.connect()?;
+        Ok(conn.sismember(self.locked_key(), key).await?)
+    }
+
+    async fn locked_keys(&self) -> laravel::Result<Vec<String>> {
+        use laravel::redis::Commands;
+        let mut conn = self.connect()?;
+        let keys: std::collections::HashSet<String> = conn.smembers(self.locked_key()).await?;
+        Ok(keys.into_iter().collect())
+    }
+
+    async fn lock(&self, key: &str) -> laravel::Result<bool> {
+        validate_key(key)?;
+        use laravel::redis::Commands;
+        let mut conn = self.connect()?;
+        if !conn.hexists(self.values_key(), key).await? {
+            return Ok(false);
+        }
+        conn.sadd(self.locked_key(), key).await?;
+        Ok(true)
+    }
+
+    async fn unlock(&self, key: &str) -> laravel::Result<bool> {
+        validate_key(key)?;
+        use laravel::redis::Commands;
+        let mut conn = self.connect()?;
+        if !conn.hexists(self.values_key(), key).await? {
+            return Ok(false);
+        }
+        conn.srem(self.locked_key(), key).await?;
+        Ok(true)
     }
 }

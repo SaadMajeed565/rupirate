@@ -528,12 +528,14 @@ async fn settings_cache_ttl_expires(app: Application) {
         cache: true,
         cache_ttl: 1,
         driver: "database".into(),
+        ..Default::default()
     });
     let no_cache = Settings::new(SettingsConfig {
         table: "settings".into(),
         cache: false,
         cache_ttl: 0,
         driver: "database".into(),
+        ..Default::default()
     });
 
     // Prime the TTL instance's cache (only `all` loads the whole table).
@@ -565,6 +567,7 @@ async fn settings_cache_ttl_env_var_reaches_the_service(app: Application) {
         cache: false,
         cache_ttl: 0,
         driver: "database".into(),
+        ..Default::default()
     });
     settings.set("ttl.env", "v1").await.unwrap();
     assert_eq!(settings.all().await.unwrap().len(), 1);

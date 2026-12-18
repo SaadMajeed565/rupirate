@@ -1,313 +1,439 @@
-use std::collections::HashMap;
+//! Parsing the query string into the five parameter kinds.
+//!
+//! The parser is deliberately small and strict about shape: percent
+//! decoding, `filter[name]=value`, `filter[name][]=value`,
+//! `fields[table]=a,b`, and plain `sort` / `include` / `append`. Anything else
+//! with a reserved parameter name is malformed, and every other
+//! parameter (`page`, `per_page`, your own) is ignored, the way
+//! upstream leaves pagination parameters to the paginator.
 
-/// A comparison operator from `filter[field][op]=value`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FilterOp {
-    Eq,
-    Ne,
-    Gt,
-    Ge,
-    Lt,
-    Le,
-    Like,
-    In,
-    NotIn,
+use crate::error::{QueryBuilderError, QueryBuilderResult};
+
+/// The names of the five query parameters. Rename them when `filter`
+/// or `sort` already means something else in your API.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParameterNames {
+    /// The filter parameter, `filter` by default.
+    pub filter: String,
+    /// The sort parameter, `sort` by default.
+    pub sort: String,
+    /// The include parameter, `include` by default.
+    pub include: String,
+    /// The fields parameter, `fields` by default.
+    pub fields: String,
+    /// The append parameter, `append` by default.
+    pub append: String,
 }
 
-impl FilterOp {
-    fn parse(s: &str) -> Option<Self> {
-        Some(match s {
-            "eq" => Self::Eq,
-            "ne" | "!=" => Self::Ne,
-            "gt" => Self::Gt,
-            "ge" | "gte" => Self::Ge,
-            "lt" => Self::Lt,
-            "le" | "lte" => Self::Le,
-            "like" => Self::Like,
-            "in" => Self::In,
-            "not_in" | "notin" => Self::NotIn,
-            _ => return None,
-        })
-    }
-}
-
-/// One filter value from the query string.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FilterValue {
-    /// `filter[name]=taylor`
-    Single(String),
-    /// `filter[tags]=a,b`
-    List(Vec<String>),
-    /// `filter[price][gt]=5`
-    Op { op: FilterOp, value: String },
-}
-
-impl FilterValue {
-    /// The single value, for `Single` and `Op` variants.
-    pub fn as_str(&self) -> Option<&str> {
-        match self {
-            FilterValue::Single(v) | FilterValue::Op { value: v, .. } => Some(v),
-            FilterValue::List(_) => None,
-        }
-    }
-
-    /// Every value this filter carries.
-    pub fn values(&self) -> Vec<&str> {
-        match self {
-            FilterValue::Single(v) | FilterValue::Op { value: v, .. } => vec![v.as_str()],
-            FilterValue::List(values) => values.iter().map(String::as_str).collect(),
-        }
-    }
-
-    /// The operator, if this is an `Op` value.
-    pub fn op(&self) -> Option<FilterOp> {
-        match self {
-            FilterValue::Op { op, .. } => Some(*op),
-            _ => None,
+impl Default for ParameterNames {
+    fn default() -> Self {
+        Self {
+            filter: "filter".to_string(),
+            sort: "sort".to_string(),
+            include: "include".to_string(),
+            fields: "fields".to_string(),
+            append: "append".to_string(),
         }
     }
 }
 
-/// Sort direction from `sort=-id` (descending) or `sort=id` (ascending).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SortDir {
-    Asc,
-    Desc,
+/// The limits one request is held to. Every limit exists so a client
+/// cannot turn one request into an unbounded query: a huge `IN`
+/// list, a hundred eager loads, a query string that takes longer to
+/// parse than to answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// The most values one filter may carry.
+    pub max_filter_values: usize,
+    /// The most filters one request may carry.
+    pub max_filters: usize,
+    /// The most sorts one request may carry.
+    pub max_sorts: usize,
+    /// The most include paths one request may carry.
+    pub max_includes: usize,
+    /// The most appends one request may carry.
+    pub max_appends: usize,
+    /// The most sparse fields one request may carry, across every
+    /// fieldset.
+    pub max_fields: usize,
+    /// The most `key=value` pairs in the whole query string.
+    pub max_parameters: usize,
+    /// The longest query string, in bytes.
+    pub max_query_length: usize,
 }
 
-/// The parsed query string of an API request, Spatie Query Builder style:
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_filter_values: 100,
+            max_filters: 50,
+            max_sorts: 10,
+            max_includes: 20,
+            max_appends: 20,
+            max_fields: 100,
+            max_parameters: 100,
+            max_query_length: 16_384,
+        }
+    }
+}
+
+/// One request's parsed parameters, before any allow-list is applied.
 ///
-/// `filter[name]=taylor&filter[price][gt]=5&sort=-id,name&page[number]=2&page[size]=10&include=author&fields[posts]=title,body`
-#[derive(Clone, Debug, Default)]
+/// Filters keep every value they were sent with: `filter[name][]=a`
+/// and `filter[name][]=b` collect into two values, and a repeated
+/// `filter[name]=a&filter[name]=b` keeps the last, the way PHP array
+/// parameters behave upstream.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QueryParams {
-    /// `filter[field]` values, in order.
-    pub filters: HashMap<String, Vec<FilterValue>>,
-    /// `sort` fields in order (`-` prefix = descending).
-    pub sorts: Vec<(String, SortDir)>,
-    /// `include` relation names.
-    pub includes: Vec<String>,
-    /// `fields[type]` sparse fieldsets.
-    pub fields: HashMap<String, Vec<String>>,
-    /// `page[number]`, 1-based. Defaults to 1.
-    pub page_number: u32,
-    /// `page[size]`; `None` means "use the configured default".
-    pub page_size: Option<u32>,
+    filters: Vec<(String, Vec<String>)>,
+    sort: Option<String>,
+    include: Option<String>,
+    fields: Vec<(Option<String>, String)>,
+    append: Option<String>,
 }
 
 impl QueryParams {
-    /// Parse a raw query string (with or without a leading `?`).
-    pub fn from_query_str(query: &str) -> Self {
-        let mut params = Self {
-            page_number: 1,
-            ..Self::default()
-        };
+    /// Parse a query string, with or without its leading `?`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`MalformedQuery`](QueryBuilderError::MalformedQuery)
+    /// on bad percent encoding, a reserved parameter in the wrong
+    /// shape, or a repeated `sort` / `include`; and with
+    /// [`TooManyParameters`](QueryBuilderError::TooManyParameters)
+    /// past the pair and length limits.
+    pub fn parse(query: &str, names: &ParameterNames, limits: &Limits) -> QueryBuilderResult<Self> {
+        if query.len() > limits.max_query_length {
+            return Err(QueryBuilderError::TooManyParameters {
+                parameter: "query".to_string(),
+                count: query.len(),
+                max: limits.max_query_length,
+            });
+        }
         let query = query.strip_prefix('?').unwrap_or(query);
-        for pair in query.split('&') {
-            if pair.is_empty() {
-                continue;
-            }
+        let mut params = Self::default();
+        if query.is_empty() {
+            return Ok(params);
+        }
+        let pairs: Vec<&str> = query.split('&').filter(|pair| !pair.is_empty()).collect();
+        if pairs.len() > limits.max_parameters {
+            return Err(QueryBuilderError::TooManyParameters {
+                parameter: "query".to_string(),
+                count: pairs.len(),
+                max: limits.max_parameters,
+            });
+        }
+        for pair in pairs {
             let (raw_key, raw_value) = match pair.split_once('=') {
-                Some((k, v)) => (k, v),
+                Some((key, value)) => (key, value),
                 None => (pair, ""),
             };
-            let key = percent_decode(raw_key);
-            let value = percent_decode(raw_value);
-            params.apply(&key, &value);
+            let key = percent_decode(raw_key)?;
+            let value = percent_decode(raw_value)?;
+            params.push(&key, value, names)?;
         }
-        params
+        Ok(params)
     }
 
-    fn apply(&mut self, key: &str, value: &str) {
-        if let Some(inner) = key
-            .strip_prefix("filter[")
-            .and_then(|s| s.strip_suffix(']'))
+    fn push(&mut self, key: &str, value: String, names: &ParameterNames) -> QueryBuilderResult<()> {
+        if key == names.sort {
+            if self.sort.is_some() {
+                return Err(malformed(format!(
+                    "the `{}` parameter was sent more than once",
+                    names.sort
+                )));
+            }
+            self.sort = Some(value);
+            return Ok(());
+        }
+        if key == names.include {
+            if self.include.is_some() {
+                return Err(malformed(format!(
+                    "the `{}` parameter was sent more than once",
+                    names.include
+                )));
+            }
+            self.include = Some(value);
+            return Ok(());
+        }
+        if let Some(rest) = bracketed(key, &names.filter) {
+            let (name, array) = parse_filter_key(rest, &names.filter)?;
+            self.push_filter(name, value, array);
+            return Ok(());
+        }
+        if key == names.filter {
+            return Err(malformed(format!(
+                "the `{}` parameter needs a filter name, such as `{}[name]=value`",
+                names.filter, names.filter
+            )));
+        }
+        if key == names.append {
+            if self.append.is_some() {
+                return Err(malformed(format!(
+                    "the `{}` parameter was sent more than once",
+                    names.append
+                )));
+            }
+            self.append = Some(value);
+            return Ok(());
+        }
+        if key == names.fields {
+            self.fields.push((None, value));
+            return Ok(());
+        }
+        if let Some(rest) = bracketed(key, &names.fields) {
+            let table = parse_fields_key(rest, &names.fields)?;
+            self.fields.push((Some(table), value));
+            return Ok(());
+        }
+        // Any other parameter belongs to the endpoint or the
+        // paginator, not to this package.
+        Ok(())
+    }
+
+    fn push_filter(&mut self, name: String, value: String, array: bool) {
+        if let Some((_, values)) = self
+            .filters
+            .iter_mut()
+            .find(|(existing, _)| *existing == name)
         {
-            let (name, op) = match inner.split_once("][") {
-                Some((name, op)) => (name, FilterOp::parse(op)),
-                None => (inner, None),
-            };
-            let filter = match op {
-                Some(op) => FilterValue::Op {
-                    op,
-                    value: value.to_string(),
-                },
-                None if value.contains(',') => {
-                    FilterValue::List(value.split(',').map(str::to_string).collect())
-                }
-                None => FilterValue::Single(value.to_string()),
-            };
-            self.filters
-                .entry(name.to_string())
-                .or_default()
-                .push(filter);
-        } else if key == "sort" {
-            for part in value.split(',') {
-                let part = part.trim();
-                if part.is_empty() {
-                    continue;
-                }
-                let (name, dir) = match part.strip_prefix('-') {
-                    Some(name) => (name, SortDir::Desc),
-                    None => (part, SortDir::Asc),
-                };
-                if !name.is_empty() {
-                    self.sorts.push((name.to_string(), dir));
-                }
+            if array {
+                values.push(value);
+            } else {
+                *values = vec![value];
             }
-        } else if key == "include" {
-            self.includes = split_list(value);
-        } else if let Some(inner) = key
-            .strip_prefix("fields[")
-            .and_then(|s| s.strip_suffix(']'))
-        {
-            self.fields.insert(inner.to_string(), split_list(value));
-        } else if key == "page[number]" {
-            if let Ok(n) = value.parse::<u32>() {
-                self.page_number = n.max(1);
-            }
-        } else if key == "page[size]" {
-            if let Ok(n) = value.parse::<u32>() {
-                self.page_size = Some(n.max(1));
-            }
+        } else {
+            self.filters.push((name, vec![value]));
         }
     }
 
-    /// All values for a filter, or an empty list when absent.
-    pub fn filter_values(&self, name: &str) -> &[FilterValue] {
-        self.filters.get(name).map(Vec::as_slice).unwrap_or(&[])
+    /// The filters that were sent, in order, each with its values.
+    #[must_use]
+    pub fn filters(&self) -> &[(String, Vec<String>)] {
+        &self.filters
     }
 
-    /// The sort direction requested for a field, if any.
-    pub fn sort_for(&self, name: &str) -> Option<SortDir> {
-        self.sorts
-            .iter()
-            .find(|(n, _)| n == name)
-            .map(|(_, dir)| *dir)
+    /// The raw `sort` value, if sent.
+    #[must_use]
+    pub fn sort(&self) -> Option<&str> {
+        self.sort.as_deref()
     }
 
-    /// Whether `include` asked for a relation.
-    pub fn wants_include(&self, name: &str) -> bool {
-        self.includes.iter().any(|i| i == name)
+    /// The raw `include` value, if sent.
+    #[must_use]
+    pub fn include(&self) -> Option<&str> {
+        self.include.as_deref()
+    }
+
+    /// The sparse fieldsets that were sent: an optional table name
+    /// and the raw comma-separated field list.
+    #[must_use]
+    pub fn fields(&self) -> &[(Option<String>, String)] {
+        &self.fields
+    }
+
+    /// The raw `append` value, if sent.
+    #[must_use]
+    pub fn append(&self) -> Option<&str> {
+        self.append.as_deref()
+    }
+
+    /// Whether no parameter this package owns was sent.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.filters.is_empty()
+            && self.sort.is_none()
+            && self.include.is_none()
+            && self.fields.is_empty()
+            && self.append.is_none()
     }
 }
 
-fn split_list(value: &str) -> Vec<String> {
-    value
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .collect()
+fn malformed(reason: String) -> QueryBuilderError {
+    QueryBuilderError::MalformedQuery { reason }
 }
 
-/// Decode `%XX` escapes and `+` (space) in a query-string component.
-pub fn percent_decode(input: &str) -> String {
+/// `key` is `name[...]`; returns the bracketed rest.
+fn bracketed<'a>(key: &'a str, name: &str) -> Option<&'a str> {
+    key.strip_prefix(name)?.strip_prefix('[')
+}
+
+/// Parse `name]`, `name][]`, refusing anything deeper or emptier.
+fn parse_filter_key(rest: &str, parameter: &str) -> QueryBuilderResult<(String, bool)> {
+    let (name, tail) = rest
+        .split_once(']')
+        .ok_or_else(|| malformed(format!("the `{parameter}` parameter is missing a `]`")))?;
+    if name.is_empty() {
+        return Err(malformed(format!(
+            "the `{parameter}` parameter needs a filter name, such as `{parameter}[name]=value`"
+        )));
+    }
+    match tail {
+        "" => Ok((name.to_string(), false)),
+        "[]" => Ok((name.to_string(), true)),
+        _ => Err(malformed(format!(
+            "filter `{name}` is nested too deeply; send `{parameter}[{name}]=value`"
+        ))),
+    }
+}
+
+/// Parse `table]`, refusing nesting.
+fn parse_fields_key(rest: &str, parameter: &str) -> QueryBuilderResult<String> {
+    let (table, tail) = rest
+        .split_once(']')
+        .ok_or_else(|| malformed(format!("the `{parameter}` parameter is missing a `]`")))?;
+    if table.is_empty() || !tail.is_empty() {
+        return Err(malformed(format!(
+            "the `{parameter}` parameter takes a table name, such as `{parameter}[posts]=id,title`"
+        )));
+    }
+    Ok(table.to_string())
+}
+
+/// Percent-decode one key or value, with `+` as a space. Bad escapes
+/// and non-UTF-8 results are malformed, never lossy-decoded into a
+/// different filter name than the client sent.
+fn percent_decode(input: &str) -> QueryBuilderResult<String> {
     let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'%' if i + 2 < bytes.len() => {
-                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
-                if let Ok(byte) = u8::from_str_radix(hex, 16) {
-                    out.push(byte);
-                    i += 3;
-                    continue;
-                }
-                out.push(bytes[i]);
-                i += 1;
-            }
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
             b'+' => {
-                out.push(b' ');
-                i += 1;
+                decoded.push(b' ');
+                index += 1;
             }
-            b => {
-                out.push(b);
-                i += 1;
+            b'%' => {
+                let hex = bytes
+                    .get(index + 1..index + 3)
+                    .ok_or_else(|| malformed("incomplete percent encoding".to_string()))?;
+                let hex = std::str::from_utf8(hex)
+                    .map_err(|_| malformed("invalid percent encoding".to_string()))?;
+                let byte = u8::from_str_radix(hex, 16)
+                    .map_err(|_| malformed(format!("invalid percent encoding `%{hex}`")))?;
+                decoded.push(byte);
+                index += 3;
+            }
+            byte => {
+                decoded.push(byte);
+                index += 1;
             }
         }
     }
-    String::from_utf8_lossy(&out).into_owned()
+    if decoded.contains(&0) {
+        // A NUL byte has no business in a parameter name or value,
+        // and databases disagree about what to do with one.
+        return Err(malformed(
+            "the query string contains a NUL byte".to_string(),
+        ));
+    }
+    String::from_utf8(decoded)
+        .map_err(|_| malformed("the query string is not valid UTF-8".to_string()))
+}
+
+/// Split a comma-separated parameter value into trimmed, non-empty
+/// tokens. An empty token (`sort=name,,title`, a trailing comma) is
+/// malformed rather than silently dropped, because it usually means
+/// a client built the list wrong.
+pub(crate) fn split_list(value: &str, parameter: &str) -> QueryBuilderResult<Vec<String>> {
+    if value.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut tokens = Vec::new();
+    for token in value.split(',') {
+        let token = token.trim();
+        if token.is_empty() {
+            return Err(malformed(format!(
+                "the `{parameter}` parameter contains an empty entry"
+            )));
+        }
+        tokens.push(token.to_string());
+    }
+    Ok(tokens)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use proptest::prelude::*;
+    use super::{Limits, ParameterNames, QueryParams};
+    use crate::QueryBuilderError;
 
-    #[test]
-    fn parses_filters_sorts_and_pagination() {
-        let params = QueryParams::from_query_str(
-            "filter[name]=taylor&filter[price][gt]=5&sort=-id,name&page[number]=2&page[size]=10",
-        );
-        assert_eq!(
-            params.filter_values("name"),
-            &[FilterValue::Single("taylor".to_string())]
-        );
-        assert_eq!(
-            params.filter_values("price"),
-            &[FilterValue::Op {
-                op: FilterOp::Gt,
-                value: "5".to_string()
-            }]
-        );
-        assert_eq!(params.sort_for("id"), Some(SortDir::Desc));
-        assert_eq!(params.sort_for("name"), Some(SortDir::Asc));
-        assert_eq!(params.page_number, 2);
-        assert_eq!(params.page_size, Some(10));
+    fn parse(query: &str) -> Result<QueryParams, QueryBuilderError> {
+        QueryParams::parse(query, &ParameterNames::default(), &Limits::default())
     }
 
     #[test]
-    fn parses_includes_fields_and_comma_lists() {
-        let params = QueryParams::from_query_str(
-            "include=author,comments&fields[posts]=title,body&filter[tags]=rust,laravel",
-        );
-        assert_eq!(params.includes, vec!["author", "comments"]);
+    fn parses_every_parameter_kind() {
+        let params = parse(
+            "?filter[title]=hello+world&filter[tag][]=a&filter[tag][]=b\
+             &sort=-created_at&include=author&fields[posts]=id,title&page=2",
+        )
+        .unwrap();
         assert_eq!(
-            params.fields.get("posts").unwrap(),
-            &vec!["title".to_string(), "body".to_string()]
+            params.filters(),
+            &[
+                ("title".to_string(), vec!["hello world".to_string()]),
+                ("tag".to_string(), vec!["a".to_string(), "b".to_string()]),
+            ]
         );
+        assert_eq!(params.sort(), Some("-created_at"));
+        assert_eq!(params.include(), Some("author"));
         assert_eq!(
-            params.filter_values("tags"),
-            &[FilterValue::List(vec![
-                "rust".to_string(),
-                "laravel".to_string()
-            ])]
+            params.fields(),
+            &[(Some("posts".to_string()), "id,title".to_string())]
         );
     }
 
     #[test]
-    fn percent_decoding_works() {
-        let params = QueryParams::from_query_str("filter[name]=Taylor+Otwell&filter[q]=a%26b");
+    fn repeated_scalar_filter_keeps_the_last() {
+        let params = parse("filter[title]=first&filter[title]=second").unwrap();
         assert_eq!(
-            params.filter_values("name"),
-            &[FilterValue::Single("Taylor Otwell".to_string())]
-        );
-        assert_eq!(
-            params.filter_values("q"),
-            &[FilterValue::Single("a&b".to_string())]
+            params.filters(),
+            &[("title".to_string(), vec!["second".to_string()])]
         );
     }
 
     #[test]
-    fn empty_query_gives_defaults() {
-        let params = QueryParams::from_query_str("");
-        assert_eq!(params.page_number, 1);
-        assert_eq!(params.page_size, None);
-        assert!(params.filters.is_empty());
-        assert!(params.sorts.is_empty());
-    }
-
-    proptest! {
-        #[test]
-        fn fuzz_query_string_parse_never_panics(s in ".*") {
-            let params = QueryParams::from_query_str(&s);
-            // Page numbers/sizes stay in sane ranges after parsing.
-            prop_assert!(params.page_number >= 1);
-            if let Some(size) = params.page_size {
-                prop_assert!(size >= 1);
-            }
+    fn percent_decoding_is_strict() {
+        assert_eq!(
+            parse("filter[title]=a%20b%26c").unwrap().filters()[0].1,
+            vec!["a b&c".to_string()]
+        );
+        for query in [
+            "filter[title]=%zz",
+            "filter[title]=%2",
+            "filter[title]=%",
+            "filter[title]=%ff%fe",
+            "filter[title]=a%00b",
+        ] {
+            assert!(
+                matches!(parse(query), Err(QueryBuilderError::MalformedQuery { .. })),
+                "{query}"
+            );
         }
     }
 
+    #[test]
+    fn reserved_parameters_must_be_shaped_right() {
+        for query in [
+            "filter=title",
+            "filter[]=x",
+            "filter[title][nested]=x",
+            "filter[title=x",
+            "sort=a&sort=b",
+            "include=a&include=b",
+            "fields[]=id",
+            "fields[posts][id]=x",
+        ] {
+            assert!(
+                matches!(parse(query), Err(QueryBuilderError::MalformedQuery { .. })),
+                "{query}"
+            );
+        }
+    }
+
+    #[test]
+    fn unrelated_parameters_are_ignored() {
+        let params = parse("page=2&per_page=50&search=hello").unwrap();
+        assert!(params.is_empty());
+    }
 }

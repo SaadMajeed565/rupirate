@@ -56,12 +56,19 @@ pub trait SettingsGroup: Serialize + DeserializeOwned + Default {
 /// deterministically: the leaf wins for its own path.
 pub(crate) fn group_object<G: SettingsGroup>(
     stored: &std::collections::HashMap<String, serde_json::Value>,
-) -> serde_json::Value {
-    let mut object = serde_json::to_value(G::default())
-        .expect("a SettingsGroup default serializes to JSON")
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
+) -> Result<serde_json::Value, String> {
+    let default = serde_json::to_value(G::default()).map_err(|_| {
+        format!(
+            "settings group `{}` default can't be stored as JSON",
+            G::group()
+        )
+    })?;
+    let mut object = default.as_object().cloned().ok_or_else(|| {
+        format!(
+            "settings group `{}` didn't serialize to an object",
+            G::group()
+        )
+    })?;
     let prefix = format!("{}.", G::group());
     let mut keys: Vec<&String> = stored
         .keys()
@@ -76,7 +83,7 @@ pub(crate) fn group_object<G: SettingsGroup>(
         let value = stored[key].clone();
         set_path(&mut object, path, value);
     }
-    serde_json::Value::Object(object)
+    Ok(serde_json::Value::Object(object))
 }
 
 /// Insert `value` at dotted `path` inside `object`, creating nested
@@ -146,7 +153,7 @@ mod tests {
     }
 
     fn group_from(stored: HashMap<String, serde_json::Value>) -> General {
-        serde_json::from_value(group_object::<General>(&stored)).unwrap()
+        serde_json::from_value(group_object::<General>(&stored).unwrap()).unwrap()
     }
 
     #[test]

@@ -1,11 +1,7 @@
 # Changelog
 
-## 0.1.0 — 2026-12-02
+All notable changes to `rupirate-query-builder` will be documented in this file.
 
-- Initial release.
-- `QueryParams::from_query_str`: filters (exact, operator, comma lists),
-  sorts, includes, sparse fieldsets, pagination; percent-decoding.
-- `QueryBuilder<T>`: `AllowedFilter` (exact/partial/custom),
-  `AllowedSort` (by_key/custom), `get`/`paginate` with `Page<T>` JSON meta.
-- `QueryBuilderService`: `from_request` / `from_query_str` / `builder`
-  with configured page-size defaults.
+## 0.1.0 - 2026-12-15
+
+- First release. Port of `spatie/laravel-query-builder` for Laravel Rust: allow-listed `filter` / `sort` / `include` / `fields` / `append` query parameters applied on top of the framework's model query builder. Filters are exact, partial, begins/ends-with, fixed and dynamic operator, callback, and relation filters, with defaults and ignored values; sorts are fields, relation counts, and callbacks, with a default sort; includes are relations, counts, exists checks, callbacks, and nested paths allow-listed level by level; sparse fields and appends are validated and reported back for response shaping. Unlisted names are typed `400` errors naming what is allowed and never reach SQL, and every list a client sends is bounded by a configurable limit.

@@ -32,6 +32,8 @@
 - [Console commands](#console-commands)
 - [Stores](#stores)
   - [The database store](#the-database-store)
+  - [Your own store](#your-own-store)
+  - [The Redis store](#the-redis-store)
   - [The memory store](#the-memory-store)
 - [Configuration](#configuration)
 - [Limitations](#limitations)
@@ -82,7 +84,7 @@ impl SettingsGroup for GeneralSettings {
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["settings"] }
+rupirate = { version = "0.4", features = ["settings"] }
 ```
 
 ```bash
@@ -95,7 +97,7 @@ Examples use the facade paths (`rupirate::settings::`). If you installed the cra
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-settings = "0.2.1"
+rupirate-settings = "0.3.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -137,7 +139,7 @@ The call stores `"Acme"` under `general.site_name` and reads it back as a `Strin
 
 The API lives in `src/settings.rs`. Values are any serializable type: strings, numbers, booleans, lists, structs. They are stored as JSON and decoded back into the type you ask for.
 
-Keys are dotted paths such as `general.site_name` or `mail.from.address`. Each segment holds letters, digits, `_`, or `-`, with no empty segments. Anything else is rejected with an invalid key error.
+Keys are dotted paths such as `general.site_name` or `mail.from.address`. Each segment holds letters, digits, `_`, or `-`, with no empty segments, and a key is at most 255 bytes. Anything else is rejected with an invalid key error. A value is at most 1 MiB as JSON (`MAX_VALUE_BYTES`); settings are configuration, not blob storage.
 
 ### Reading values
 
@@ -162,7 +164,7 @@ settings.set_many([("a", 1), ("b", 2)]).await?;
 settings.set_raw("general.site_name", serde_json::json!("Acme")).await?;
 ```
 
-`set` creates the key when it does not exist yet, and overwrites it when it does. `set_many` writes each key on its own: it is not one database transaction, and a locked key stops the run with the earlier keys already stored. `set_raw` stores a pre-built JSON value instead of serializing one for you.
+`set` creates the key when it does not exist yet, and overwrites it when it does. `set_many` checks every key, value size, and lock before writing anything, so a bad or locked key does not leave a half-applied batch; the writes themselves are individual, not one database transaction. `set_raw` stores a pre-built JSON value instead of serializing one for you.
 
 > [!WARNING]
 > Non-finite floats store as JSON null. That is `serde_json` behavior: `set("f", f64::NAN)` stores `null`, and reading it back gives `null`, not `NaN`.
@@ -306,7 +308,7 @@ migrator.delete("general.old_flag").await?;
 | `add(key, value)` | Stores the value, failing when the key already exists. |
 | `add_encrypted(key, value)` | Stores the value encrypted, failing when the key already exists. |
 | `rename(from, to)` | Moves a setting, keeping its value. Fails when `from` is not set, when `to` already exists, or when `from` is locked. |
-| `update(key, closure)` | Rewrites the JSON value with a closure that sees the current value. Fails when the key is not set or is locked. |
+| `update(key, closure)` | Rewrites the JSON value with a closure that sees the current value. Fails when the key is not set, is locked, or is encrypted (use `update_encrypted`). |
 | `update_typed::<T>(key, closure)` | Rewrites a typed value with a closure that sees the current `T`. |
 | `update_encrypted::<T>(key, closure)` | Rewrites an encrypted value with a closure that sees the current `T`. |
 | `delete(key)` | Deletes the key. Returns whether anything was there. Fails on a locked key. |
@@ -327,7 +329,7 @@ group.update("local_timezone", |_| serde_json::json!("America/New_York")).await?
 group.delete("local_timezone").await?;
 ```
 
-`in_group` scopes the migrator to one group: every key is prefixed with `group.` before it runs. The group name is one segment of letters, digits, `_`, or `-`, with no dots.
+`in_group` scopes the migrator to one group: every key is prefixed with `group.` before it runs, and every migrator method has a group form. The group name is one segment of letters, digits, `_`, or `-`, with no dots.
 
 ### Encrypted migrations
 
@@ -416,7 +418,31 @@ The database store keeps one row per key in the configured table, with values as
 
 A row with an invalid key or invalid JSON fails the read that hits it, instead of silently skipping the row. A direct database edit that writes a bad row breaks reads until the row is fixed.
 
-The table name is restricted to a safe SQL identifier (`[A-Za-z_][A-Za-z0-9_]*`, at most 64 characters). An unsafe `SETTINGS_TABLE` falls back to `settings` instead of reaching the query. An unknown `driver` also falls back to `database`.
+The table name is restricted to a safe SQL identifier (`[A-Za-z_][A-Za-z0-9_]*`, at most 64 characters). An unsafe `SETTINGS_TABLE` fails at boot instead of reaching the query or silently using another table. An unknown `driver` fails at boot too: it is `database`, `memory`, or `redis` (with the feature), nothing else. The driver value is trimmed and lower-cased first, so `Database` works.
+
+### Your own store
+
+You plug in your own storage by implementing `SettingsStore` and passing it to `Settings::from_store`. The service adds validation, locking checks, caching, encryption, groups, and events on top of your store.
+
+```rust
+let settings = Settings::from_store(MyStore::new());
+```
+
+### The Redis store
+
+With the crate's `redis` feature enabled, `SETTINGS_DRIVER=redis` stores values in a Redis hash and locks in a Redis set, through a named framework Redis connection:
+
+```toml
+rupirate = { version = "0.4", features = ["settings_redis"] }
+```
+
+```console
+SETTINGS_DRIVER=redis
+SETTINGS_REDIS_CONNECTION=default
+SETTINGS_REDIS_PREFIX=settings
+```
+
+Values live in the hash `{settings}:values` and locks in the set `{settings}:locked`; the braces are a cluster hash tag, so both keys land in one slot. The store needs an application context, because the connection comes from the app. Without the feature, `SETTINGS_DRIVER=redis` fails at boot instead of silently using another store.
 
 ### The memory store
 
@@ -431,21 +457,22 @@ The config lives in `src/config.rs`. You override it in `src/config/` like any o
 | `table` | `SETTINGS_TABLE` | `settings` | The database table settings live in. |
 | `cache` | `SETTINGS_CACHE` | `true` | Cache all settings in memory after the first read. |
 | `cache_ttl` | `SETTINGS_CACHE_TTL` | `0` | How long the cache lives, in seconds. `0` never expires. |
-| `driver` | `SETTINGS_DRIVER` | `database` | Where settings live: `database` or `memory`. |
+| `driver` | `SETTINGS_DRIVER` | `database` | Where settings live: `database`, `memory`, or `redis` (with the `redis` feature). |
+| `redis_connection` | `SETTINGS_REDIS_CONNECTION` | `default` | Named Redis connection for the redis driver. |
+| `redis_prefix` | `SETTINGS_REDIS_PREFIX` | `settings` | Key prefix for the redis driver. |
 
 ## Limitations
 
 - The cache is process-local. A write on one app instance does not clear another instance's cache.
-- No Redis repository. The framework ships Redis behind a feature this crate does not enable, and there is no live Redis to verify a store against.
 - No auto-discovery of settings classes. Rust has no reflection, so you write each group struct by hand and register nothing.
 - No `make:setting` code generator. You write the struct and its `SettingsGroup` impl by hand.
 - Encrypted values cannot live in groups: loading a group with an encrypted field fails. Keep secrets on `set_encrypted` / `get_encrypted`.
 - The shipped migrations always create a table named `settings`. A custom `SETTINGS_TABLE` needs its own migration.
-- `rename` is two writes, not one transaction. `set_many` writes each key on its own.
+- `rename` is two writes, not one transaction. `set_many` checks locks and sizes first, then writes each key on its own.
 - A lock is a guard against accidental writes, not a concurrent lock.
 - Non-finite floats store as JSON null, because that is what `serde_json` does with them.
 - Database behavior is verified against SQLite only. The crate uses the framework query builder, so other databases should work, but they are not proven here.
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-settings/LICENSE).

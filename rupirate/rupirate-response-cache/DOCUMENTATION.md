@@ -36,7 +36,7 @@ The running example in this guide is your public pricing page at `https://exampl
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["response_cache"] }
+rupirate = { version = "0.4", features = ["response_cache"] }
 ```
 
 ```bash
@@ -49,7 +49,7 @@ Examples use the facade paths (`rupirate::response_cache::`). If you installed t
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-response-cache = "0.2.1"
+rupirate-response-cache = "0.3.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -128,6 +128,8 @@ Tracking parameters are stripped before the key is built, so a visitor who arriv
 
 The ignored list defaults to `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `gclid`, and `fbclid`. You change it with `RESPONSE_CACHE_IGNORED_QUERY_PARAMETERS` (comma separated). Set it empty to key on every parameter.
 
+Keys are normalized before use: the method is uppercased, scheme and host are lowercased, default ports are dropped, dot segments resolve, and query names and values are percent-decoded for comparison. Spelling variants of one page share one entry, and one `forget` reaches it.
+
 ## What is never cached
 
 `src/middleware.rs` and `src/response_cache.rs` refuse a request or a response in these cases. Each rule exists so one visitor's page is never served to another.
@@ -137,6 +139,8 @@ The ignored list defaults to `utm_source`, `utm_medium`, `utm_campaign`, `utm_te
 | Method is not GET or HEAD | The request passes through, nothing is stored. |
 | Status is not 200 | The response passes through, nothing is stored. |
 | `Authorization` or `Cookie` header is present | The request bypasses the cache entirely. |
+| `X-Api-Key`, `Api-Key`, `X-Auth-Token`, or `X-Access-Token` is present | The request bypasses the cache entirely. |
+| `Range` header is present | The request bypasses the cache; a slice is not the whole page. |
 | Request is AJAX (`X-Requested-With: XMLHttpRequest`) | The request bypasses the cache entirely. |
 | Request says `Cache-Control: no-cache` or `no-store`, or `Pragma: no-cache` | The request bypasses the cache entirely. |
 | Response sets a cookie | The response is never stored. |
@@ -145,8 +149,9 @@ The ignored list defaults to `utm_source`, `utm_medium`, `utm_campaign`, `utm_te
 | Response says `Cache-Control: max-age=0` | The response is never stored. |
 | Response says `Vary: *` | The response is never stored or served. |
 | Body is over `RESPONSE_CACHE_MAX_BODY_BYTES` | The response passes through whole, uncached. |
+| Response is content-encoded without `Vary: Accept-Encoding` | The response is never stored; it would be served to clients that cannot decode it. |
 
-A response's own `s-maxage` or `max-age` caps the configured TTL. A shared cache honours `s-maxage` first. Your pricing page with `Cache-Control: max-age=60` is stored for at most 60 seconds even though the configured TTL is a week.
+A response's own `s-maxage` or `max-age` caps the configured TTL. Field forms such as `private="Set-Cookie"` count as their directive, and an invalid delta such as `max-age=-1` refuses storage instead of falling back to the default week. Hop-by-hop and framing headers (`Connection`, `Transfer-Encoding`, `Content-Length`, and friends) are stripped before storage and again before serving, hits carry an `Age` header, and a conditional request whose `If-None-Match` matches the stored ETag gets a `304`. A shared cache honours `s-maxage` first. Without `max-age`, an `Expires` header caps the TTL too, and a past or unparseable `Expires` is never stored. Your pricing page with `Cache-Control: max-age=60` is stored for at most 60 seconds even though the configured TTL is a week.
 
 > [!WARNING]
 > In the `web` group, the cookie middleware runs before this middleware and drops cookie values that fail to decrypt, as if the browser had not sent them. A request that carries only an undecryptable cookie is treated as a guest request. Real browsers send encrypted cookies, which survive and bypass the cache as expected.
@@ -155,7 +160,7 @@ The direct `put` and `get` methods enforce the same rules. `put` refuses private
 
 ## Vary
 
-`src/response_cache.rs` records the `Vary` names of a stored response and the request values seen at store time. On a hit it compares the current request's values with the stored ones:
+`src/response_cache.rs` records the `Vary` names of a stored response and SHA-256 hashes of the request values seen at store time, never the values themselves: a `Vary: X-Api-Key` response must not persist the key. Entries stored before 0.3.0 hold plain values and miss once. On a hit it compares the current request's values with the stored ones:
 
 ```rust
 // The pricing page varies by language.
@@ -219,7 +224,7 @@ CACHE_BYPASS_HEADER_VALUE=yes
 curl -H "X-Cache-Bypass: yes" https://example.com/pricing
 ```
 
-The header only works when both the name and the value are set. A different value does not bypass. Use it to measure uncached performance or to force a fresh render while debugging.
+The header only works when both the name and the value are set, and the provider rejects a half-configured pair at boot. A different value does not bypass, and the comparison is constant-time. Use it to measure uncached performance or to force a fresh render while debugging.
 
 ### Excluded headers
 
@@ -350,6 +355,7 @@ async fn warm(cache: Inject<ResponseCache>) -> laravel::Result<()> {
 | `put_with_ttl(&key, &response, ttl)` | Stores with `ttl` as the default instead of the configured TTL. |
 | `forget(&key)` | Removes one entry. Returns `true` when something was removed. |
 | `forget_request(&request)` | Removes the entry for a request's URL. |
+| `forget_url(url)` | Removes the GET and HEAD entries for a URL. |
 | `flush()` | Clears every cached response. Dispatches the clearing events. |
 | `clear()` | The same as `flush`, upstream's name. |
 | `is_enabled()` / `enable()` / `disable()` | Reads or flips the runtime switch. Disabling stops serving and storing. |
@@ -389,7 +395,7 @@ You invalidate in three ways. Forget one page when its content changes, flush ev
 
 ```rust
 // One page changed: forget it, and the next visitor renders it fresh.
-cache.forget(&cache.key_for_url("GET", "https://example.com/pricing")).await?;
+cache.forget_url("https://example.com/pricing").await?;
 
 // A deploy changed every page: clear the whole response cache.
 cache.clear().await?;
@@ -402,6 +408,8 @@ RESPONSE_CACHE_DRIVER=response-cache
 ```
 
 The store must exist in your cache configuration. An unknown store name makes cache operations fail, and the middleware treats those failures as misses.
+
+A slow miss that started before a `forget` or `flush` in the same process cannot store its stale response over the invalidation: entries carry an expiry stamp, and a store whose response predates the invalidation is refused. The same race across processes cannot be closed without a shared generation counter, so a multi-process deployment can still see one stale store land after a forget.
 
 ## Configuration
 
@@ -432,6 +440,7 @@ The defaults for the TTL, the ignored parameters, and the excluded headers follo
 - Two variants of one URL overwrite each other in the single key slot. A page that varies by language, currency, or tenant stays correct, but the entry is re-stored whenever the variant changes.
 - All `200` responses are cached, not only text-based content as upstream's default profile does. A binary `200` is safe to share under the same key rules, so the crate caches it.
 - Concurrent misses each run the handler. There is no stampede protection around a cold entry.
+- Event URLs carry no query string, so signed-URL tokens never reach listeners or logs through an event.
 - Database proofs are SQLite only. Redis is never tested live.
 
 ## License

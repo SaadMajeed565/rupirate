@@ -55,3 +55,66 @@ pub struct ResponseCacheConfig {
     #[env("RESPONSE_CACHE_MINIMUM_REQUESTS", default = 1)]
     pub minimum_requests: u64,
 }
+
+impl ResponseCacheConfig {
+    /// Check the configuration makes sense. The provider runs this
+    /// at boot: a half-configured bypass header (name without
+    /// value, or the reverse) is silently inactive otherwise, which
+    /// reads as "the bypass does not work" in production.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.prefix.trim().is_empty()
+            || self
+                .prefix
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace())
+        {
+            return Err("response cache prefix must be non-empty without whitespace".to_string());
+        }
+        if self.ttl_secs == 0 {
+            return Err("response cache lifetime must be at least 1 second".to_string());
+        }
+        if self.max_body_bytes == 0 {
+            return Err("response cache max body bytes must be at least 1".to_string());
+        }
+        if self.minimum_requests == 0 {
+            return Err("response cache minimum requests must be at least 1".to_string());
+        }
+        if self
+            .store
+            .as_deref()
+            .is_some_and(|name| name.trim().is_empty())
+        {
+            return Err("response cache store name must not be empty".to_string());
+        }
+        for name in &self.excluded_request_headers {
+            if http::header::HeaderName::from_bytes(name.trim().as_bytes()).is_err() {
+                return Err(format!(
+                    "excluded request header {name:?} is not a valid header name"
+                ));
+            }
+        }
+        match (&self.bypass_header_name, &self.bypass_header_value) {
+            (Some(name), Some(value)) => {
+                if name.trim().is_empty() || value.trim().is_empty() {
+                    return Err(
+                        "cache bypass header name and value must both be non-empty".to_string()
+                    );
+                }
+                if http::header::HeaderName::from_bytes(name.trim().as_bytes()).is_err() {
+                    return Err("cache bypass header name is not a valid header name".to_string());
+                }
+                if value.chars().any(|c| c.is_control()) {
+                    return Err("cache bypass header value must not contain controls".to_string());
+                }
+            }
+            (None, None) => {}
+            _ => {
+                return Err(
+                    "CACHE_BYPASS_HEADER_NAME and CACHE_BYPASS_HEADER_VALUE must be set together"
+                        .to_string(),
+                );
+            }
+        }
+        Ok(())
+    }
+}

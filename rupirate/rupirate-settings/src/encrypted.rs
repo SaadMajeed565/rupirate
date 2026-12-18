@@ -30,7 +30,7 @@ use crate::settings::SettingsError;
 pub const ENCRYPTED_MARKER: &str = "__rupirate_encrypted";
 
 /// Wrap ciphertext in its marker object for storage.
-pub fn wrap(ciphertext: String) -> Value {
+pub(crate) fn wrap(ciphertext: String) -> Value {
     let mut map = Map::with_capacity(1);
     map.insert(ENCRYPTED_MARKER.to_owned(), Value::String(ciphertext));
     Value::Object(map)
@@ -38,7 +38,7 @@ pub fn wrap(ciphertext: String) -> Value {
 
 /// The ciphertext inside a stored value, or `None` when the value is
 /// not an encrypted marker.
-pub fn unwrap(value: &Value) -> Option<&str> {
+pub(crate) fn unwrap(value: &Value) -> Option<&str> {
     let map = value.as_object()?;
     if map.len() != 1 {
         return None;
@@ -47,7 +47,7 @@ pub fn unwrap(value: &Value) -> Option<&str> {
 }
 
 /// Whether `value` is an encrypted marker.
-pub fn is_encrypted_value(value: &Value) -> bool {
+pub(crate) fn is_encrypted_value(value: &Value) -> bool {
     unwrap(value).is_some()
 }
 
@@ -56,7 +56,7 @@ pub fn is_encrypted_value(value: &Value) -> bool {
 /// Returns [`SettingsError::EncryptionUnavailable`] outside the
 /// application (`crypt::encrypt_string` panics there, so this checks
 /// for a context first).
-pub fn encrypt_value(value: &Value) -> Result<Value, SettingsError> {
+pub(crate) fn encrypt_value(value: &Value) -> Result<Value, SettingsError> {
     if laravel::context::Context::current().is_none() {
         return Err(SettingsError::EncryptionUnavailable(
             "encryption needs an application context (a request, a command, or app.scope); \
@@ -81,7 +81,7 @@ pub fn encrypt_value(value: &Value) -> Result<Value, SettingsError> {
 /// marker, and with [`SettingsError::EncryptionUnavailable`] when there
 /// is no application context or the ciphertext can't be decrypted
 /// (tampered with, or encrypted with a key you no longer have).
-pub fn decrypt_value(key: &str, value: &Value) -> Result<Value, SettingsError> {
+pub(crate) fn decrypt_value(key: &str, value: &Value) -> Result<Value, SettingsError> {
     let ciphertext = unwrap(value).ok_or_else(|| SettingsError::NotEncrypted(key.to_owned()))?;
     if laravel::context::Context::current().is_none() {
         return Err(SettingsError::EncryptionUnavailable(

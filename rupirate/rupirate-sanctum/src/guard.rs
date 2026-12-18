@@ -2,6 +2,7 @@ use std::marker::PhantomData;
 
 use laravel::auth::{Authenticatable, RequestGuard};
 use laravel::context;
+use laravel::http::middleware::TokenMismatch;
 use laravel::http::{Method, Request};
 use laravel::model::Model;
 use serde::de::DeserializeOwned;
@@ -35,7 +36,9 @@ use crate::Sanctum;
 ///    same-origin` header, or a token matching the session's CSRF
 ///    token in the `X-CSRF-TOKEN` header (plain) or the
 ///    `X-XSRF-TOKEN` header (the encrypted XSRF-TOKEN cookie
-///    value). A failed CSRF check is a `419`.
+///    value). A failed CSRF check is a `403` with an
+///    `X-CSRF-Error: token-mismatch` header, exactly like the
+///    framework's own `PreventRequestForgery` middleware.
 /// 3. **Bearer token**: the request's `Authorization: Bearer
 ///    {id}|{secret}` token is looked up (or the token a
 ///    retrieval callback returns), its secret is checked against
@@ -122,7 +125,7 @@ where
 {
     type User = U;
 
-    async fn user(&self, request: &Request) -> laravel::Result<Option<U>> {
+    async fn user(&self, request: &mut Request) -> laravel::Result<Option<U>> {
         let sanctum = laravel::resolve::<Sanctum>().await?;
 
         // 1. A test acting as a user. The type must match this
@@ -260,8 +263,11 @@ fn is_state_changing(request: &Request) -> bool {
 /// passes. Otherwise the token must match the session's CSRF token,
 /// in constant time, from the `X-CSRF-TOKEN` header (the plain
 /// token) or the `X-XSRF-TOKEN` header (the encrypted XSRF-TOKEN
-/// cookie value, decrypted first). A missing or wrong token is a
-/// `419`. The `_token` form field is not read: the framework's
+/// cookie value, decrypted first). A missing or wrong token
+/// returns the framework's `TokenMismatch` error: a `403` whose
+/// response carries an `X-CSRF-Error: token-mismatch` header, so
+/// clients can tell it apart from an authorization `403`. The
+/// `_token` form field is not read: the framework's
 /// request input is not public to this crate, so form clients send
 /// the token in a header.
 fn verify_csrf(request: &Request) -> laravel::Result<()> {
@@ -276,16 +282,21 @@ fn verify_csrf(request: &Request) -> laravel::Result<()> {
         Err(_) => String::new(),
     };
     if session_token.is_empty() {
-        return Err(laravel::abort(419));
+        return Err(TokenMismatch.into());
     }
-    let mut presented: Option<String> = request.header("x-csrf-token").map(str::to_owned);
+    // An empty header counts as no token, like the framework's own
+    // check, so it does not block the X-XSRF-TOKEN fallback.
+    let mut presented: Option<String> = request
+        .header("x-csrf-token")
+        .filter(|token| !token.is_empty())
+        .map(str::to_owned);
     if presented.is_none() {
         if let Some(encrypted) = request.header("x-xsrf-token") {
             presented = decrypt_xsrf_token(encrypted, request);
         }
     }
     let Some(presented) = presented else {
-        return Err(laravel::abort(419));
+        return Err(TokenMismatch.into());
     };
     let matches = presented
         .as_bytes()
@@ -295,6 +306,6 @@ fn verify_csrf(request: &Request) -> laravel::Result<()> {
     if matches {
         Ok(())
     } else {
-        Err(laravel::abort(419))
+        Err(TokenMismatch.into())
     }
 }

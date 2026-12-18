@@ -166,6 +166,45 @@ async fn run(
     let request_headers = request.headers().clone();
     if let Ok(Some(cached)) = cache.get(&key).await {
         if cached.vary_matches(&request_headers) {
+            // Conditional request: answer 304 when the stored ETag
+            // still matches, instead of serving the whole page.
+            if let Some(etag) = cached.header("etag") {
+                if let Some(if_none_match) = request_headers
+                    .get("if-none-match")
+                    .and_then(|value| value.to_str().ok())
+                {
+                    let matches = if_none_match.split(',').any(|candidate| {
+                        let candidate = candidate.trim().trim_start_matches("W/");
+                        candidate == "*" || candidate == etag.trim().trim_start_matches("W/")
+                    });
+                    if matches {
+                        let mut builder = http::Response::builder()
+                            .status(http::StatusCode::NOT_MODIFIED)
+                            .header("etag", etag);
+                        // A 304 must carry the cache headers the 200
+                        // would have carried.
+                        for name in [
+                            "cache-control",
+                            "expires",
+                            "date",
+                            "vary",
+                            "content-location",
+                        ] {
+                            if let Some(value) = cached.header(name) {
+                                builder = builder.header(name, value);
+                            }
+                        }
+                        builder = builder.header("age", cached.age_secs().to_string());
+                        if cache.adds_cache_header() {
+                            builder = builder.header("x-cache", "HIT");
+                        }
+                        if let Ok(response) = builder.body(Body::empty()) {
+                            dispatch_hit(&key, &url, cached.age_secs()).await;
+                            return Ok(Response::from_http(response));
+                        }
+                    }
+                }
+            }
             let age = cached.age_secs();
             let mut served = cached.clone();
             cache.apply_replace(&mut served);
@@ -178,6 +217,12 @@ async fn run(
     }
 
     dispatch_missed(&key, &url).await;
+    // Stamp the entry at miss start, so a forget/flush during the
+    // handler refuses this store instead of being overwritten by it.
+    let miss_started_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     let response = next.run(request).await;
     let status = response.status().as_u16();
     let http_response = response.into_http();
@@ -214,13 +259,32 @@ async fn run(
                 .collect(),
             bytes.to_vec(),
         );
+        cached.cached_at = miss_started_at;
         // Judge the response on its RAW headers: a response that sets a
         // cookie is never stored, upstream's rule, even though the cookie
         // itself is stripped from the stored copy below.
-        if !cached.is_no_store() && !cached.is_private() && !cached.is_vary_star() {
-            cached
+        // A content-encoded body without `Vary: Accept-Encoding`
+        // would be served to clients that cannot decode it.
+        let encoded_without_vary = cached
+            .header("content-encoding")
+            .is_some_and(|value| !value.trim().eq_ignore_ascii_case("identity"))
+            && !cached
                 .headers
-                .retain(|(name, _)| !name.eq_ignore_ascii_case("set-cookie"));
+                .iter()
+                .filter(|(name, _)| name.eq_ignore_ascii_case("vary"))
+                .any(|(_, value)| {
+                    value
+                        .split(',')
+                        .any(|name| name.trim().eq_ignore_ascii_case("accept-encoding"))
+                });
+        // A page already containing the CSRF placeholder would have a
+        // token injected into it on every hit.
+        let placeholder_collision = crate::replacer::contains_bytes(
+            &cached.body,
+            crate::replacer::CSRF_TOKEN_PLACEHOLDER.as_bytes(),
+        );
+        if cached.is_cacheable() && !encoded_without_vary && !placeholder_collision {
+            cached.strip_hop_by_hop();
             let (vary, vary_values) =
                 CachedResponse::capture_vary(&request_headers, &cached.headers);
             cached.vary = vary;
@@ -255,7 +319,10 @@ async fn run(
 /// is malformed (a status or header a real response could never have
 /// produced, or one a hostile caller stored directly): the caller
 /// treats that as a miss instead of panicking.
-fn restore(cached: CachedResponse, cache: &ResponseCache, key: &str) -> Option<Response> {
+fn restore(mut cached: CachedResponse, cache: &ResponseCache, key: &str) -> Option<Response> {
+    // Entries stored before hop-by-hop stripping, or by a hostile
+    // caller, must not replay framing headers.
+    cached.strip_hop_by_hop();
     let status = http::StatusCode::from_u16(cached.status).ok()?;
     let mut builder = http::Response::builder().status(status);
     for (name, value) in &cached.headers {
@@ -263,6 +330,10 @@ fn restore(cached: CachedResponse, cache: &ResponseCache, key: &str) -> Option<R
         // to the one this cache adds: the served response carries exactly
         // one of each cache header.
         let lower = name.to_ascii_lowercase();
+        if lower == "age" {
+            // Recomputed below; a stored Age would duplicate it.
+            continue;
+        }
         if cache.adds_cache_header() && lower == "x-cache" {
             continue;
         }
@@ -281,6 +352,7 @@ fn restore(cached: CachedResponse, cache: &ResponseCache, key: &str) -> Option<R
             builder = builder.header(name, value);
         }
     }
+    builder = builder.header("age", cached.age_secs().to_string());
     if cache.adds_cache_header() {
         builder = builder.header("x-cache", "HIT");
     }

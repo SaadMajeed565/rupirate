@@ -38,14 +38,20 @@ pub fn inline_schema_refs(schema: &Value) -> Value {
         .cloned()
         .unwrap_or_default();
     let mut expanding: Vec<String> = Vec::new();
-    inline_value(schema, &defs, &mut expanding)
+    inline_value(schema, &defs, &mut expanding, 0)
 }
 
 fn inline_value(
     value: &Value,
     defs: &serde_json::Map<String, Value>,
     expanding: &mut Vec<String>,
+    depth: usize,
 ) -> Value {
+    // A schema nested deeper than this is not a query parameter; stop
+    // instead of overflowing the stack on hostile or generated input.
+    if depth > 100 {
+        return serde_json::json!({});
+    }
     match value {
         Value::Object(map) => {
             if let Some(Value::String(reference)) = map.get("$ref") {
@@ -55,7 +61,7 @@ fn inline_value(
                     }
                     if let Some(definition) = defs.get(name) {
                         expanding.push(name.to_owned());
-                        let inlined = inline_value(definition, defs, expanding);
+                        let inlined = inline_value(definition, defs, expanding, depth + 1);
                         expanding.pop();
                         return inlined;
                     }
@@ -64,7 +70,7 @@ fn inline_value(
             let mut inlined = serde_json::Map::with_capacity(map.len());
             for (key, child) in map {
                 if key != "$defs" {
-                    inlined.insert(key.clone(), inline_value(child, defs, expanding));
+                    inlined.insert(key.clone(), inline_value(child, defs, expanding, depth + 1));
                 }
             }
             Value::Object(inlined)
@@ -72,7 +78,7 @@ fn inline_value(
         Value::Array(items) => Value::Array(
             items
                 .iter()
-                .map(|child| inline_value(child, defs, expanding))
+                .map(|child| inline_value(child, defs, expanding, depth + 1))
                 .collect(),
         ),
         other => other.clone(),

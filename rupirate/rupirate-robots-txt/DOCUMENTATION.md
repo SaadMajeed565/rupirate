@@ -48,7 +48,7 @@ The wildcard group blocks the admin area and search pages (except the about page
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["robots_txt"] }
+rupirate = { version = "0.4", features = ["robots_txt"] }
 ```
 
 ```bash
@@ -61,7 +61,7 @@ Examples use the facade paths (`rupirate::robots_txt::`). If you installed the c
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-robots-txt = "0.1.5"
+rupirate-robots-txt = "0.2.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -105,7 +105,7 @@ You get a `RobotsTxt` back. Query it with a user-agent name and a path or a full
 
 ## Parsing robots.txt
 
-In `src/txt.rs`, `RobotsTxt::parse` takes the document text and returns a `RobotsTxt`. `RobotsTxt::new` and `RobotsTxt::create` are aliases for it. `content()` returns the source text exactly as parsed.
+In `src/txt.rs`, `RobotsTxt::parse` takes the document text and returns a `RobotsTxt`. `RobotsTxt::new` is an alias for it; `create` is deprecated since 0.2.0. `content()` returns the source text exactly as parsed.
 
 ```rust
 use rupirate::robots_txt::RobotsTxt;
@@ -174,7 +174,7 @@ assert!(!root.allows("https://example.com"));
 assert!(root.allows("https://example.com/articles"));
 ```
 
-Percent escapes are kept as written, so `/caf%C3%A9` only matches that exact spelling. Paths are case-sensitive: `/Admin` does not match a rule for `/admin`.
+Percent escapes of unreserved characters are decoded before matching, so `/%61dmin` cannot evade `Disallow: /admin`; reserved escapes are kept as written, so `/caf%C3%A9` only matches that exact spelling and `%2F` is not a path separator. Paths are case-sensitive: `/Admin` does not match a rule for `/admin`. Dot segments are resolved before matching, so `/public/../admin` is checked as `/admin`, the path a crawler actually fetches; backslash separators and forms such as `https:example.com/admin` normalize the same way. An empty URL is checked as `/`.
 
 ### How a rule matches
 
@@ -226,7 +226,7 @@ assert_eq!(reasons[1].user_agent, "*");
 assert_eq!(reasons[1].base_path, "/admin/page");
 ```
 
-Reasons use literal prefix checks and do not expand wildcard patterns, so a denial caused only by a pattern such as `/*.pdf$` returns `Some` with an empty list. Use `allows_for` for the decision itself and `why_disallows` only for the explanation.
+Wildcard patterns report the pattern that matched, and the global-group and partial-match settings are honoured. For the single deciding rule, use `check`, which returns a `Decision` with the matched `Rule` and group. `agents`, `groups`, and `group_for` expose the parsed groups as `AgentGroup` snapshots, and `host` returns a Yandex `Host:` value when present.
 
 ## Crawl delays
 
@@ -241,14 +241,13 @@ assert_eq!(robots.crawl_delay_for("Googlebot"), Some("10"));
 assert_eq!(robots.crawl_delay_for("Bingbot"), Some("1.5"));
 ```
 
-An agent without a delay of its own falls back to the wildcard delay. Partial user-agent matching does not change delay selection. Parse the string yourself when you need seconds as a number.
+An agent without a delay of its own falls back to the wildcard delay. Partial user-agent matching does not change delay selection. Use `crawl_delay_seconds` for a parsed, validated number: it returns `None` for a delay written as `abc` or `-5`, which the string form returns as written.
 
 ```rust
 use rupirate::robots_txt::RobotsTxt;
 
 let robots = RobotsTxt::parse("User-agent: *\nCrawl-delay: 1.5\n");
-let seconds: f64 = robots.crawl_delay().unwrap().parse().unwrap();
-assert_eq!(seconds, 1.5);
+assert_eq!(robots.crawl_delay_seconds(), Some(1.5));
 ```
 
 ## Sitemaps
@@ -310,7 +309,7 @@ let loaded = RobotsTxt::try_read_from("https://example.com/robots.txt").unwrap()
 assert!(loaded.is_allowed("*", "/blog/hello"));
 ```
 
-HTTP requests send `rupirate-robots-txt` as the User-Agent, time out after 60 seconds, and follow at most ten redirects. A source larger than 500 KiB (512,000 bytes) is rejected with `Error::TooLarge` instead of being buffered, following the size limit RFC 9309 recommends. Local files must be UTF-8; HTTP bodies are decoded lossily because pages in the wild are not always UTF-8.
+When the source is caller-supplied, prefer the strict variants: `try_read_from_url` refuses local paths (so `/etc/passwd` cannot be read through a URL parameter) and `try_read_from_file` refuses URLs. HTTP requests send `rupirate-robots-txt` as the User-Agent, time out after 60 seconds, and follow at most ten redirects. A source larger than 500 KiB (512,000 bytes) is rejected with `Error::TooLarge` instead of being buffered, following the size limit RFC 9309 recommends. Local files must be UTF-8; HTTP bodies are decoded lossily because pages in the wild are not always UTF-8.
 
 > [!WARNING]
 > Only fetch URLs you trust. Loading does not filter private network destinations, so never pass a user supplied URL straight to `read_from` or `try_read_from`. A URL such as `http://169.254.169.254/` would reach the instance metadata service on a cloud host.
@@ -349,23 +348,23 @@ assert_eq!(reparsed.crawl_delay(), Some("1.5"));
 assert!(!reparsed.is_allowed("*", "/admin/page"));
 ```
 
-The builder panics if a value would break the document: an empty agent, a non-finite crawl delay, or a newline or carriage return in an agent, a pattern, or a sitemap URL. A newline in a pattern would smuggle a fake directive line into the output, so it is rejected at construction instead of at render time.
+The builder validates every value at construction. Agents must be product tokens or `*`, patterns must start with `/` or `*` (an empty `Disallow` means allow everything), sitemaps must be absolute HTTP(S) URLs, and crawl delays must be finite and non-negative. A newline would smuggle a fake directive line into the output and a `#` would comment out the rest of a line, so both are rejected, along with control characters and whitespace-edged values. The plain methods panic on invalid values, which suits literals; the `try_*` methods return a `BuildError` for caller-supplied values. `build_document` returns a parsed `RobotsTxt` instead of text, `RobotsTxt::builder` starts a builder, and a `GroupBuilder` can start the next group or add a sitemap directly.
 
 ## Robots meta tags
 
-In `src/meta.rs`, `RobotsMeta::create` inspects the first robots meta tag in HTML. The tag must start with `<meta name="robots"`; single quotes, mixed case, and line breaks inside the tag work, while attributes in a different order do not match.
+In `src/meta.rs`, `RobotsMeta::parse` inspects the robots meta tags in HTML. Attributes may appear in any order, quoted or unquoted, in any case, and tags inside HTML comments and raw-text elements (`<script>`, `<title>`) are ignored. Repeated tags for a name merge most-restrictive-wins, so a later `index` tag cannot cancel an earlier `noindex`.
 
 ```rust
 use rupirate::robots_txt::RobotsMeta;
 
-let meta = RobotsMeta::create("<meta name=\"robots\" content=\"noindex, nofollow\">");
+let meta = RobotsMeta::parse("<meta content=\"noindex, nofollow\" name=\"robots\">");
 assert!(!meta.may_index());
 assert!(!meta.may_follow());
 assert!(meta.noindex());
 assert!(meta.nofollow());
 ```
 
-Only the `noindex` and `nofollow` substrings are tested. A `content="none"` tag does not expand to both, matching upstream. With no matching tag, indexing and following are both allowed.
+Directives are tokenized exactly from the `content` attribute, so `noindexfoo` does not block indexing and a `data-note="noindex"` attribute is not a directive. `content="none"` means both `noindex` and `nofollow`. Parameterized directives such as `max-snippet:5` are kept on the `RobotsDirectives` value returned by `directives` and `directives_for`, with `has` and `parameter` lookups. With no matching tag, indexing and following are both allowed.
 
 ### Agent-specific tags
 
@@ -374,30 +373,30 @@ As an extension beyond upstream, agent-specific tags such as `<meta name="google
 ```rust
 use rupirate::robots_txt::RobotsMeta;
 
-let meta = RobotsMeta::create("<meta name=\"googlebot\" content=\"noindex\"><meta name=\"robots\" content=\"nofollow\">");
+let meta = RobotsMeta::parse("<meta name=\"googlebot\" content=\"noindex\"><meta name=\"robots\" content=\"nofollow\">");
 assert!(!meta.may_index_for("googlebot"));
 assert!(meta.may_follow_for("googlebot"));
 assert!(meta.may_index_for("bingbot"));
 assert!(!meta.may_follow_for("bingbot"));
 ```
 
-`RobotsMeta::read_from` reads the HTML from a file or URL, with the same rules as `RobotsTxt::read_from`.
+`RobotsMeta::read_from` reads the HTML from a file or URL; `read_from_url` refuses local paths.
 
 ## X-Robots-Tag headers
 
-In `src/headers.rs`, `RobotsHeaders::create` parses raw header lines. `from_pairs` takes name and value pairs instead, including repeated header names.
+In `src/headers.rs`, `RobotsHeaders::parse` parses raw header lines. `from_pairs` takes name and value pairs instead, including repeated header names.
 
 ```rust
 use rupirate::robots_txt::RobotsHeaders;
 
-let headers = RobotsHeaders::create(["X-custom: test", "X-Robots-Tag: nofollow", "X-Robots-Tag: google: noindex, nofollow"]);
+let headers = RobotsHeaders::parse(["X-custom: test", "X-Robots-Tag: nofollow", "X-Robots-Tag: google: noindex, nofollow"]);
 assert!(headers.may_index());
 assert!(!headers.may_follow());
 assert!(!headers.may_index_for("google"));
 assert!(!headers.may_follow_for("google"));
 ```
 
-Header names and directive values are case-insensitive, while agent keys are case-sensitive: `Google` and `google` are different agents. The last header for an agent replaces earlier ones, and a specific agent's directives replace the global directives entirely, including explicit false values. `none` disables both indexing and following. Each predicate has a `_for` variant: `noindex_for`, `nofollow_for`, and `none_for`.
+The header name must match exactly, so `X-Robots-Tag-Extra` is ignored. Header names, directive values, and agent keys are case-insensitive. Repeated headers for one agent merge most-restrictive-wins, so a later `index` cannot silently cancel an earlier `noindex`. A specific agent's directives replace the global directives entirely. `none` disables both indexing and following, and parameterized directives such as `unavailable_after:` do not swallow the directives before them. Each predicate has a `_for` variant: `noindex_for`, `nofollow_for`, and `none_for`, plus `directives` and `directives_for` for the full `RobotsDirectives`.
 
 ```rust
 use rupirate::robots_txt::RobotsHeaders;
@@ -408,7 +407,7 @@ assert!(!headers.may_index_for("google"));
 assert!(headers.may_follow_for("google"));
 ```
 
-`RobotsHeaders::read_from` reads the headers from an HTTP(S) URL. Local files have no headers, so reading one gives an empty set.
+`RobotsHeaders::read_from` reads the headers from an HTTP(S) URL and refuses local paths.
 
 ## Checking a page end to end
 
@@ -418,7 +417,7 @@ In `src/robots.rs`, `Robots` checks all three sources together. `may_index` firs
 use rupirate::robots_txt::{Robots, RobotsTxt};
 
 let txt = RobotsTxt::parse("User-agent: *\nDisallow: /admin\n");
-let robots = Robots::create().with_txt(txt);
+let robots = Robots::new().with_txt(txt);
 assert!(!robots.may_index("https://example.com/admin/dashboard").unwrap());
 ```
 
@@ -427,15 +426,17 @@ By default the checker discovers `/robots.txt` on each page's origin, keeping th
 ```rust
 use rupirate::robots_txt::Robots;
 
-let robots = Robots::create()
+let robots = Robots::new()
     .user_agent("MyCrawler/1.0")
     .with_txt_from("https://example.com/robots.txt");
 let _ = robots.may_index("https://example.com/blog/hello");
 ```
 
-`may_index_for` overrides the rule-selection agent for one call. It does not change the page's HTTP User-Agent or select agent-specific response headers; use `RobotsHeaders` directly for those. A denied robots.txt short-circuits the page request, so no page fetch happens. An unreadable page returns an error, while an unreadable robots.txt is treated as empty.
+`may_index_for` checks one agent end to end: robots.txt group selection, the agent-specific meta tag, and agent-specific headers. It does not change the page's HTTP User-Agent. `may_follow_on_for` does the same for following. A denied robots.txt short-circuits the page request, so no page fetch happens. An unreadable page returns an error, while an unreadable robots.txt is treated as empty.
 
-HTTP methods are blocking and use a 60-second timeout. In an async application, run them on a blocking worker or parse content fetched by your own HTTP client using the individual parser types.
+Only HTTP(S) page URLs are accepted by default, so a caller-supplied path cannot be read as a local file. Call `allow_local_files(true)` for tests and offline checks. `timeout` sets the HTTP timeout.
+
+HTTP methods are blocking and use a 60-second timeout by default. In an async application, run them on a blocking worker or parse content fetched by your own HTTP client using the individual parser types.
 
 ## Configuration
 
@@ -455,8 +456,7 @@ This crate has no environment variables, no config file, and no service provider
 - The `Robots` checker and the `read_from` methods are blocking. There is no async API; run them on a blocking worker if you call them from async code.
 - Inline comments are stripped and unknown directives are ignored. Upstream PHP turns unknown directives into literal path rules (a `Sitemap:` line becomes a disallow pattern for the sitemap URL); this crate deliberately does not copy that quirk.
 - An exact Allow rule short-circuits only against the normalized request URI. Upstream compares it against the raw input, which makes the same rule behave differently for a path and a full URL; this crate normalizes first.
-- `why_disallows` reasons use literal prefix checks. A denial caused only by a wildcard pattern returns an empty reason list.
-- `crawl_delay` returns the delay as written, as a string. Parse it yourself if you need seconds as a number.
+- `crawl_delay` returns the delay as written, as a string. Use `crawl_delay_seconds` for a validated number.
 - The crate has never run in a real application. Its audit was the author's own, not an independent review.
 
 ## License

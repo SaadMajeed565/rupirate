@@ -117,6 +117,11 @@ impl<'a> SettingsMigrator<'a> {
             None => return Err(SettingsError::NotFound(key.to_owned()).into()),
             Some(value) => value,
         };
+        if encrypted::is_encrypted_value(&value) {
+            // The closure would see the marker object, not the
+            // plaintext, and could corrupt the ciphertext.
+            return Err(SettingsError::AlreadyEncrypted(key.to_owned()).into());
+        }
         if self.settings.is_locked(key).await? {
             return Err(SettingsError::Locked(key.to_owned()).into());
         }
@@ -134,6 +139,9 @@ impl<'a> SettingsMigrator<'a> {
         update: impl FnOnce(T) -> T,
     ) -> laravel::Result<()> {
         validate_key(key)?;
+        if self.settings.is_encrypted(key).await? {
+            return Err(SettingsError::AlreadyEncrypted(key.to_owned()).into());
+        }
         let current = match self.settings.get::<T>(key).await? {
             None => return Err(SettingsError::NotFound(key.to_owned()).into()),
             Some(current) => current,
@@ -261,6 +269,29 @@ impl<'a> GroupMigrator<'a> {
         self.settings.migrator().update(&key, update).await
     }
 
+    /// Rewrite a typed value at a key inside the group.
+    pub async fn update_typed<T: Serialize + DeserializeOwned>(
+        &self,
+        key: &str,
+        update: impl FnOnce(T) -> T,
+    ) -> laravel::Result<()> {
+        let key = self.key(key)?;
+        self.settings.migrator().update_typed(&key, update).await
+    }
+
+    /// Rewrite an encrypted value at a key inside the group.
+    pub async fn update_encrypted<T: Serialize + DeserializeOwned>(
+        &self,
+        key: &str,
+        update: impl FnOnce(T) -> T,
+    ) -> laravel::Result<()> {
+        let key = self.key(key)?;
+        self.settings
+            .migrator()
+            .update_encrypted(&key, update)
+            .await
+    }
+
     /// Delete a key inside the group. Returns whether anything was
     /// there.
     pub async fn delete(&self, key: &str) -> laravel::Result<bool> {
@@ -273,12 +304,19 @@ impl<'a> GroupMigrator<'a> {
         let key = self.key(key)?;
         self.settings.migrator().encrypt(&key).await
     }
+
+    /// Decrypt the encrypted value at a key inside the group, in place.
+    pub async fn decrypt(&self, key: &str) -> laravel::Result<()> {
+        let key = self.key(key)?;
+        self.settings.migrator().decrypt(&key).await
+    }
 }
 
 /// A group name is one key segment: letters, digits, `_` or `-`, no
 /// dots, no empty segments.
 pub(crate) fn validate_group(group: &str) -> Result<(), SettingsError> {
     let valid = !group.is_empty()
+        && group.len() <= 128
         && !group.contains('.')
         && group
             .chars()

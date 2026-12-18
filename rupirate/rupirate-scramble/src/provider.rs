@@ -41,16 +41,35 @@ impl ServiceProvider for ScrambleServiceProvider {
         app.commands().add::<crate::commands::Export>();
 
         if config.serve_docs {
-            let json_path = config.docs_json_path.clone();
-            let ui_path = config.docs_ui_path.clone();
+            let json_path = normalize_docs_path(&config.docs_json_path);
+            let ui_path = normalize_docs_path(&config.docs_ui_path);
             app.routing().routes(move |route| {
-                if !json_path.is_empty() {
-                    route.get(json_path.as_str(), crate::handlers::api_json);
+                if let Some(path) = &json_path {
+                    route.get(path.as_str(), crate::handlers::api_json);
                 }
-                if !ui_path.is_empty() {
-                    route.get(ui_path.as_str(), crate::handlers::api_docs);
+                // The same path twice would register two handlers for
+                // one route; the JSON document wins.
+                if let Some(path) = &ui_path {
+                    if Some(path) != json_path.as_ref() {
+                        route.get(path.as_str(), crate::handlers::api_docs);
+                    }
                 }
             });
         }
     }
+}
+
+/// A configured docs path, normalized to start with `/`. Empty or
+/// whitespace/control-bearing values mean no route, rather than a
+/// route the router cannot match.
+fn normalize_docs_path(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    Some(if trimmed.starts_with('/') {
+        trimmed.to_owned()
+    } else {
+        format!("/{trimmed}")
+    })
 }

@@ -60,6 +60,25 @@ impl Scramble {
             .insert(handler.to_owned(), operation);
     }
 
+    /// Register metadata for several handlers at once.
+    pub fn register_operations(
+        &self,
+        operations: impl IntoIterator<Item = (impl Into<String>, Operation)>,
+    ) {
+        let mut registered = self.operations.write().unwrap_or_else(|e| e.into_inner());
+        for (handler, operation) in operations {
+            registered.insert(handler.into(), operation);
+        }
+    }
+
+    /// Remove the metadata registered for one handler, if any.
+    pub fn remove_operation(&self, handler: &str) -> Option<Operation> {
+        self.operations
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(handler)
+    }
+
     /// The registered metadata, by handler path.
     pub fn operations(&self) -> HashMap<String, Operation> {
         self.operations

@@ -77,7 +77,7 @@ impl Replacer for CsrfTokenReplacer {
 /// Replace every non-overlapping occurrence of `from` in `body` with
 /// `to`. A no-op when `from` is empty or absent.
 fn replace_bytes(body: &mut Vec<u8>, from: &[u8], to: &[u8]) {
-    if from.is_empty() || !body.windows(from.len()).any(|w| w == from) {
+    if from.is_empty() || !contains_bytes(body, from) {
         return;
     }
     let mut replaced = Vec::with_capacity(body.len());
@@ -91,10 +91,19 @@ fn replace_bytes(body: &mut Vec<u8>, from: &[u8], to: &[u8]) {
     *body = replaced;
 }
 
+pub(crate) fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    find_subslice(haystack, needle).is_some()
+}
+
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return None;
+    }
+    // First-byte candidates only: a naive windows scan over a
+    // 16 MiB body of near-matches is quadratic-feeling.
+    (0..=haystack.len() - needle.len())
+        .filter(|&at| haystack[at] == needle[0])
+        .find(|&at| &haystack[at..at + needle.len()] == needle)
 }
 
 #[cfg(test)]
@@ -109,6 +118,7 @@ mod tests {
             cached_at: 0,
             vary: vec![],
             vary_values: vec![],
+            expires_at: 0,
         }
     }
 

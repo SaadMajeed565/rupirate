@@ -40,7 +40,7 @@
 
 `rupirate-sanctum` gives your Laravel Rust app personal access tokens. A user creates a token, usually from a settings page, and then calls your API with that token instead of signing in each time. The token is a long random string. It is shown once, when it is created. After that, only its hash is stored, so a leaked database never reveals a usable token.
 
-This package is the same idea as Laravel Sanctum for PHP, built for Laravel Rust. Laravel Rust 0.3.0 has session auth and the `RequestGuard` pattern, but it has no personal access token model and no first-party SPA mode. Sanctum adds both. It is not affiliated with Laravel or Spatie.
+This package is the same idea as Laravel Sanctum for PHP, built for Laravel Rust. Laravel Rust 0.4.0 has session auth and the `RequestGuard` pattern, but it has no personal access token model and no first-party SPA mode. Sanctum adds both. It is not affiliated with Laravel or Spatie.
 
 The package has three parts:
 
@@ -54,7 +54,7 @@ This guide uses one example throughout: a notes API. Its user is Ada, with id `4
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["sanctum"] }
+rupirate = { version = "0.4", features = ["sanctum"] }
 ```
 
 ```bash
@@ -67,7 +67,7 @@ Examples use the facade paths (`rupirate::sanctum::`). If you installed the crat
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-sanctum = "0.4.1"
+rupirate-sanctum = "0.5.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -485,7 +485,7 @@ routing.api(|route| {
 
 The endpoint lives in `src/provider.rs`. The provider registers it as a web route, so the session is started and the framework's CSRF middleware sets the `XSRF-TOKEN` cookie on the response. The handler itself only returns the 204. The cookie is the point.
 
-The session cookie is `HttpOnly` and `SameSite=Lax` by default. The XSRF-TOKEN cookie is not `HttpOnly`, so JavaScript can read it and send it back in `X-XSRF-TOKEN`. The login flow, in the SPA, is: `GET /sanctum/csrf-cookie`, then `POST /login` with the `X-XSRF-TOKEN` header, then API calls with the session cookie and the same header on state-changing requests. When the session expires, the API answers 401 or 419, and the SPA sends the user back to login.
+The session cookie is `HttpOnly` and `SameSite=Lax` by default. The XSRF-TOKEN cookie is not `HttpOnly`, so JavaScript can read it and send it back in `X-XSRF-TOKEN`. The login flow, in the SPA, is: `GET /sanctum/csrf-cookie`, then `POST /login` with the `X-XSRF-TOKEN` header, then API calls with the session cookie and the same header on state-changing requests. When the session expires, the API answers 401, or 403 with an `X-CSRF-Error: token-mismatch` header when the CSRF check fails, and the SPA sends the user back to login.
 
 Turn the route off with `SANCTUM_ROUTES=false` when the application registers the route itself, or when the API has no SPA at all. Change its prefix with `SANCTUM_PREFIX`.
 
@@ -493,7 +493,7 @@ Turn the route off with `SANCTUM_ROUTES=false` when the application registers th
 
 The first-party check is `Sanctum::from_frontend`, in `src/sanctum.rs`. It reads the `Referer` header, else the `Origin` header. When neither is present, the request is not from a frontend, and the session is never consulted. When one is present, its scheme is stripped, a trailing `/` is ensured, and it is matched against each stateful domain as a `{domain}/*` glob. `*` matches any run of characters, so `*.example.com` covers every subdomain. The placeholder `__SANCTUM_CURRENT_REQUEST_HOST__` in a stateful domain is replaced by the request's own host before matching.
 
-When the request is from a frontend, the guard loads the session user through the framework's session guard. A third-party request never gets this far. A state-changing session request, anything but GET, HEAD, or OPTIONS, must also pass a CSRF check. The `Sec-Fetch-Site: same-origin` header vouches for the request, so it passes. Otherwise the token must match the session's CSRF token, in constant time, from the `X-CSRF-TOKEN` header (the plain token) or the `X-XSRF-TOKEN` header (the encrypted XSRF-TOKEN cookie value, as JavaScript sends it). A failed CSRF check is a 419. The `_token` form field is not read, so form clients send the token in a header.
+When the request is from a frontend, the guard loads the session user through the framework's session guard. A third-party request never gets this far. A state-changing session request, anything but GET, HEAD, or OPTIONS, must also pass a CSRF check. The `Sec-Fetch-Site: same-origin` header vouches for the request, so it passes. Otherwise the token must match the session's CSRF token, in constant time, from the `X-CSRF-TOKEN` header (the plain token) or the `X-XSRF-TOKEN` header (the encrypted XSRF-TOKEN cookie value, as JavaScript sends it). A failed CSRF check is a 403 with an `X-CSRF-Error: token-mismatch` header, exactly like the framework's own `PreventRequestForgery` middleware. The `_token` form field is not read, so form clients send the token in a header.
 
 A session-authenticated request gets a transient token with `["*"]`. It is an in-memory token, id `0`, never written to the database, so `current_token()` returns a token and `can` is true for any ability. Use `is_transient()` to tell it apart from a bearer token. Revoking a transient token is a no-op: nothing is stored, so there is nothing to delete.
 
@@ -575,7 +575,7 @@ This section follows one request through the crate, and follows one token from c
 
 Say Ada, user id 42, calls `GET /me` with the header `Authorization: Bearer 42|aB3dE5...`. The route has the guard and no abilities middleware.
 
-First, the guard runs. It checks a test's `acting_as`: when a test called `acting_as`, and the acting-as type matches this guard's user type, the user is loaded and a transient token is stashed, and the request is authenticated without a bearer token at all. Then it checks the session, but only when the request comes from a first-party frontend: its `Referer` or `Origin` must match a stateful domain. When it does, the session user is loaded and a transient token with `["*"]` is stashed. A third-party request never gets this far. A state-changing session request must also pass the CSRF check, or it gets a 419. Only when neither of those applies does the guard read the bearer token.
+First, the guard runs. It checks a test's `acting_as`: when a test called `acting_as`, and the acting-as type matches this guard's user type, the user is loaded and a transient token is stashed, and the request is authenticated without a bearer token at all. Then it checks the session, but only when the request comes from a first-party frontend: its `Referer` or `Origin` must match a stateful domain. When it does, the session user is loaded and a transient token with `["*"]` is stashed. A third-party request never gets this far. A state-changing session request must also pass the CSRF check, or it gets a 403 with an `X-CSRF-Error: token-mismatch` header. Only when neither of those applies does the guard read the bearer token.
 
 It hands the plaintext to `Sanctum::find_token`. That method rejects the token at once when it is longer than 256 characters plus the configured prefix length, before hashing it and before touching the database. Then it splits the plaintext on `|`. The part before the `|` is the id, `42`. The part after it is the secret. It loads the row with that id. When the row is missing, it logs a warning with the id and returns `None`. When the row exists, it hashes the presented secret with SHA-256 and compares it to the stored hash in constant time. A wrong secret logs a warning with the id and returns `None`. Then it checks expiry. An expired token logs a warning with the id and returns `None`. Then, unless the refresh config is off, it writes the token's `last_used_at`. A failed refresh never rejects a valid token. A success logs at debug.
 
@@ -631,7 +631,7 @@ A stolen bearer token is fully usable. There is no token binding, no DPoP, no mT
 
 ### SPA auth is first-party only
 
-A session authenticates a request only when it comes from a stateful domain. A third-party origin, or a request with no `Referer` or `Origin`, never consults the session and gets a 401 unless it carries a valid bearer token. The stateful list is the only thing that decides this: do not add a wildcard or a domain you do not own. A state-changing session request also needs a CSRF token, or `Sec-Fetch-Site: same-origin`, or it gets a 419.
+A session authenticates a request only when it comes from a stateful domain. A third-party origin, or a request with no `Referer` or `Origin`, never consults the session and gets a 401 unless it carries a valid bearer token. The stateful list is the only thing that decides this: do not add a wildcard or a domain you do not own. A state-changing session request also needs a CSRF token, or `Sec-Fetch-Site: same-origin`, or it gets a 403 with an `X-CSRF-Error: token-mismatch` header.
 
 ### `acting_as` is test-only
 
@@ -671,7 +671,7 @@ Whether a token id exists is observable by timing: a known id costs a hash plus 
 
 **A first-party SPA request gets a 401.** The guard never consulted the session. Check that the request carries a `Referer` or `Origin` matching a stateful domain: a missing header, or a domain not in `SANCTUM_STATEFUL_DOMAINS`, means the request is not from a frontend. Check that the session cookie is present. Check that `EncryptCookies` runs before `EnsureFrontendRequestsAreStateful` on the route: without it, the session cookie cannot be read and every request gets a fresh empty session. And check that the login ran on a route that starts a session. The web group starts one. A plain API route does not, so a login there leaves no session for the guard to read.
 
-**A state-changing SPA request gets a 419.** The CSRF check failed. The request needs a token in `X-CSRF-TOKEN` or `X-XSRF-TOKEN`, or a `Sec-Fetch-Site: same-origin` header. The XSRF-TOKEN cookie comes from `GET /sanctum/csrf-cookie`. A `POST /login` before that call has no CSRF cookie yet. GET, HEAD, and OPTIONS requests do not need a token.
+**A state-changing SPA request gets a 403 with `X-CSRF-Error: token-mismatch`.** The CSRF check failed. The request needs a token in `X-CSRF-TOKEN` or `X-XSRF-TOKEN`, or a `Sec-Fetch-Site: same-origin` header. The XSRF-TOKEN cookie comes from `GET /sanctum/csrf-cookie`. A `POST /login` before that call has no CSRF cookie yet. GET, HEAD, and OPTIONS requests do not need a token.
 
 **`GET /sanctum/csrf-cookie` is a 404.** The provider only registers the route when `routes` is on. Check `SANCTUM_ROUTES`. The prefix is `SANCTUM_PREFIX`, `sanctum` by default, so the path is `/sanctum/csrf-cookie` unless the app changed it.
 

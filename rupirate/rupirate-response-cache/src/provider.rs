@@ -34,12 +34,22 @@ impl ServiceProvider for ResponseCacheServiceProvider {
 
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
-            Ok(ResponseCache::new(
-                app.config().section::<ResponseCacheConfig>(),
-            ))
+            let config = app.config().section::<ResponseCacheConfig>();
+            config.validate().map_err(laravel::Error::msg)?;
+            Ok(ResponseCache::new(config))
         });
 
         // Discovers the `#[command]` functions in this crate.
         app.discover(env!("CARGO_CRATE_NAME"));
+    }
+    /// Validate configuration at boot, so a typo fails startup
+    /// instead of the first request. The service itself is not
+    /// resolved here: an application may bind a customised
+    /// `ResponseCache` (with replacers) and that binding must win.
+    async fn boot(&self, app: &laravel::container::Container) -> laravel::Result<()> {
+        app.config()
+            .section::<ResponseCacheConfig>()
+            .validate()
+            .map_err(laravel::Error::msg)
     }
 }

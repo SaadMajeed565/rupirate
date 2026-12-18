@@ -1,25 +1,36 @@
-//! Query Builder — API filtering, sorting, includes and pagination.
+//! Query Builder - allow-listed API query parameters as model
+//! queries.
 //!
-//! Spatie `spatie/laravel-query-builder` style, for collections:
-//!
-//! ```ignore
-//! use rupirate_query_builder::{AllowedFilter, AllowedSort, QueryBuilder, QueryParams};
-//!
-//! let params = QueryParams::from_query_str("filter[name]=taylor&sort=-id&page[size]=10");
-//! let page = QueryBuilder::new(posts)
-//!     .allowed_filters([AllowedFilter::exact("name", |p: &Post| p.name.as_str())])
-//!     .allowed_sorts([AllowedSort::by_key("id", |p: &Post| p.id)])
-//!     .paginate(&params);
-//! ```
+//! An endpoint declares what clients may ask for, one concept class
+//! per parameter kind: [`AllowedFilter`] (exact, partial, operator,
+//! callback, relation), [`AllowedSort`], [`AllowedInclude`]
+//! (relation, count, exists, nested), and [`AllowedField`] for
+//! sparse fieldsets, and [`AllowedAppend`] for computed attributes. [`QueryBuilder`] validates the request's
+//! `?filter[]=&sort=&include=&fields[]=&append=` parameters against that
+//! allow-list: an unlisted name is a typed `400` naming what is
+//! allowed, and never reaches SQL, then applies them on top of the
+//! framework's own query builder. In the shape of Spatie's
+//! `laravel-query-builder`, rebuilt natively in Rust so the
+//! allow-list is typed columns and relation methods, not strings.
 
+pub mod append;
 pub mod config;
+pub mod error;
+pub mod field;
+pub mod filter;
+pub mod include;
 pub mod params;
 pub mod provider;
 pub mod query_builder;
-pub mod service;
+pub mod sort;
 
+pub use append::AllowedAppend;
 pub use config::QueryBuilderConfig;
-pub use params::{FilterOp, FilterValue, QueryParams, SortDir};
+pub use error::{QueryBuilderError, QueryBuilderResult};
+pub use field::AllowedField;
+pub use filter::{AllowedFilter, FilterValue, FilterValueType, Operator};
+pub use include::AllowedInclude;
+pub use params::{Limits, ParameterNames, QueryParams};
 pub use provider::QueryBuilderServiceProvider;
-pub use query_builder::{AllowedFilter, AllowedSort, Page, QueryBuilder};
-pub use service::QueryBuilderService;
+pub use query_builder::{QueryBuilder, QueryBuilders};
+pub use sort::{AllowedSort, SortDirection};

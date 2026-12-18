@@ -1,6 +1,7 @@
 //! The HTML documentation page `scramble:export --ui` writes.
 //!
-//! A single self-contained page that loads Scalar from a CDN and points it
+//! A single page that loads Scalar (pinned to the 1.x line) from a CDN
+//! and points it
 //! at the exported `openapi.json` next to it. Scalar is the API-docs UI
 //! Scramble PHP ships; the page is static, so the app serves it like any
 //! other file (or opens it straight from disk).
@@ -22,7 +23,7 @@ pub fn docs_page(openapi_url: &str, title: &str) -> String {
     data-url="{openapi_url}"
     data-configuration='{{"theme":"default"}}'
   ></script>
-  <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference@1"></script>
 </body>
 </html>
 "#,
@@ -53,7 +54,7 @@ pub fn docs_page_inline(json: &str, title: &str) -> String {
 </head>
 <body>
   <script id="api-reference" type="application/json">{safe}</script>
-  <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference@1"></script>
 </body>
 </html>
 "#,
@@ -69,6 +70,7 @@ fn html_escape(text: &str) -> String {
             '<' => escaped.push_str("&lt;"),
             '>' => escaped.push_str("&gt;"),
             '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&#39;"),
             _ => escaped.push(char),
         }
     }

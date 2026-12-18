@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 — 2026-12-15
+
+- Breaking (pre-ship semver pass, hence 0.3.0 not 0.2.2): `SettingsConfig` gained fields, `SettingsError` gained `InvalidConfiguration`, and the `encrypted` marker helpers are no longer public.
+- Added `Settings::from_store` so a custom `SettingsStore` implementation can actually plug in, and `MAX_VALUE_BYTES`.
+- Hardening: an unknown `SETTINGS_DRIVER` and an unsafe `SETTINGS_TABLE` fail at boot instead of silently using another store or table; keys are capped at 255 bytes and values at 1 MiB of JSON; `set_many` validates every key before writing; group names are validated on load/save/forget and a group default that does not serialize to an object is an error, not a panic; `locked_keys` is sorted; lock/unlock report key existence consistently across stores; cached single-key reads no longer clone the whole table; added a Redis store behind the `redis` feature (`SETTINGS_DRIVER=redis`), `Settings::try_new` and `Settings::with_cache`, and group-migrator parity (`update_typed` / `update_encrypted` / `decrypt`); `set_many` and `save_group` check locks, keys, and sizes before writing anything; the migrator's plain `update` refuses encrypted values; store-level writes validate keys and sizes, and oversized stored rows are refused on read; the doubled `rupirate/` segment in the documentation URLs is fixed; the cache load rechecks its generation under the write lock so a concurrent write cannot be overwritten by a stale snapshot; value-size checks count serialized bytes without copying the value; invalid-key errors echo at most 64 characters; store-level `get`/`forget`/`lock`/`unlock`/`is_locked` validate keys like writes do; the migrator's `update_typed` refuses encrypted values; the driver name is trimmed and lower-cased; the facade gained a `settings-redis` feature forwarding to this crate's `redis` feature. Note: `SettingsConfig` gained `redis_connection` and `redis_prefix` fields (add `..Default::default()` to struct literals), `SettingsError` gained `InvalidConfiguration`, and the `encrypted` module's marker helpers are no longer public.
+
 ## 0.2.1 — 2026-12-09
 
 - Docs only: DOCUMENTATION.md and LICENSE links in README.md and DOCUMENTATION.md are now absolute GitHub URLs so they work from crates.io.

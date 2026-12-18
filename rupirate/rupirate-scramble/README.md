@@ -13,13 +13,14 @@ Scramble reads the routes your application registers and turns them into an **Op
 - Query parameters expanded from a struct, plus 401, 403, 404, and 422 response helpers.
 - Bearer auth from config, per-operation security, or routes behind `Authenticate` middleware.
 - Domain-bound routes documented with per-operation servers and variables.
+- `OpenApi::validate()` checks the document for duplicate operation ids, undeclared path parameters, and other consumer-rejected mistakes.
 - Configurable excludes, servers, title, and version.
 
 ## Installation
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["scramble"] }
+rupirate = { version = "0.4", features = ["scramble"] }
 ```
 
 ```bash
@@ -32,7 +33,7 @@ Examples use the facade paths (`rupirate::scramble::`). If you installed the cra
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-scramble = "0.2.1"
+rupirate-scramble = "0.3.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 — 2026-12-15
+
+- Quality sweep, with honest positioning against the framework: Laravel Rust ships full model search (`laravel::search`), so this crate is for what that does not cover — crawling rendered pages and searching non-model content. Docs and crate docs now say so.
+- Breaking/deprecated: the `Searchable` trait is renamed `Indexable` (it collided with `laravel::search::Searchable`); `Searchable` and `index_searchable` remain as deprecated aliases.
+- Performance: removing/re-indexing a document touches only its own terms; limited and paged searches materialize snippets only for the returned slice, not every match.
+- Security/bounds: document URLs are sanitized at index time (`javascript:`/`data:` become `#`) and anchors are fragment-safe; document fields, entries, and extras are capped; config values clamp (title boost, limits, crawl pages); scores saturate; index/profiles files are size-capped, validated on load, and written atomically; crawl start URLs reject embedded credentials and are not echoed in errors; hand-edited profile crawl settings clamp before use.
+- New: `profiles_api()` concept accessor, `tokenize` and `STOPWORDS` exported.
+
 ## 0.2.1 — 2026-12-09
 
 - Docs only: DOCUMENTATION.md and LICENSE links in README.md and DOCUMENTATION.md are now absolute GitHub URLs so they work from crates.io.

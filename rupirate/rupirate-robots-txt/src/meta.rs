@@ -1,185 +1,344 @@
-//! Inspect the first robots meta tag of an HTML page.
+//! Inspect robots meta tags of an HTML page.
 //!
-//! The tag must start with `<meta name="robots"` (single quotes, mixed
-//! case, and line breaks inside the tag work; attributes in a different
-//! order do not match). Only the `noindex` and `nofollow` substrings are
-//! tested; `none` is not expanded in meta tags, matching upstream.
-//!
-//! As an extension beyond upstream, agent-specific tags such as
-//! `<meta name="googlebot" content="noindex">` are also recorded, so
-//! [`RobotsMeta::may_index_for`] answers for one crawler while
-//! [`RobotsMeta::may_index`] keeps the global `robots` tag behaviour.
+//! Attributes may appear in any order, quoted or unquoted, in any case.
+//! Directives are tokenized exactly from the `content` attribute:
+//! `noindexfoo` does not block indexing, and `none` means both
+//! `noindex` and `nofollow` (upstream substring matching did the
+//! opposite on both counts). Agent-specific tags such as
+//! `<meta name="googlebot" content="noindex">` are recorded alongside
+//! the global `robots` tag; repeated tags for one name merge
+//! most-restrictive-wins. Tags inside HTML comments and raw-text
+//! elements (`<script>`, `<title>`, ...) are ignored.
 
 use std::collections::HashMap;
 
-use crate::Error;
+use crate::{Error, RobotsDirectives};
 
-/// Whether a meta tag forbids indexing, following, or both.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct Flags {
-    noindex: bool,
-    nofollow: bool,
-}
-
-/// Inspect the first robots meta tag.
+/// Inspect the robots meta tags of a page.
 #[derive(Debug, Clone, Default)]
 #[must_use]
 pub struct RobotsMeta {
-    /// The `robots` tag, if any.
-    global: Flags,
-    /// Agent-specific tags, keyed by lowercased agent name.
-    agents: HashMap<String, Flags>,
+    global: RobotsDirectives,
+    agents: HashMap<String, RobotsDirectives>,
 }
 
-/// Find `<meta name="..." ...>` tags in order. For each tag, the name
-/// value (lowercased) and the whole tag text (lowercased) are returned.
-/// The name must be the first attribute, matching upstream; whitespace
-/// around the `=` is tolerated.
-fn meta_tags(html: &str) -> Vec<(String, String)> {
+/// Raw-text elements whose content is not markup: a `<meta>` string
+/// inside a script or title is text, not a directive.
+const RAW_TEXT_TAGS: &[&[u8]] = &[b"<script", b"<style", b"<title", b"<textarea", b"<template"];
+
+/// Standard meta names that are never a crawler agent.
+const STANDARD_META_NAMES: &[&str] = &[
+    "viewport",
+    "description",
+    "keywords",
+    "author",
+    "generator",
+    "theme-color",
+    "referrer",
+    "color-scheme",
+    "application-name",
+    "creator",
+    "publisher",
+    "rating",
+    "distribution",
+    "revisit-after",
+    "format-detection",
+    "mobile-web-app-capable",
+    "apple-mobile-web-app-capable",
+    "apple-mobile-web-app-status-bar-style",
+    "apple-mobile-web-app-title",
+    "msapplication-tilecolor",
+    "msapplication-config",
+    "og:title",
+    "twitter:card",
+];
+
+/// Find `<meta ...>` tags in order as (lowercased name, directives).
+fn meta_tags(html: &str) -> Vec<(String, RobotsDirectives)> {
     let lower = html.to_ascii_lowercase();
     let bytes = lower.as_bytes();
     let mut tags = Vec::new();
     let mut pos = 0;
-    while let Some(start) = find_subslice(&bytes[pos..], b"<meta") {
-        let mut i = pos + start + 5;
-        // Skip whitespace between `<meta` and the first attribute.
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+    while pos < bytes.len() {
+        // The next interesting thing: a comment, a raw-text element,
+        // or a meta tag, whichever comes first.
+        let comment = find_subslice(&bytes[pos..], b"<!--").map(|at| pos + at);
+        let meta = find_subslice(&bytes[pos..], b"<meta").map(|at| pos + at);
+        let raw = RAW_TEXT_TAGS
+            .iter()
+            .filter_map(|tag| find_subslice(&bytes[pos..], tag).map(|at| (pos + at, *tag)))
+            .min_by_key(|(at, _)| *at);
+        let next = [comment, meta, raw.map(|(at, _)| at)]
+            .into_iter()
+            .flatten()
+            .min();
+        let Some(next) = next else { break };
+        if Some(next) == comment {
+            // Skip HTML comments: a commented-out tag is not a directive.
+            match find_subslice(&bytes[next + 4..], b"-->") {
+                Some(end) => pos = next + 4 + end + 3,
+                None => break,
+            }
+            continue;
+        }
+        if let Some((at, tag)) = raw.filter(|(at, _)| *at == next) {
+            // Skip to the matching close tag.
+            let close = format!("</{}", String::from_utf8_lossy(&tag[1..]));
+            match find_subslice(&bytes[at..], close.as_bytes()) {
+                Some(end) => pos = at + end + close.len(),
+                None => break,
+            }
+            continue;
+        }
+        let start = next;
+        let after = start + 5;
+        // `<metadata>` is not a meta tag.
+        if after < bytes.len()
+            && !(bytes[after].is_ascii_whitespace() || bytes[after] == b'>' || bytes[after] == b'/')
+        {
+            pos = after;
+            continue;
+        }
+        // Tag runs to the first `>` outside quotes.
+        let mut i = after;
+        let mut quote = None;
+        while i < bytes.len() {
+            match (quote, bytes[i]) {
+                (Some(q), b) if b == q => quote = None,
+                (None, b'"' | b'\'') => quote = Some(bytes[i]),
+                (None, b'>') => break,
+                _ => {}
+            }
             i += 1;
         }
-        let Some(_) = bytes[i..].strip_prefix(b"name") else {
-            pos = i;
-            continue;
-        };
-        let mut j = i + 4;
-        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
-            j += 1;
-        }
-        if j >= bytes.len() || bytes[j] != b'=' {
-            pos = j;
-            continue;
-        }
-        j += 1;
-        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
-            j += 1;
-        }
-        if j >= bytes.len() || (bytes[j] != b'"' && bytes[j] != b'\'') {
-            pos = j;
-            continue;
-        }
-        let quote = bytes[j];
-        let value_start = j + 1;
-        let Some(value_end) = bytes[value_start..]
-            .iter()
-            .position(|&b| b == quote)
-            .map(|p| value_start + p)
-        else {
+        if i >= bytes.len() {
             break;
-        };
-        let name_value = lower[value_start..value_end].to_string();
-        // The tag runs to the first `>` after the name value.
-        let Some(tag_end) = bytes[value_end..]
-            .iter()
-            .position(|&b| b == b'>')
-            .map(|p| value_end + p)
-        else {
-            break;
-        };
-        tags.push((name_value, lower[pos + start..=tag_end].to_string()));
-        pos = tag_end + 1;
+        }
+        let attrs = parse_attributes(&lower[after..i]);
+        if let Some(name) = attrs.get("name") {
+            let name = decode_entities(name);
+            if !STANDARD_META_NAMES.contains(&name.as_str()) {
+                let directives = attrs
+                    .get("content")
+                    .map(|content| RobotsDirectives::parse(&decode_entities(content)))
+                    .unwrap_or_default();
+                tags.push((name, directives));
+            }
+        }
+        pos = i + 1;
     }
     tags
 }
 
-/// Case-sensitive search of `needle` in `haystack`, returning the offset.
+/// Decode the HTML entities that can appear in an attribute value
+/// (`&amp;`, `&#44;`, `&#x2c;`, ...), as a browser would before the
+/// value is read. Unknown entities stay as written.
+fn decode_entities(value: &str) -> String {
+    if !value.contains('&') {
+        return value.to_string();
+    }
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        let Some(semi) = tail[..tail.len().min(12)].find(';') else {
+            out.push('&');
+            rest = &tail[1..];
+            continue;
+        };
+        let entity = &tail[1..semi];
+        let decoded = match entity {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            "nbsp" => Some(' '),
+            _ => entity
+                .strip_prefix("#x")
+                .or_else(|| entity.strip_prefix("#X"))
+                .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+                .or_else(|| {
+                    entity
+                        .strip_prefix('#')
+                        .and_then(|dec| dec.parse::<u32>().ok())
+                })
+                .and_then(char::from_u32),
+        };
+        match decoded {
+            Some(c) => {
+                out.push(c);
+                rest = &tail[semi + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &tail[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Parse `name=value` attributes (quoted or unquoted) from a tag body.
+fn parse_attributes(body: &str) -> HashMap<String, String> {
+    let bytes = body.as_bytes();
+    let mut attrs = HashMap::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b'/') {
+            i += 1;
+        }
+        let name_start = i;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && bytes[i] != b'='
+            && bytes[i] != b'/'
+        {
+            i += 1;
+        }
+        if name_start == i {
+            break;
+        }
+        let name = &body[name_start..i];
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let mut value = "";
+        if i < bytes.len() && bytes[i] == b'=' {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i < bytes.len() && (bytes[i] == b'"' || bytes[i] == b'\'') {
+                let quote = bytes[i];
+                i += 1;
+                let value_start = i;
+                while i < bytes.len() && bytes[i] != quote {
+                    i += 1;
+                }
+                value = &body[value_start..i];
+                i = (i + 1).min(bytes.len());
+            } else {
+                let value_start = i;
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                    i += 1;
+                }
+                value = &body[value_start..i];
+            }
+        }
+        attrs
+            .entry(name.to_string())
+            .or_insert_with(|| value.to_string());
+    }
+    attrs
+}
+
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
+    if needle.len() > haystack.len() {
+        return None;
+    }
+    haystack.windows(needle.len()).position(|w| w == needle)
 }
 
 impl RobotsMeta {
     /// Inspect HTML without loading a source.
-    pub fn create(html: &str) -> Self {
+    pub fn parse(html: &str) -> Self {
         let mut meta = RobotsMeta::default();
-        let mut seen_global = false;
-        for (name, tag) in meta_tags(html) {
-            let flags = Flags {
-                noindex: tag.contains("noindex"),
-                nofollow: tag.contains("nofollow"),
-            };
+        // Repeated tags for one name merge most-restrictive-wins, as
+        // search engines combine them: a later `index` tag must not
+        // silently cancel an earlier `noindex`.
+        for (name, directives) in meta_tags(html) {
             if name == "robots" {
-                // The first `robots` tag wins, matching upstream.
-                if !seen_global {
-                    meta.global = flags;
-                    seen_global = true;
-                }
+                meta.global.merge(directives);
             } else {
-                // The first tag for an agent wins.
-                meta.agents.entry(name).or_insert(flags);
+                meta.agents.entry(name).or_default().merge(directives);
             }
         }
         meta
     }
 
+    /// Inspect HTML without loading a source.
+    #[deprecated(since = "0.2.0", note = "use RobotsMeta::parse")]
+    pub fn create(html: &str) -> Self {
+        Self::parse(html)
+    }
+
     /// Inspect HTML read from a file or HTTP(S) URL.
     ///
     /// # Errors
-    ///
     /// Returns an error if the source cannot be read.
     pub fn read_from(source: &str) -> Result<Self, Error> {
-        Ok(Self::create(
+        Ok(Self::parse(
             &crate::read_source(source, "rupirate-robots-txt")?.0,
         ))
     }
 
-    /// Whether the tag permits indexing (also true when no matching tag
-    /// exists).
-    pub fn may_index(&self) -> bool {
-        !self.global.noindex
+    /// Inspect HTML read from an HTTP(S) URL only, refusing local paths.
+    ///
+    /// # Errors
+    /// Returns [`Error::UnsupportedScheme`] for non-HTTP(S) sources.
+    pub fn read_from_url(source: &str) -> Result<Self, Error> {
+        crate::require_http_url(source)?;
+        Self::read_from(source)
     }
 
-    /// Whether the tag permits following links.
+    /// The global `robots` directives.
+    pub fn directives(&self) -> &RobotsDirectives {
+        &self.global
+    }
+
+    /// Directives for `agent`, falling back to the global tag.
+    pub fn directives_for(&self, agent: &str) -> &RobotsDirectives {
+        let agent = agent.trim().to_ascii_lowercase();
+        self.agents.get(&agent).unwrap_or(&self.global)
+    }
+
+    /// Agent names with their own tag, lowercased.
+    pub fn agents(&self) -> Vec<&str> {
+        self.agents.keys().map(String::as_str).collect()
+    }
+
+    /// Whether the global tag permits indexing.
+    pub fn may_index(&self) -> bool {
+        self.global.may_index()
+    }
+
+    /// Whether the global tag permits following links.
     pub fn may_follow(&self) -> bool {
-        !self.global.nofollow
+        self.global.may_follow()
     }
 
     /// Whether the tag for `agent` permits indexing, falling back to the
-    /// global `robots` tag when the agent has no tag of its own.
+    /// global tag.
     pub fn may_index_for(&self, agent: &str) -> bool {
-        !self.flags_for(agent).noindex
+        self.directives_for(agent).may_index()
     }
 
-    /// Whether the tag for `agent` permits following links, falling back
-    /// to the global `robots` tag.
+    /// Whether the tag for `agent` permits following links.
     pub fn may_follow_for(&self, agent: &str) -> bool {
-        !self.flags_for(agent).nofollow
+        self.directives_for(agent).may_follow()
     }
 
-    /// Whether the matching tag contains `noindex`.
+    /// Whether the global tag contains `noindex` (or `none`).
     pub fn noindex(&self) -> bool {
         self.global.noindex
     }
 
-    /// Whether the matching tag contains `nofollow`.
+    /// Whether the global tag contains `nofollow` (or `none`).
     pub fn nofollow(&self) -> bool {
         self.global.nofollow
     }
 
-    /// Whether the tag for `agent` contains `noindex`, falling back to
-    /// the global `robots` tag.
+    /// Whether the tag for `agent` contains `noindex`.
     pub fn noindex_for(&self, agent: &str) -> bool {
-        self.flags_for(agent).noindex
+        self.directives_for(agent).noindex
     }
 
-    /// Whether the tag for `agent` contains `nofollow`, falling back to
-    /// the global `robots` tag.
+    /// Whether the tag for `agent` contains `nofollow`.
     pub fn nofollow_for(&self, agent: &str) -> bool {
-        self.flags_for(agent).nofollow
-    }
-
-    fn flags_for(&self, agent: &str) -> Flags {
-        let agent = agent.trim().to_ascii_lowercase();
-        self.agents.get(&agent).copied().unwrap_or(self.global)
+        self.directives_for(agent).nofollow
     }
 }
 
@@ -189,7 +348,7 @@ mod tests {
 
     #[test]
     fn global_tag_blocks_index_and_follow() {
-        let meta = RobotsMeta::create(
+        let meta = RobotsMeta::parse(
             "<html><head><meta name=\"robots\" content=\"noindex, nofollow\"></head></html>",
         );
         assert!(!meta.may_index());
@@ -200,43 +359,76 @@ mod tests {
 
     #[test]
     fn no_tag_means_allowed() {
-        let meta = RobotsMeta::create("<html><head><title>Hi</title></head></html>");
+        let meta = RobotsMeta::parse("<html><head><title>Hi</title></head></html>");
         assert!(meta.may_index());
         assert!(meta.may_follow());
     }
 
     #[test]
     fn single_quotes_mixed_case_and_multiline_tags_work() {
-        let meta = RobotsMeta::create("<META NAME='ROBOTS'\n content='NOINDEX'>");
+        let meta = RobotsMeta::parse("<META NAME='ROBOTS'\n content='NOINDEX'>");
         assert!(!meta.may_index());
         assert!(meta.may_follow());
     }
 
     #[test]
-    fn none_is_not_expanded_in_meta_tags() {
-        // Upstream behaviour: only the noindex/nofollow substrings count.
-        let meta = RobotsMeta::create("<meta name=\"robots\" content=\"none\">");
+    fn none_expands_to_noindex_and_nofollow() {
+        let meta = RobotsMeta::parse("<meta name=\"robots\" content=\"none\">");
+        assert!(!meta.may_index());
+        assert!(!meta.may_follow());
+        assert!(meta.directives().none);
+    }
+
+    #[test]
+    fn attributes_in_any_order_and_unquoted_match() {
+        let meta = RobotsMeta::parse("<meta content=\"noindex\" name=\"robots\">");
+        assert!(!meta.may_index());
+        let meta = RobotsMeta::parse("<meta name=robots content=nofollow>");
+        assert!(!meta.may_follow());
+    }
+
+    #[test]
+    fn substrings_and_other_attributes_do_not_block() {
+        // Exact tokens only: noindexfoo is not noindex, and a data
+        // attribute mentioning noindex is not a directive.
+        let meta = RobotsMeta::parse(
+            "<meta name=\"robots\" data-note=\"noindex\" content=\"noindexfoo, index\">",
+        );
+        assert!(meta.may_index());
+        // The agent name itself is not scanned for directives.
+        let meta = RobotsMeta::parse("<meta name=\"noindexbot\" content=\"index\">");
+        assert!(meta.may_index_for("noindexbot"));
+    }
+
+    #[test]
+    fn commented_out_and_metadata_tags_are_ignored() {
+        let meta = RobotsMeta::parse(
+            "<!-- <meta name=\"robots\" content=\"noindex\"> --><metadata name=\"robots\" content=\"nofollow\">",
+        );
         assert!(meta.may_index());
         assert!(meta.may_follow());
     }
 
     #[test]
-    fn attributes_in_a_different_order_do_not_match() {
-        let meta = RobotsMeta::create("<meta content=\"noindex\" name=\"robots\">");
+    fn parameterized_directives_are_kept() {
+        let meta = RobotsMeta::parse("<meta name=\"robots\" content=\"noarchive, max-snippet:5\">");
+        assert!(meta.directives().has("noarchive"));
+        assert_eq!(meta.directives().parameter("max-snippet"), Some("5"));
         assert!(meta.may_index());
     }
 
     #[test]
-    fn only_the_first_robots_tag_counts() {
-        let meta = RobotsMeta::create(
+    fn repeated_robots_tags_merge_most_restrictive() {
+        let meta = RobotsMeta::parse(
             "<meta name=\"robots\" content=\"index, follow\"><meta name=\"robots\" content=\"noindex\">",
         );
-        assert!(meta.may_index());
+        assert!(!meta.may_index());
+        assert!(meta.may_follow());
     }
 
     #[test]
     fn agent_specific_tags_fall_back_to_global() {
-        let meta = RobotsMeta::create(
+        let meta = RobotsMeta::parse(
             "<meta name=\"googlebot\" content=\"noindex\"><meta name=\"robots\" content=\"nofollow\">",
         );
         assert!(!meta.may_index_for("googlebot"));
@@ -248,12 +440,13 @@ mod tests {
     }
 
     #[test]
-    fn read_from_local_file() {
+    fn read_from_local_file_and_url_guard() {
         let dir = std::env::temp_dir();
         let path = dir.join("rupirate-robots-txt-meta-test.html");
         std::fs::write(&path, "<meta name=\"robots\" content=\"noindex\">").unwrap();
         let meta = RobotsMeta::read_from(path.to_str().unwrap()).unwrap();
         assert!(!meta.may_index());
+        assert!(RobotsMeta::read_from_url(path.to_str().unwrap()).is_err());
         std::fs::remove_file(&path).unwrap();
     }
 

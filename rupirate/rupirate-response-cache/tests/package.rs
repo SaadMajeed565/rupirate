@@ -679,6 +679,7 @@ async fn do_not_cache_inside_cache_response_vetoes_writes_only(app: Application)
                 cached_at: 0,
                 vary: vec![],
                 vary_values: vec![],
+                expires_at: 0,
             },
         )
         .await
@@ -720,6 +721,7 @@ async fn per_route_ttl_expires_after_travel(app: Application) {
                 cached_at: 0,
                 vary: vec![],
                 vary_values: vec![],
+                expires_at: 0,
             },
             Duration::from_secs(1),
         )
@@ -817,6 +819,7 @@ async fn service_has_put_and_clear(app: Application) {
                 cached_at: 0,
                 vary: vec![],
                 vary_values: vec![],
+                expires_at: 0,
             },
         )
         .await
@@ -844,6 +847,7 @@ async fn service_refuses_private_entries(app: Application) {
                 cached_at: 0,
                 vary: vec![],
                 vary_values: vec![],
+                expires_at: 0,
             },
         )
         .await

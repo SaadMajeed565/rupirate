@@ -249,22 +249,26 @@ async fn spa_state_changing_request_needs_a_csrf_token(app: Application) {
         .assert_ok()
         .assert_see("updated");
 
-    // Without a token it is a 419.
+    // Without a token it is a 403, like the framework's own CSRF
+    // check, and the X-CSRF-Error header tells it apart from an
+    // authorization 403.
     app.post("/api/me")
         .with_cookies_from(&login_response)
         .header("origin", "http://localhost:3000")
         .header("sec-fetch-site", cross_site)
         .await
-        .assert_status(419);
+        .assert_status(403)
+        .assert_header("x-csrf-error", "token-mismatch");
 
-    // With a wrong token it is a 419.
+    // With a wrong token it is the same 403.
     app.post("/api/me")
         .with_cookies_from(&login_response)
         .header("origin", "http://localhost:3000")
         .header("sec-fetch-site", cross_site)
         .header("x-csrf-token", "not-the-token")
         .await
-        .assert_status(419);
+        .assert_status(403)
+        .assert_header("x-csrf-error", "token-mismatch");
 
     // A GET (safe method) needs no token, even cross-site.
     app.get("/api/me")
@@ -335,6 +339,18 @@ async fn spa_state_changing_request_accepts_the_xsrf_header(app: Application) {
         .with_cookies_from(&login_response)
         .header("origin", "http://localhost:3000")
         .header("sec-fetch-site", "cross-site")
+        .header("x-xsrf-token", &encrypted)
+        .await
+        .assert_ok()
+        .assert_see("updated");
+
+    // An empty X-CSRF-TOKEN header counts as no token, like the
+    // framework's own check, so the X-XSRF-TOKEN fallback applies.
+    app.post("/api/me")
+        .with_cookies_from(&login_response)
+        .header("origin", "http://localhost:3000")
+        .header("sec-fetch-site", "cross-site")
+        .header("x-csrf-token", "")
         .header("x-xsrf-token", &encrypted)
         .await
         .assert_ok()

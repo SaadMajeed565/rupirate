@@ -71,6 +71,12 @@ pub fn generate(
     document.servers = config
         .server_urls()
         .into_iter()
+        // A server URL is where API clients send credentials. Only
+        // http(s) and relative URLs belong in the document; anything
+        // else (`javascript:`, `data:`, a typo'd scheme) is dropped.
+        .filter(|url| {
+            url.starts_with('/') || url.starts_with("https://") || url.starts_with("http://")
+        })
         .map(|url| Server {
             url,
             variables: BTreeMap::new(),
@@ -84,8 +90,12 @@ pub fn generate(
         if excludes.iter().any(|pattern| excluded(&route.uri, pattern)) {
             continue;
         }
+        // OpenAPI path keys start with `/`. A route table entry that
+        // lacks it (or carries a query string) is normalized instead
+        // of producing an invalid document.
+        let route_uri = normalize_uri(&route.uri);
         for method in methods_of(route) {
-            for uri in expand_optional_params(&route.uri) {
+            for uri in expand_optional_params(&route_uri) {
                 let operation =
                     operation_for(route, &method, &uri, operations, &mut used_operation_ids);
                 let item = document.paths.entry(uri).or_default();
@@ -132,16 +142,10 @@ fn ensure_bearer_scheme(document: &mut OpenApi, force: bool) {
             .paths
             .values()
             .flat_map(|item| {
-                [
-                    &item.get,
-                    &item.put,
-                    &item.post,
-                    &item.delete,
-                    &item.options,
-                    &item.patch,
-                ]
+                item.operations()
+                    .into_iter()
+                    .map(|(_, operation)| operation)
             })
-            .flatten()
             .flat_map(|operation| operation.security.iter())
             .any(|requirement| requirement.contains_key("bearerAuth"));
     if needs_scheme {
@@ -175,8 +179,19 @@ fn methods_of(route: &DocumentedRoute) -> Vec<String> {
 /// Whether `uri` matches an exclude pattern: `prefix/*` matches a prefix,
 /// anything else matches exactly. Trailing slashes on `uri` are ignored so
 /// `/up` excludes `/up/` as well.
+fn normalize_uri(uri: &str) -> String {
+    // No query stripping: `{id?}` optional parameters contain a `?`
+    // that is part of the path pattern.
+    if uri.starts_with('/') {
+        uri.to_owned()
+    } else {
+        format!("/{uri}")
+    }
+}
+
 fn excluded(uri: &str, pattern: &str) -> bool {
-    let uri = normalize_path_for_exclude(uri);
+    let uri = normalize_path_for_exclude(&normalize_uri(uri));
+    let pattern = &normalize_uri(pattern);
     match pattern.strip_suffix("/*") {
         Some(prefix) => uri == prefix || uri.starts_with(&format!("{prefix}/")),
         None => uri == pattern.trim_end_matches('/'),
@@ -262,7 +277,11 @@ fn operation_for(
     // A route bound to a domain documents that domain as the operation's
     // server, unless the registered metadata already sets servers.
     if operation.servers.is_empty() {
-        if let Some(domain) = route.domain.as_deref().filter(|domain| !domain.is_empty()) {
+        if let Some(domain) = route
+            .domain
+            .as_deref()
+            .filter(|domain| valid_domain_pattern(domain))
+        {
             operation.servers = vec![server_for_domain(domain)];
         }
     }
@@ -305,7 +324,13 @@ fn default_operation_id(method: &str, uri: &str) -> String {
             .strip_prefix('{')
             .and_then(|rest| rest.strip_suffix('}'))
         {
-            slug.push_str(name.trim_end_matches('?'));
+            slug.push_str(
+                name.trim_end_matches('?')
+                    .split(':')
+                    .next()
+                    .unwrap_or(name)
+                    .trim_end_matches('?'),
+            );
         } else {
             slug.push_str(segment);
         }
@@ -322,11 +347,14 @@ fn disambiguate_operation_id(
     let Some(id) = operation.operation_id.as_ref() else {
         return;
     };
-    let count = used_operation_ids.entry(id.clone()).or_insert(0);
-    *count += 1;
-    if *count > 1 {
-        operation.operation_id = Some(format!("{id}__{count}"));
+    let mut candidate = id.clone();
+    let mut count = 1usize;
+    while used_operation_ids.contains_key(&candidate) {
+        count += 1;
+        candidate = format!("{id}__{count}");
     }
+    used_operation_ids.insert(candidate.clone(), count);
+    operation.operation_id = Some(candidate);
 }
 
 /// The `{name}` parameters of a URI, in order.
@@ -336,7 +364,16 @@ fn path_params(uri: &str) -> Vec<String> {
             segment
                 .strip_prefix('{')
                 .and_then(|rest| rest.strip_suffix('}'))
-                .map(|name| name.trim_end_matches('?').to_owned())
+                .map(|name| {
+                    // `{id:\\d+}` style constraints name the parameter
+                    // before the colon.
+                    name.trim_end_matches('?')
+                        .split(':')
+                        .next()
+                        .unwrap_or(name)
+                        .trim_end_matches('?')
+                        .to_owned()
+                })
         })
         .collect()
 }
@@ -367,6 +404,18 @@ fn server_for_domain(domain: &str) -> Server {
     }
 }
 
+/// Whether a route domain pattern is safe to turn into a server URL:
+/// host characters, `{parameter}` placeholders, and an optional port.
+/// A domain carrying `/`, `@`, or whitespace could otherwise reshape
+/// the URL (`https://expected@evil.example`).
+fn valid_domain_pattern(domain: &str) -> bool {
+    !domain.is_empty()
+        && domain.len() <= 255
+        && domain
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '{' | '}' | '_' | ':'))
+}
+
 /// Whether a middleware type name is the framework's authentication
 /// middleware. Names are full type paths such as
 /// `laravel::auth::middleware::Authenticate` (or a generic such as
@@ -378,7 +427,7 @@ fn is_auth_middleware(name: &str) -> bool {
         .rsplit("::")
         .next()
         .unwrap_or(without_generics);
-    last == "Authenticate" || last.starts_with("Authenticate")
+    last == "Authenticate" || last == "AuthenticateVia"
 }
 
 /// Collect every tag operations use into the document's `tags` block.
@@ -387,16 +436,10 @@ fn collect_tags(document: &mut OpenApi) {
         .paths
         .values()
         .flat_map(|item| {
-            [
-                &item.get,
-                &item.put,
-                &item.post,
-                &item.delete,
-                &item.options,
-                &item.patch,
-            ]
+            item.operations()
+                .into_iter()
+                .map(|(_, operation)| operation)
         })
-        .flatten()
         .flat_map(|operation| operation.tags.iter().cloned())
         .collect();
     names.sort();
@@ -424,7 +467,16 @@ pub fn normalize(document: &mut OpenApi) -> OpenApi {
     };
     let mut defs: BTreeMap<String, Value> = BTreeMap::new();
     collect_defs(&mut value, &mut defs);
-    rewrite_refs(&mut value);
+    // Definitions can themselves hold `$defs` and `#/$defs/...`
+    // references. Collect from inside them too, then rewrite every
+    // reference in the finished document, hoisted schemas included.
+    let mut nested: BTreeMap<String, Value> = BTreeMap::new();
+    for schema in defs.values_mut() {
+        collect_defs(schema, &mut nested);
+    }
+    for (name, schema) in nested {
+        defs.entry(name).or_insert(schema);
+    }
     if !defs.is_empty() {
         let components = value
             .as_object_mut()
@@ -441,6 +493,7 @@ pub fn normalize(document: &mut OpenApi) -> OpenApi {
             schemas.entry(name).or_insert(schema);
         }
     }
+    rewrite_refs(&mut value);
     // If the rewritten value no longer parses as an OpenAPI document,
     // return the original document unchanged rather than a partial one.
     serde_json::from_value(value).unwrap_or_else(|_| document.clone())
@@ -698,6 +751,75 @@ mod tests {
         let operation = document.paths["/api/users"].get.as_ref().unwrap();
         assert_eq!(operation.servers.len(), 1);
         assert_eq!(operation.servers[0].url, "https://api.example.com");
+    }
+
+    #[test]
+    fn hoisted_definitions_have_their_refs_rewritten() {
+        let mut operations = HashMap::new();
+        let mut operation = Operation::new().response(200, "OK");
+        operation.responses.get_mut("200").unwrap().content = Some(BTreeMap::from([(
+            "application/json".to_owned(),
+            crate::document::MediaType {
+                schema: serde_json::json!({
+                    "$ref": "#/$defs/Outer",
+                    "$defs": {
+                        "Outer": {
+                            "type": "object",
+                            "properties": { "inner": { "$ref": "#/$defs/Inner" } },
+                            "$defs": { "Inner": { "type": "string" } }
+                        }
+                    }
+                }),
+            },
+        )]));
+        operations.insert("users::show".to_owned(), operation);
+        let routes = [route(&["GET"], "/api/users", "users::show")];
+        let document = generate(&routes, &operations, &config());
+        let json = document.to_json().unwrap();
+        assert!(!json.contains("#/$defs/"), "{json}");
+        assert!(json.contains("#/components/schemas/Inner"), "{json}");
+        let schemas = &document.components.as_ref().unwrap().schemas;
+        assert!(schemas.contains_key("Outer"));
+        assert!(schemas.contains_key("Inner"));
+    }
+
+    #[test]
+    fn hostile_domains_and_server_schemes_are_dropped() {
+        let mut routes = [route(&["GET"], "/api/users", "users::index")];
+        routes[0].domain = Some("expected.example@evil.example".to_owned());
+        let mut config = config();
+        config.servers = "javascript:alert(1),https://api.example.com,/relative".to_owned();
+        let document = generate(&routes, &HashMap::new(), &config);
+        let operation = document.paths["/api/users"].get.as_ref().unwrap();
+        assert!(operation.servers.is_empty());
+        let urls: Vec<&str> = document.servers.iter().map(|s| s.url.as_str()).collect();
+        assert_eq!(urls, ["https://api.example.com", "/relative"]);
+    }
+
+    #[test]
+    fn operation_ids_never_collide_with_suffixed_ids() {
+        let mut operations = HashMap::new();
+        for handler in ["h1", "h2", "h3"] {
+            operations.insert(
+                handler.to_owned(),
+                Operation::new().operation_id(if handler == "h2" { "x__2" } else { "x" }),
+            );
+        }
+        let routes = [
+            route(&["GET"], "/one", "h1"),
+            route(&["GET"], "/two", "h2"),
+            route(&["GET"], "/three", "h3"),
+        ];
+        let document = generate(&routes, &operations, &config());
+        let mut ids: Vec<String> = document
+            .paths
+            .values()
+            .filter_map(|item| item.get.as_ref())
+            .filter_map(|op| op.operation_id.clone())
+            .collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 3, "{ids:?}");
     }
 
     #[test]

@@ -73,7 +73,7 @@ routing.api(|route| {
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["scramble"] }
+rupirate = { version = "0.4", features = ["scramble"] }
 ```
 
 ```bash
@@ -86,7 +86,7 @@ Examples use the facade paths (`rupirate::scramble::`). If you installed the cra
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-scramble = "0.2.1"
+rupirate-scramble = "0.3.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -385,6 +385,15 @@ SCRAMBLE_EXCLUDE_PATHS=/docs,/docs/*,/up,/internal,/internal/*
 
 Trailing slashes do not matter: `/up` excludes `/up/` as well. A prefix pattern does not swallow a longer name: `/docs` leaves `/docsx` alone.
 
+## Validating the document
+
+`OpenApi::validate()` returns every problem OpenAPI consumers commonly reject: duplicate or missing operation ids, path parameters missing from the path or undeclared, invalid parameter locations, response keys that are not status codes, operations with no responses, and server URLs with a non-http(s) scheme. An empty list means the document passes those checks; it is not a full OpenAPI validator.
+
+```rust
+let problems = document.validate();
+assert!(problems.is_empty(), "{problems:?}");
+```
+
 ## Configuration
 
 `src/config.rs` defines `ScrambleConfig`. Set values in the environment or in `src/config/` like any other section.
@@ -407,7 +416,7 @@ Set `docs_json_path` or `docs_ui_path` to empty to skip that one route while kee
 
 ## Limitations
 
-- No inference of validation rules or handler return types. Rust has no runtime reflection over handlers, and the framework's `Rule` type exposes no public introspection in laravel-rust 0.3.0, so schemas come from the `schemars` types you register per handler.
+- No inference of validation rules or handler return types. Rust has no runtime reflection over handlers, and the framework's `Rule` type exposes no public introspection in laravel-rust 0.4.0 (re-verified 2026-12-17: `Rule` fields are still private with no introspection getters), so schemas come from the `schemars` types you register per handler.
 - No inference of return types, API resources, or `abort` calls. Scramble for PHP reads those from code; this port documents what you register and defaults the rest to a `200` response.
 - The live routes serve a snapshot taken in `main`. Routes or metadata registered after the snapshot do not appear until you snapshot again.
 - The Scalar docs pages load Scalar from a CDN, so they need network access to render.

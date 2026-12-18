@@ -22,7 +22,17 @@ use crate::Scramble;
 /// Serve the snapshotted OpenAPI document as JSON.
 pub async fn api_json(scramble: Inject<Scramble>) -> Response {
     match scramble.snapshot_document() {
-        Some(document) => Response::new(Json(document)),
+        Some(document) => {
+            let mut headers = HeaderMap::new();
+            // The document maps the whole API surface: keep shared
+            // caches and MIME sniffers away from it.
+            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            headers.insert(
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            );
+            Response::new((headers, Json(document)))
+        }
         None => not_ready(),
     }
 }
@@ -38,6 +48,12 @@ pub async fn api_docs(scramble: Inject<Scramble>) -> Response {
                     header::CONTENT_TYPE,
                     HeaderValue::from_static("text/html; charset=utf-8"),
                 );
+                headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                headers.insert(
+                    header::X_CONTENT_TYPE_OPTIONS,
+                    HeaderValue::from_static("nosniff"),
+                );
+                headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
                 Response::new((
                     headers,
                     crate::ui::docs_page_inline(&json, scramble.config().ui_title.as_str()),

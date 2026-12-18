@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0 — 2026-12-15
+
+- **Behavior change:** a state-changing SPA (session) request that fails
+  the CSRF check now returns `403` with an `X-CSRF-Error: token-mismatch`
+  header, matching laravel-rust 0.3's own `PreventRequestForgery`
+  middleware, instead of the old Laravel-PHP-style `419`. Frontends that
+  branch on `419` to refresh the CSRF cookie or send the user to login
+  must branch on `403` plus the `X-CSRF-Error: token-mismatch` header
+  instead (a plain `403` without the header is an authorization denial).
+  Bearer-token requests are unaffected.
+- An empty `X-CSRF-TOKEN` header now counts as no token, like the
+  framework's check, so it no longer blocks the `X-XSRF-TOKEN` fallback.
+
 ## 0.4.1 — 2026-12-09
 
 - Docs only: fixed the DOCUMENTATION.md and LICENSE links to absolute GitHub URLs so they work from crates.io. No code changes.

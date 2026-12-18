@@ -1,5 +1,7 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use laravel::cache;
@@ -33,9 +35,17 @@ pub struct CachedResponse {
     /// `Vary` header names from the stored response, lowercased.
     #[serde(default)]
     pub vary: Vec<String>,
-    /// The request header values seen at store time, one per [`Self::vary`] name.
+    /// SHA-256 hashes of the request header values seen at store time,
+    /// one per [`Self::vary`] name. Values are hashed, never stored in
+    /// plain text: a `Vary: X-Api-Key` response must not persist the
+    /// key in the cache. Entries stored before 0.3.0 hold plain values
+    /// and simply miss once.
     #[serde(default)]
     pub vary_values: Vec<(String, String)>,
+    /// Unix seconds after which this entry must not be served, even if
+    /// the store kept it past its TTL. `0` for older entries.
+    #[serde(default)]
+    pub expires_at: u64,
 }
 
 impl CachedResponse {
@@ -48,6 +58,7 @@ impl CachedResponse {
             cached_at: unix_now(),
             vary: vec![],
             vary_values: vec![],
+            expires_at: 0,
         }
     }
 
@@ -56,13 +67,74 @@ impl CachedResponse {
         unix_now().saturating_sub(self.cached_at)
     }
 
-    /// The response's `Cache-Control` directives, lowercased and split.
+    /// First value of a header, case-insensitive.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// Whether this response may be stored and served from the shared
+    /// cache at all.
+    pub fn is_cacheable(&self) -> bool {
+        self.status == 200 && !self.is_no_store() && !self.is_private() && !self.is_vary_star()
+    }
+
+    /// Whether the entry is past its expiry stamp.
+    pub fn is_expired(&self) -> bool {
+        self.expires_at > 0 && unix_now() >= self.expires_at
+    }
+
+    /// Remove hop-by-hop and framing headers that must never be
+    /// replayed from a cache: `Connection` and the headers it names,
+    /// `Transfer-Encoding`, `Content-Length` (a replacer may change
+    /// the body length), `Keep-Alive`, `Proxy-*`, `TE`, `Trailer`,
+    /// `Upgrade`, and `Set-Cookie`.
+    pub fn strip_hop_by_hop(&mut self) {
+        let connection_named: Vec<String> = self
+            .headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("connection"))
+            .flat_map(|(_, value)| value.split(','))
+            .map(|name| name.trim().to_ascii_lowercase())
+            .collect();
+        self.headers.retain(|(name, _)| {
+            let lower = name.to_ascii_lowercase();
+            !matches!(
+                lower.as_str(),
+                "connection"
+                    | "transfer-encoding"
+                    | "content-length"
+                    | "keep-alive"
+                    | "proxy-connection"
+                    | "proxy-authenticate"
+                    | "proxy-authorization"
+                    | "te"
+                    | "trailer"
+                    | "upgrade"
+                    | "set-cookie"
+            ) && !connection_named.contains(&lower)
+        });
+    }
+
+    /// The response's `Cache-Control` directives, lowercased and split,
+    /// with whitespace around `=` removed (`max-age = 60` is legal and
+    /// must not fall back to the default TTL).
     fn directives(&self) -> Vec<String> {
         self.headers
             .iter()
             .filter(|(name, _)| name.eq_ignore_ascii_case("cache-control"))
             .flat_map(|(_, value)| value.split(','))
-            .map(|directive| directive.trim().to_ascii_lowercase())
+            .map(|directive| {
+                let directive = directive.trim().to_ascii_lowercase();
+                match directive.split_once('=') {
+                    Some((name, value)) => {
+                        format!("{}={}", name.trim(), value.trim())
+                    }
+                    None => directive,
+                }
+            })
             .filter(|directive| !directive.is_empty())
             .collect()
     }
@@ -80,9 +152,11 @@ impl CachedResponse {
     /// `true` when the cached response must not be served (e.g. it says
     /// `Cache-Control: no-store`).
     pub fn is_no_store(&self) -> bool {
-        self.directives()
-            .iter()
-            .any(|directive| directive == "no-store" || directive == "no-cache")
+        // `no-cache="Set-Cookie"` still names the directive.
+        self.directives().iter().any(|directive| {
+            let name = directive.split('=').next().unwrap_or(directive);
+            name == "no-store" || name == "no-cache"
+        })
     }
 
     /// `true` when the response belongs to one user and must never be
@@ -97,7 +171,7 @@ impl CachedResponse {
             || self
                 .directives()
                 .iter()
-                .any(|directive| directive == "private")
+                .any(|directive| directive.split('=').next().unwrap_or(directive) == "private")
     }
 
     /// `true` when the response varies by everything (`Vary: *`): it
@@ -119,15 +193,36 @@ impl CachedResponse {
         if self.is_no_store() || self.is_private() {
             return None;
         }
-        let seconds = self
+        // An invalid delta-seconds (`max-age=-1`, `max-age=soon`) must
+        // not fall back to the week-long default: refuse to store.
+        let raw = self
             .directive_value("s-maxage")
-            .or_else(|| self.directive_value("max-age"))
-            .and_then(|raw| raw.parse::<u64>().ok());
-        match seconds {
-            Some(0) => None,
-            Some(seconds) => Some(default_ttl.min(Duration::from_secs(seconds))),
+            .or_else(|| self.directive_value("max-age"));
+        let ttl = match raw {
             None => Some(default_ttl),
+            Some(raw) => match raw.parse::<u64>() {
+                Ok(0) | Err(_) => None,
+                Ok(seconds) => Some(default_ttl.min(Duration::from_secs(seconds))),
+            },
+        }?;
+        // `Expires` in the past (with no max-age to override it) means
+        // already stale: never store it for the week-long default.
+        // A future Expires caps the TTL the same way.
+        if raw_is_absent(self) {
+            if let Some(expires) = self.header("expires").and_then(parse_http_date) {
+                let remaining = expires.saturating_sub(unix_now());
+                if remaining == 0 {
+                    return None;
+                }
+                return Some(ttl.min(Duration::from_secs(remaining)));
+            }
+            if self.header("expires").is_some() {
+                // An unparseable Expires is treated as already expired
+                // by HTTP caches.
+                return None;
+            }
         }
+        Some(ttl)
     }
 
     /// The `Vary` names of a response and the values the request carried
@@ -153,15 +248,7 @@ impl CachedResponse {
         names.dedup();
         let values = names
             .iter()
-            .map(|name| {
-                let value = http::header::HeaderName::from_bytes(name.as_bytes())
-                    .ok()
-                    .and_then(|header_name| request_headers.get(header_name))
-                    .and_then(|value| value.to_str().ok())
-                    .unwrap_or("")
-                    .to_string();
-                (name.clone(), value)
-            })
+            .map(|name| (name.clone(), hash_header_values(request_headers, name)))
             .collect();
         (names, values)
     }
@@ -176,23 +263,100 @@ impl CachedResponse {
         self.vary
             .iter()
             .zip(self.vary_values.iter())
-            .all(|(name, (_, expected))| {
-                http::header::HeaderName::from_bytes(name.as_bytes())
-                    .ok()
-                    .and_then(|header_name| request_headers.get(header_name))
-                    .and_then(|value| value.to_str().ok())
-                    .unwrap_or("")
-                    == expected.as_str()
+            .all(|(name, (stored_name, expected))| {
+                stored_name == name && hash_header_values(request_headers, name) == *expected
             })
     }
 }
 
+fn raw_is_absent(response: &CachedResponse) -> bool {
+    response.directive_value("s-maxage").is_none() && response.directive_value("max-age").is_none()
+}
+
+/// Parse an HTTP date (IMF-fixdate, the format servers must send;
+/// RFC 850 and asctime forms are accepted too) to Unix seconds.
+fn parse_http_date(value: &str) -> Option<u64> {
+    let value = value.trim();
+    // IMF-fixdate: Sun, 06 Nov 1994 08:49:37 GMT
+    // RFC 850:     Sunday, 06-Nov-94 08:49:37 GMT
+    // asctime:     Sun Nov  6 08:49:37 1994
+    let months = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ];
+    let lower = value.to_ascii_lowercase();
+    let month = months
+        .iter()
+        .position(|name| lower.contains(name))
+        .map(|at| at as i64 + 1)?;
+    let numbers: Vec<i64> = lower
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|part| !part.is_empty())
+        .filter_map(|part| part.parse().ok())
+        .collect();
+    // Numbers in order: day, year (or 2-digit year), hh, mm, ss for
+    // the first two forms; day, hh, mm, ss, year for asctime.
+    let (day, mut year, hour, minute, second) = if lower.contains(',') {
+        if numbers.len() < 5 {
+            return None;
+        }
+        (numbers[0], numbers[1], numbers[2], numbers[3], numbers[4])
+    } else {
+        if numbers.len() < 5 {
+            return None;
+        }
+        (numbers[0], numbers[4], numbers[1], numbers[2], numbers[3])
+    };
+    if year < 100 {
+        year += if year < 70 { 2000 } else { 1900 };
+    }
+    if !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+    // Days from civil (Howard Hinnant's algorithm).
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let seconds = days * 86_400 + hour * 3600 + minute * 60 + second;
+    u64::try_from(seconds).ok()
+}
+
 /// Unix seconds now, `0` when the clock is before the epoch.
+fn unix_now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs())
         .unwrap_or(0)
+}
+
+/// Hash of all values of a request header, length-prefixed, so a
+/// multi-value header varies on the whole set and `["a, b"]` cannot
+/// collide with `["a", "b"]`.
+fn hash_header_values(headers: &http::HeaderMap, name: &str) -> String {
+    let mut hasher = Sha256::new();
+    if let Ok(header_name) = http::header::HeaderName::from_bytes(name.as_bytes()) {
+        for value in headers.get_all(header_name).iter() {
+            hasher.update(value.as_bytes().len().to_le_bytes());
+            hasher.update(value.as_bytes());
+        }
+    }
+    format!("{:x}", hasher.finalize())
+}
+
+fn hash_value(value: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(value.as_bytes());
+    format!("{:x}", hasher.finalize())
 }
 
 /// Split a URL into the part before `?` (fragment removed) and the
@@ -209,16 +373,52 @@ fn split_path_and_query(url: &str) -> (&str, &str) {
 /// removed, the rest sorted, so `?b=2&a=1` and `?a=1&b=2` are one
 /// entry. `None` when nothing is left to key on. Secrets in the query
 /// never appear in the key, only their hash does.
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
+                match u8::from_str_radix(hex, 16) {
+                    Ok(byte) => {
+                        out.push(byte);
+                        i += 3;
+                    }
+                    Err(_) => {
+                        out.push(bytes[i]);
+                        i += 1;
+                    }
+                }
+            }
+            byte => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 fn canonical_query_hash(query: &str, ignored: &[String]) -> Option<String> {
     if query.is_empty() {
         return None;
     }
-    let mut pairs: Vec<(&str, &str)> = query
+    // Names and values are percent-decoded before comparison, so
+    // `utm%5Fsource=x` is still a tracking parameter and `a=%31` keys
+    // with `a=1`. Pairs are length-prefixed in the hash input so
+    // `a=b=c` cannot collide with `a=b&c=`.
+    let mut pairs: Vec<(String, String)> = query
         .split('&')
         .filter(|pair| !pair.is_empty())
         .map(|pair| match pair.split_once('=') {
-            Some((name, value)) => (name, value),
-            None => (pair, ""),
+            Some((name, value)) => (percent_decode(name), percent_decode(value)),
+            None => (percent_decode(pair), String::new()),
         })
         .filter(|(name, _)| {
             !ignored
@@ -230,14 +430,90 @@ fn canonical_query_hash(query: &str, ignored: &[String]) -> Option<String> {
         return None;
     }
     pairs.sort();
-    let joined = pairs
-        .iter()
-        .map(|(name, value)| format!("{name}={value}"))
-        .collect::<Vec<_>>()
-        .join("&");
     let mut hasher = Sha256::new();
-    hasher.update(joined.as_bytes());
+    for (name, value) in &pairs {
+        hasher.update(name.len().to_le_bytes());
+        hasher.update(name.as_bytes());
+        hasher.update(value.len().to_le_bytes());
+        hasher.update(value.as_bytes());
+    }
     Some(format!("{:x}", hasher.finalize()))
+}
+
+/// Normalize the URL part of a cache key: lowercase scheme and host,
+/// drop default ports, resolve dot segments, and decode percent
+/// escapes of unreserved characters, so spelling variants of one page
+/// share one entry (and one `forget`).
+fn normalize_key_url(url: &str) -> String {
+    let (before_query, _) = split_path_and_query(url);
+    let (origin, path) = match before_query.split_once("://") {
+        Some((scheme, rest)) => {
+            let (authority, path) = match rest.find('/') {
+                Some(at) => (&rest[..at], &rest[at..]),
+                None => (rest, "/"),
+            };
+            let authority = authority.rsplit('@').next().unwrap_or(authority);
+            let scheme = scheme.to_ascii_lowercase();
+            let mut host = authority.to_ascii_lowercase();
+            // Drop a default port in any spelling (`:443`, `:0443`)
+            // and a trailing root dot on the host name.
+            if let Some((name, port)) = host.rsplit_once(':') {
+                if let Ok(port) = port.parse::<u16>() {
+                    if (scheme == "http" && port == 80) || (scheme == "https" && port == 443) {
+                        host = name.to_string();
+                    }
+                }
+            }
+            if !host.starts_with('[') {
+                host = host.trim_end_matches('.').to_string();
+            }
+            (format!("{scheme}://{host}"), path)
+        }
+        None => (String::new(), before_query),
+    };
+    // Backslash separators resolve like slashes in browsers and many
+    // servers; key them the same way.
+    let path = &path.replace('\\', "/");
+    let mut segments: Vec<String> = Vec::new();
+    for segment in path.split('/') {
+        let decoded = percent_decode(segment);
+        match decoded.as_str() {
+            "" | "." => {}
+            ".." => {
+                segments.pop();
+            }
+            _ => segments.push(decode_unreserved(segment)),
+        }
+    }
+    let mut normalized = format!("{origin}/{}", segments.join("/"));
+    if path.ends_with('/') && !normalized.ends_with('/') {
+        normalized.push('/');
+    }
+    normalized
+}
+
+/// Decode percent escapes that spell unreserved characters
+/// (`%7E` to `~`, `%41` to `A`); leave the rest as written.
+fn decode_unreserved(segment: &str) -> String {
+    let bytes = segment.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(segment.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(byte) =
+                u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""), 16)
+            {
+                if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+                    out.push(byte);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Full-page response cache, backed by the application's cache store.
@@ -259,6 +535,12 @@ pub struct ResponseCache {
     ignored_query_parameters: Vec<String>,
     minimum_requests: u64,
     replacers: Vec<Arc<dyn Replacer>>,
+    /// In-process invalidation stamps, so a slow miss that started
+    /// before a `forget`/`flush` cannot store its stale response over
+    /// the invalidation. Cross-process races remain possible and are
+    /// documented.
+    invalidated: Arc<Mutex<HashMap<String, u64>>>,
+    flushed_at: Arc<AtomicU64>,
 }
 
 impl ResponseCache {
@@ -278,6 +560,8 @@ impl ResponseCache {
             ignored_query_parameters: config.ignored_query_parameters.clone(),
             minimum_requests: config.minimum_requests,
             replacers: vec![],
+            invalidated: Arc::new(Mutex::new(HashMap::new())),
+            flushed_at: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -359,7 +643,16 @@ impl ResponseCache {
     /// cache key, and two URLs that differ only in their query string
     /// are different entries.
     pub fn key_for_url(&self, method: &str, url: &str) -> String {
-        let (path, query) = split_path_and_query(url);
+        let (_, query) = split_path_and_query(url);
+        let path = normalize_key_url(url);
+        let method = method.to_ascii_uppercase();
+        // Very long URLs would make keys some stores reject
+        // (memcached caps keys at 250 bytes): hash the path part.
+        let path = if path.len() > 160 {
+            format!("sha256:{}", hash_value(&path))
+        } else {
+            path
+        };
         match canonical_query_hash(query, &self.ignored_query_parameters) {
             Some(hash) => format!("{}:{}:{}:{}", self.prefix, method, path, hash),
             None => format!("{}:{}:{}", self.prefix, method, path),
@@ -399,8 +692,12 @@ impl ResponseCache {
     pub fn is_bypassed(&self, request: &Request) -> bool {
         if let (Some(name), Some(value)) = (&self.bypass_header_name, &self.bypass_header_value) {
             let active = !name.trim().is_empty() && !value.trim().is_empty();
-            let matches = http::header::HeaderName::from_bytes(name.as_bytes())
-                .is_ok_and(|header_name| request.header(header_name) == Some(value.as_str()));
+            let matches =
+                http::header::HeaderName::from_bytes(name.as_bytes()).is_ok_and(|header_name| {
+                    request
+                        .header(header_name)
+                        .is_some_and(|sent| constant_time_eq(sent.as_bytes(), value.as_bytes()))
+                });
             if active && matches {
                 return true;
             }
@@ -414,10 +711,26 @@ impl ResponseCache {
         if request.ajax() {
             return true;
         }
+        // Credential-bearing headers beyond Authorization/Cookie: a
+        // response to an API-key request is that caller's data.
+        for name in ["x-api-key", "api-key", "x-auth-token", "x-access-token"] {
+            if request
+                .header(name)
+                .is_some_and(|value| !value.trim().is_empty())
+            {
+                return true;
+            }
+        }
+        // A range request wants a slice, not the whole cached page.
+        if request.header("range").is_some() {
+            return true;
+        }
         let control = request.header("cache-control").unwrap_or("");
         if control.split(',').any(|directive| {
             let directive = directive.trim();
-            directive.eq_ignore_ascii_case("no-cache") || directive.eq_ignore_ascii_case("no-store")
+            directive.eq_ignore_ascii_case("no-cache")
+                || directive.eq_ignore_ascii_case("no-store")
+                || directive.replace(' ', "").eq_ignore_ascii_case("max-age=0")
         }) {
             return true;
         }
@@ -456,7 +769,9 @@ impl ResponseCache {
     pub async fn get(&self, key: &str) -> laravel::Result<Option<CachedResponse>> {
         let found: Option<CachedResponse> = self.repository()?.get(key).await?;
         Ok(found.filter(|response| {
-            !response.is_no_store() && !response.is_private() && !response.is_vary_star()
+            response.is_cacheable()
+                && !response.is_expired()
+                && response.body.len() <= self.max_body_bytes
         }))
     }
 
@@ -485,14 +800,46 @@ impl ResponseCache {
         if !self.is_enabled() {
             return Ok(());
         }
-        if response.body.len() > self.max_body_bytes {
+        if response.body.len() > self.max_body_bytes || !response.is_cacheable() {
+            return Ok(());
+        }
+        // Refuse a response produced before the last invalidation of
+        // this key (or of the whole cache): it is the stale write in
+        // a forget-during-miss race.
+        // Invalidation stamps are milliseconds; `cached_at` is
+        // seconds (the middleware stamps it at miss start), so a
+        // forget inside the same second still refuses the stale
+        // write, at the cost of also refusing a same-second fresh
+        // store once.
+        let invalidated_at = self
+            .invalidated
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key)
+            .copied()
+            .unwrap_or(0)
+            .max(self.flushed_at.load(Ordering::SeqCst));
+        if invalidated_at > 0
+            && response.cached_at > 0
+            && response.cached_at.saturating_mul(1000) < invalidated_at
+        {
             return Ok(());
         }
         let Some(ttl) = response.effective_ttl(default_ttl) else {
             return Ok(());
         };
+        let mut stored = response.clone();
+        if stored.cached_at == 0 || stored.cached_at > unix_now() {
+            // A future stamp would dodge the invalidation check and
+            // report a negative age forever.
+            stored.cached_at = unix_now();
+        }
+        stored.strip_hop_by_hop();
+        if stored.expires_at == 0 {
+            stored.expires_at = stored.cached_at.saturating_add(ttl.as_secs());
+        }
         self.repository()?
-            .put(key, response, ExactDuration::from(ttl))
+            .put(key, &stored, ExactDuration::from(ttl))
             .await
     }
 
@@ -505,9 +852,7 @@ impl ResponseCache {
         }
         // The counter key is a hash of the response key, so it can never
         // collide with a response entry however the URL is shaped.
-        let mut hasher = Sha256::new();
-        hasher.update(key.as_bytes());
-        let counter_key = format!("{}:requests:{:x}", self.prefix, hasher.finalize());
+        let counter_key = self.counter_key(key);
         let count = self
             .repository()?
             .increment_or_add(&counter_key, 1, ExactDuration::from(self.ttl()))
@@ -517,7 +862,38 @@ impl ResponseCache {
 
     /// Forget one entry. Returns `true` when something was removed.
     pub async fn forget(&self, key: &str) -> laravel::Result<bool> {
-        self.repository()?.forget(key).await
+        {
+            let mut invalidated = self.invalidated.lock().unwrap_or_else(|e| e.into_inner());
+            // Bound the stamp map: stamps only matter for in-flight
+            // misses, so hour-old ones go, and a hard cap clears the
+            // rest (the flush stamp below keeps the semantics).
+            let now_ms = unix_now_millis();
+            invalidated.retain(|_, stamp| now_ms.saturating_sub(*stamp) < 3_600_000);
+            if invalidated.len() >= 10_000 {
+                invalidated.clear();
+                self.flushed_at.store(now_ms, Ordering::SeqCst);
+            }
+            invalidated.insert(key.to_string(), now_ms);
+        }
+        let removed = self.repository()?.forget(key).await?;
+        // The minimum-requests counter goes too, so the next store
+        // must earn its way in again.
+        let _ = self.repository()?.forget(&self.counter_key(key)).await;
+        Ok(removed)
+    }
+
+    /// Forget the GET and HEAD entries for a URL. Returns `true` when
+    /// something was removed.
+    pub async fn forget_url(&self, url: &str) -> laravel::Result<bool> {
+        let mut forgotten = false;
+        for method in ["GET", "HEAD"] {
+            forgotten |= self.forget(&self.key_for_url(method, url)).await?;
+        }
+        Ok(forgotten)
+    }
+
+    fn counter_key(&self, key: &str) -> String {
+        format!("{}:requests:{}", self.prefix, hash_value(key))
     }
 
     /// Forget the entry for a request's URL.
@@ -532,6 +908,7 @@ impl ResponseCache {
     /// Point `RESPONSE_CACHE_DRIVER` at a dedicated store to scope the
     /// clear to response entries only.
     pub async fn flush(&self) -> laravel::Result<()> {
+        self.flushed_at.store(unix_now_millis(), Ordering::SeqCst);
         dispatch_best_effort(ClearingResponseCache).await;
         match self.clear_store().await {
             Ok(()) => {
@@ -562,10 +939,35 @@ impl ResponseCache {
 /// Dispatch a hit event for a served entry, and a miss event for a
 /// cacheable request that ran its handler. Failures are swallowed by
 /// [`dispatch_best_effort`]; cache observability never fails a request.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Event URLs carry no query string: it may hold a signed-URL token,
+/// and listeners log what they receive.
+fn redact_url(url: &str) -> String {
+    let before_query = split_path_and_query(url).0;
+    match before_query.split_once("://") {
+        Some((scheme, rest)) => {
+            let authority = rest.split('/').next().unwrap_or(rest);
+            let host = authority.rsplit('@').next().unwrap_or(authority);
+            format!("{scheme}://{host}{}", &rest[authority.len()..])
+        }
+        None => before_query.to_string(),
+    }
+}
+
 pub(crate) async fn dispatch_hit(key: &str, url: &str, age_secs: u64) {
     dispatch_best_effort(ResponseCacheHit {
         key: key.to_string(),
-        url: url.to_string(),
+        url: redact_url(url),
         age_secs,
     })
     .await;
@@ -575,7 +977,7 @@ pub(crate) async fn dispatch_hit(key: &str, url: &str, age_secs: u64) {
 pub(crate) async fn dispatch_missed(key: &str, url: &str) {
     dispatch_best_effort(CacheMissed {
         key: key.to_string(),
-        url: url.to_string(),
+        url: redact_url(url),
     })
     .await;
 }
@@ -620,6 +1022,7 @@ mod tests {
             cached_at: 0,
             vary: vec![],
             vary_values: vec![],
+            expires_at: 0,
         }
     }
 

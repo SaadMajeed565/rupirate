@@ -159,6 +159,7 @@ fn entry(body: &[u8]) -> CachedResponse {
         cached_at: 0,
         vary: vec![],
         vary_values: vec![],
+        expires_at: 0,
     }
 }
 
@@ -204,6 +205,7 @@ async fn crafted_stored_entry_is_a_miss_not_a_panic(app: Application) {
                 cached_at: 0,
                 vary: vec![],
                 vary_values: vec![],
+                expires_at: 0,
             },
         )
         .await
@@ -274,20 +276,11 @@ async fn response_max_age_is_honoured_despite_the_long_config_ttl(app: Applicati
 }
 
 #[laravel::test(app = create_bypass_name_only)]
+#[should_panic(expected = "must be set together")]
 async fn bypass_header_needs_both_name_and_value(app: Application) {
-    // Only the name is configured: the header must not bypass anything.
-    app.get("/counted")
-        .header("x-cache-bypass", "yes")
-        .await
-        .assert_ok()
-        .assert_see("1")
-        .assert_header("x-cache", "MISS");
-    app.get("/counted")
-        .header("x-cache-bypass", "yes")
-        .await
-        .assert_ok()
-        .assert_see("1")
-        .assert_header("x-cache", "HIT");
+    // Only the name is configured: since 0.3.0 that is a boot-time
+    // configuration error, not a silently inactive bypass.
+    app.get("/counted").header("x-cache-bypass", "yes").await;
 }
 
 #[laravel::test(app = create)]

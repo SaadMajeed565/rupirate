@@ -22,9 +22,19 @@ pub struct SettingsConfig {
     #[env("SETTINGS_CACHE_TTL", default = 0)]
     pub cache_ttl: u64,
 
-    /// Where settings live: `"database"` (the default, one row per key) or
-    /// `"memory"` (an in-memory store — handy for tests, or for apps with
-    /// no database; nothing persists across restarts).
+    /// Where settings live: `"database"` (the default, one row per
+    /// key), `"memory"` (an in-memory store — handy for tests, or
+    /// for apps with no database; nothing persists across restarts),
+    /// or `"redis"` (needs the crate's `redis` feature).
     #[env("SETTINGS_DRIVER", default = "database")]
     pub driver: String,
+
+    /// Named framework Redis connection the redis driver uses.
+    #[env("SETTINGS_REDIS_CONNECTION", default = "default")]
+    pub redis_connection: String,
+
+    /// Key prefix for the redis driver: values live in the hash
+    /// `{prefix}:values`, locks in the set `{prefix}:locked`.
+    #[env("SETTINGS_REDIS_PREFIX", default = "settings")]
+    pub redis_prefix: String,
 }

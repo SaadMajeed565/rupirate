@@ -18,7 +18,7 @@ Sanctum gives your Laravel Rust app personal access tokens with abilities and ex
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["sanctum"] }
+rupirate = { version = "0.4", features = ["sanctum"] }
 ```
 
 ```bash
@@ -31,7 +31,7 @@ Examples use the facade paths (`rupirate::sanctum::`). If you installed the crat
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-sanctum = "0.4.1"
+rupirate-sanctum = "0.5.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -74,7 +74,7 @@ route
     });
 ```
 
-A request with no token, or a token the guard cannot authenticate, gets a 401. A request whose token lacks the ability the route demands gets a 403.
+A request with no token, or a token the guard cannot authenticate, gets a 401. A request whose token lacks the ability the route demands gets a 403. A state-changing SPA request that fails the CSRF check gets a 403 with an `X-CSRF-Error: token-mismatch` header, the same as the framework's own CSRF middleware, so your frontend can tell the two 403s apart.
 
 ## Configuration
 

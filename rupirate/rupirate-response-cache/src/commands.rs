@@ -20,17 +20,17 @@ pub async fn forget(
     console: &mut Console,
     cache: Inject<ResponseCache>,
 ) -> laravel::Result<()> {
-    // The key format is prefix:method:path[:query-hash]; forget by
-    // rebuilding the GET and HEAD keys.
-    let mut forgotten = false;
-    for method in ["GET", "HEAD"] {
-        let key = cache.key_for_url(method, &url);
-        forgotten |= cache.forget(&key).await?;
-    }
+    let forgotten = cache.forget_url(&url).await?;
+    // The URL is operator input: keep terminal escapes out of output.
+    let shown: String = url
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(200)
+        .collect();
     if forgotten {
-        console.success(format!("Forgot cached response for {url}"));
+        console.success(format!("Forgot cached response for {shown}"));
     } else {
-        console.line(format!("No cached response for {url}"));
+        console.line(format!("No cached response for {shown}"));
     }
     Ok(())
 }

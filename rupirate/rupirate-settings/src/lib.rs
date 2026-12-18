@@ -45,5 +45,7 @@ pub use events::{SettingsDeleted, SettingsLoaded, SettingsSaved};
 pub use groups::SettingsGroup;
 pub use migrator::{GroupMigrator, SettingsMigrator};
 pub use provider::SettingsServiceProvider;
-pub use settings::{validate_key, Settings, SettingsError};
+pub use settings::{validate_key, Settings, SettingsError, MAX_VALUE_BYTES};
+#[cfg(feature = "redis")]
+pub use stores::RedisStore;
 pub use stores::{DatabaseStore, MemoryStore, SettingsStore};

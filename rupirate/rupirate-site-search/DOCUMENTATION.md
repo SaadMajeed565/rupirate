@@ -33,7 +33,7 @@ The package keeps one in-memory inverted index per process. It has four parts yo
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["site_search"] }
+rupirate = { version = "0.4", features = ["site_search"] }
 ```
 
 ```bash
@@ -46,7 +46,7 @@ Examples use the facade paths (`rupirate::site_search::`). If you installed the 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-site-search = "0.2.1"
+rupirate-site-search = "0.3.0"
 ```
 
 Register the provider:
@@ -88,7 +88,7 @@ search.index(Document::new("post-2", "Goodbye World", "Another body.", "/posts/2
 
 Indexing a document with an id you already used replaces the old version. You remove one document with `search.remove("post-1")`, which returns `true` when the document existed. You clear the whole index with `search.clear()`.
 
-You can index many documents at once with `search.index_items(...)`. You can also implement `Searchable` for a model and index with `search.index_searchable(posts)`. The trait has one method, `search_document`, which returns the `Document` for that record.
+You can index many documents at once with `search.index_items(...)`. You can also implement `Indexable` for a record that is not a framework model and index with `search.index_indexable(records)`. The trait has one method, `search_document`, which returns the `Document` for that record. For models, use the framework's model search instead (see below).
 
 > [!NOTE]
 > `Document` also has `description`, `entries`, `extra`, and `date_modified` fields. They are covered in [Custom properties and sections](#custom-properties-and-sections). Crawled pages fill them from the HTML.
@@ -317,7 +317,7 @@ The framework ships its own search module (`laravel::search`). It is model-bound
 
 This package is page-bound and document-bound instead. It crawls rendered HTML pages, indexes arbitrary documents that are not models, and serves a public JSON search route. It adds what the framework search does not have: crawling, HTML extraction, snippets, profiles, and the route.
 
-Two names collide, so do not mix them up: `rupirate::site_search::Searchable` is this crate's trait for turning a value into a `Document`, while `laravel::search::Searchable` is the framework trait for searchable models. They are different traits.
+For your own models, use the framework search: it syncs on writes and ranks with real engines, which this in-memory index does not try to match. Reach for this crate when the content is pages or documents with no model behind them. (The trait here is `Indexable`, renamed from `Searchable` precisely because that name is the framework's; the old name remains as a deprecated alias.)
 
 ## Configuration
 
