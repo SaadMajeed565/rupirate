@@ -8,7 +8,7 @@ edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
 description = "Application performance and queue-operations dashboard for Laravel Rust: slow routes, queries, and jobs, exceptions, usage, queue throughput and depths, failed-job inspection, supervisor pools, and server snapshot, aggregated in bounded storage behind one token gate. A port of laravel/pulse and laravel/horizon as one package."
-keywords = ["laravel", "laravel-rust", "pulse", "horizon", "metrics", "dashboard"]
+keywords = ["laravel", "laravel-rust", "pulse", "horizon", "metrics"]
 
 # What ships in the published crate. `build.rs` is real (it tells
 # cargo to re-run when the migrations change); `database/` holds
