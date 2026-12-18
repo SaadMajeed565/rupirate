@@ -3,11 +3,12 @@
 
 use std::path::Path;
 
+#[cfg(feature = "laravel")]
 use laravel::http::Download;
 
 use crate::config::ExcelConfig;
 use crate::error::{invalid_row, ExcelError};
-use crate::spreadsheet::{Cell, Format, Row, Sheet, Spreadsheet};
+use crate::spreadsheet::{validate_delimiter, Cell, Format, ReadLimits, Row, Sheet, Spreadsheet};
 
 /// Map a spreadsheet row to your own type.
 ///
@@ -124,7 +125,9 @@ impl ImportOptions {
     }
 }
 
-/// The excel service. Resolve it from the container:
+/// The excel service. Build it directly with [`Excel::default`] or
+/// [`Excel::new`]; with the `laravel` feature, resolve it from the
+/// container instead:
 ///
 /// ```ignore
 /// use laravel::container::Inject;
@@ -145,8 +148,16 @@ pub struct Excel {
     csv_has_headers: bool,
     xlsx_has_headers: bool,
     max_file_bytes: usize,
-    max_rows: usize,
+    limits: ReadLimits,
     csv_use_bom: bool,
+}
+
+impl Default for Excel {
+    /// The service with the default [`ExcelConfig`]: chunk size 1000,
+    /// comma delimiter, headers on, no read limits, no CSV BOM.
+    fn default() -> Self {
+        Self::new(ExcelConfig::default())
+    }
 }
 
 impl Excel {
@@ -154,11 +165,26 @@ impl Excel {
     pub fn new(config: ExcelConfig) -> Self {
         Self {
             chunk_size: config.chunk_size.max(1),
-            csv_delimiter: config.delimiter.as_bytes().first().copied().unwrap_or(b','),
+            // A multi-byte or quote/terminator delimiter would make
+            // the csv crate panic; fall back to a comma instead.
+            csv_delimiter: config
+                .delimiter
+                .as_bytes()
+                .first()
+                .copied()
+                .filter(|b| validate_delimiter(*b).is_ok())
+                .unwrap_or(b','),
             csv_has_headers: config.has_headers,
             xlsx_has_headers: config.xlsx_has_headers,
             max_file_bytes: config.max_file_bytes,
-            max_rows: config.max_rows,
+            limits: ReadLimits {
+                max_rows: config.max_rows,
+                max_columns: config.max_columns,
+                max_cells: config.max_cells,
+                max_file_bytes: config.max_file_bytes,
+                max_uncompressed_bytes: 0,
+                max_sheets: 0,
+            },
             csv_use_bom: config.csv_use_bom,
         }
     }
@@ -176,7 +202,13 @@ impl Excel {
 
     /// The configured maximum rows per sheet (`0` means no limit).
     pub fn max_rows(&self) -> usize {
-        self.max_rows
+        self.limits.max_rows
+    }
+
+    /// The configured read limits (rows, columns, total cells,
+    /// file size).
+    pub fn limits(&self) -> ReadLimits {
+        self.limits
     }
 
     fn check_file_size(&self, bytes: &[u8]) -> Result<(), ExcelError> {
@@ -193,19 +225,19 @@ impl Excel {
     /// setting and row limit.
     pub fn read_xlsx(&self, bytes: &[u8]) -> Result<Spreadsheet, ExcelError> {
         self.check_file_size(bytes)?;
-        Spreadsheet::from_xlsx_bytes_with_limits(bytes, self.xlsx_has_headers, self.max_rows)
+        Spreadsheet::from_xlsx_bytes_with_limits(bytes, self.xlsx_has_headers, self.limits)
     }
 
     /// Read a legacy Excel 97-2003 (`.xls`) file from bytes.
     pub fn read_xls(&self, bytes: &[u8]) -> Result<Spreadsheet, ExcelError> {
         self.check_file_size(bytes)?;
-        Spreadsheet::from_xls_bytes_with_limits(bytes, self.xlsx_has_headers, self.max_rows)
+        Spreadsheet::from_xls_bytes_with_limits(bytes, self.xlsx_has_headers, self.limits)
     }
 
     /// Read an OpenDocument (`.ods`) file from bytes.
     pub fn read_ods(&self, bytes: &[u8]) -> Result<Spreadsheet, ExcelError> {
         self.check_file_size(bytes)?;
-        Spreadsheet::from_ods_bytes_with_limits(bytes, self.xlsx_has_headers, self.max_rows)
+        Spreadsheet::from_ods_bytes_with_limits(bytes, self.xlsx_has_headers, self.limits)
     }
 
     /// Read CSV bytes into a spreadsheet, with the configured delimiter
@@ -216,7 +248,7 @@ impl Excel {
             bytes,
             self.csv_delimiter,
             self.csv_has_headers,
-            self.max_rows,
+            self.limits,
         )
     }
 
@@ -224,7 +256,7 @@ impl Excel {
     /// setting.
     pub fn read_tsv(&self, bytes: &[u8]) -> Result<Spreadsheet, ExcelError> {
         self.check_file_size(bytes)?;
-        Spreadsheet::from_csv_bytes_with_limits(bytes, b'\t', self.csv_has_headers, self.max_rows)
+        Spreadsheet::from_csv_bytes_with_limits(bytes, b'\t', self.csv_has_headers, self.limits)
     }
 
     /// Read bytes, guessing the format from the file extension (`xlsx`,
@@ -242,6 +274,40 @@ impl Excel {
         }
     }
 
+    /// Read a file from disk, guessing the format from its
+    /// extension (`.xlsx`, `.xls`, `.ods`, `.csv`, `.tsv`), with the
+    /// configured header settings and limits. A missing or
+    /// unreadable file reports [`ExcelError::Unreadable`] with the
+    /// path. For header options, sheet selection, or lazy rows, use
+    /// [`SpreadsheetReader`](crate::SpreadsheetReader) instead.
+    pub fn read_path(&self, path: impl AsRef<Path>) -> Result<Spreadsheet, ExcelError> {
+        let path = path.as_ref();
+        let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        if Format::from_extension(extension).is_none() {
+            return Err(ExcelError::InvalidFormat(format!(
+                "don't know how to read {}: use a .csv, .tsv, .xlsx, .xls, or .ods file",
+                path.display()
+            )));
+        }
+        if self.max_file_bytes > 0 {
+            let size = std::fs::metadata(path)
+                .map_err(|e| ExcelError::Unreadable {
+                    path: path.display().to_string(),
+                    source: e,
+                })?
+                .len();
+            crate::spreadsheet::check_file_bytes(
+                usize::try_from(size).unwrap_or(usize::MAX),
+                self.limits,
+            )?;
+        }
+        let bytes = std::fs::read(path).map_err(|e| ExcelError::Unreadable {
+            path: path.display().to_string(),
+            source: e,
+        })?;
+        self.read(&bytes, extension)
+    }
+
     /// Read one XLSX sheet by name, or `NoSuchSheet` when the file has
     /// no sheet by that name.
     pub fn read_xlsx_sheet(&self, bytes: &[u8], name: &str) -> Result<Sheet, ExcelError> {
@@ -255,6 +321,14 @@ impl Excel {
     /// Write a spreadsheet as XLSX bytes.
     pub fn write_xlsx(&self, spreadsheet: &Spreadsheet) -> Result<Vec<u8>, ExcelError> {
         spreadsheet.to_xlsx_bytes()
+    }
+
+    /// Write a spreadsheet as ODS bytes, one table per sheet.
+    /// Formula cells are written verbatim as `table:formula` (write
+    /// ODF syntax, for example `of:=SUM([.A1:.A3])`); date cells
+    /// are written as ISO date/datetime values.
+    pub fn write_ods(&self, spreadsheet: &Spreadsheet) -> Result<Vec<u8>, ExcelError> {
+        spreadsheet.to_ods_bytes()
     }
 
     /// Write a spreadsheet's first sheet as CSV bytes. A UTF-8 byte
@@ -281,6 +355,14 @@ impl Excel {
         Ok(bytes)
     }
 
+    /// Write bytes to a file, naming the path in any error.
+    fn save_bytes(&self, bytes: &[u8], path: &Path) -> Result<(), ExcelError> {
+        std::fs::write(path, bytes).map_err(|e| ExcelError::Unwritable {
+            path: path.display().to_string(),
+            source: e,
+        })
+    }
+
     /// Write a spreadsheet to a file as XLSX, creating or truncating
     /// it. The parent directory must already exist.
     pub fn save_xlsx(
@@ -289,8 +371,18 @@ impl Excel {
         path: impl AsRef<Path>,
     ) -> Result<(), ExcelError> {
         let bytes = self.write_xlsx(spreadsheet)?;
-        std::fs::write(path, bytes)?;
-        Ok(())
+        self.save_bytes(&bytes, path.as_ref())
+    }
+
+    /// Write a spreadsheet to a file as ODS, creating or truncating
+    /// it. The parent directory must already exist.
+    pub fn save_ods(
+        &self,
+        spreadsheet: &Spreadsheet,
+        path: impl AsRef<Path>,
+    ) -> Result<(), ExcelError> {
+        let bytes = self.write_ods(spreadsheet)?;
+        self.save_bytes(&bytes, path.as_ref())
     }
 
     /// Write a spreadsheet's first sheet to a file as CSV, creating or
@@ -301,8 +393,7 @@ impl Excel {
         path: impl AsRef<Path>,
     ) -> Result<(), ExcelError> {
         let bytes = self.write_csv(spreadsheet)?;
-        std::fs::write(path, bytes)?;
-        Ok(())
+        self.save_bytes(&bytes, path.as_ref())
     }
 
     /// Write a spreadsheet's first sheet to a file as TSV, creating or
@@ -313,11 +404,12 @@ impl Excel {
         path: impl AsRef<Path>,
     ) -> Result<(), ExcelError> {
         let bytes = self.write_tsv(spreadsheet)?;
-        std::fs::write(path, bytes)?;
-        Ok(())
+        self.save_bytes(&bytes, path.as_ref())
     }
 
     /// A download response for an XLSX file, for a handler to return.
+    /// Requires the `laravel` feature.
+    #[cfg(feature = "laravel")]
     pub fn download_xlsx(
         &self,
         spreadsheet: &Spreadsheet,
@@ -328,7 +420,22 @@ impl Excel {
             .content_type("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
     }
 
+    /// A download response for an ODS file, for a handler to return.
+    /// Requires the `laravel` feature.
+    #[cfg(feature = "laravel")]
+    pub fn download_ods(
+        &self,
+        spreadsheet: &Spreadsheet,
+        filename: &str,
+    ) -> Result<Download, ExcelError> {
+        let bytes = self.write_ods(spreadsheet)?;
+        Ok(Download::new(filename, bytes)
+            .content_type("application/vnd.oasis.opendocument.spreadsheet"))
+    }
+
     /// A download response for a CSV file, for a handler to return.
+    /// Requires the `laravel` feature.
+    #[cfg(feature = "laravel")]
     pub fn download_csv(
         &self,
         spreadsheet: &Spreadsheet,
@@ -339,6 +446,8 @@ impl Excel {
     }
 
     /// A download response for a TSV file, for a handler to return.
+    /// Requires the `laravel` feature.
+    #[cfg(feature = "laravel")]
     pub fn download_tsv(
         &self,
         spreadsheet: &Spreadsheet,
@@ -499,6 +608,9 @@ impl Excel {
     where
         F: FnMut(Vec<Row<'_>>) -> Result<(), ExcelError>,
     {
+        // The streaming import enforces the same limits as read_csv:
+        // file size first, then rows/columns/cells as records arrive.
+        self.check_file_size(bytes)?;
         let chunk_size = chunk_size.unwrap_or(self.chunk_size).max(1);
         let mut reader = csv::ReaderBuilder::new()
             .delimiter(self.csv_delimiter)
@@ -510,10 +622,12 @@ impl Excel {
         } else {
             Vec::new()
         };
-        let headings = std::rc::Rc::new(headings);
+        let headings = std::sync::Arc::new(headings);
         let mut processed = 0;
         let mut record_no = 0usize;
-        let mut chunk_rows: Vec<(usize, Vec<Cell>)> = Vec::with_capacity(chunk_size);
+        // Cap the pre-allocation: a hostile chunk_size must not turn
+        // into a capacity-overflow panic or a giant allocation.
+        let mut chunk_rows: Vec<(usize, Vec<Cell>)> = Vec::with_capacity(chunk_size.min(1024));
         let flush = |chunk_rows: &mut Vec<(usize, Vec<Cell>)>,
                      on_chunk: &mut F|
          -> Result<(), ExcelError> {
@@ -529,8 +643,35 @@ impl Excel {
             chunk_rows.clear();
             Ok(())
         };
+        let mut total_cells = headings.len();
+        if self.limits.max_columns > 0 && headings.len() > self.limits.max_columns {
+            return Err(ExcelError::TooManyColumns {
+                columns: headings.len(),
+                max: self.limits.max_columns,
+            });
+        }
         for record in reader.records() {
             let record = record?;
+            if self.limits.max_columns > 0 && record.len() > self.limits.max_columns {
+                return Err(ExcelError::TooManyColumns {
+                    columns: record.len(),
+                    max: self.limits.max_columns,
+                });
+            }
+            total_cells = total_cells.saturating_add(record.len());
+            if self.limits.max_cells > 0 && total_cells > self.limits.max_cells {
+                return Err(ExcelError::TooManyCells {
+                    cells: total_cells,
+                    max: self.limits.max_cells,
+                });
+            }
+            let rows_seen = record_no + 1 + usize::from(self.csv_has_headers);
+            if self.limits.max_rows > 0 && rows_seen > self.limits.max_rows {
+                return Err(ExcelError::TooManyRows {
+                    rows: rows_seen,
+                    max: self.limits.max_rows,
+                });
+            }
             // The row index counts every data row in the file, including
             // rows skipped by the options, so it matches the sheet.
             let index = usize::from(self.csv_has_headers) + record_no;
@@ -637,8 +778,28 @@ mod tests {
             xlsx_has_headers: true,
             max_file_bytes: 0,
             max_rows: 0,
+            max_columns: 0,
+            max_cells: 0,
             csv_use_bom: false,
         }
+    }
+
+    #[test]
+    fn default_service_uses_default_config() {
+        let config = ExcelConfig::default();
+        assert_eq!(config.chunk_size, 1000);
+        assert_eq!(config.delimiter, ",");
+        assert!(config.has_headers);
+        assert!(config.xlsx_has_headers);
+        assert_eq!(config.max_file_bytes, 0);
+        assert_eq!(config.max_rows, 0);
+        assert_eq!(config.max_columns, 0);
+        assert_eq!(config.max_cells, 0);
+        assert!(!config.csv_use_bom);
+        let excel = Excel::default();
+        assert_eq!(excel.chunk_size(), 1000);
+        assert_eq!(excel.max_file_bytes(), 0);
+        assert_eq!(excel.max_rows(), 0);
     }
 
     #[test]

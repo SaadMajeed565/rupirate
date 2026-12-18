@@ -17,6 +17,8 @@ fn excel() -> Excel {
         xlsx_has_headers: true,
         max_file_bytes: 0,
         max_rows: 0,
+        max_columns: 0,
+        max_cells: 0,
         csv_use_bom: false,
     })
 }
@@ -117,8 +119,14 @@ fn tsv_round_trip_through_the_service() {
         back.first_sheet().unwrap().get(1, 0).unwrap().as_str(),
         Some("Taylor")
     );
-    let download = excel().download_tsv(&sheet, "users.tsv").unwrap();
-    let _ = download;
+    // Download responses need the `laravel` feature; the TSV bytes
+    // above are the framework-free part. The download itself is
+    // covered in tests/package.rs.
+    #[cfg(feature = "laravel")]
+    {
+        let download = excel().download_tsv(&sheet, "users.tsv").unwrap();
+        let _ = download;
+    }
 }
 
 #[test]
@@ -268,6 +276,8 @@ fn csv_bom_option_prepends_the_mark() {
         xlsx_has_headers: true,
         max_file_bytes: 0,
         max_rows: 0,
+        max_columns: 0,
+        max_cells: 0,
         csv_use_bom: true,
     };
     let excel = Excel::new(config.clone());
@@ -360,4 +370,72 @@ fn sheet_by_name_is_used_by_rows_as() {
     assert_eq!(users[1].name, "Abigail");
     assert!(spreadsheet.sheet("Nobody").is_none());
     let _ = Sheet::new("Empty");
+}
+
+#[test]
+fn ods_write_and_read_round_trip_through_the_service() {
+    let sheet = Spreadsheet::from_rows(
+        "Users",
+        ["Name", "Age", "Active"],
+        [
+            vec![
+                Cell::Text("Taylor".into()),
+                Cell::Number(30.0),
+                Cell::Bool(true),
+            ],
+            vec![
+                Cell::Text("Abigail".into()),
+                Cell::Number(25.0),
+                Cell::Bool(false),
+            ],
+        ],
+    );
+    let bytes = excel().write_ods(&sheet).unwrap();
+    assert!(bytes.starts_with(b"PK"));
+    let back = excel().read_ods(&bytes).unwrap();
+    let sheet = back.first_sheet().unwrap();
+    assert_eq!(sheet.name, "Users");
+    assert_eq!(sheet.headings(), vec!["Name", "Age", "Active"]);
+    assert_eq!(sheet.get(1, 0).unwrap().as_str(), Some("Taylor"));
+    assert_eq!(sheet.get(1, 1).unwrap().as_f64(), Some(30.0));
+    assert_eq!(sheet.get(1, 2).unwrap().as_bool(), Some(true));
+    assert_eq!(sheet.get(2, 0).unwrap().as_str(), Some("Abigail"));
+    // Download responses need the `laravel` feature; the ODS bytes
+    // above are the framework-free part. The download itself is
+    // covered in tests/package.rs.
+    #[cfg(feature = "laravel")]
+    {
+        let download = excel()
+            .download_ods(&sheet_spreadsheet(), "users.ods")
+            .unwrap();
+        let _ = download;
+    }
+}
+
+#[cfg(feature = "laravel")]
+fn sheet_spreadsheet() -> Spreadsheet {
+    Spreadsheet::from_rows("Users", ["Name"], [vec![Cell::Text("Taylor".into())]])
+}
+
+#[test]
+fn read_path_and_save_ods_round_trip() {
+    let dir = std::env::temp_dir().join("rupirate-excel-features");
+    std::fs::create_dir_all(&dir).unwrap();
+    let sheet = Spreadsheet::from_rows("Users", ["Name"], [vec![Cell::Text("Taylor".into())]]);
+    let ods_path = dir.join("users.ods");
+    excel().save_ods(&sheet, &ods_path).unwrap();
+    let back = excel().read_path(&ods_path).unwrap();
+    assert_eq!(
+        back.first_sheet().unwrap().get(1, 0).unwrap().as_str(),
+        Some("Taylor")
+    );
+    assert!(matches!(
+        excel().read_path(dir.join("missing.xlsx")),
+        Err(ExcelError::Unreadable { .. })
+    ));
+    assert!(matches!(
+        excel().read_path(dir.join("users.txt")),
+        Err(ExcelError::InvalidFormat(_))
+    ));
+    std::fs::remove_file(&ods_path).unwrap();
 }

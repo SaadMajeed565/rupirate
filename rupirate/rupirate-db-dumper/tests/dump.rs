@@ -76,13 +76,21 @@ fn missing_binaries_are_reported() {
             .unwrap_err(),
         DbDumperError::BinaryNotFound(_)
     ));
+    // The database file must exist (a missing file is refused
+    // before spawning), so point at a real file here.
+    let existing = std::env::temp_dir().join(format!(
+        "rupirate-db-dumper-existing-{}.db",
+        std::process::id()
+    ));
+    std::fs::write(&existing, b"").unwrap();
     assert!(matches!(
-        SqliteDumper::new("/tmp/x.db")
-            .sqlite_binary("no-such-sqlite3")
+        SqliteDumper::new(&existing)
+            .binary("no-such-sqlite3")
             .dump_to_string()
             .unwrap_err(),
         DbDumperError::BinaryNotFound(_)
     ));
+    let _ = std::fs::remove_file(&existing);
     assert!(matches!(
         MongoDumper::new("db")
             .binary("no-such-mongodump")
@@ -441,7 +449,12 @@ fn mongo_dump_to_file_reports_missing_binary_and_leaves_no_file() {
 #[test]
 fn mongo_fake_dump_writes_archive_args() {
     let dir = test_dir("mongo-fake");
-    let (binary, log) = fake_binary(&dir, "printf 'BSON'");
+    // Like real mongodump, the fake writes the archive file named
+    // by --archive=<path> (a temporary path the crate renames).
+    let (binary, log) = fake_binary(
+        &dir,
+        "for a in \"$@\"; do case \"$a\" in --archive=*) printf 'BSON' > \"${a#--archive=}\";; esac; done",
+    );
     let out = dir.join("dump.archive");
     MongoDumper::new("shop")
         .binary(binary.to_string_lossy().as_ref())

@@ -3,17 +3,18 @@ name = "rupirate-excel"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.2.1"
+version = "0.5.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
-description = "Spreadsheet import/export for Laravel Rust: XLSX/XLS/ODS/CSV/TSV read, XLSX/CSV/TSV write, chunked imports, row mapping (maatwebsite/excel for Rust)."
+description = "Spreadsheet import/export for Rust: one typed API to read XLSX/XLS/ODS/CSV/TSV and write XLSX/ODS/CSV/TSV, fluent reader/writer builders with lazy CSV rows, chunked imports, and row mapping; Laravel Rust provider and downloads behind the laravel feature."
 keywords = ["laravel", "laravel-rust", "excel", "spreadsheet", "csv"]
 # What ships in the published crate. `tests/` is not shipped: consumers
 # do not run this crate's tests.
 include = [
     "src/**/*",
     "README.md",
+    "DOCUMENTATION.md",
     "CHANGELOG.md",
     "LICENSE",
 ]
@@ -22,18 +23,36 @@ include = [
 name = "rupirate_excel"
 path = "src/lib.rs"
 
+[features]
+# A plain install is framework-free: the typed API, the reader and
+# writer builders, the ODS codec, `Excel::default()`, and a plain
+# `ExcelConfig` struct, with no Laravel Rust in the dependency tree.
+# ODS read/write is always on: its dependencies are already in the
+# tree, so a feature gate would save nothing.
+default = []
+# Laravel Rust integration: `ExcelServiceProvider`, the
+# environment-backed `ExcelConfig` section, and the
+# `download_xlsx`/`download_ods`/`download_csv`/`download_tsv`
+# response helpers.
+laravel = ["dep:laravel-rust"]
+
 [dependencies]
-laravel-rust = { version = "0.3", default-features = false }
-calamine = "0.38"
+laravel-rust = { version = "0.4", default-features = false, optional = true }
+calamine = "0.40"
 csv = "1"
 rust_xlsxwriter = "0.105"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 thiserror = "2"
+# The ODS codec's content.xml parser (already in the tree via
+# calamine at the same version).
+quick-xml = "0.42"
+# The ODS writer's zip envelope and the zip-bomb precheck on
+# XLSX/ODS reads.
+zip = "9"
 
 [dev-dependencies]
-laravel-rust = { version = "0.3", default-features = false }
-serde = { version = "1", features = ["derive"] }
+laravel-rust = { version = "0.4", default-features = false }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
-# Tests only: inspect the XML inside generated XLSX files.
-zip = "2"
+# Tests inspect the XML inside generated XLSX/ODS files and build
+# hostile archives directly (also a runtime dependency; kept here so
+# tests can name it).
+zip = "9"

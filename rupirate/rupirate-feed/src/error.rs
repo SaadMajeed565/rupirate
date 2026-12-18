@@ -25,6 +25,22 @@ pub enum FeedError {
     TimestampOutOfRange(DateTime<Utc>),
     /// Serializing the JSON feed failed.
     Serialization(String),
+    /// A required field (feed title, item id, item title, item link)
+    /// is empty.
+    MissingField(&'static str),
+    /// A `content_type` or `discovery_type` override contains control
+    /// characters, which would break the response header or the
+    /// discovery tag.
+    InvalidMediaType(String),
+    /// More items than [`crate::feed::MAX_FEED_ITEMS`]: rendering is
+    /// refused instead of building an unbounded document.
+    TooManyItems(usize),
+    /// More text than [`crate::feed::MAX_FEED_BYTES`]: rendering is
+    /// refused instead of building an unbounded document.
+    TooLarge(usize),
+    /// A field holds a value that cannot be published as-is (an
+    /// author email with whitespace or control characters).
+    InvalidField(&'static str),
 }
 
 impl fmt::Display for FeedError {
@@ -46,6 +62,23 @@ impl fmt::Display for FeedError {
             }
             FeedError::Serialization(message) => {
                 write!(f, "could not serialize the JSON feed: {message}")
+            }
+            FeedError::MissingField(field) => write!(f, "feed {field} must not be empty"),
+            FeedError::InvalidMediaType(value) => {
+                write!(f, "invalid media type override: {value:?}")
+            }
+            FeedError::TooManyItems(count) => write!(
+                f,
+                "feed has {count} items, over the {} item rendering limit; limit items in your loader",
+                crate::feed::MAX_FEED_ITEMS
+            ),
+            FeedError::TooLarge(bytes) => write!(
+                f,
+                "feed holds {bytes} bytes of text, over the {} byte rendering limit; trim items in your loader",
+                crate::feed::MAX_FEED_BYTES
+            ),
+            FeedError::InvalidField(field) => {
+                write!(f, "feed {field} holds an invalid value")
             }
         }
     }

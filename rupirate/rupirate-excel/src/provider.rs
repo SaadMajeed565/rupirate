@@ -5,7 +5,8 @@ use laravel::foundation::ServiceProvider;
 use crate::config::ExcelConfig;
 use crate::excel::Excel;
 
-/// Entry point for the excel package.
+/// Entry point for the excel package. Requires the `laravel` feature;
+/// this module is only compiled with it.
 ///
 /// Install it in an application with:
 ///

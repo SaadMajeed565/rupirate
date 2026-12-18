@@ -2,6 +2,12 @@
 
 All notable changes to `rupirate-feed` will be documented in this file.
 
+## 0.3.0 — 2026-12-15
+
+- Breaking (pre-ship semver pass, hence 0.3.0 not 0.2.2): `FeedError` gained variants and the `escape` helper is no longer public, so exhaustive matches and any `escape` callers must update.
+- Added `FeedFormat::try_from_name`; an unknown `?format=` on the feed route is now a 400 instead of a silent RSS feed. Registered feed names are validated as one path segment at registration, and `FeedRegistry::names` is sorted.
+- Hardening: URLs with embedded credentials are refused and never echoed in errors; absolute item ids are limited to http, https, urn, and tag schemes; empty feed title, item id, item title, or item link fails rendering (`FeedError::MissingField`); media type overrides and enclosure media types with control or quote characters are refused; rendering is capped at `MAX_FEED_ITEMS` (10,000) items (`FeedError::TooManyItems`); author emails with whitespace are refused (`FeedError::InvalidField`); an email-only Atom author uses the email as `<name>`; the doubled `rupirate/` segment in the documentation URLs is fixed; `to_rss`/`to_atom`/`to_json` ignore a custom renderer (only `render` uses it); protocol-relative links cannot smuggle credentials past the URL check; empty image/favicon/stylesheet/enclosure/author/category values and a malformed language tag fail rendering instead of resolving to the home page or emitting invalid Atom; total feed text is capped at `MAX_FEED_BYTES` (64 MiB, `FeedError::TooLarge`); feed names `.` and `..` are refused at registration. Note: `FeedError` gained the `MissingField`, `InvalidMediaType`, `TooManyItems`, `TooLarge`, and `InvalidField` variants, so exhaustive matches on it need new arms; the internal `escape` helper is no longer public.
+
 ## 0.2.1 — 2026-12-09
 
 - Docs only: DOCUMENTATION.md and LICENSE links in the README and DOCUMENTATION.md are now absolute GitHub URLs, so they work from crates.io. No code changes.

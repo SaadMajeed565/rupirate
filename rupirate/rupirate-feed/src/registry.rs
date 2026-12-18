@@ -65,6 +65,21 @@ impl FeedRegistry {
     ) where
         Fut: Future<Output = laravel::Result<Feed>> + Send + 'static,
     {
+        let name = name.into();
+        // The route is /feed/{name}, one path segment: a name with a
+        // slash (or an empty name) could never be reached, so fail at
+        // registration (boot) instead of silently serving 404s.
+        assert!(
+            !name.is_empty()
+                && name != "."
+                && name != ".."
+                && !name.contains('/')
+                && !name.contains('\\')
+                && !name.contains('?')
+                && !name.contains('#')
+                && !name.chars().any(|c| c.is_control() || c.is_whitespace()),
+            "feed name {name:?} must be one non-empty path segment"
+        );
         // The registry calls the builder on every request, so it lives
         // in an Arc and each call clones the handle.
         let builder = std::sync::Arc::new(builder);
@@ -72,7 +87,7 @@ impl FeedRegistry {
             .write()
             .unwrap_or_else(|e| e.into_inner())
             .insert(
-                name.into(),
+                name,
                 Box::new(move || {
                     let builder = std::sync::Arc::clone(&builder);
                     Box::pin(async move { builder().await })
@@ -129,12 +144,16 @@ impl FeedRegistry {
             .is_some()
     }
 
+    /// Registered feed names, sorted.
     pub fn names(&self) -> Vec<String> {
-        self.builders
+        let mut names: Vec<String> = self
+            .builders
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .keys()
             .cloned()
-            .collect()
+            .collect();
+        names.sort();
+        names
     }
 }

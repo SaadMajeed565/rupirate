@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.0] - 2026-12-15
+
+- Security: a MongoDB connection URI password no longer leaks through `Debug` or `command_line()` (both redact it), and database-URL parse errors no longer echo the URL with its password.
+- Security: dump files are written to a uniquely named `O_EXCL` temporary file with owner-only permissions (0600 on Unix) and renamed on success; a pre-planted symlink cannot redirect a dump, concurrent dumps to the same path no longer collide, and a failed MongoDB dump no longer deletes a pre-existing file at the target. Inherited `MYSQL_PWD`/`PGPASSWORD` are scrubbed from child processes that do not need them, including compressors. Captured tool stderr is capped at 64 KiB. Spawning retries briefly on `ExecutableFileBusy` (ETXTBSY), and the append-mode-plus-compressor combination is rejected before the dump tool runs.
+- Fixed: SQLite table names with spaces or quotes now dump (the `.dump` pattern is quoted; before, such a table silently dumped nothing); a missing SQLite database file is an error instead of a successful empty dump that creates the file; table names read from a hostile database file are rejected when they contain control characters; `skip_auto_increment` file dumps create parent directories like every other path; empty binary names and port 0 are rejected.
+- Added: `timeout()` on every dumper (kills a hung tool, new `DbDumperError::Timeout`), `dump_to_bytes()` on the `Dumper` trait with exact-byte overrides, `ZstdCompressor`, and `database()` / `database_path()` getters.
+- Breaking: `DbDumperError` is now `#[non_exhaustive]`; `SqliteDumper::sqlite_binary` is deprecated in favour of `binary()`. The single-file crate is split by concept (`mysql`, `postgres`, `sqlite`, `mongo`, `runner`, `url`, `validate`, `compressor`, `error`); the public API is unchanged apart from the items above.
+- Docs: README documentation links fixed (they pointed at a non-existent `rupirate/rupirate-db-dumper/` path).
+
 ## [0.1.5] - 2026-12-09
 
 - Docs only: DOCUMENTATION.md and LICENSE links in the README and DOCUMENTATION.md are now absolute GitHub URLs so they work from crates.io. No code changes.

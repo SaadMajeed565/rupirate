@@ -2,7 +2,7 @@
 //! the reader, expand, or blow up memory. All fixtures live under
 //! `tests/fixtures/` and are local only.
 
-use rupirate_excel::{Cell, Excel, ExcelConfig, ImportOptions, Spreadsheet};
+use rupirate_excel::{Cell, Excel, ExcelConfig, ImportOptions, ReadLimits, Spreadsheet};
 
 fn excel() -> Excel {
     Excel::new(ExcelConfig {
@@ -12,6 +12,8 @@ fn excel() -> Excel {
         xlsx_has_headers: true,
         max_file_bytes: 0,
         max_rows: 0,
+        max_columns: 0,
+        max_cells: 0,
         csv_use_bom: false,
     })
 }
@@ -24,6 +26,8 @@ fn limited(max_file_bytes: usize, max_rows: usize) -> Excel {
         xlsx_has_headers: true,
         max_file_bytes,
         max_rows,
+        max_columns: 0,
+        max_cells: 0,
         csv_use_bom: false,
     })
 }
@@ -91,7 +95,7 @@ fn big_file_row_limit_stops_the_read() {
         })
     ));
     assert!(matches!(
-        Spreadsheet::from_xlsx_bytes_with_limits(&bytes, true, 100),
+        Spreadsheet::from_xlsx_bytes_with_limits(&bytes, true, ReadLimits::new().max_rows(100)),
         Err(rupirate_excel::ExcelError::TooManyRows { .. })
     ));
     let sheet = limited(0, 0).read_xlsx(&bytes).unwrap();
@@ -198,4 +202,86 @@ fn garbage_bytes_fail_every_reader() {
     // CSV is plain text, so junk parses as one column; it must not panic.
     let sheet = excel().read_csv(junk).unwrap();
     assert_eq!(sheet.first_sheet().unwrap().row_count(), 1);
+}
+
+#[test]
+fn wide_csv_is_refused_by_column_and_cell_limits() {
+    // One very wide row stays under any row limit; columns/cells bound it.
+    let csv = format!("a\n{}\n", vec!["x"; 500].join(","));
+    let mut cfg = ExcelConfig {
+        chunk_size: 100,
+        delimiter: ",".into(),
+        has_headers: true,
+        xlsx_has_headers: true,
+        max_file_bytes: 0,
+        max_rows: 0,
+        max_columns: 10,
+        max_cells: 0,
+        csv_use_bom: false,
+    };
+    assert!(matches!(
+        Excel::new(cfg.clone()).read_csv(csv.as_bytes()),
+        Err(rupirate_excel::ExcelError::TooManyColumns { .. })
+    ));
+    assert!(Excel::new(cfg.clone())
+        .import_csv_in_chunks(csv.as_bytes(), None, |_| Ok(()))
+        .is_err());
+    cfg.max_columns = 0;
+    cfg.max_cells = 100;
+    assert!(matches!(
+        Excel::new(cfg).read_csv(csv.as_bytes()),
+        Err(rupirate_excel::ExcelError::TooManyCells { .. })
+    ));
+}
+
+#[test]
+fn csv_chunk_import_enforces_file_size_limit() {
+    let csv = "Name\nTaylor\n";
+    assert!(matches!(
+        limited(4, 0).import_csv_in_chunks(csv.as_bytes(), None, |_| Ok(())),
+        Err(rupirate_excel::ExcelError::FileTooLarge { .. })
+    ));
+}
+
+#[test]
+fn hostile_delimiter_and_chunk_size_do_not_panic() {
+    // Quote/terminator/non-ASCII delimiters panic inside the csv crate;
+    // they must be errors (direct API) or fall back to comma (config).
+    assert!(Spreadsheet::from_csv_bytes(b"a,b\n", b'"', true).is_err());
+    assert!(Spreadsheet::from_csv_bytes(b"a,b\n", b'\n', true).is_err());
+    assert!(Spreadsheet::from_csv_bytes(b"a,b\n", 0xC3, true).is_err());
+    let sheet = Spreadsheet::from_rows("S", ["a"], [vec![Cell::Text("x".into())]]);
+    assert!(sheet.to_csv_bytes(None, b'"').is_err());
+    let mut cfg = ExcelConfig {
+        chunk_size: usize::MAX,
+        delimiter: "\"".into(),
+        has_headers: true,
+        xlsx_has_headers: true,
+        max_file_bytes: 0,
+        max_rows: 0,
+        max_columns: 0,
+        max_cells: 0,
+        csv_use_bom: false,
+    };
+    let excel = Excel::new(cfg.clone());
+    assert_eq!(
+        excel
+            .import_csv_in_chunks(b"Name\nTaylor\n", Some(usize::MAX), |_| Ok(()))
+            .unwrap(),
+        1
+    );
+    cfg.delimiter = "é".into();
+    assert!(Excel::new(cfg).read_csv(b"Name\nTaylor\n").is_ok());
+}
+
+#[test]
+fn huge_numbers_do_not_saturate_as_i64() {
+    assert_eq!(Cell::Number(1e30).as_i64(), None);
+    assert_eq!(Cell::Number(-1e30).as_i64(), None);
+    assert_eq!(Cell::Number(f64::INFINITY).as_i64(), None);
+}
+
+#[test]
+fn empty_workbook_write_is_an_error_not_a_corrupt_file() {
+    assert!(Spreadsheet::new().to_xlsx_bytes().is_err());
 }

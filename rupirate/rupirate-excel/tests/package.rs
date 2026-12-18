@@ -1,3 +1,8 @@
+#![cfg(feature = "laravel")]
+
+//! Provider/container tests. These need the `laravel` feature; without
+//! it this file compiles to nothing.
+
 use laravel::Application;
 use rupirate_excel::{
     Cell, Excel, ExcelServiceProvider, FromExcelRow, Row, Spreadsheet, ToExcelRow,
@@ -75,7 +80,7 @@ async fn excel_csv_round_trip_and_typed_export(app: Application) {
             age: 25,
         },
     ];
-    let sheet = rupirate_excel::excel::from_typed_rows("Users", &users);
+    let sheet = rupirate_excel::from_typed_rows("Users", &users);
     let csv = excel.write_csv(&sheet).unwrap();
     let text = String::from_utf8(csv).unwrap();
     assert!(text.contains("Taylor,30"));
@@ -94,4 +99,8 @@ async fn excel_downloads_have_the_right_content_type(app: Application) {
     let _ = xlsx;
     let csv = excel.download_csv(&sheet, "users.csv").unwrap();
     let _ = csv;
+    let tsv = excel.download_tsv(&sheet, "users.tsv").unwrap();
+    let _ = tsv;
+    let ods = excel.download_ods(&sheet, "users.ods").unwrap();
+    let _ = ods;
 }

@@ -7,13 +7,19 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
-description = "Application health checks with a JSON endpoint, for Laravel Rust. A port of spatie/laravel-health."
-keywords = ["laravel", "laravel-rust"]
-# What ships in the published crate. `tests/` is not shipped: consumers
-# do not run this crate's tests.
+description = "Health checks for Laravel Rust: pluggable database, cache, queue, disk, environment, HTTP, and heartbeat checks with timeouts, stored results, alerting, and a redacted-by-default endpoint."
+keywords = ["laravel", "laravel-rust", "health", "health-check", "monitoring"]
+
+# What ships in the published crate. `build.rs` is real (it tells
+# cargo to re-run when the migrations change); `database/` holds
+# the migrations (embedded at compile time by `migrations!`).
+# `tests/` is not shipped: consumers do not run this crate's tests.
 include = [
     "src/**/*",
+    "database/**/*",
+    "build.rs",
     "README.md",
+    "DOCUMENTATION.md",
     "CHANGELOG.md",
     "LICENSE",
 ]
@@ -23,10 +29,24 @@ name = "rupirate_health"
 path = "src/lib.rs"
 
 [dependencies]
-laravel-rust = { version = "0.1", default-features = false, features = ["database", "database-sqlite"] }
+# database + database-sqlite: results live in the application
+# database, and the database check runs a real query through the
+# framework connection. Queue and cache checks build on the
+# framework managers; the HTTP check uses the framework client.
+laravel-rust = { version = "0.4", default-features = false, features = ["database", "database-sqlite"] }
+# futures-util runs checks concurrently inside the calling task,
+# preserving the framework application context that a tokio spawn
+# would lose, and catches panics per check.
+futures-util = "0.3"
+log = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+subtle = "2"
+# tokio provides the per-check timeout and the single-flight lock
+# that keeps a polled endpoint from stampeding the checks.
+tokio = { version = "1", features = ["rt", "sync", "time"] }
 
 [dev-dependencies]
-laravel-rust = { version = "0.1", default-features = false, features = ["database", "database-sqlite"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+laravel-rust = { version = "0.4", default-features = false, features = ["database", "database-sqlite"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"] }

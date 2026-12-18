@@ -1,0 +1,56 @@
+[package]
+name = "rupirate-geoip"
+# Standalone: version, edition, and license are set here, not inherited
+# from the workspace, so this crate publishes on its own with
+# `cargo publish`. Keep them in step with the workspace when it changes.
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/SaadMajeed565/rupirate"
+description = "IP geolocation for Laravel Rust: one lookup API over feature-gated MaxMind database, IP-API, IPinfo, and ipapi.co drivers, with a bounded cache and honest private-range handling. A port of torann/laravel-geoip."
+keywords = ["laravel", "laravel-rust", "geoip", "geolocation", "maxmind"]
+
+# What ships in the published crate. `tests/` is not shipped: consumers
+# do not run this crate's tests.
+include = [
+    "src/**/*",
+    "README.md",
+    "DOCUMENTATION.md",
+    "CHANGELOG.md",
+    "LICENSE",
+]
+
+[lib]
+name = "rupirate_geoip"
+path = "src/lib.rs"
+
+# One package, provider drivers feature-gated (the provider-pattern
+# rule): same concept, different provider. All drivers are on by
+# default; an app that only uses the local MaxMind database can turn
+# the API drivers off and ship no HTTP lookup code.
+[features]
+default = ["maxmind", "ip-api", "ipinfo", "ipapi"]
+maxmind = ["dep:maxminddb", "dep:flate2", "dep:tar"]
+ip-api = []
+ipinfo = []
+ipapi = []
+
+[dependencies]
+# No features: the HTTP client and request IP handling (including
+# trusted proxies) are always available in the framework, and this
+# package builds on them instead of reimplementing either.
+laravel-rust = { version = "0.4", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The MaxMind DB reader, plus archive handling for the database
+# updater command. Only with the maxmind driver.
+maxminddb = { version = "0.34", optional = true }
+flate2 = { version = "1", optional = true }
+tar = { version = "0.4", optional = true }
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+flate2 = "1"
+tar = "0.4"

@@ -16,6 +16,16 @@ use url::Url;
 
 use crate::error::FeedError;
 
+/// Most items one render will emit. A loader that returns more fails
+/// with [`FeedError::TooManyItems`] instead of building an unbounded
+/// document on every request; limit items in the loader.
+pub const MAX_FEED_ITEMS: usize = 10_000;
+
+/// Most text bytes (titles, summaries, content, categories, URLs) one
+/// render will emit. Bounds the document a hostile or buggy loader
+/// can make every request build; split or trim the feed instead.
+pub const MAX_FEED_BYTES: usize = 64 * 1024 * 1024;
+
 /// A downloadable attachment on a feed item (a podcast episode, a file).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Enclosure {
@@ -337,6 +347,8 @@ impl Feed {
         self
     }
 
+    /// Add items, extending any already present (unlike
+    /// [`FeedItem::categories`], which replaces).
     pub fn items(mut self, items: impl IntoIterator<Item = FeedItem>) -> Self {
         self.items.extend(items);
         self
@@ -378,6 +390,10 @@ impl Feed {
     /// A `<link rel="alternate">` tag for this feed, for a page's
     /// `<head>`. Feed readers use it to discover the feed.
     pub fn discovery_link(&self) -> Result<String, FeedError> {
+        if self.title.trim().is_empty() {
+            return Err(FeedError::MissingField("title"));
+        }
+        check_media_type(self.discovery_media_type())?;
         let urls = self.resolved_urls()?;
         Ok(format!(
             "<link rel=\"alternate\" type=\"{}\" title=\"{}\" href=\"{}\">",
@@ -389,9 +405,9 @@ impl Feed {
 
     /// Render as RSS 2.0.
     pub fn to_rss(&self) -> Result<String, FeedError> {
-        if let Some(renderer) = &self.renderer {
-            return renderer(self);
-        }
+        // An explicit format renders that format; a custom renderer
+        // only replaces render()/render_default().
+        self.validate()?;
         let urls = self.resolved_urls()?;
         let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         if let Some(stylesheet) = &self.stylesheet {
@@ -487,9 +503,9 @@ impl Feed {
 
     /// Render as Atom 1.0.
     pub fn to_atom(&self) -> Result<String, FeedError> {
-        if let Some(renderer) = &self.renderer {
-            return renderer(self);
-        }
+        // An explicit format renders that format; a custom renderer
+        // only replaces render()/render_default().
+        self.validate()?;
         let urls = self.resolved_urls()?;
         let Some(updated) = self.updated_at() else {
             return Err(FeedError::MissingUpdated);
@@ -569,8 +585,11 @@ impl Feed {
             }
             if item.author.is_some() || item.author_email.is_some() {
                 out.push_str("<author>\n");
-                if let Some(author) = &item.author {
-                    out.push_str(&format!("<name>{}</name>\n", escape(author)?));
+                // Atom requires <name> inside <author>: an email-only
+                // author uses the email as the name.
+                let name = item.author.as_deref().or(item.author_email.as_deref());
+                if let Some(name) = name {
+                    out.push_str(&format!("<name>{}</name>\n", escape(name)?));
                 }
                 if let Some(email) = &item.author_email {
                     out.push_str(&format!("<email>{}</email>\n", escape(email)?));
@@ -596,9 +615,9 @@ impl Feed {
 
     /// Render as JSON Feed 1.1.
     pub fn to_json(&self) -> Result<String, FeedError> {
-        if let Some(renderer) = &self.renderer {
-            return renderer(self);
-        }
+        // An explicit format renders that format; a custom renderer
+        // only replaces render()/render_default().
+        self.validate()?;
         let urls = self.resolved_urls()?;
         let mut items = Vec::with_capacity(self.items.len());
         for item in &self.items {
@@ -655,9 +674,10 @@ impl Feed {
             feed["favicon"] = json!(resolve_link(&urls.home, favicon)?);
         }
         let mut authors: Vec<&str> = Vec::new();
+        let mut seen_authors = std::collections::HashSet::new();
         for item in &self.items {
             if let Some(author) = &item.author {
-                if !authors.contains(&author.as_str()) {
+                if seen_authors.insert(author.as_str()) {
                     authors.push(author.as_str());
                 }
             }
@@ -696,6 +716,9 @@ impl Feed {
     /// Render as an HTTP response in the requested format, with the
     /// feed's `content_type` override when set.
     pub fn to_response(&self, format: FeedFormat) -> Result<Response, FeedError> {
+        if let Some(content_type) = &self.content_type {
+            check_media_type(content_type)?;
+        }
         let (body, media_type) = self.render(format)?;
         let content_type = self
             .content_type
@@ -704,24 +727,98 @@ impl Feed {
         Ok(Response::new(body).with_header("content-type", content_type))
     }
 
+    /// Required fields must be present: an empty feed title, item id,
+    /// item title, or item link is a data bug, not a feed.
+    fn validate(&self) -> Result<(), FeedError> {
+        if self.items.len() > MAX_FEED_ITEMS {
+            return Err(FeedError::TooManyItems(self.items.len()));
+        }
+        if self.title.trim().is_empty() {
+            return Err(FeedError::MissingField("title"));
+        }
+        if let Some(language) = &self.language {
+            if language.is_empty()
+                || !language
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-')
+            {
+                return Err(FeedError::InvalidField("language"));
+            }
+        }
+        for (field, value) in [
+            ("image", &self.image),
+            ("favicon", &self.favicon),
+            ("stylesheet", &self.stylesheet),
+        ] {
+            if value.as_deref().is_some_and(|v| v.trim().is_empty()) {
+                return Err(FeedError::MissingField(field));
+            }
+        }
+        let mut total_bytes = self.title.len()
+            + self.description.len()
+            + self.link.len()
+            + self.feed_url.as_ref().map_or(0, String::len);
+        for item in &self.items {
+            if item.id.trim().is_empty() {
+                return Err(FeedError::MissingField("item id"));
+            }
+            if item.title.trim().is_empty() {
+                return Err(FeedError::MissingField("item title"));
+            }
+            if item.link.trim().is_empty() {
+                return Err(FeedError::MissingField("item link"));
+            }
+            total_bytes = total_bytes
+                .saturating_add(item.id.len())
+                .saturating_add(item.title.len())
+                .saturating_add(item.link.len())
+                .saturating_add(item.summary.as_ref().map_or(0, String::len))
+                .saturating_add(item.content.as_ref().map_or(0, String::len))
+                .saturating_add(item.categories.iter().map(String::len).sum::<usize>());
+            if total_bytes > MAX_FEED_BYTES {
+                return Err(FeedError::TooLarge(total_bytes));
+            }
+            if item.author.as_deref().is_some_and(|a| a.trim().is_empty()) {
+                return Err(FeedError::MissingField("item author"));
+            }
+            if item.categories.iter().any(|c| c.trim().is_empty()) {
+                return Err(FeedError::MissingField("item category"));
+            }
+            if item.image.as_deref().is_some_and(|v| v.trim().is_empty()) {
+                return Err(FeedError::MissingField("item image"));
+            }
+            if let Some(email) = &item.author_email {
+                if email.trim().is_empty()
+                    || email.chars().any(|c| c.is_whitespace() || c.is_control())
+                {
+                    return Err(FeedError::InvalidField("item author email"));
+                }
+            }
+            if let Some(enclosure) = &item.enclosure {
+                if enclosure.url.trim().is_empty() {
+                    return Err(FeedError::MissingField("enclosure url"));
+                }
+                check_media_type(&enclosure.mime_type)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Parse and validate the home page and feed URLs. Both must be
     /// absolute HTTP or HTTPS URLs; a relative feed URL resolves against
     /// the home page URL.
     fn resolved_urls(&self) -> Result<ResolvedUrls, FeedError> {
-        let home = Url::parse(&self.link).map_err(|_| FeedError::InvalidUrl(self.link.clone()))?;
-        if !matches!(home.scheme(), "http" | "https") {
-            return Err(FeedError::InvalidScheme(self.link.clone()));
-        }
+        let home =
+            Url::parse(&self.link).map_err(|_| FeedError::InvalidUrl(redact_url(&self.link)))?;
+        check_web_url(&home, &self.link)?;
         let feed_raw = self.self_url();
         let feed = match Url::parse(feed_raw) {
             Ok(url) => url,
             Err(_) => home
                 .join(feed_raw)
-                .map_err(|_| FeedError::InvalidUrl(feed_raw.to_string()))?,
+                .map_err(|_| FeedError::InvalidUrl(redact_url(feed_raw)))?,
         };
-        if !matches!(feed.scheme(), "http" | "https") {
-            return Err(FeedError::InvalidScheme(feed_raw.to_string()));
-        }
+        check_web_url(&feed, feed_raw)?;
         Ok(ResolvedUrls { home, feed })
     }
 }
@@ -732,17 +829,82 @@ struct ResolvedUrls {
     feed: Url,
 }
 
+/// A URL that will be published in a feed must be HTTP(S) and carry
+/// no credentials: `https://user:pass@example.com/` in a feed hands
+/// the password to every reader. Errors never echo the credentials.
+fn check_web_url(url: &Url, raw: &str) -> Result<(), FeedError> {
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(FeedError::InvalidScheme(redact_url(raw)));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(FeedError::InvalidUrl(format!(
+            "{} (URLs with embedded credentials are not published in feeds)",
+            redact_url(raw)
+        )));
+    }
+    Ok(())
+}
+
+/// Strip any `user:pass@` userinfo from a URL before it reaches an
+/// error message or a log line.
+fn redact_url(raw: &str) -> String {
+    if let Ok(mut url) = Url::parse(raw) {
+        if !url.username().is_empty() || url.password().is_some() {
+            let _ = url.set_username("");
+            let _ = url.set_password(None);
+            return url.to_string();
+        }
+        return raw.to_string();
+    }
+    // Unparseable: cut anything that looks like userinfo by hand.
+    if let Some((scheme, rest)) = raw.split_once("://") {
+        if let Some((_, host)) = rest.rsplit_once('@') {
+            return format!("{scheme}://{host}");
+        }
+    }
+    // Protocol-relative: `//user:pass@host/path`.
+    if let Some(rest) = raw.strip_prefix("//") {
+        if let Some((_, host)) = rest.rsplit_once('@') {
+            return format!("//{host}");
+        }
+    }
+    raw.to_string()
+}
+
+/// A media type override goes into a response header or a discovery
+/// tag; control characters (above all CR/LF) are refused.
+fn check_media_type(value: &str) -> Result<(), FeedError> {
+    if value.trim().is_empty()
+        || value
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '"' | '<' | '>' | '\\'))
+    {
+        return Err(FeedError::InvalidMediaType(value.to_string()));
+    }
+    Ok(())
+}
+
 /// Resolve an item id: absolute ids stay unchanged, relative ids
 /// resolve against the feed's origin.
 fn resolve_id(home: &Url, id: &str) -> Result<String, FeedError> {
-    if Url::parse(id).is_ok() {
-        return Ok(id.to_string());
+    if let Ok(url) = Url::parse(id) {
+        // Absolute ids stay unchanged only for schemes that are safe
+        // to publish as an identifier. A `javascript:` or `data:` id
+        // is not an identifier, it is a payload.
+        if matches!(url.scheme(), "http" | "https") {
+            check_web_url(&url, id)?;
+            return Ok(id.to_string());
+        }
+        if matches!(url.scheme(), "urn" | "tag") {
+            return Ok(id.to_string());
+        }
+        return Err(FeedError::InvalidScheme(redact_url(id)));
     }
     let origin = home.origin().ascii_serialization();
     let joined = format!("{}/{}", origin, id.trim_start_matches('/'));
     Url::parse(&joined)
         .map(|url| url.to_string())
-        .map_err(|_| FeedError::InvalidUrl(id.to_string()))
+        .map_err(|_| FeedError::InvalidUrl(redact_url(id)))
 }
 
 /// Resolve an item link, enclosure, or image URL: absolute HTTP(S)
@@ -751,14 +913,16 @@ fn resolve_id(home: &Url, id: &str) -> Result<String, FeedError> {
 /// a feed link a reader turns into a hyperlink must be a web URL.
 fn resolve_link(home: &Url, link: &str) -> Result<String, FeedError> {
     if let Ok(url) = Url::parse(link) {
-        if !matches!(url.scheme(), "http" | "https") {
-            return Err(FeedError::InvalidScheme(link.to_string()));
-        }
+        check_web_url(&url, link)?;
         return Ok(url.to_string());
     }
-    home.join(link)
-        .map(|url| url.to_string())
-        .map_err(|_| FeedError::InvalidUrl(link.to_string()))
+    let joined = home
+        .join(link)
+        .map_err(|_| FeedError::InvalidUrl(redact_url(link)))?;
+    // A protocol-relative link can smuggle credentials past the
+    // absolute-URL check above.
+    check_web_url(&joined, link)?;
+    Ok(joined.to_string())
 }
 
 /// The RSS `<author>` value: `Name <email>`, the name alone, or the
@@ -803,10 +967,18 @@ impl FeedFormat {
     /// Parse `rss` / `atom` / `json` (case-insensitive); anything else is
     /// RSS, the default.
     pub fn from_name(name: &str) -> Self {
-        match name.to_ascii_lowercase().as_str() {
-            "atom" => FeedFormat::Atom,
-            "json" => FeedFormat::Json,
-            _ => FeedFormat::Rss,
+        Self::try_from_name(name).unwrap_or(FeedFormat::Rss)
+    }
+
+    /// Parse `rss` / `atom` / `json` (case-insensitive), or `None`
+    /// for anything else. Use this where an unknown format is an
+    /// error instead of a silent RSS fallback.
+    pub fn try_from_name(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "rss" => Some(FeedFormat::Rss),
+            "atom" => Some(FeedFormat::Atom),
+            "json" => Some(FeedFormat::Json),
+            _ => None,
         }
     }
 
@@ -822,7 +994,7 @@ impl FeedFormat {
 
 /// Escape text for XML element content and attribute values, rejecting
 /// characters XML 1.0 forbids instead of emitting invalid XML.
-pub fn escape(text: &str) -> Result<String, FeedError> {
+pub(crate) fn escape(text: &str) -> Result<String, FeedError> {
     for c in text.chars() {
         if is_forbidden_xml_char(c) {
             return Err(FeedError::InvalidXmlCharacter(c));
@@ -1195,5 +1367,158 @@ mod tests {
         let (body, media_type) = feed.render_default().unwrap();
         assert_eq!(media_type, "application/feed+json");
         assert!(body.contains("\"version\": \"https://jsonfeed.org/version/1.1\""));
+    }
+
+    #[test]
+    fn credential_urls_are_refused_and_never_echoed() {
+        let feed = Feed::new("Blog", "Posts", "https://user:s3cret@example.com");
+        let err = feed.to_rss().unwrap_err();
+        assert!(!err.to_string().contains("s3cret"), "got: {err}");
+        let item_link = Feed::new("Blog", "Posts", "https://example.com").item(FeedItem::new(
+            "1",
+            "Hi",
+            "https://user:s3cret@example.com/hi",
+        ));
+        let err = item_link.to_json().unwrap_err();
+        assert!(!err.to_string().contains("s3cret"), "got: {err}");
+    }
+
+    #[test]
+    fn dangerous_id_schemes_are_refused_but_urn_ids_pass() {
+        let bad = Feed::new("Blog", "Posts", "https://example.com").item(FeedItem::new(
+            "javascript:alert(1)",
+            "Hi",
+            "https://example.com/hi",
+        ));
+        assert!(matches!(
+            bad.to_rss().unwrap_err(),
+            FeedError::InvalidScheme(_)
+        ));
+        let urn = Feed::new("Blog", "Posts", "https://example.com").item(FeedItem::new(
+            "urn:post:42",
+            "Hi",
+            "https://example.com/hi",
+        ));
+        assert!(urn.to_rss().unwrap().contains("urn:post:42"));
+    }
+
+    #[test]
+    fn empty_required_fields_fail_rendering() {
+        assert!(matches!(
+            Feed::new("", "Posts", "https://example.com")
+                .to_rss()
+                .unwrap_err(),
+            FeedError::MissingField("title")
+        ));
+        let no_id = Feed::new("Blog", "Posts", "https://example.com").item(FeedItem::new(
+            "",
+            "Hi",
+            "https://example.com/hi",
+        ));
+        assert!(matches!(
+            no_id.to_atom().unwrap_err(),
+            FeedError::MissingField("item id")
+        ));
+    }
+
+    #[test]
+    fn explicit_format_methods_ignore_the_custom_renderer() {
+        let feed = Feed::new("Blog", "Posts", "https://example.com")
+            .renderer(|_| Ok("custom".to_string()));
+        assert!(feed.to_rss().unwrap().contains("<rss"));
+        assert_eq!(feed.render(FeedFormat::Rss).unwrap().0, "custom");
+    }
+
+    #[test]
+    fn media_type_override_with_crlf_is_refused() {
+        let feed = Feed::new("Blog", "Posts", "https://example.com")
+            .content_type("text/html\r\nX-Injected: 1");
+        assert!(matches!(
+            feed.to_response(FeedFormat::Rss).unwrap_err(),
+            FeedError::InvalidMediaType(_)
+        ));
+    }
+
+    #[test]
+    fn try_from_name_rejects_unknown_formats() {
+        assert_eq!(FeedFormat::try_from_name(" Atom "), Some(FeedFormat::Atom));
+        assert_eq!(FeedFormat::try_from_name("xml"), None);
+        assert_eq!(FeedFormat::from_name("xml"), FeedFormat::Rss);
+    }
+    #[test]
+    fn too_many_items_fail_rendering() {
+        let mut feed = Feed::new("Blog", "Posts", "https://example.com");
+        for i in 0..=MAX_FEED_ITEMS {
+            feed.items
+                .push(FeedItem::new(i.to_string(), "Hi", "https://example.com/hi"));
+        }
+        assert_eq!(
+            feed.to_rss().unwrap_err(),
+            FeedError::TooManyItems(MAX_FEED_ITEMS + 1)
+        );
+    }
+
+    #[test]
+    fn atom_email_only_author_still_has_a_name() {
+        let feed = Feed::new("Blog", "Posts", "https://example.com").item(
+            FeedItem::new("1", "Hi", "https://example.com/hi").author_email("taylor@example.com"),
+        );
+        let atom = feed.to_atom().unwrap();
+        assert!(atom.contains("<name>taylor@example.com</name>"), "{atom}");
+    }
+
+    #[test]
+    fn author_email_and_enclosure_mime_are_validated() {
+        let bad_email = Feed::new("Blog", "Posts", "https://example.com").item(
+            FeedItem::new("1", "Hi", "https://example.com/hi")
+                .author_email("a@example.com\r\nBcc: x@example.com"),
+        );
+        assert!(matches!(
+            bad_email.to_rss().unwrap_err(),
+            FeedError::InvalidField("item author email")
+        ));
+        let bad_mime = Feed::new("Blog", "Posts", "https://example.com").item(
+            FeedItem::new("1", "Hi", "https://example.com/hi").enclosure(Enclosure::new(
+                "https://example.com/a.mp3",
+                "audio/mpeg\" onload=\"x",
+                1,
+            )),
+        );
+        assert!(matches!(
+            bad_mime.to_atom().unwrap_err(),
+            FeedError::InvalidMediaType(_)
+        ));
+    }
+    #[test]
+    fn protocol_relative_links_cannot_smuggle_credentials() {
+        let feed = Feed::new("Blog", "Posts", "https://example.com").item(FeedItem::new(
+            "1",
+            "Hi",
+            "//user:secret@evil.example/hi",
+        ));
+        let err = feed.to_rss().unwrap_err();
+        assert!(!err.to_string().contains("secret"), "got: {err}");
+    }
+
+    #[test]
+    fn empty_optional_fields_are_refused_not_resolved_to_home() {
+        let feed = Feed::new("Blog", "Posts", "https://example.com").image("");
+        assert_eq!(feed.to_rss().unwrap_err(), FeedError::MissingField("image"));
+        let feed = Feed::new("Blog", "Posts", "https://example.com").item(
+            FeedItem::new("1", "Hi", "https://example.com/hi").enclosure(Enclosure::new(
+                "",
+                "audio/mpeg",
+                1,
+            )),
+        );
+        assert_eq!(
+            feed.to_rss().unwrap_err(),
+            FeedError::MissingField("enclosure url")
+        );
+        let feed = Feed::new("Blog", "Posts", "https://example.com").language("en US");
+        assert_eq!(
+            feed.to_atom().unwrap_err(),
+            FeedError::InvalidField("language")
+        );
     }
 }

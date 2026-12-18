@@ -40,7 +40,7 @@ This guide uses one running example throughout: a blog feed named `blog` for a s
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["feed"] }
+rupirate = { version = "0.4", features = ["feed"] }
 ```
 
 ```bash
@@ -53,7 +53,7 @@ Examples use the facade paths (`rupirate::feed::`). If you installed the crate d
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-feed = "0.2.1"
+rupirate-feed = "0.3.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -125,7 +125,7 @@ The response format comes from three places, in order:
 | 2 | The feed's own format | `.format(FeedFormat::Json)` |
 | 3 | `FEED_DEFAULT_FORMAT` | `FEED_DEFAULT_FORMAT=atom` |
 
-When none of the three applies, the feed renders as RSS. `?format=` accepts `rss`, `atom`, and `json`, case-insensitively. Any other value falls back to RSS.
+When none of the three applies, the feed renders as RSS. `?format=` accepts `rss`, `atom`, and `json`, case-insensitively. Any other value is a 400 error, checked before the feed is built, so a reader never mis-parses a silent RSS fallback. Only the `FEED_DEFAULT_FORMAT` config value falls back to RSS when it is not a known format.
 
 ```rust
 let feed = Feed::new("My Blog", "Posts & news", "https://example.com")
@@ -157,11 +157,11 @@ let feed = Feed::new("My Blog", "Posts & news", "https://example.com")
     .feed_url("https://example.com/feed")
     .language("en-US")
     .copyright("© 2026 Example")
-    .generator("rupirate-feed 0.2.1")
+    .generator("rupirate-feed 0.3.0")
     .image("https://example.com/logo.png");
 ```
 
-Items keep their order, count, and duplicates. Rendering never sorts, truncates, or deduplicates them. You select, order, and limit items in your builder or loader.
+Items keep their order, count, and duplicates. Rendering never sorts, truncates, or deduplicates them. You select, order, and limit items in your builder or loader. One render emits at most `MAX_FEED_ITEMS` (10,000) items and `MAX_FEED_BYTES` (64 MiB) of text; more than that fails with `FeedError::TooManyItems` or `FeedError::TooLarge` instead of building an unbounded document.
 
 The feed's update timestamp is the latest item's `updated`. When the feed has no items, the explicit `.updated(...)` timestamp is used instead. `Feed::updated_at()` returns `None` when the feed has no items and no explicit timestamp.
 
@@ -389,7 +389,7 @@ registry.register_fallible("blog", || async {
 
 A rendering error is different: it always becomes a 500, because the feed built fine and only its output failed. See [Feed errors](#feed-errors).
 
-The registry also has `has`, `unregister`, and `names` for managing registrations. Registering a name twice replaces the earlier builder.
+The registry also has `has`, `unregister`, and `names` (sorted) for managing registrations. Registering a name twice replaces the earlier builder. A name must be one non-empty path segment: no slash, `?`, `#`, or whitespace, because the route is `/feed/{name}`. An invalid name panics at registration, at boot, instead of serving 404s forever.
 
 ## URL resolution and validation
 
@@ -406,7 +406,7 @@ Relative ids and links resolve against the feed's home page URL, in `src/feed.rs
 
 An id resolves against the origin, so `42` on `https://example.com/feed` becomes `https://example.com/42`, not `https://example.com/feed/42`. A link follows standard URL joining, so a path starting with `/` resolves at the host root and a relative path resolves under the home page path. Spaces and other unsafe characters are percent-encoded.
 
-Both the home page URL and the feed URL must be absolute HTTP or HTTPS URLs. A relative feed URL resolves against the home page URL. Item links, enclosures, images, and the stylesheet must be HTTP or HTTPS URLs, or relative URLs that resolve against the home page. Any other scheme, such as `javascript:` or `ftp:`, is rejected: a feed link a reader turns into a hyperlink must be a web URL.
+Both the home page URL and the feed URL must be absolute HTTP or HTTPS URLs, with no embedded credentials: a URL like `https://user:pass@example.com/` is refused, and error messages never echo credentials. Absolute item ids may use http, https, urn, or tag; any other scheme is refused. A relative feed URL resolves against the home page URL. Item links, enclosures, images, and the stylesheet must be HTTP or HTTPS URLs, or relative URLs that resolve against the home page. Any other scheme, such as `javascript:` or `ftp:`, is rejected: a feed link a reader turns into a hyperlink must be a web URL.
 
 Validation happens at render time, not when you build the feed, so a bad URL is a `FeedError` from `to_rss`, `to_atom`, `to_json`, or `render`. On the route it becomes a 500.
 
@@ -438,7 +438,7 @@ The media type is the feed's default format, or the `.discovery_type(...)` overr
 
 ## Custom renderers
 
-Set a custom renderer on a feed to render it yourself instead of the built-in serializers, in `src/feed.rs`. `Feed::render` calls it for every format, so your template decides the output.
+Set a custom renderer on a feed to render it yourself instead of the built-in serializers, in `src/feed.rs`. `Feed::render` and `Feed::render_default` call it, so your template decides the output. The explicit `to_rss`, `to_atom`, and `to_json` methods always render their own format and ignore the custom renderer.
 
 ```rust
 let feed = Feed::new("My Blog", "Posts & news", "https://example.com")
@@ -459,6 +459,11 @@ Rendering returns `Result<_, FeedError>`, in `src/error.rs`. The route turns a r
 | `InvalidXmlCharacter(c)` | A character XML 1.0 forbids appears in rendered text. The character is never silently deleted. |
 | `TimestampOutOfRange(when)` | An RSS date has no four-digit year. Atom and JSON use RFC 3339 and accept it. |
 | `Serialization(message)` | Serializing the JSON feed failed. |
+| `MissingField(field)` | The feed title, an item id, an item title, or an item link is empty. |
+| `TooManyItems(count)` | The feed holds more than `MAX_FEED_ITEMS` (10,000) items. |
+| `TooLarge(bytes)` | The feed holds more than `MAX_FEED_BYTES` (64 MiB) of text. |
+| `InvalidField(field)` | An author email is empty or holds whitespace or control characters. |
+| `InvalidMediaType(value)` | A `content_type` or `discovery_type` override, or an enclosure media type, is empty or contains control or quote characters. |
 
 XML text and attributes are escaped. HTML in summaries and content is escaped for XML, not removed: a `<p>` in a summary renders as `&lt;p&gt;` in RSS and Atom, and as plain `<p>` in the JSON `content_html`. HTML is not sanitized. Supply content that is safe for your audience.
 
@@ -480,11 +485,11 @@ The format precedence is `?format=`, then the feed's own `.format(...)`, then th
 - The package does not cache feeds. Add response caching in your own middleware when you need it. Upstream does not cache either.
 - HTML in summaries and content is escaped, but it is not sanitized. Supply content that is safe for your audience.
 - An empty Atom feed needs an explicit `updated` timestamp. Rendering without one fails with `FeedError::MissingUpdated`.
-- Rendering never sorts, truncates, or deduplicates items. Select, order, and limit items in your loader.
+- Rendering never sorts, truncates, or deduplicates items, and one render emits at most 10,000 items (`MAX_FEED_ITEMS`). Select, order, and limit items in your loader.
 - An item without an explicit `.updated(...)` uses the moment it was built, so its timestamp changes on every request. Set it from your data.
 - The feed URL defaults to the home page URL. Set `.feed_url(...)` when the feed lives at its own URL.
 - Only HTTP and HTTPS URLs are accepted for links, enclosures, images, and stylesheets. Other schemes are rejected at render time.
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-feed/LICENSE).

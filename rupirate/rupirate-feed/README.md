@@ -19,7 +19,7 @@ You build a feed from items once and render it as RSS 2.0, Atom 1.0, or JSON Fee
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["feed"] }
+rupirate = { version = "0.4", features = ["feed"] }
 ```
 
 ```bash
@@ -32,7 +32,7 @@ Examples use the facade paths (`rupirate::feed::`). If you installed the crate d
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-feed = "0.2.1"
+rupirate-feed = "0.3.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -90,8 +90,8 @@ See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupir
 - The package does not cache feeds. Add response caching in your own middleware when you need it; upstream does not cache either.
 - HTML in summaries and content is escaped for XML and JSON, but it is not sanitized. Supply content that is safe for your audience.
 - An empty Atom feed needs an explicit `updated` timestamp, or rendering fails with `FeedError::MissingUpdated`.
-- Rendering never sorts, truncates, or deduplicates items. Select, order, and limit items in your loader.
+- Rendering never sorts, truncates, or deduplicates items, and one render emits at most 10,000 items. Select, order, and limit items in your loader.
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-feed/LICENSE).

@@ -1,0 +1,83 @@
+//! Audit events the flows dispatch.
+//!
+//! Listen with `with_events` and write the trail wherever your
+//! application keeps it:
+//!
+//! ```ignore
+//! Application::configure().with_events(|events, _| {
+//!     events.listen(|event: Event<LoginFailed>| async move {
+//!         tracing::warn!(login = %event.login, "login failed");
+//!     });
+//! });
+//! ```
+//!
+//! Events carry identifiers and the login as typed, never a password,
+//! a two-factor secret, a recovery code, or a reset token.
+
+/// A new account was registered.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Registered {
+    /// The new user's ID, in its JSON form.
+    pub user_id: serde_json::Value,
+    /// The normalized email the account registered with.
+    pub email: String,
+}
+
+/// A login succeeded, including after a two-factor challenge.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoginSucceeded {
+    /// The user's ID, in its JSON form.
+    pub user_id: serde_json::Value,
+    /// The login as typed, normalized.
+    pub login: String,
+    /// Whether a two-factor code or recovery code was required.
+    pub two_factor: bool,
+}
+
+/// A login failed. Dispatched for unknown logins too, with the login
+/// as typed, so credential stuffing is visible in the audit trail.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoginFailed {
+    /// The login as typed, normalized.
+    pub login: String,
+    /// Whether the attempt was refused by the throttle without
+    /// checking the password.
+    pub throttled: bool,
+}
+
+/// Two-factor authentication was confirmed for an account.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TwoFactorEnabled {
+    /// The user's ID, in its JSON form.
+    pub user_id: serde_json::Value,
+}
+
+/// Two-factor authentication was disabled for an account.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TwoFactorDisabled {
+    /// The user's ID, in its JSON form.
+    pub user_id: serde_json::Value,
+}
+
+/// A recovery code was spent instead of a TOTP code.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecoveryCodeUsed {
+    /// The user's ID, in its JSON form.
+    pub user_id: serde_json::Value,
+    /// How many recovery codes remain.
+    pub remaining: usize,
+}
+
+/// The logged-in user changed their password.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PasswordUpdated {
+    /// The user's ID, in its JSON form.
+    pub user_id: serde_json::Value,
+}
+
+/// A password was reset through a reset link.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PasswordReset {
+    /// The user's ID, in its JSON form.
+    pub user_id: serde_json::Value,
+}

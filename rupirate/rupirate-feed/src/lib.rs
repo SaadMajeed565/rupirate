@@ -13,6 +13,9 @@ pub mod registry;
 
 pub use config::FeedConfig;
 pub use error::FeedError;
-pub use feed::{discovery_links, Enclosure, Feed, FeedFormat, FeedItem, FeedRenderer, Feedable};
+pub use feed::{
+    discovery_links, Enclosure, Feed, FeedFormat, FeedItem, FeedRenderer, Feedable, MAX_FEED_BYTES,
+    MAX_FEED_ITEMS,
+};
 pub use provider::FeedServiceProvider;
 pub use registry::FeedRegistry;

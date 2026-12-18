@@ -26,14 +26,22 @@ pub async fn show_feed(
     registry: Inject<FeedRegistry>,
     config: Inject<FeedConfig>,
 ) -> laravel::Result<Response> {
+    // An unknown ?format= is a client error, not a silent RSS feed
+    // the reader then mis-parses. Checked before building, so a bad
+    // request never runs the loader. The config default keeps its
+    // documented RSS fallback.
+    let requested = match query.format.as_deref() {
+        Some(name) => match FeedFormat::try_from_name(name) {
+            Some(format) => Some(format),
+            None => laravel::abort!(400, "Unknown feed format. Use rss, atom, or json."),
+        },
+        None => None,
+    };
     let Some(built) = registry.build(&name).await else {
         laravel::abort!(404, "Feed not found.");
     };
     let feed = built?;
-    let format = query
-        .format
-        .as_deref()
-        .map(FeedFormat::from_name)
+    let format = requested
         .or(feed.format)
         .unwrap_or_else(|| FeedFormat::from_name(&config.default_format));
     feed.to_response(format)

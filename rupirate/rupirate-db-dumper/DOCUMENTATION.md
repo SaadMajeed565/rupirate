@@ -58,7 +58,7 @@ and the backup user is `backup`. The backup lands in `dumps/shop.sql.gz`.
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["db_dumper"] }
+rupirate = { version = "0.4", features = ["db_dumper"] }
 ```
 
 ```bash
@@ -72,7 +72,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-db-dumper = "0.1.5"
+rupirate-db-dumper = "0.2"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -593,13 +593,14 @@ partial append behind. It cannot be combined with a compressor.
 
 ## Error Handling
 
-`src/lib.rs` holds `DbDumperError`. Every dump method returns it:
+`src/error.rs` holds `DbDumperError`. Every dump method returns it:
 
 | Variant | Meaning |
 | --- | --- |
 | `BinaryNotFound` | The dump binary, or the compressor binary, could not be found or started. |
 | `CommandFailed` | The tool ran and exited with a non-zero status. The `stderr` field holds what the tool wrote to stderr. |
 | `InvalidArgument` | A setting is invalid: an empty or option-like database or table name, a bad database URL, or two settings that conflict. |
+| `Timeout` | The dump tool did not finish within the `timeout()` you set and was killed. |
 | `Io` | A plain I/O error, for example a directory that cannot be created. |
 
 Validation runs before any process starts. A database name of
@@ -646,12 +647,16 @@ The defaults are:
 | Routines (MySQL) | Off |
 | Skip `AUTO_INCREMENT` (MySQL) | Off |
 | Compressor | None |
+| Timeout | None; set with `timeout()` per dumper |
 | Append mode (MySQL) | Off |
 
 The only environment variables involved are the ones the crate sets
 on the dump processes themselves: `MYSQL_PWD` for MySQL and
 `PGPASSWORD` for PostgreSQL. The crate reads no environment variables
-of its own.
+of its own, and it scrubs inherited `MYSQL_PWD`/`PGPASSWORD` values
+from child processes that do not need them, including compressors.
+Dump files are created with owner-only permissions (0600 on Unix)
+because a dump contains the whole database.
 
 ## Limitations
 
@@ -666,21 +671,25 @@ of its own.
   MongoDB server was available on this machine. Only SQLite dumps ran
   against a real database.
 - `dump_to_string()` converts the dump lossily to text. Use
-  `dump_to_file()` when the bytes must be exact.
+  `dump_to_bytes()` or `dump_to_file()` when the bytes must be exact.
+  For MongoDB, `dump_to_bytes()` returns the exact BSON archive.
 - `exclude_tables_data` on MySQL runs two dump passes, so it is not
   one consistent snapshot. Avoid schema changes while the dump runs.
 - SQLite exclude-table dumps run one `.dump <table>` per remaining
   table and leave out internal `sqlite_%` tables. The unfiltered
   `.dump` path is unchanged.
 - SQLite table selection matches with `LIKE`, so a table name is
-  escaped before it is used as a pattern. A name with a newline is not
-  supported for exclude-table selection.
+  escaped and quoted before it is used as a pattern; names with
+  spaces work. A name with a newline is not supported for
+  exclude-table selection. The database file must exist: the crate
+  refuses a missing path instead of letting `sqlite3` create an
+  empty database and dump nothing.
 - `skip_auto_increment` strips the literal text ` AUTO_INCREMENT=<n>`
   wherever it appears in the dump. A string value in an `INSERT` that
   happens to contain that text would be stripped too.
 - There is no restore direction. This crate dumps only.
-- There is no timeout or deadline API. A dump runs until the tool
-  exits.
+- Without a `timeout()` a dump runs until the tool exits. Set one on
+  any dumper to kill a hung tool; the timeout applies per pass.
 
 ### Behaviors to verify
 
