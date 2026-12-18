@@ -4,6 +4,7 @@ use laravel::foundation::ServiceProvider;
 
 use crate::config::PermissionConfig;
 use crate::permissions::Permissions;
+use crate::roles::Roles;
 
 // Laravel Rust 0.2: `migrations!` is a module-level declaration.
 laravel::db::migrations!(fn migrations = "database/migrations");
@@ -28,6 +29,16 @@ impl ServiceProvider for PermissionServiceProvider {
     }
 
     fn register(&self, app: &mut Registrar) {
+        // Both concept classes are singletons built from the same
+        // config. They share no in-process state that matters: the
+        // database and the shared cache generation are the state, so
+        // a write through one class is visible to checks through the
+        // other, and to every instance sharing the store.
+        app.singleton(|app| async move {
+            Ok(Roles::from_config(
+                app.config().section::<PermissionConfig>(),
+            ))
+        });
         app.singleton(|app| async move {
             Ok(Permissions::from_config(
                 app.config().section::<PermissionConfig>(),

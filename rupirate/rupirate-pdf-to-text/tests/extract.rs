@@ -541,3 +541,39 @@ fn lying_page_count_does_not_break_extraction() {
     assert_eq!(pdf.page_count(), 1);
     assert_eq!(pdf.text().unwrap(), "Hello\n");
 }
+
+#[test]
+fn read_limits_bound_pages_text_and_words() {
+    use rupirate_pdf_to_text::ReadLimits;
+    let bytes = build_pdf(
+        &[b"BT /F1 24 Tf 100 700 Td (Hello limits world) Tj ET"],
+        None,
+    );
+    // Page limit.
+    assert!(matches!(
+        Pdf::from_bytes_with_limits(&bytes, ReadLimits::new().with_max_pages(0), None),
+        Err(PdfToTextError::LimitExceeded { kind: "pages", .. })
+    ));
+    // Text limit applies to every extraction shape.
+    let pdf = Pdf::from_bytes_with_limits(&bytes, ReadLimits::new().with_max_text_bytes(4), None)
+        .unwrap();
+    assert!(pdf.text().is_err());
+    assert!(pdf.text_layout().is_err());
+    // Word limit.
+    let pdf =
+        Pdf::from_bytes_with_limits(&bytes, ReadLimits::new().with_max_words(1), None).unwrap();
+    assert!(matches!(
+        pdf.words(),
+        Err(PdfToTextError::LimitExceeded { kind: "words", .. })
+    ));
+    // Byte limit checked before parsing, with password support combined.
+    assert!(matches!(
+        Pdf::from_bytes_with_limits(&bytes, ReadLimits::new().with_max_bytes(10), Some("pw")),
+        Err(PdfToTextError::TooLarge { .. })
+    ));
+    // Untrusted preset loads a normal document fine.
+    let pdf = Pdf::from_bytes_with_limits(&bytes, ReadLimits::untrusted(), None).unwrap();
+    assert!(pdf.text().unwrap().contains("Hello limits"));
+    // Debug never dumps document content.
+    assert!(!format!("{pdf:?}").contains("Hello"));
+}

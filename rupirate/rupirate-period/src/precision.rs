@@ -5,7 +5,12 @@
 //! day as the same instant. It also decides the step of the period
 //! iterator and the unit of [`crate::Period::length`].
 
+use std::fmt;
+use std::str::FromStr;
+
 use chrono::{DateTime, Datelike, Duration, Months, Timelike, Utc};
+
+use crate::error::PeriodError;
 
 /// Granularity of a period, coarsest to finest.
 ///
@@ -80,16 +85,36 @@ impl Precision {
 
     /// Add `n` precision units to `dt`, or `None` on overflow.
     ///
-    /// `n` is never negative here; callers pass non-negative counts only.
+    /// A negative `n` returns `None` (use [`sub_one`](Self::sub_one)
+    /// to step backwards); huge counts return `None` instead of
+    /// overflowing the duration or month arithmetic.
     pub fn add_units(&self, dt: DateTime<Utc>, n: i64) -> Option<DateTime<Utc>> {
-        debug_assert!(n >= 0);
+        if n < 0 {
+            return None;
+        }
         match self {
-            Precision::Second => dt.checked_add_signed(Duration::seconds(n)),
-            Precision::Minute => dt.checked_add_signed(Duration::minutes(n)),
-            Precision::Hour => dt.checked_add_signed(Duration::hours(n)),
-            Precision::Day => dt.checked_add_signed(Duration::days(n)),
-            Precision::Month => dt.checked_add_months(Months::new(n as u32)),
-            Precision::Year => dt.checked_add_months(Months::new((n * 12) as u32)),
+            Precision::Second => dt.checked_add_signed(Duration::try_seconds(n)?),
+            Precision::Minute => dt.checked_add_signed(Duration::try_minutes(n)?),
+            Precision::Hour => dt.checked_add_signed(Duration::try_hours(n)?),
+            Precision::Day => dt.checked_add_signed(Duration::try_days(n)?),
+            Precision::Month => dt.checked_add_months(Months::new(u32::try_from(n).ok()?)),
+            Precision::Year => {
+                let months = n.checked_mul(12)?;
+                dt.checked_add_months(Months::new(u32::try_from(months).ok()?))
+            }
+        }
+    }
+
+    /// The lowercase name of this precision (`"year"`, `"month"`,
+    /// `"day"`, `"hour"`, `"minute"`, `"second"`).
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Precision::Year => "year",
+            Precision::Month => "month",
+            Precision::Day => "day",
+            Precision::Hour => "hour",
+            Precision::Minute => "minute",
+            Precision::Second => "second",
         }
     }
 
@@ -121,6 +146,31 @@ impl Precision {
                 let unit = self.unit_seconds().unwrap_or(1);
                 (end - start).num_seconds() / unit
             }
+        }
+    }
+}
+
+impl fmt::Display for Precision {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for Precision {
+    type Err = PeriodError;
+
+    /// Parse a precision name, case-insensitively (`"day"`, `"Day"`).
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "year" => Ok(Precision::Year),
+            "month" => Ok(Precision::Month),
+            "day" => Ok(Precision::Day),
+            "hour" => Ok(Precision::Hour),
+            "minute" => Ok(Precision::Minute),
+            "second" => Ok(Precision::Second),
+            _ => Err(PeriodError::InvalidFormat {
+                input: crate::error::truncate_input(s),
+            }),
         }
     }
 }

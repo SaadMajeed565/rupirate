@@ -1,23 +1,23 @@
 # rupirate-permission
 
-Database-backed roles and permissions with checks, route middleware, and audit logging, for Laravel Rust.
+Database-backed roles and permissions with checks and route middleware, for Laravel Rust.
 
 Inspired by spatie/laravel-permission, rebuilt natively in Rust. A role groups permissions under one name, a permission names a single action, and any model can hold either one. This package is not affiliated with Spatie or with Laravel.
 
 ## Features
 
+- Two concept classes: `Roles` for everything about roles, `Permissions` for everything about permissions.
 - Roles and permissions stored in the database, scoped by guard.
-- Checks in code (`can`, `has_role`, `has_permission`) and route middleware.
+- Checks in code (`permissions.can(...)`, `roles.has(...)`) and route middleware.
 - Wildcard permissions (`posts.*`) and a combined role-or-permission middleware.
 - Team scoping and UUID/ULID model ids.
 - A shared cache store, so a revoke on one instance reaches the others.
-- Audit logging of grants, revokes, syncs, and deletes.
 
 ## Installation
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["permission"] }
+rupirate = { version = "0.4", features = ["permission"] }
 ```
 
 ```bash
@@ -30,7 +30,7 @@ Examples use the facade paths (`rupirate::permission::`). If you installed the c
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-permission = "0.4.1"
+rupirate-permission = "0.5.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -58,19 +58,22 @@ The examples below use the rupirate facade, the recommended way to use this pack
 
 ```rust
 use laravel::resolve;
-use rupirate::permission::Permissions;
+use rupirate::permission::{Permissions, Roles};
 
+let roles = resolve::<Roles>().await?;
 let permissions = resolve::<Permissions>().await?;
 
-permissions.create_role("editor", None).await?;
-permissions.create_permission("edit posts", None).await?;
-permissions.assign_permission_to_role("editor", "edit posts", None).await?;
-permissions.give_role("user", 42, "editor", None).await?;
+roles.create("editor", None).await?;
+permissions.create("edit posts", None).await?;
+roles.assign_permission("editor", "edit posts", None).await?;
+roles.give("user", 42, "editor", None).await?;
 
 if permissions.can("user", 42, "edit posts", None).await? {
     // Ada may edit posts.
 }
 ```
+
+Role work goes through `Roles`, permission work through `Permissions`. Before 0.5.0 every method sat on `Permissions`; the old methods still work as deprecated shims, and DOCUMENTATION.md has the migration table.
 
 ## Configuration
 
@@ -88,8 +91,8 @@ See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupir
 
 ## Limitations
 
-- The migrations are verified on SQLite only. Postgres and MySQL run the same schema-builder calls, but the table rebuilds have not been run live against either.
-- The shared cache is verified on the `database` store only. The `redis` store is untested, though the code path is the same for every driver.
+- The migrations and the full test suite are verified on SQLite and on live Postgres 16.16 (2026-12-17: fresh install, upgrade from the pre-uuid schema with rows preserved, and every database test backed by Postgres via `PERMISSION_TEST_DATABASE_URL`). MySQL runs the same schema-builder calls but has not been run live.
+- The shared cache is verified on the `database` store in the test suite and on a live Redis 7.0 server (2026-12-15: direct and role-level revokes on one instance visible to a second instance through Redis).
 - The two model pivots have no composite primary key. A concurrent double-assign can leave a duplicate row, which is harmless: checks are set-based and reads dedupe.
 
 ## License

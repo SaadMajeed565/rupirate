@@ -2,6 +2,7 @@ use laravel::console::{clap, Console};
 use laravel::container::Inject;
 
 use crate::permissions::Permissions;
+use crate::roles::Roles;
 
 /// Create a role.
 ///
@@ -25,14 +26,8 @@ pub struct CreateRole {
 
 #[laravel::console::command]
 impl CreateRole {
-    async fn handle(
-        self,
-        console: &mut Console,
-        permissions: Inject<Permissions>,
-    ) -> laravel::Result<()> {
-        let role = permissions
-            .create_role(&self.name, self.guard.as_deref())
-            .await?;
+    async fn handle(self, console: &mut Console, roles: Inject<Roles>) -> laravel::Result<()> {
+        let role = roles.create(&self.name, self.guard.as_deref()).await?;
         console.line(format!("Created role '{}' (id {}).", role.name, role.id));
         Ok(())
     }
@@ -64,7 +59,7 @@ impl CreatePermission {
         permissions: Inject<Permissions>,
     ) -> laravel::Result<()> {
         let permission = permissions
-            .create_permission(&self.name, self.guard.as_deref())
+            .create(&self.name, self.guard.as_deref())
             .await?;
         console.line(format!(
             "Created permission '{}' (id {}).",
@@ -80,7 +75,7 @@ pub async fn cache_reset(
     console: &mut Console,
     permissions: Inject<Permissions>,
 ) -> laravel::Result<()> {
-    permissions.forget_cached_permissions().await;
+    permissions.forget_cached().await;
     console.line("Permission cache cleared.");
     Ok(())
 }
@@ -98,9 +93,13 @@ pub async fn cache_reset(
 ///   edit posts (guard: web)
 /// ```
 #[laravel::console::command("permission:show")]
-pub async fn show(console: &mut Console, permissions: Inject<Permissions>) -> laravel::Result<()> {
+pub async fn show(
+    console: &mut Console,
+    roles: Inject<Roles>,
+    permissions: Inject<Permissions>,
+) -> laravel::Result<()> {
     let teams = permissions.teams_enabled();
-    let roles = permissions.roles().await?;
+    let roles = roles.all().await?;
     console.line("Roles:");
     if roles.is_empty() {
         console.line("  (none)");
@@ -119,7 +118,7 @@ pub async fn show(console: &mut Console, permissions: Inject<Permissions>) -> la
             }
         }
     }
-    let all = permissions.permissions().await?;
+    let all = permissions.all().await?;
     console.line("Permissions:");
     if all.is_empty() {
         console.line("  (none)");

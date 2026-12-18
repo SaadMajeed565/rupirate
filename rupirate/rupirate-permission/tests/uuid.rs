@@ -2,14 +2,26 @@
 //! model just like an integer id, and the two id forms never collide.
 
 use laravel::Application;
-use rupirate_permission::{PermissionServiceProvider, Permissions};
+use rupirate_permission::{PermissionServiceProvider, Permissions, Roles};
 
-/// Minimal test application: testing env, in-memory SQLite, and the
-/// permission provider. Teams are off here.
+/// Database for the test app: in-memory SQLite by default, or the
+/// database named by `PERMISSION_TEST_DATABASE_URL` (for example a
+/// throwaway Postgres) so the whole suite can run against Postgres.
+/// Point it at a throwaway database only: refresh recreates tables
+/// in numbered copies of it.
+fn database_url() -> String {
+    std::env::var("PERMISSION_TEST_DATABASE_URL")
+        .ok()
+        .filter(|url| !url.is_empty())
+        .unwrap_or_else(|| "sqlite::memory:".to_string())
+}
+
+/// Minimal test application: testing env, the test database
+/// (see [`database_url`]), and the permission provider. Teams are off here.
 fn create() -> Application {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_env("DATABASE_URL", "sqlite::memory:")
+        .with_env("DATABASE_URL", database_url())
         .refresh_database()
         .with_providers(|providers| {
             providers.add(PermissionServiceProvider);
@@ -23,24 +35,16 @@ const OTHER_UUID: &str = "6ba7b810-9dad-11d1-80b4-00c04fd430c8";
 #[laravel::test(app = create)]
 async fn uuid_model_assign_and_check_round_trip(app: Application) {
     let permissions = app.resolve::<Permissions>().await;
-    permissions.create_role("editor", None).await.unwrap();
-    permissions
-        .create_permission("edit posts", None)
-        .await
-        .unwrap();
-    permissions
-        .assign_permission_to_role("editor", "edit posts", None)
+    let roles = app.resolve::<Roles>().await;
+    roles.create("editor", None).await.unwrap();
+    permissions.create("edit posts", None).await.unwrap();
+    roles
+        .assign_permission("editor", "edit posts", None)
         .await
         .unwrap();
 
-    permissions
-        .give_role("user", UUID, "editor", None)
-        .await
-        .unwrap();
-    assert!(permissions
-        .has_role("user", UUID, "editor", None)
-        .await
-        .unwrap());
+    roles.give("user", UUID, "editor", None).await.unwrap();
+    assert!(roles.has("user", UUID, "editor", None).await.unwrap());
     // Inherited through the role.
     assert!(permissions
         .can("user", UUID, "edit posts", None)
@@ -48,20 +52,20 @@ async fn uuid_model_assign_and_check_round_trip(app: Application) {
         .unwrap());
 
     permissions
-        .give_permission("user", UUID, "edit posts", None)
+        .give("user", UUID, "edit posts", None)
         .await
         .unwrap();
     assert!(permissions
-        .has_direct_permission("user", UUID, "edit posts", None)
+        .has_direct("user", UUID, "edit posts", None)
         .await
         .unwrap());
 
     permissions
-        .revoke_permission("user", UUID, "edit posts", None)
+        .revoke("user", UUID, "edit posts", None)
         .await
         .unwrap();
     assert!(!permissions
-        .has_direct_permission("user", UUID, "edit posts", None)
+        .has_direct("user", UUID, "edit posts", None)
         .await
         .unwrap());
     // The role still grants it.
@@ -70,14 +74,8 @@ async fn uuid_model_assign_and_check_round_trip(app: Application) {
         .await
         .unwrap());
 
-    permissions
-        .revoke_role("user", UUID, "editor", None)
-        .await
-        .unwrap();
-    assert!(!permissions
-        .has_role("user", UUID, "editor", None)
-        .await
-        .unwrap());
+    roles.revoke("user", UUID, "editor", None).await.unwrap();
+    assert!(!roles.has("user", UUID, "editor", None).await.unwrap());
     assert!(!permissions
         .can("user", UUID, "edit posts", None)
         .await
@@ -86,124 +84,67 @@ async fn uuid_model_assign_and_check_round_trip(app: Application) {
 
 #[laravel::test(app = create)]
 async fn uuid_and_integer_ids_never_collide(app: Application) {
-    let permissions = app.resolve::<Permissions>().await;
-    permissions.create_role("editor", None).await.unwrap();
-    permissions.create_role("viewer", None).await.unwrap();
+    let roles = app.resolve::<Roles>().await;
+    roles.create("editor", None).await.unwrap();
+    roles.create("viewer", None).await.unwrap();
 
     // The integer 42 and the string "42" are different models.
-    permissions
-        .give_role("user", 42, "editor", None)
-        .await
-        .unwrap();
-    permissions
-        .give_role("user", "42", "viewer", None)
-        .await
-        .unwrap();
+    roles.give("user", 42, "editor", None).await.unwrap();
+    roles.give("user", "42", "viewer", None).await.unwrap();
 
-    assert!(permissions
-        .has_role("user", 42, "editor", None)
-        .await
-        .unwrap());
-    assert!(!permissions
-        .has_role("user", 42, "viewer", None)
-        .await
-        .unwrap());
-    assert!(permissions
-        .has_role("user", "42", "viewer", None)
-        .await
-        .unwrap());
-    assert!(!permissions
-        .has_role("user", "42", "editor", None)
-        .await
-        .unwrap());
+    assert!(roles.has("user", 42, "editor", None).await.unwrap());
+    assert!(!roles.has("user", 42, "viewer", None).await.unwrap());
+    assert!(roles.has("user", "42", "viewer", None).await.unwrap());
+    assert!(!roles.has("user", "42", "editor", None).await.unwrap());
 
     // Two different UUIDs are different models too.
-    permissions
-        .give_role("user", UUID, "editor", None)
-        .await
-        .unwrap();
-    assert!(!permissions
-        .has_role("user", OTHER_UUID, "editor", None)
-        .await
-        .unwrap());
+    roles.give("user", UUID, "editor", None).await.unwrap();
+    assert!(!roles.has("user", OTHER_UUID, "editor", None).await.unwrap());
 
     // Revoking one leaves the other alone.
-    permissions
-        .revoke_role("user", "42", "viewer", None)
-        .await
-        .unwrap();
-    assert!(permissions
-        .has_role("user", 42, "editor", None)
-        .await
-        .unwrap());
-    assert!(!permissions
-        .has_role("user", "42", "viewer", None)
-        .await
-        .unwrap());
+    roles.revoke("user", "42", "viewer", None).await.unwrap();
+    assert!(roles.has("user", 42, "editor", None).await.unwrap());
+    assert!(!roles.has("user", "42", "viewer", None).await.unwrap());
 }
 
 #[laravel::test(app = create)]
 async fn uuid_sync_replaces_only_that_model(app: Application) {
-    let permissions = app.resolve::<Permissions>().await;
-    permissions.create_role("editor", None).await.unwrap();
-    permissions.create_role("viewer", None).await.unwrap();
-    permissions.create_role("admin", None).await.unwrap();
+    let roles = app.resolve::<Roles>().await;
+    roles.create("editor", None).await.unwrap();
+    roles.create("viewer", None).await.unwrap();
+    roles.create("admin", None).await.unwrap();
 
-    permissions
-        .give_role("user", UUID, "editor", None)
-        .await
-        .unwrap();
-    permissions
-        .give_role("user", 7, "admin", None)
-        .await
-        .unwrap();
+    roles.give("user", UUID, "editor", None).await.unwrap();
+    roles.give("user", 7, "admin", None).await.unwrap();
 
-    permissions
-        .sync_roles("user", UUID, &["viewer"], None)
-        .await
-        .unwrap();
-    assert!(permissions
-        .has_role("user", UUID, "viewer", None)
-        .await
-        .unwrap());
-    assert!(!permissions
-        .has_role("user", UUID, "editor", None)
-        .await
-        .unwrap());
+    roles.sync("user", UUID, &["viewer"], None).await.unwrap();
+    assert!(roles.has("user", UUID, "viewer", None).await.unwrap());
+    assert!(!roles.has("user", UUID, "editor", None).await.unwrap());
     // The integer model is untouched.
-    assert!(permissions
-        .has_role("user", 7, "admin", None)
-        .await
-        .unwrap());
+    assert!(roles.has("user", 7, "admin", None).await.unwrap());
 }
 
 #[laravel::test(app = create)]
 async fn uuid_give_is_idempotent(app: Application) {
-    let permissions = app.resolve::<Permissions>().await;
-    permissions.create_role("editor", None).await.unwrap();
+    let roles = app.resolve::<Roles>().await;
+    roles.create("editor", None).await.unwrap();
 
-    permissions
-        .give_role("user", UUID, "editor", None)
-        .await
-        .unwrap();
-    permissions
-        .give_role("user", UUID, "editor", None)
-        .await
-        .unwrap();
+    roles.give("user", UUID, "editor", None).await.unwrap();
+    roles.give("user", UUID, "editor", None).await.unwrap();
 
     // One role, not two: the duplicate assign is a no-op.
-    let roles = permissions.roles_of("user", UUID, None).await.unwrap();
-    assert_eq!(roles.len(), 1);
+    let held_roles = roles.of_model("user", UUID, None).await.unwrap();
+    assert_eq!(held_roles.len(), 1);
 }
 
 #[laravel::test(app = create)]
 async fn uuid_cache_does_not_leak_to_integer_id(app: Application) {
     let permissions = app.resolve::<Permissions>().await;
-    permissions.create_permission("deploy", None).await.unwrap();
+    permissions.create("deploy", None).await.unwrap();
 
     // The string model "42" gets the permission and caches the list.
     permissions
-        .give_permission("user", "42", "deploy", None)
+        .give("user", "42", "deploy", None)
         .await
         .unwrap();
     assert!(permissions.can("user", "42", "deploy", None).await.unwrap());

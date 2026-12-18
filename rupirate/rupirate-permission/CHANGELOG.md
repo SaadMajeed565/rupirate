@@ -1,5 +1,46 @@
 # Changelog
 
+## Unreleased
+
+Docs correction: README claimed audit logging of grants, revokes,
+syncs, and deletes; the package does not implement audit logging.
+Claim removed. No code change.
+
+## 0.5.0 — 2026-12-15
+
+API split, no behaviour change. Roles get their own class: everything
+about roles now lives on `Roles` (`create`, `find`, `delete`, `all`,
+`assign_permission`, `revoke_permission`, `permissions_of`, `give`,
+`revoke`, `sync`, `of_model`, `has`, `has_any`, `has_all`), and
+`Permissions` keeps everything about permissions under the same short
+names (`create`, `find`, `delete`, `all`, `give`, `revoke`, `sync`,
+`of_model`, `direct_of_model`, `can`, `has`, `has_any`, `has_all`,
+`has_direct`, `forget_cached`). Assignment verbs live on the class of
+the thing being assigned. The provider registers both classes as
+singletons, so `resolve::<Roles>()` and `resolve::<Permissions>()`
+both work, and both share one internal engine: guard scoping, team
+scoping, wildcards, and shared-cache invalidation are identical
+whichever class a write goes through. New queries:
+`Roles::permissions_of` (what a role holds; a missing role errors and
+is never auto-created) and `Permissions::direct_of_model`. Every
+pre-0.5.0 method on `Permissions` (`create_role`, `give_role`,
+`has_role`, `assign_permission_to_role`, `create_permission`,
+`has_permission`, and the rest) remains as a deprecated shim
+delegating to the same engine, so existing code compiles with
+warnings. No config change. Also fixed: the model-uuid migration combined
+`drop_primary` with making `model_id` nullable in one alter, which
+Postgres rejects (`column "model_id" is in a primary key`, proven
+live 2026-12-15); it now drops the pivot primary keys first, and
+`tests/live_postgres.rs` (gated on `PERMISSION_TEST_DATABASE_URL`,
+with `database-postgres` as a dev-only feature) proves every
+migration plus the full flow on live Postgres 16, including an
+upgrade from the pre-uuid schema with rows preserved; the same
+variable runs the whole test suite against Postgres (verified on
+Postgres 16.16, 2026-12-17). The shared cache
+is likewise proven on live Redis 7.0 (direct and role-level revokes
+visible across instances), so the docs no longer call the redis
+store untested.
+
 ## 0.4.1 — 2026-12-09
 
 - Docs only: fixed the DOCUMENTATION.md and LICENSE links to absolute GitHub URLs so they work from crates.io. No code changes.

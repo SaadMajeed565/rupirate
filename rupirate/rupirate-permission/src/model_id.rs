@@ -12,10 +12,10 @@
 //! working unchanged, and callers with a string id pass the string:
 //!
 //! ```no_run
-//! # async fn example(permissions: &rupirate_permission::Permissions) -> laravel::Result<()> {
-//! permissions.give_role("user", 42, "editor", None).await?;
-//! permissions
-//!     .give_role("user", "550e8400-e29b-41d4-a716-446655440000", "editor", None)
+//! # async fn example(roles: &rupirate_permission::Roles) -> laravel::Result<()> {
+//! roles.give("user", 42, "editor", None).await?;
+//! roles
+//!     .give("user", "550e8400-e29b-41d4-a716-446655440000", "editor", None)
 //!     .await?;
 //! # Ok(())
 //! # }
@@ -47,6 +47,26 @@ impl From<i32> for ModelId {
 impl From<u32> for ModelId {
     fn from(id: u32) -> Self {
         ModelId::Int(id.into())
+    }
+}
+
+impl From<u64> for ModelId {
+    fn from(id: u64) -> Self {
+        // The scaffold `User` model's id is a `u64`, so the route
+        // middleware must accept it. A database bigint key never
+        // exceeds `i64::MAX`; a larger value (only reachable from a
+        // hand-made id) keeps its exact digits as a text id instead
+        // of wrapping or saturating into another model's id.
+        match i64::try_from(id) {
+            Ok(id) => ModelId::Int(id),
+            Err(_) => ModelId::Text(id.to_string()),
+        }
+    }
+}
+
+impl From<usize> for ModelId {
+    fn from(id: usize) -> Self {
+        ModelId::from(id as u64)
     }
 }
 
@@ -117,5 +137,29 @@ impl ModelId {
 impl std::fmt::Display for ModelId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.display())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ModelId;
+
+    #[test]
+    fn u64_ids_are_integer_ids() {
+        // The scaffold User model id type; the route middleware
+        // requires `U::Id: Into<ModelId>`.
+        assert_eq!(ModelId::from(42_u64), ModelId::Int(42));
+        assert_eq!(ModelId::from(i64::MAX as u64), ModelId::Int(i64::MAX));
+    }
+
+    #[test]
+    fn u64_ids_past_i64_max_keep_their_digits() {
+        let id = i64::MAX as u64 + 1;
+        assert_eq!(ModelId::from(id), ModelId::Text(id.to_string()));
+    }
+
+    #[test]
+    fn usize_ids_are_integer_ids() {
+        assert_eq!(ModelId::from(42_usize), ModelId::Int(42));
     }
 }

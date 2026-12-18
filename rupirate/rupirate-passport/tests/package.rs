@@ -10,7 +10,7 @@ use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
 use laravel::Application;
 use rupirate_passport::{
     authenticate_with_passport, require_passport_dpop, require_passport_scope, AccessToken,
-    Passport, PassportError, PassportServiceProvider,
+    AuditFilter, Passport, PassportError, PassportServiceProvider,
 };
 use serde_json::json;
 
@@ -368,10 +368,14 @@ fn create_with_dpop() -> Application {
 
 /// The same app, with no refresh-reuse grace window (strict mode):
 /// any reuse of a rotated refresh token revokes the family at once.
+/// Honors `PASSPORT_TEST_DATABASE_URL` like `create()`, so the
+/// grace-0 reuse tests also run against Postgres when it is set.
 fn create_strict() -> Application {
+    let database_url = std::env::var("PASSPORT_TEST_DATABASE_URL")
+        .unwrap_or_else(|_| "sqlite::memory:".to_string());
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_env("DATABASE_URL", "sqlite::memory:")
+        .with_env("DATABASE_URL", database_url)
         .with_env("PASSPORT_REFRESH_REUSE_GRACE_SECONDS", "0")
         .with_providers(|providers| {
             providers.add(PassportServiceProvider);
@@ -658,8 +662,8 @@ fn create_with_admin_no_token() -> Application {
 
 async fn make_client(app: &Application) -> (rupirate_passport::Client, String) {
     let passport = app.resolve::<Passport>().await;
-    passport
-        .create_client(
+    passport.clients()
+        .create(
             "Test App",
             None,
             &["https://app.example/callback".to_string()],
@@ -671,8 +675,8 @@ async fn make_client(app: &Application) -> (rupirate_passport::Client, String) {
 
 async fn make_public_client(app: &Application) -> rupirate_passport::Client {
     let passport = app.resolve::<Passport>().await;
-    passport
-        .create_public_client(
+    passport.clients()
+        .create_public(
             "Public App",
             None,
             &["https://app.example/callback".to_string()],
@@ -1303,7 +1307,7 @@ async fn concurrent_double_refresh_only_one_pair_survives(app: Application) {
                 .as_str()
                 .unwrap()
                 .to_string();
-            if passport.validate_token(&access).await.unwrap().is_some() {
+            if passport.tokens().validate(&access).await.unwrap().is_some() {
                 live += 1;
             }
         }
@@ -1622,8 +1626,8 @@ async fn resource_server_client_can_introspect_other_clients_tokens(app: Applica
     let (client_a, secret_a) = make_client(&app).await;
     let (client_b, secret_b) = make_client(&app).await;
     let (client_c, secret_c) = make_client(&app).await;
-    passport
-        .set_client_resource_server(client_b.id, true)
+    passport.clients()
+        .set_resource_server(client_b.id, true)
         .await
         .unwrap();
     let (access_token, _) = authorization_code_pair(&app, client_a.id, &secret_a, 7).await;
@@ -1657,8 +1661,8 @@ async fn resource_server_client_can_introspect_other_clients_tokens(app: Applica
     assert_eq!(introspected.json()["user_id"], 7);
 
     // The cross-client introspection is audited.
-    let events = passport
-        .list_audit_events(
+    let events = passport.audit()
+        .list(
             rupirate_passport::AuditFilter {
                 event: Some("cross_client_introspection".to_string()),
                 client_id: Some(client_b.id),
@@ -1702,7 +1706,7 @@ async fn passport_client_command_creates_a_client(app: Application) {
     .assert_output_contains("Client secret: ");
 
     let passport = app.resolve::<Passport>().await;
-    let client = passport.find_client(1).await.unwrap().unwrap();
+    let client = passport.clients().find(1).await.unwrap().unwrap();
     assert_eq!(client.name, "CLI");
     assert!(client.allows_redirect_uri("https://app.example/callback"));
 }
@@ -1721,8 +1725,8 @@ async fn client_creation_validates_redirect_uris(app: Application) {
     // no fragment and no duplicates.
     let passport = app.resolve::<Passport>().await;
     assert!(
-        passport
-            .create_client(
+        passport.clients()
+            .create(
                 "Bad",
                 None,
                 &["http://app.example/callback".to_string()],
@@ -1733,8 +1737,8 @@ async fn client_creation_validates_redirect_uris(app: Application) {
         "http on a public host must be rejected"
     );
     assert!(
-        passport
-            .create_client(
+        passport.clients()
+            .create(
                 "Bad",
                 None,
                 &["https://app.example/callback#section".to_string()],
@@ -1745,8 +1749,8 @@ async fn client_creation_validates_redirect_uris(app: Application) {
         "a fragment must be rejected"
     );
     assert!(
-        passport
-            .create_client(
+        passport.clients()
+            .create(
                 "Bad",
                 None,
                 &[
@@ -1760,15 +1764,15 @@ async fn client_creation_validates_redirect_uris(app: Application) {
         "a duplicate must be rejected"
     );
     assert!(
-        passport
-            .create_client("Bad", None, &["".to_string()], false)
+        passport.clients()
+            .create("Bad", None, &["".to_string()], false)
             .await
             .is_err(),
         "an empty URI must be rejected"
     );
     // A good one still works, including http on localhost.
-    assert!(passport
-        .create_client(
+    assert!(passport.clients()
+        .create(
             "Good",
             None,
             &["http://localhost:3000/callback".to_string()],
@@ -1785,22 +1789,22 @@ async fn client_creation_validates_rfc8252_redirect_uris(app: Application) {
     // are rejected for everyone. Loopback [::1] works for both.
     let passport = app.resolve::<Passport>().await;
     // A public client with a reverse-domain scheme works.
-    assert!(passport
-        .create_public_client("Mobile", None, &["com.example.app:/callback".to_string()],)
+    assert!(passport.clients()
+        .create_public("Mobile", None, &["com.example.app:/callback".to_string()],)
         .await
         .is_ok());
     // A bare scheme is rejected, even for a public client.
     assert!(
-        passport
-            .create_public_client("Mobile", None, &["myapp://callback".to_string()])
+        passport.clients()
+            .create_public("Mobile", None, &["myapp://callback".to_string()])
             .await
             .is_err(),
         "a bare scheme must be rejected"
     );
     // A confidential client may not use a custom scheme.
     assert!(
-        passport
-            .create_client(
+        passport.clients()
+            .create(
                 "Conf",
                 None,
                 &["com.example.app:/callback".to_string()],
@@ -1818,8 +1822,8 @@ async fn client_creation_validates_rfc8252_redirect_uris(app: Application) {
         "vbscript:msgbox(1)",
     ] {
         assert!(
-            passport
-                .create_public_client("Mobile", None, &[uri.to_string()])
+            passport.clients()
+                .create_public("Mobile", None, &[uri.to_string()])
                 .await
                 .is_err(),
             "{uri} must be rejected"
@@ -1827,8 +1831,8 @@ async fn client_creation_validates_rfc8252_redirect_uris(app: Application) {
     }
     // A fragment in a custom scheme is rejected.
     assert!(
-        passport
-            .create_public_client(
+        passport.clients()
+            .create_public(
                 "Mobile",
                 None,
                 &["com.example.app:/callback#section".to_string()],
@@ -1838,8 +1842,8 @@ async fn client_creation_validates_rfc8252_redirect_uris(app: Application) {
         "a fragment must be rejected"
     );
     // Loopback [::1] works for both kinds of client.
-    assert!(passport
-        .create_client(
+    assert!(passport.clients()
+        .create(
             "Loop",
             None,
             &["http://[::1]:8080/callback".to_string()],
@@ -1847,8 +1851,8 @@ async fn client_creation_validates_rfc8252_redirect_uris(app: Application) {
         )
         .await
         .is_ok());
-    assert!(passport
-        .create_public_client("Loop", None, &["http://[::1]/callback".to_string()])
+    assert!(passport.clients()
+        .create_public("Loop", None, &["http://[::1]/callback".to_string()])
         .await
         .is_ok());
 }
@@ -1859,8 +1863,8 @@ async fn authorize_matches_loopback_redirect_uri_ignoring_port(app: Application)
     // the port, because a native app listens on an ephemeral port.
     // The host and path still have to match.
     let passport = app.resolve::<Passport>().await;
-    let (client, _) = passport
-        .create_client(
+    let (client, _) = passport.clients()
+        .create(
             "Loopback",
             None,
             &["http://127.0.0.1:9000/callback".to_string()],
@@ -1903,8 +1907,8 @@ async fn personal_access_token_requires_own_client(app: Application) {
     // A-L13: a personal-access client owned by one user cannot mint
     // tokens for another user.
     let passport = app.resolve::<Passport>().await;
-    let (client, _) = passport
-        .create_client(
+    let (client, _) = passport.clients()
+        .create(
             "Personal",
             Some(1),
             &["https://app.example/callback".to_string()],
@@ -1913,15 +1917,15 @@ async fn personal_access_token_requires_own_client(app: Application) {
         .await
         .unwrap();
     assert!(
-        passport
-            .personal_access_token(2, client.id, "api", &[])
+        passport.tokens()
+            .personal_access(2, client.id, "api", &[])
             .await
             .is_err(),
         "a client owned by user 1 must not mint tokens for user 2"
     );
     assert!(
-        passport
-            .personal_access_token(1, client.id, "api", &[])
+        passport.tokens()
+            .personal_access(1, client.id, "api", &[])
             .await
             .is_ok(),
         "the owning user can mint a token"
@@ -1939,7 +1943,7 @@ async fn revoke_client_revokes_its_tokens(app: Application) {
         .assert_ok();
 
     let passport = app.resolve::<Passport>().await;
-    passport.revoke_client(client.id).await.unwrap();
+    passport.clients().revoke(client.id).await.unwrap();
 
     app.get("/api/me")
         .header("authorization", format!("Bearer {access_token}"))
@@ -1955,9 +1959,9 @@ async fn purge_keeps_revoked_unexpired_refresh_rows(app: Application) {
     let (client, secret) = make_client(&app).await;
     let (_, refresh_token) = authorization_code_pair(&app, client.id, &secret, 7).await;
     let passport = app.resolve::<Passport>().await;
-    assert!(passport.revoke_refresh_token(&refresh_token).await.unwrap());
+    assert!(passport.tokens().revoke_refresh(&refresh_token).await.unwrap());
 
-    let removed = passport.purge_expired().await.unwrap();
+    let removed = passport.admin().purge_expired().await.unwrap();
     // Only the revoked auth code is purged (1 row). The revoked
     // access token lingers while its refresh token is live — purge
     // never deletes an access token a live refresh token references,
@@ -2564,8 +2568,8 @@ async fn client_management_list_update_rotate(app: Application) {
     // the moment the new one is issued; a public client has nothing
     // to rotate.
     let passport = app.resolve::<Passport>().await;
-    let (client_a, secret_a) = passport
-        .create_client(
+    let (client_a, secret_a) = passport.clients()
+        .create(
             "First",
             Some(5),
             &["https://app.example/callback".to_string()],
@@ -2573,8 +2577,8 @@ async fn client_management_list_update_rotate(app: Application) {
         )
         .await
         .unwrap();
-    let (client_b, _) = passport
-        .create_client(
+    let (client_b, _) = passport.clients()
+        .create(
             "Second",
             Some(5),
             &["https://other.example/callback".to_string()],
@@ -2582,15 +2586,15 @@ async fn client_management_list_update_rotate(app: Application) {
         )
         .await
         .unwrap();
-    let listed = passport.list_clients(5).await.unwrap();
+    let listed = passport.clients().list(5).await.unwrap();
     assert_eq!(listed.len(), 2);
     assert_eq!(listed[0].id, client_a.id);
     assert_eq!(listed[1].id, client_b.id);
-    assert!(passport.list_clients(6).await.unwrap().is_empty());
+    assert!(passport.clients().list(6).await.unwrap().is_empty());
 
     // update_client renames and re-points; a bad redirect is refused.
-    let updated = passport
-        .update_client(
+    let updated = passport.clients()
+        .update(
             client_a.id,
             Some("Renamed".to_string()),
             Some(vec!["https://new.example/callback".to_string()]),
@@ -2601,8 +2605,8 @@ async fn client_management_list_update_rotate(app: Application) {
     assert!(updated.allows_redirect_uri("https://new.example/callback"));
     assert!(!updated.allows_redirect_uri("https://app.example/callback"));
     assert!(
-        passport
-            .update_client(
+        passport.clients()
+            .update(
                 client_a.id,
                 None,
                 Some(vec!["http://app.example/callback".to_string()]),
@@ -2612,15 +2616,15 @@ async fn client_management_list_update_rotate(app: Application) {
         "http on a public host must be refused"
     );
     assert!(
-        passport
-            .update_client(9999, Some("Ghost".to_string()), None)
+        passport.clients()
+            .update(9999, Some("Ghost".to_string()), None)
             .await
             .is_err(),
         "an unknown client must be an error"
     );
 
     // Rotate the secret: the old one dies, the new one works.
-    let new_secret = passport.rotate_client_secret(client_a.id).await.unwrap();
+    let new_secret = passport.clients().rotate_secret(client_a.id).await.unwrap();
     assert_ne!(new_secret, secret_a);
     app.post("/oauth/token")
         .form(vec![
@@ -2642,7 +2646,7 @@ async fn client_management_list_update_rotate(app: Application) {
     // A public client has no secret to rotate.
     let public = make_public_client(&app).await;
     assert!(
-        passport.rotate_client_secret(public.id).await.is_err(),
+        passport.clients().rotate_secret(public.id).await.is_err(),
         "rotating a public client's secret must fail"
     );
 }
@@ -2654,8 +2658,8 @@ async fn per_client_lifetimes_are_used(app: Application) {
     // a client without an override gets the server default.
     use rupirate_passport::ClientOptions;
     let passport = app.resolve::<Passport>().await;
-    let (short, short_secret) = passport
-        .create_client_with_options(
+    let (short, short_secret) = passport.clients()
+        .create_with_options(
             "Short",
             None,
             &["https://app.example/callback".to_string()],
@@ -2695,8 +2699,8 @@ async fn per_client_lifetimes_are_used(app: Application) {
     assert_eq!(response.json()["expires_in"], 3600);
 
     // update_client_options can change (and clear) the override.
-    let updated = passport
-        .update_client_options(
+    let updated = passport.clients()
+        .update_options(
             short.id,
             ClientOptions {
                 access_token_minutes: Some(10),
@@ -2709,8 +2713,8 @@ async fn per_client_lifetimes_are_used(app: Application) {
         .await
         .unwrap();
     assert_eq!(updated.access_token_minutes, Some(10));
-    let cleared = passport
-        .update_client_options(short.id, ClientOptions::default())
+    let cleared = passport.clients()
+        .update_options(short.id, ClientOptions::default())
         .await
         .unwrap();
     assert_eq!(cleared.access_token_minutes, None);
@@ -2723,8 +2727,8 @@ async fn per_client_allowed_scopes_restrict_requests(app: Application) {
     // floor. A client without a list may request any server scope.
     use rupirate_passport::ClientOptions;
     let passport = app.resolve::<Passport>().await;
-    let (narrow, narrow_secret) = passport
-        .create_client_with_options(
+    let (narrow, narrow_secret) = passport.clients()
+        .create_with_options(
             "Narrow",
             None,
             &["https://app.example/callback".to_string()],
@@ -2792,8 +2796,8 @@ async fn per_client_allowed_scopes_restrict_requests(app: Application) {
 
     // An allowed_scopes list with an unknown scope is refused at creation.
     assert!(
-        passport
-            .create_client_with_options(
+        passport.clients()
+            .create_with_options(
                 "Bad",
                 None,
                 &["https://app.example/callback".to_string()],
@@ -3292,10 +3296,10 @@ fn second_dpop_key() -> (String, String, String) {
         use base64::Engine as _;
         use rsa::pkcs8::EncodePrivateKey as _;
         use rsa::traits::PublicKeyParts as _;
-        let private = rsa::RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048).unwrap();
-        let public = rsa::RsaPublicKey::from(&private);
-        let n = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(public.n().to_bytes_be());
-        let e = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(public.e().to_bytes_be());
+        let private = rsa::PrivateKey::new(&mut getrandom::SysRng, 2048).unwrap();
+        let public = rsa::PublicKey::from(&private);
+        let n = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(public.n_bytes());
+        let e = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(public.e_bytes());
         let pem = private
             .to_pkcs8_pem(rsa::pkcs8::LineEnding::LF)
             .unwrap()
@@ -4083,8 +4087,8 @@ async fn make_client_with_redirect(
     redirect_uri: &str,
 ) -> (rupirate_passport::Client, String) {
     let passport = app.resolve::<Passport>().await;
-    passport
-        .create_client("Test App", None, &[redirect_uri.to_string()], false)
+    passport.clients()
+        .create("Test App", None, &[redirect_uri.to_string()], false)
         .await
         .unwrap()
 }
@@ -4454,8 +4458,8 @@ async fn private_key_jwt_authenticates(app: Application) {
     let (client, secret) = make_client(&app).await;
     let (n, e) = dpop_key(&app).await;
     let passport = app.resolve::<Passport>().await;
-    passport
-        .set_client_jwks(client.id, None, Some(client_jwks_json(&n, &e)))
+    passport.clients()
+        .set_jwks(client.id, None, Some(client_jwks_json(&n, &e)))
         .await
         .unwrap();
     let assertion = client_assertion(
@@ -4488,8 +4492,8 @@ async fn private_key_jwt_wrong_key_replay_and_expiry_fail(app: Application) {
     let (client, _) = make_client(&app).await;
     let (n, e) = dpop_key(&app).await;
     let passport = app.resolve::<Passport>().await;
-    passport
-        .set_client_jwks(client.id, None, Some(client_jwks_json(&n, &e)))
+    passport.clients()
+        .set_jwks(client.id, None, Some(client_jwks_json(&n, &e)))
         .await
         .unwrap();
     let assertion_type = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
@@ -4546,8 +4550,8 @@ async fn client_assertion_min_iat_is_rejected_not_a_panic(app: Application) {
     let (client, _) = make_client(&app).await;
     let (n, e) = dpop_key(&app).await;
     let passport = app.resolve::<Passport>().await;
-    passport
-        .set_client_jwks(client.id, None, Some(client_jwks_json(&n, &e)))
+    passport.clients()
+        .set_jwks(client.id, None, Some(client_jwks_json(&n, &e)))
         .await
         .unwrap();
     let assertion_type = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
@@ -5015,8 +5019,8 @@ async fn logout_revokes_tokens_and_redirects(app: Application) {
     // tokens and redirects to the registered post-logout URI.
     let (client, secret) = make_client(&app).await;
     let passport = app.resolve::<Passport>().await;
-    passport
-        .set_client_logout_uris(
+    passport.clients()
+        .set_logout_uris(
             client.id,
             None,
             None,
@@ -5062,7 +5066,7 @@ async fn backchannel_logout_token_verifies(app: Application) {
     // the backchannel-logout event, for the client, about the user.
     let (client, _) = make_client(&app).await;
     let passport = app.resolve::<Passport>().await;
-    let logout_token = passport
+    let logout_token = passport.users()
         .backchannel_logout_token(client.id, 7, None)
         .unwrap();
     let claims = verify_id_token(&app, &logout_token, client.id).await;
@@ -5583,8 +5587,8 @@ async fn audit_trail_records_token_issuance(app: Application) {
     let (client, secret) = make_client(&app).await;
     client_credentials_token(&app, client.id, &secret).await;
     let passport = app.resolve::<Passport>().await;
-    let events = passport
-        .list_audit_events(
+    let events = passport.audit()
+        .list(
             rupirate_passport::AuditFilter {
                 event: Some("token_issued".to_string()),
                 client_id: Some(client.id),
@@ -5625,8 +5629,8 @@ async fn audit_trail_records_refresh_reuse(app: Application) {
         .await
         .assert_status(400);
     let passport = app.resolve::<Passport>().await;
-    let events = passport
-        .list_audit_events(
+    let events = passport.audit()
+        .list(
             rupirate_passport::AuditFilter {
                 event: Some("refresh_reuse_detected".to_string()),
                 client_id: Some(client.id),
@@ -5687,8 +5691,8 @@ async fn code_replay_revokes_the_issued_pair(app: Application) {
 
     // The replay was recorded in the audit trail.
     let passport = app.resolve::<Passport>().await;
-    let events = passport
-        .list_audit_events(
+    let events = passport.audit()
+        .list(
             rupirate_passport::AuditFilter {
                 event: Some("auth_code_replay_detected".to_string()),
                 client_id: Some(client.id),
@@ -6127,7 +6131,7 @@ fn create_with_default_scopes() -> Application {
 /// Generate a fresh RSA-2048 private key PEM (test only).
 fn generate_rsa_private_pem() -> String {
     use rsa::pkcs8::EncodePrivateKey as _;
-    let private = rsa::RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048).unwrap();
+    let private = rsa::PrivateKey::new(&mut getrandom::SysRng, 2048).unwrap();
     private
         .to_pkcs8_pem(rsa::pkcs8::LineEnding::LF)
         .unwrap()
@@ -6137,8 +6141,8 @@ fn generate_rsa_private_pem() -> String {
 /// The public-key PEM of a private-key PEM (test only).
 fn rsa_public_pem(private_pem: &str) -> String {
     use rsa::pkcs8::{DecodePrivateKey, EncodePublicKey as _};
-    let private = rsa::RsaPrivateKey::from_pkcs8_pem(private_pem).unwrap();
-    rsa::RsaPublicKey::from(&private)
+    let private = rsa::PrivateKey::from_pkcs8_pem(private_pem).unwrap();
+    rsa::PublicKey::from(&private)
         .to_public_key_pem(rsa::pkcs8::LineEnding::LF)
         .unwrap()
         .to_string()
@@ -6284,9 +6288,9 @@ async fn signing_key_rotation(app: Application) {
     let old_kid = jwks["keys"][0]["kid"].as_str().unwrap().to_string();
 
     let new_private_pem = generate_rsa_private_pem();
-    let new_kid = passport.add_signing_key(&new_private_pem).unwrap();
+    let new_kid = passport.keys().add(&new_private_pem).unwrap();
     assert_ne!(new_kid, old_kid);
-    assert_eq!(passport.current_signing_kid().unwrap(), new_kid);
+    assert_eq!(passport.keys().current_kid().unwrap(), new_kid);
     let jwks = app.get("/.well-known/jwks.json").await.json();
     assert_eq!(jwks["keys"].as_array().unwrap().len(), 2);
 
@@ -6303,7 +6307,7 @@ async fn signing_key_rotation(app: Application) {
 
     // Retire the old key: it leaves the JWKS, and the old token
     // stops verifying — the new one keeps working.
-    assert!(passport.retire_signing_key(&old_kid).unwrap());
+    assert!(passport.keys().retire(&old_kid).unwrap());
     let jwks = app.get("/.well-known/jwks.json").await.json();
     assert_eq!(jwks["keys"].as_array().unwrap().len(), 1);
     assert_eq!(jwks["keys"][0]["kid"], json!(new_kid));
@@ -6323,7 +6327,7 @@ async fn signing_key_rotation(app: Application) {
         "a token signed with the retired key must not verify"
     );
     // The last remaining key cannot be retired.
-    assert!(passport.retire_signing_key(&new_kid).is_err());
+    assert!(passport.keys().retire(&new_kid).is_err());
 }
 
 #[laravel::test(app = create_with_additional_key)]
@@ -6348,7 +6352,7 @@ async fn user_validator_blocks_deleted_user(app: Application) {
 
     // Authorize: no new code for user 99, a code for user 7.
     assert!(
-        passport
+        passport.grants()
             .create_auth_code(
                 99,
                 client.id,
@@ -6361,7 +6365,7 @@ async fn user_validator_blocks_deleted_user(app: Application) {
             .is_err(),
         "authorize must fail for a deleted user"
     );
-    assert!(passport
+    assert!(passport.grants()
         .create_auth_code(
             7,
             client.id,
@@ -6440,7 +6444,7 @@ async fn user_validator_blocks_deleted_user(app: Application) {
     let device = request_device_code(&app, client.id, &secret).await;
     let user_code = device["user_code"].as_str().unwrap().to_string();
     assert_eq!(
-        passport
+        passport.grants()
             .approve_device_code(&user_code, 99, true)
             .await
             .unwrap(),
@@ -6497,8 +6501,8 @@ async fn skip_consent_goes_straight_to_code(app: Application) {
     // authorize straight to the redirect with a code; a normal
     // client shows the consent screen.
     let passport = app.resolve::<Passport>().await;
-    let (client, _) = passport
-        .create_client_with_options(
+    let (client, _) = passport.clients()
+        .create_with_options(
             "First Party",
             None,
             &["https://app.example/callback".to_string()],
@@ -6538,8 +6542,8 @@ async fn skip_consent_goes_straight_to_code(app: Application) {
     page.assert_ok().assert_see("Test App");
 
     // The flag can also be set after creation.
-    passport
-        .set_client_skip_consent(normal.id, true)
+    passport.clients()
+        .set_skip_consent(normal.id, true)
         .await
         .unwrap();
     let response = app
@@ -6561,8 +6565,8 @@ async fn user_token_management(app: Application) {
     // revoking an authorized app kills its tokens and consent.
     let passport = app.resolve::<Passport>().await;
     let (client, secret) = make_client(&app).await;
-    let (personal, _) = passport
-        .create_client(
+    let (personal, _) = passport.clients()
+        .create(
             "Personal",
             Some(7),
             &["https://app.example/callback".to_string()],
@@ -6570,8 +6574,8 @@ async fn user_token_management(app: Application) {
         )
         .await
         .unwrap();
-    passport
-        .personal_access_token(7, personal.id, "api", &[])
+    passport.tokens()
+        .personal_access(7, personal.id, "api", &[])
         .await
         .unwrap();
     let (access_7, _) = authorization_code_pair(&app, client.id, &secret, 7).await;
@@ -6673,7 +6677,7 @@ async fn acting_as_issues_a_working_token(app: Application) {
     // Step 6: the helper's token passes the bearer middleware and
     // fails the scope middleware with the wrong scope.
     let passport = app.resolve::<Passport>().await;
-    let token = passport.acting_as(7, &["read".to_string()]).await.unwrap();
+    let token = passport.tokens().acting_as(7, &["read".to_string()]).await.unwrap();
     app.get("/api/me")
         .header("authorization", format!("Bearer {token}"))
         .await
@@ -6722,7 +6726,7 @@ async fn wildcard_scopes(app: Application) {
         .assert_status(400);
 
     let passport = app.resolve::<Passport>().await;
-    let wildcard = passport
+    let wildcard = passport.tokens()
         .acting_as(7, &["notes.*".to_string()])
         .await
         .unwrap();
@@ -6730,10 +6734,10 @@ async fn wildcard_scopes(app: Application) {
         .header("authorization", format!("Bearer {wildcard}"))
         .await
         .assert_ok();
-    let token = passport.validate_token(&wildcard).await.unwrap().unwrap();
+    let token = passport.tokens().validate(&wildcard).await.unwrap().unwrap();
     assert!(token.token_can("notes.write"));
     assert!(!token.token_can("billing.read"));
-    let billing = passport
+    let billing = passport.tokens()
         .acting_as(7, &["billing.read".to_string()])
         .await
         .unwrap();
@@ -6802,8 +6806,8 @@ async fn client_without_redirect_uris(app: Application) {
     // Step 11: a client with no redirect URIs can do client
     // credentials, but authorize fails with a clear error.
     let passport = app.resolve::<Passport>().await;
-    let (client, secret) = passport
-        .create_client("CC only", None, &[], false)
+    let (client, secret) = passport.clients()
+        .create("CC only", None, &[], false)
         .await
         .unwrap();
     assert!(client.redirect_uris.is_empty());
@@ -6834,7 +6838,7 @@ async fn code_exchange_with_broken_signing_key_mints_nothing(app: Application) {
     let passport = app.resolve::<Passport>().await;
     let client = make_client(&app).await;
     let code = authorization_code_with_query(&app, client.0.id, 7, "&scope=openid").await;
-    let result = passport
+    let result = passport.grants()
         .exchange_code(
             &code,
             &client.0,
@@ -6848,10 +6852,10 @@ async fn code_exchange_with_broken_signing_key_mints_nothing(app: Application) {
         message.contains("not a valid PKCS#8"),
         "unexpected error: {message}"
     );
-    assert!(passport.list_user_tokens(7).await.unwrap().is_empty());
+    assert!(passport.users().list_tokens(7).await.unwrap().is_empty());
     // The code was not burned: retrying it hits the same signing
     // failure, not the replay path.
-    let retry = passport
+    let retry = passport.grants()
         .exchange_code(
             &code,
             &client.0,
@@ -6864,7 +6868,7 @@ async fn code_exchange_with_broken_signing_key_mints_nothing(app: Application) {
         format!("{retry:?}").contains("not a valid PKCS#8"),
         "retry must still fail on the signing key, not on replay: {retry:?}"
     );
-    assert!(passport.list_user_tokens(7).await.unwrap().is_empty());
+    assert!(passport.users().list_tokens(7).await.unwrap().is_empty());
 }
 
 /// Fix A: a successful exchange still returns the ID token.
@@ -6873,7 +6877,7 @@ async fn code_exchange_still_returns_id_token(app: Application) {
     let passport = app.resolve::<Passport>().await;
     let client = make_client(&app).await;
     let code = authorization_code_with_query(&app, client.0.id, 7, "&scope=openid").await;
-    let pair = passport
+    let pair = passport.grants()
         .exchange_code(
             &code,
             &client.0,
@@ -6896,12 +6900,12 @@ async fn device_poll_rejects_invalid_user(app: Application) {
     let codes = request_device_code(&app, client.0.id, &client.1).await;
     answer_device_request(&app, 99, codes["user_code"].as_str().unwrap(), "allow").await;
     passport.set_user_validator(|id| async move { id != 99 });
-    let result = passport
+    let result = passport.grants()
         .poll_device_code(codes["device_code"].as_str().unwrap(), &client.0)
         .await;
     assert!(result.is_err(), "expected the poll to fail: {result:?}");
     assert!(matches!(result, Err(PassportError::InvalidGrant(_))));
-    assert!(passport.list_user_tokens(99).await.unwrap().is_empty());
+    assert!(passport.users().list_tokens(99).await.unwrap().is_empty());
 }
 
 /// Fix B: a device flow with `openid` scope returns an ID token,
@@ -6921,15 +6925,15 @@ async fn device_poll_returns_id_token_for_openid(app: Application) {
     response.assert_ok();
     let body = response.json();
     answer_device_request(&app, 7, body["user_code"].as_str().unwrap(), "allow").await;
-    let pair = passport
+    let pair = passport.grants()
         .poll_device_code(body["device_code"].as_str().unwrap(), &client.0)
         .await
         .unwrap();
     let id_token = pair.id_token.expect("the poll must return an id_token");
     let claims = verify_id_token(&app, &id_token, client.0.id).await;
     assert_eq!(claims["sub"], "7");
-    let events = passport
-        .list_audit_events(
+    let events = passport.audit()
+        .list(
             rupirate_passport::AuditFilter {
                 event: Some("token_issued".to_string()),
                 ..Default::default()
@@ -6957,13 +6961,13 @@ async fn signing_key_rotation_before_any_mint_keeps_configured_key(app: Applicat
     use rsa::traits::PublicKeyParts as _;
     let passport = app.resolve::<Passport>().await;
     // The configured key's kid, computed from the test keypair.
-    let private = rsa::RsaPrivateKey::from_pkcs8_pem(TEST_JWT_PRIVATE_KEY_PEM).unwrap();
-    let public = rsa::RsaPublicKey::from(&private);
-    let n = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(public.n().to_bytes_be());
-    let e = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(public.e().to_bytes_be());
+    let private = rsa::PrivateKey::from_pkcs8_pem(TEST_JWT_PRIVATE_KEY_PEM).unwrap();
+    let public = rsa::PublicKey::from(&private);
+    let n = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(public.n_bytes());
+    let e = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(public.e_bytes());
     let configured_kid = dpop_thumbprint(&n, &e);
-    let new_kid = passport
-        .add_signing_key(&generate_rsa_private_pem())
+    let new_kid = passport.keys()
+        .add(&generate_rsa_private_pem())
         .unwrap();
     let jwks = app.get("/.well-known/jwks.json").await.json();
     let kids: Vec<&str> = jwks["keys"]
@@ -6977,7 +6981,7 @@ async fn signing_key_rotation_before_any_mint_keeps_configured_key(app: Applicat
     assert!(kids.contains(&new_kid.as_str()), "{kids:?}");
     // Retiring the new key (after the store was initialized) leaves
     // just the configured key.
-    passport.retire_signing_key(&new_kid).unwrap();
+    passport.keys().retire(&new_kid).unwrap();
     let jwks = app.get("/.well-known/jwks.json").await.json();
     assert_eq!(jwks["keys"].as_array().unwrap().len(), 1);
 }
@@ -6988,8 +6992,8 @@ async fn signing_key_rotation_before_any_mint_keeps_configured_key(app: Applicat
 async fn set_client_jwks_rejects_bad_uris(app: Application) {
     let passport = app.resolve::<Passport>().await;
     let client = make_client(&app).await;
-    passport
-        .set_client_jwks(
+    passport.clients()
+        .set_jwks(
             client.0.id,
             Some("https://example.com/jwks.json".to_string()),
             None,
@@ -7002,8 +7006,8 @@ async fn set_client_jwks_rejects_bad_uris(app: Application) {
         "https://",
     ] {
         assert!(
-            passport
-                .set_client_jwks(client.0.id, Some(bad.to_string()), None)
+            passport.clients()
+                .set_jwks(client.0.id, Some(bad.to_string()), None)
                 .await
                 .is_err(),
             "{bad} must be rejected"
@@ -7048,7 +7052,7 @@ async fn dynamic_registration_validates_server_fetched_uris(app: Application) {
 async fn ciba_rejects_ssrf_notification_endpoint(app: Application) {
     let passport = app.resolve::<Passport>().await;
     let (client, _) = make_client(&app).await;
-    let result = passport
+    let result = passport.grants()
         .create_ciba_request(
             &client,
             &[],
@@ -7064,7 +7068,7 @@ async fn ciba_rejects_ssrf_notification_endpoint(app: Application) {
         matches!(result, Err(PassportError::InvalidRequest(_))),
         "an SSRF endpoint must be rejected: {result:?}"
     );
-    let ok = passport
+    let ok = passport.grants()
         .create_ciba_request(
             &client,
             &[],
@@ -7082,7 +7086,7 @@ async fn ciba_rejects_ssrf_notification_endpoint(app: Application) {
     );
     let long = "x".repeat(513);
     assert!(
-        passport
+        passport.grants()
             .create_ciba_request(&client, &[], Some(long), None, None, None, None, None)
             .await
             .is_err(),
@@ -7095,16 +7099,16 @@ async fn ciba_rejects_ssrf_notification_endpoint(app: Application) {
 #[laravel::test(app = create)]
 async fn update_registered_client_validates_before_persisting(app: Application) {
     let passport = app.resolve::<Passport>().await;
-    let registration = passport
-        .register_client(rupirate_passport::ClientRegistration {
+    let registration = passport.registration()
+        .register(rupirate_passport::ClientRegistration {
             client_name: Some("Half Apply".to_string()),
             redirect_uris: vec!["https://app.example/callback".to_string()],
             ..Default::default()
         })
         .await
         .unwrap();
-    let result = passport
-        .update_registered_client(
+    let result = passport.registration()
+        .update(
             registration.client_id,
             Some("New Name".to_string()),
             Some(vec!["https://app.example/other".to_string()]),
@@ -7136,15 +7140,15 @@ async fn update_registered_client_validates_before_persisting(app: Application) 
 async fn service_methods_reject_revoked_clients(app: Application) {
     let passport = app.resolve::<Passport>().await;
     let (client, _) = make_client(&app).await;
-    passport.revoke_client(client.id).await.unwrap();
-    let revoked = passport.find_client(client.id).await.unwrap().unwrap();
+    passport.clients().revoke(client.id).await.unwrap();
+    let revoked = passport.clients().find(client.id).await.unwrap().unwrap();
     assert!(revoked.revoked);
     assert!(matches!(
-        passport.client_credentials(&revoked, &[]).await,
+        passport.grants().client_credentials(&revoked, &[]).await,
         Err(PassportError::InvalidClient)
     ));
     assert!(matches!(
-        passport.request_device_code(&revoked, &[]).await,
+        passport.grants().request_device_code(&revoked, &[]).await,
         Err(PassportError::InvalidClient)
     ));
 }
@@ -7156,29 +7160,29 @@ async fn revocations_write_audit_events(app: Application) {
     // A refresh-token revocation → `token_revoked` (user 7).
     let (client, secret) = make_client(&app).await;
     let (_, refresh7) = authorization_code_pair(&app, client.id, &secret, 7).await;
-    passport.revoke_refresh_token(&refresh7).await.unwrap();
+    passport.tokens().revoke_refresh(&refresh7).await.unwrap();
     // Revoking everything for a user → `user_tokens_revoked` (user 8).
     let (_, _) = authorization_code_pair(&app, client.id, &secret, 8).await;
-    let revoked = passport.revoke_all_for_user(8).await.unwrap();
+    let revoked = passport.users().revoke_all_tokens(8).await.unwrap();
     assert!(revoked >= 2, "a pair has two tokens: {revoked}");
     // Revoking a family → `family_revoked` (user 9).
     let (_, _) = authorization_code_pair(&app, client.id, &secret, 9).await;
-    let tokens = passport
-        .admin_tokens(Some(client.id), Some(9), 10, 0)
+    let tokens = passport.admin()
+        .tokens(Some(client.id), Some(9), 10, 0)
         .await
         .unwrap();
     let family_id = tokens[0]["family_id"].as_str().unwrap().to_string();
-    passport.revoke_family(&family_id).await.unwrap();
+    passport.tokens().revoke_family(&family_id).await.unwrap();
     // Revoking the client → `client_revoked`.
-    passport.revoke_client(client.id).await.unwrap();
+    passport.clients().revoke(client.id).await.unwrap();
     for event in [
         "token_revoked",
         "user_tokens_revoked",
         "family_revoked",
         "client_revoked",
     ] {
-        let rows = passport
-            .list_audit_events(
+        let rows = passport.audit()
+            .list(
                 rupirate_passport::AuditFilter {
                     event: Some(event.to_string()),
                     ..Default::default()
@@ -7199,8 +7203,8 @@ async fn client_assertion_future_iat_is_rejected(app: Application) {
     let (client, _) = make_client(&app).await;
     let (n, e) = dpop_key(&app).await;
     let passport = app.resolve::<Passport>().await;
-    passport
-        .set_client_jwks(client.id, None, Some(client_jwks_json(&n, &e)))
+    passport.clients()
+        .set_jwks(client.id, None, Some(client_jwks_json(&n, &e)))
         .await
         .unwrap();
     let assertion_type = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
@@ -7236,8 +7240,8 @@ async fn client_assertion_future_iat_is_rejected(app: Application) {
 async fn admin_audit_paginates(app: Application) {
     let passport = app.resolve::<Passport>().await;
     for n in 0..5 {
-        passport
-            .record_audit("seed_event", None, None, None, json!({"n": n}))
+        passport.audit()
+            .record("seed_event", None, None, None, json!({"n": n}))
             .await;
     }
     let auth = "Bearer admin-secret-token";
@@ -7287,8 +7291,8 @@ async fn logout_ends_the_session(app: Application) {
     // assertion that catches a missing invalidation.)
     let (client, secret) = make_client(&app).await;
     let passport = app.resolve::<Passport>().await;
-    passport
-        .set_client_logout_uris(
+    passport.clients()
+        .set_logout_uris(
             client.id,
             None,
             None,
@@ -7367,8 +7371,8 @@ async fn dynamic_registration_update_applies_grant_types_response_types_scope(ap
 #[laravel::test(app = create)]
 async fn skip_consent_does_not_override_prompt_consent(app: Application) {
     let passport = app.resolve::<Passport>().await;
-    let (client, _) = passport
-        .create_client_with_options(
+    let (client, _) = passport.clients()
+        .create_with_options(
             "First Party",
             None,
             &["https://app.example/callback".to_string()],
@@ -7449,7 +7453,7 @@ async fn revoke_all_for_user_revokes_every_token(app: Application) {
     let (client, secret) = make_client(&app).await;
     let (access, refresh) = authorization_code_pair(&app, client.id, &secret, 7).await;
     let passport = app.resolve::<Passport>().await;
-    let revoked = passport.revoke_all_for_user(7).await.unwrap();
+    let revoked = passport.users().revoke_all_tokens(7).await.unwrap();
     assert!(revoked >= 2, "a pair has two tokens: {revoked}");
     let introspection = introspect_token(&app, client.id, &secret, &access).await;
     assert_eq!(introspection["active"], false);
@@ -7463,8 +7467,8 @@ async fn revoke_all_for_user_revokes_every_token(app: Application) {
 #[laravel::test(app = create_with_scopes)]
 async fn create_public_client_with_options_sets_per_client_config(app: Application) {
     let passport = app.resolve::<Passport>().await;
-    let client = passport
-        .create_public_client_with_options(
+    let client = passport.clients()
+        .create_public_with_options(
             "Public Options",
             Some(7),
             &["com.example.app:/callback".to_string()],
@@ -7483,7 +7487,7 @@ async fn create_public_client_with_options_sets_per_client_config(app: Applicati
     assert_eq!(client.refresh_token_minutes, Some(60));
     assert_eq!(client.allowed_scopes, Some(vec!["read".to_string()]));
     assert!(client.skip_consent);
-    let stored = passport.find_client(client.id).await.unwrap().unwrap();
+    let stored = passport.clients().find(client.id).await.unwrap().unwrap();
     assert_eq!(stored.access_token_minutes, Some(5));
     assert!(stored.skip_consent);
 }
@@ -7494,16 +7498,16 @@ async fn create_public_client_with_options_sets_per_client_config(app: Applicati
 async fn set_client_sector_identifier_stores_the_uri(app: Application) {
     let passport = app.resolve::<Passport>().await;
     let (client, _) = make_client(&app).await;
-    let updated = passport
-        .set_client_sector_identifier(client.id, "https://app.example/sector".to_string())
+    let updated = passport.clients()
+        .set_sector_identifier(client.id, "https://app.example/sector".to_string())
         .await
         .unwrap();
     assert_eq!(
         updated.sector_identifier_uri,
         Some("https://app.example/sector".to_string())
     );
-    assert!(passport
-        .set_client_sector_identifier(client.id, "https://example.com/#fragment".to_string())
+    assert!(passport.clients()
+        .set_sector_identifier(client.id, "https://example.com/#fragment".to_string())
         .await
         .is_err());
 }
@@ -7514,8 +7518,8 @@ async fn set_client_sector_identifier_stores_the_uri(app: Application) {
 async fn personal_access_token_with_dpop_binds(app: Application) {
     let passport = app.resolve::<Passport>().await;
     let (n, e) = dpop_key(&app).await;
-    let (client, _) = passport
-        .create_client(
+    let (client, _) = passport.clients()
+        .create(
             "Personal",
             Some(7),
             &["https://app.example/callback".to_string()],
@@ -7533,12 +7537,12 @@ async fn personal_access_token_with_dpop_binds(app: Application) {
         &unique_jti(),
         None,
     );
-    let validated = passport
+    let validated = passport.tokens()
         .validate_dpop_proof(&proof, "POST", "http://localhost/oauth/token", None)
         .await
         .unwrap();
-    let pair = passport
-        .personal_access_token_with_dpop(7, client.id, "script", &[], Some(&validated))
+    let pair = passport.tokens()
+        .personal_access_with_dpop(7, client.id, "script", &[], Some(&validated))
         .await
         .unwrap();
     assert_eq!(pair.token_type, "DPoP");
@@ -7562,11 +7566,11 @@ async fn client_credentials_with_dpop_and_details_binds(app: Application) {
         &unique_jti(),
         None,
     );
-    let validated = passport
+    let validated = passport.tokens()
         .validate_dpop_proof(&proof, "POST", "http://localhost/oauth/token", None)
         .await
         .unwrap();
-    let pair = passport
+    let pair = passport.grants()
         .client_credentials_with_dpop_and_details(&client, &[], Some(&validated), None, None)
         .await
         .unwrap();
@@ -7586,11 +7590,11 @@ async fn client_credentials_with_dpop_and_details_binds(app: Application) {
         &unique_jti(),
         None,
     );
-    let validated2 = passport
+    let validated2 = passport.tokens()
         .validate_dpop_proof(&proof2, "POST", "http://localhost/oauth/token", None)
         .await
         .unwrap();
-    let with_details = passport
+    let with_details = passport.grants()
         .client_credentials_with_dpop_and_details(
             &client,
             &[],
@@ -7621,11 +7625,11 @@ async fn refresh_with_dpop_and_details_rotates_bound_pair(app: Application) {
         &unique_jti(),
         None,
     );
-    let validated = passport
+    let validated = passport.tokens()
         .validate_dpop_proof(&proof, "POST", "http://localhost/oauth/token", None)
         .await
         .unwrap();
-    let rotated = passport
+    let rotated = passport.grants()
         .refresh_with_dpop_and_details(&refresh, &client, Some(&validated), None, None)
         .await
         .unwrap();
@@ -7653,4 +7657,450 @@ async fn dynamic_registration_requires_token_when_configured(app: Application) {
         ])
         .await
         .assert_status(201);
+}
+
+/// The same app, with a strict client-auth lockout: 3 failures in
+/// the window lock the client for 15 minutes.
+fn create_with_strict_lockout() -> Application {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_env("DATABASE_URL", "sqlite::memory:")
+        .with_env("PASSPORT_CLIENT_AUTH_MAX_FAILURES", "3")
+        .with_env("PASSPORT_CLIENT_AUTH_FAILURE_WINDOW_SECONDS", "900")
+        .with_env("PASSPORT_CLIENT_AUTH_LOCKOUT_SECONDS", "900")
+        .with_providers(|providers| {
+            providers.add(PassportServiceProvider);
+        })
+        .with_auth(|auth, _| {
+            auth.session::<TestUsers>();
+        })
+        .with_services(|services| {
+            services.singleton(|_| async move { Ok(TestUsers) });
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|routes| {
+                routes
+                    .get("/api/me", me)
+                    .middleware(authenticate_with_passport);
+            });
+        })
+        .refresh_database()
+        .create()
+}
+
+/// The same app, with the client-auth lockout disabled.
+fn create_with_lockout_disabled() -> Application {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_env("DATABASE_URL", "sqlite::memory:")
+        .with_env("PASSPORT_CLIENT_AUTH_MAX_FAILURES", "0")
+        .with_providers(|providers| {
+            providers.add(PassportServiceProvider);
+        })
+        .with_auth(|auth, _| {
+            auth.session::<TestUsers>();
+        })
+        .with_services(|services| {
+            services.singleton(|_| async move { Ok(TestUsers) });
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|routes| {
+                routes
+                    .get("/api/me", me)
+                    .middleware(authenticate_with_passport);
+            });
+        })
+        .refresh_database()
+        .create()
+}
+
+/// The encryption app, with the strict lockout as well, so
+/// `client_secret_jwt` failures can be counted.
+fn create_with_encryption_and_strict_lockout() -> Application {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_env("DATABASE_URL", "sqlite::memory:")
+        .with_env("PASSPORT_SCOPES", "read write")
+        .with_env(
+            "PASSPORT_SECRET_ENCRYPTION_KEY",
+            "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+        )
+        .with_env("PASSPORT_JWT_PRIVATE_KEY_PEM", TEST_JWT_PRIVATE_KEY_PEM)
+        .with_env("PASSPORT_CLIENT_AUTH_MAX_FAILURES", "3")
+        .with_providers(|providers| {
+            providers.add(PassportServiceProvider);
+        })
+        .with_auth(|auth, _| {
+            auth.session::<TestUsers>();
+        })
+        .with_services(|services| {
+            services.singleton(|_| async move { Ok(TestUsers) });
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|routes| {
+                routes
+                    .get("/api/me", me)
+                    .middleware(authenticate_with_passport);
+            });
+        })
+        .refresh_database()
+        .create()
+}
+
+#[laravel::test(app = create_with_strict_lockout)]
+async fn client_auth_lockout_locks_after_max_failures(app: Application) {
+    // Hostile: guessing a client's secret locks that client, even
+    // for the correct secret, without touching other clients, and
+    // without an oracle that distinguishes locked from wrong.
+    let passport = app.resolve::<Passport>().await;
+    let (client, secret) = make_client(&app).await;
+    let (other, other_secret) = passport
+        .clients()
+        .create(
+            "Other App",
+            None,
+            &["https://other.example/callback".to_string()],
+            false,
+        )
+        .await
+        .unwrap();
+
+    // Two failures, then a success: the counter resets, so the
+    // next two failures do not lock either.
+    for _ in 0..2 {
+        assert!(matches!(
+            passport.clients().authenticate(client.id, Some("wrong")).await,
+            Err(PassportError::InvalidClient)
+        ));
+    }
+    assert!(passport
+        .clients()
+        .authenticate(client.id, Some(&secret))
+        .await
+        .is_ok());
+    for _ in 0..2 {
+        assert!(passport
+            .clients()
+            .authenticate(client.id, Some("wrong"))
+            .await
+            .is_err());
+    }
+    assert!(passport
+        .clients()
+        .authenticate(client.id, Some(&secret))
+        .await
+        .is_ok());
+
+    // Three failures in the window lock the client.
+    for _ in 0..3 {
+        assert!(passport
+            .clients()
+            .authenticate(client.id, Some("wrong"))
+            .await
+            .is_err());
+    }
+    let locked_until = passport
+        .clients()
+        .auth_locked_until(client.id)
+        .await
+        .unwrap();
+    assert!(locked_until.is_some(), "the client must be locked out");
+
+    // The correct secret is refused with the same error as a wrong
+    // one, and the token endpoint answers the same 401.
+    assert!(matches!(
+        passport.clients().authenticate(client.id, Some(&secret)).await,
+        Err(PassportError::InvalidClient)
+    ));
+    app.post("/oauth/token")
+        .form(vec![
+            ("grant_type", "client_credentials".to_string()),
+            ("client_id", client.id.to_string()),
+            ("client_secret", secret.clone()),
+        ])
+        .await
+        .assert_status(401);
+
+    // Another client is unaffected.
+    assert!(passport
+        .clients()
+        .authenticate(other.id, Some(&other_secret))
+        .await
+        .is_ok());
+    assert_eq!(
+        passport.clients().auth_locked_until(other.id).await.unwrap(),
+        None
+    );
+
+    // Unknown ids are never counted or locked: no rows for ids
+    // that do not exist, and the error is the same.
+    for _ in 0..5 {
+        assert!(matches!(
+            passport.clients().authenticate(9999, Some("wrong")).await,
+            Err(PassportError::InvalidClient)
+        ));
+    }
+    assert_eq!(
+        passport.clients().auth_locked_until(9999).await.unwrap(),
+        None
+    );
+
+    // The lock and the unlock are in the audit trail.
+    let locked_events = passport
+        .audit()
+        .list(
+            AuditFilter {
+                event: Some("client_auth_locked".to_string()),
+                client_id: Some(client.id),
+                user_id: None,
+            },
+            10,
+        )
+        .await
+        .unwrap();
+    assert_eq!(locked_events.len(), 1);
+
+    // The operator override ends the lockout at once.
+    assert!(passport.clients().unlock_auth(client.id).await.unwrap());
+    assert_eq!(
+        passport.clients().auth_locked_until(client.id).await.unwrap(),
+        None
+    );
+    assert!(passport
+        .clients()
+        .authenticate(client.id, Some(&secret))
+        .await
+        .is_ok());
+    let unlocked_events = passport
+        .audit()
+        .list(
+            AuditFilter {
+                event: Some("client_auth_unlocked".to_string()),
+                client_id: Some(client.id),
+                user_id: None,
+            },
+            10,
+        )
+        .await
+        .unwrap();
+    assert_eq!(unlocked_events.len(), 1);
+}
+
+#[laravel::test(app = create_with_strict_lockout)]
+async fn client_auth_lockout_expires_and_window_resets(app: Application) {
+    // Expiry: once `locked_until` passes, the correct secret works
+    // again. Window: failures older than the window stop counting.
+    let passport = app.resolve::<Passport>().await;
+    let (client, secret) = make_client(&app).await;
+
+    for _ in 0..3 {
+        assert!(passport
+            .clients()
+            .authenticate(client.id, Some("wrong"))
+            .await
+            .is_err());
+    }
+    assert!(passport
+        .clients()
+        .authenticate(client.id, Some(&secret))
+        .await
+        .is_err());
+
+    // Move the lock into the past, as time passing would.
+    let id = client.id;
+    laravel::db::query!(
+        "UPDATE oauth_client_auth_lockouts SET locked_until = 1, window_started_at = 1 WHERE client_id = {id}"
+    )
+    .update()
+    .await
+    .unwrap();
+    assert!(passport
+        .clients()
+        .authenticate(client.id, Some(&secret))
+        .await
+        .is_ok());
+
+    // Two failures, then the window expires: the next failure
+    // restarts the count at one instead of locking.
+    for _ in 0..2 {
+        assert!(passport
+            .clients()
+            .authenticate(client.id, Some("wrong"))
+            .await
+            .is_err());
+    }
+    laravel::db::query!(
+        "UPDATE oauth_client_auth_lockouts SET window_started_at = 1 WHERE client_id = {id}"
+    )
+    .update()
+    .await
+    .unwrap();
+    assert!(passport
+        .clients()
+        .authenticate(client.id, Some("wrong"))
+        .await
+        .is_err());
+    assert_eq!(
+        passport.clients().auth_locked_until(client.id).await.unwrap(),
+        None,
+        "a failure after the window must not lock"
+    );
+    assert!(passport
+        .clients()
+        .authenticate(client.id, Some(&secret))
+        .await
+        .is_ok());
+}
+
+#[laravel::test(app = create_with_lockout_disabled)]
+async fn client_auth_lockout_disabled_never_locks(app: Application) {
+    let passport = app.resolve::<Passport>().await;
+    let (client, secret) = make_client(&app).await;
+    for _ in 0..15 {
+        assert!(passport
+            .clients()
+            .authenticate(client.id, Some("wrong"))
+            .await
+            .is_err());
+    }
+    assert_eq!(
+        passport.clients().auth_locked_until(client.id).await.unwrap(),
+        None
+    );
+    assert!(passport
+        .clients()
+        .authenticate(client.id, Some(&secret))
+        .await
+        .is_ok());
+}
+
+#[laravel::test(app = create_with_encryption_and_strict_lockout)]
+async fn client_secret_jwt_failures_count_toward_lockout(app: Application) {
+    // Hostile: guessing the secret through `client_secret_jwt`
+    // (HS256) locks the client for every method, including the
+    // plain secret and a correctly signed assertion.
+    let passport = app.resolve::<Passport>().await;
+    let (client, secret) = make_client(&app).await;
+    for attempt in 0..3 {
+        let assertion = client_assertion_hs256_raw(
+            client.id,
+            "not-the-secret",
+            "/oauth/token",
+            120,
+            &format!("lockout-jti-{attempt}"),
+        );
+        assert!(matches!(
+            passport
+                .clients()
+                .authenticate_jwt(&assertion, "http://localhost/oauth/token")
+                .await,
+            Err(PassportError::InvalidClient)
+        ));
+    }
+    assert!(passport
+        .clients()
+        .auth_locked_until(client.id)
+        .await
+        .unwrap()
+        .is_some());
+    let good = client_assertion_hs256_raw(
+        client.id,
+        &secret,
+        "/oauth/token",
+        120,
+        "lockout-jti-good",
+    );
+    assert!(passport
+        .clients()
+        .authenticate_jwt(&good, "http://localhost/oauth/token")
+        .await
+        .is_err());
+    assert!(passport
+        .clients()
+        .authenticate(client.id, Some(&secret))
+        .await
+        .is_err());
+}
+
+#[laravel::test(app = create)]
+async fn concept_api_entry_points(app: Application) {
+    // The concept classes are the primary API: clients, tokens,
+    // grants, users, admin, audit, keys, and registration each
+    // answer for their own concept.
+    let passport = app.resolve::<Passport>().await;
+    let (client, secret) = passport
+        .clients()
+        .create(
+            "Concept App",
+            Some(7),
+            &["https://app.example/callback".to_string()],
+            true,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        passport.clients().find(client.id).await.unwrap().unwrap().id,
+        client.id
+    );
+    assert_eq!(passport.clients().list(7).await.unwrap().len(), 1);
+    assert!(passport
+        .clients()
+        .authenticate(client.id, Some(&secret))
+        .await
+        .is_ok());
+
+    let pair = passport
+        .tokens()
+        .personal_access(7, client.id, "api", &[])
+        .await
+        .unwrap();
+    assert!(passport
+        .tokens()
+        .validate(&pair.access_token)
+        .await
+        .unwrap()
+        .is_some());
+    assert!(passport
+        .tokens()
+        .introspect(&pair.access_token)
+        .await
+        .unwrap()
+        .active);
+
+    let granted = passport
+        .grants()
+        .client_credentials(&client, &[])
+        .await
+        .unwrap();
+    assert!(!granted.access_token.is_empty());
+
+    assert!(!passport.users().list_tokens(7).await.unwrap().is_empty());
+    assert!(passport.users().revoke_all_tokens(7).await.unwrap() > 0);
+    assert!(passport
+        .tokens()
+        .validate(&pair.access_token)
+        .await
+        .unwrap()
+        .is_none());
+
+    assert!(!passport.admin().clients(10, 0).await.unwrap().is_empty());
+    assert!(passport.admin().stats().await.is_ok());
+    assert!(passport.admin().purge_expired().await.is_ok());
+    assert!(!passport
+        .audit()
+        .list(
+            AuditFilter {
+                event: None,
+                client_id: Some(client.id),
+                user_id: None,
+            },
+            10,
+        )
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(!passport.registration().requires_token());
+    let kid = passport.keys().add(TEST_JWT_PRIVATE_KEY_PEM).unwrap();
+    assert_eq!(passport.keys().current_kid().unwrap(), kid);
+    assert!(passport.keys().count().unwrap() >= 1);
 }

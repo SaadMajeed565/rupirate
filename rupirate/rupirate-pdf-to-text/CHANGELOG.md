@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0 — 2026-12-15
+
+- Breaking (pre-ship semver pass, hence 0.2.0 not 0.1.6): `PdfToTextError` gained the `LimitExceeded` variant, so exhaustive matches need a new arm.
+- New `ReadLimits` (input bytes, pages, extracted text bytes, words) with `ReadLimits::untrusted()` bounded defaults, `Pdf::from_bytes_with_limits` / `from_path_with_limits` (limits and password combine; path reads are capped while streaming, closing the stat-then-read race), `extract_text_limited`, and `Pdf::metadata_from_path_limited`. Past-cap documents and extractions return the new `PdfToTextError::LimitExceeded`. Existing loaders keep their unlimited defaults.
+- Hardening: layout extraction caps graphics-state nesting, sanitizes hostile font sizes, and rejects non-numeric matrix operands instead of shifting them into the wrong slots. `Pdf` debug output shows page count and version only, never document content.
+
 ## [0.1.5] - 2026-12-09
 
 - Docs only: DOCUMENTATION.md and LICENSE links in the README and DOCUMENTATION.md are now absolute GitHub URLs so they work from crates.io. No code changes.

@@ -65,6 +65,9 @@ fn scope_validation() {
         registration_requires_token: false,
         registration_token: "".into(),
         admin_api: false,
+        client_auth_max_failures: 10,
+        client_auth_failure_window_seconds: 900,
+        client_auth_lockout_seconds: 900,
         admin_token: "".into(),
     });
     assert!(passport.validate_scopes(&["read".to_owned()]).is_ok());

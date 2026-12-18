@@ -5,6 +5,7 @@ use thiserror::Error;
 
 /// Errors that can occur when constructing or parsing a period.
 #[derive(Debug, Error, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PeriodError {
     /// The end instant is before the start instant.
     #[error("period end ({end}) is before start ({start})")]
@@ -13,6 +14,13 @@ pub enum PeriodError {
         start: DateTime<Utc>,
         /// The end instant.
         end: DateTime<Utc>,
+    },
+    /// The requested period would run past the end (or before the
+    /// start) of the representable timeline.
+    #[error("period starting at {start} overflows the representable timeline")]
+    Overflow {
+        /// The instant the overflowing period starts from.
+        start: DateTime<Utc>,
     },
     /// The input could not be parsed as a period.
     #[error("invalid period format {input:?}; expected \"START..END\" with RFC 3339 or YYYY-MM-DD dates")]

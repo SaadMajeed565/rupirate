@@ -64,6 +64,92 @@ pub enum PdfToTextError {
         /// The limit that was passed, in bytes.
         limit: u64,
     },
+    /// The document or its extracted text passes a `ReadLimits` cap.
+    #[error("{kind} is {found}, over the {limit} limit")]
+    LimitExceeded {
+        /// What was counted: `"pages"`, `"text bytes"`, or `"words"`.
+        kind: &'static str,
+        /// The count that was found.
+        found: usize,
+        /// The limit that was passed.
+        limit: usize,
+    },
+}
+
+/// Limits for PDFs from untrusted sources. Every field is off
+/// (`None`) by default in `ReadLimits::new()`; use
+/// `ReadLimits::untrusted()` for a bounded starting point, then tune.
+///
+/// The byte limit is checked before parsing. The page limit is
+/// checked right after loading. Text and word limits are checked on
+/// extraction, so they bound what your code receives; the parser's
+/// own decompression is bounded by the byte limit and lopdf itself,
+/// so always set `max_bytes` for untrusted files.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReadLimits {
+    /// Refuse inputs larger than this many bytes.
+    pub max_bytes: Option<u64>,
+    /// Refuse documents with more pages than this.
+    pub max_pages: Option<usize>,
+    /// Refuse extractions producing more text than this many bytes.
+    pub max_text_bytes: Option<usize>,
+    /// Refuse word extractions producing more words than this.
+    pub max_words: Option<usize>,
+}
+
+impl ReadLimits {
+    /// No limits.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Bounded defaults for untrusted uploads: 32 MiB input, 1,000
+    /// pages, 16 MiB of extracted text, 1,000,000 words.
+    pub fn untrusted() -> Self {
+        Self {
+            max_bytes: Some(32 * 1024 * 1024),
+            max_pages: Some(1_000),
+            max_text_bytes: Some(16 * 1024 * 1024),
+            max_words: Some(1_000_000),
+        }
+    }
+
+    /// Set the input byte limit.
+    pub fn with_max_bytes(mut self, max: u64) -> Self {
+        self.max_bytes = Some(max);
+        self
+    }
+
+    /// Set the page limit.
+    pub fn with_max_pages(mut self, max: usize) -> Self {
+        self.max_pages = Some(max);
+        self
+    }
+
+    /// Set the extracted-text byte limit.
+    pub fn with_max_text_bytes(mut self, max: usize) -> Self {
+        self.max_text_bytes = Some(max);
+        self
+    }
+
+    /// Set the word limit.
+    pub fn with_max_words(mut self, max: usize) -> Self {
+        self.max_words = Some(max);
+        self
+    }
+
+    fn check_text(&self, text: &str) -> Result<(), PdfToTextError> {
+        if let Some(max) = self.max_text_bytes {
+            if text.len() > max {
+                return Err(PdfToTextError::LimitExceeded {
+                    kind: "text bytes",
+                    found: text.len(),
+                    limit: max,
+                });
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Map a lopdf error to this crate's error type. A wrong password and an
@@ -150,9 +236,19 @@ pub struct Word {
 }
 
 /// A loaded PDF document.
-#[derive(Debug)]
 pub struct Pdf {
     document: lopdf::Document,
+    limits: ReadLimits,
+}
+
+impl std::fmt::Debug for Pdf {
+    /// Page count and version only: never the document content.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Pdf")
+            .field("page_count", &self.page_count())
+            .field("version", &self.document.version)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Pdf {
@@ -254,10 +350,100 @@ impl Pdf {
     /// is worse than an error, so it becomes
     /// [`PdfToTextError::Encrypted`] here.
     fn from_document(document: lopdf::Document) -> Result<Self, PdfToTextError> {
+        Self::from_document_with_limits(document, ReadLimits::default())
+    }
+
+    fn from_document_with_limits(
+        document: lopdf::Document,
+        limits: ReadLimits,
+    ) -> Result<Self, PdfToTextError> {
         if document.is_encrypted() {
             return Err(PdfToTextError::Encrypted);
         }
-        Ok(Self { document })
+        if let Some(max) = limits.max_pages {
+            let pages = document.get_pages().len();
+            if pages > max {
+                return Err(PdfToTextError::LimitExceeded {
+                    kind: "pages",
+                    found: pages,
+                    limit: max,
+                });
+            }
+        }
+        Ok(Self { document, limits })
+    }
+
+    /// Load a PDF from bytes with explicit limits and an optional
+    /// password. The byte limit is checked before parsing.
+    pub fn from_bytes_with_limits(
+        bytes: &[u8],
+        limits: ReadLimits,
+        password: Option<&str>,
+    ) -> Result<Self, PdfToTextError> {
+        if let Some(max) = limits.max_bytes {
+            if bytes.len() as u64 > max {
+                return Err(PdfToTextError::TooLarge {
+                    size: bytes.len() as u64,
+                    limit: max,
+                });
+            }
+        }
+        let document = match password {
+            Some(password) => lopdf::Document::load_mem_with_options(
+                bytes,
+                lopdf::LoadOptions::with_password(password),
+            ),
+            None => lopdf::Document::load_mem(bytes),
+        }
+        .map_err(map_error)?;
+        Self::from_document_with_limits(document, limits)
+    }
+
+    /// Load a PDF from a file with explicit limits and an optional
+    /// password. The file is read through a capped reader when a
+    /// byte limit is set, so it cannot grow past the limit between
+    /// a size check and the read.
+    pub fn from_path_with_limits(
+        path: impl AsRef<Path>,
+        limits: ReadLimits,
+        password: Option<&str>,
+    ) -> Result<Self, PdfToTextError> {
+        use std::io::Read;
+        let path = path.as_ref();
+        let mut file = std::fs::File::open(path).map_err(|e| PdfToTextError::Unreadable {
+            path: path.display().to_string(),
+            source: e,
+        })?;
+        let mut bytes = Vec::new();
+        match limits.max_bytes {
+            Some(max) => {
+                file.take(max.saturating_add(1))
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| PdfToTextError::Unreadable {
+                        path: path.display().to_string(),
+                        source: e,
+                    })?;
+                if bytes.len() as u64 > max {
+                    return Err(PdfToTextError::TooLarge {
+                        size: bytes.len() as u64,
+                        limit: max,
+                    });
+                }
+            }
+            None => {
+                file.read_to_end(&mut bytes)
+                    .map_err(|e| PdfToTextError::Unreadable {
+                        path: path.display().to_string(),
+                        source: e,
+                    })?;
+            }
+        }
+        Self::from_bytes_with_limits(&bytes, limits, password)
+    }
+
+    /// The limits this document was loaded with.
+    pub fn limits(&self) -> ReadLimits {
+        self.limits
     }
 
     /// Number of pages in the document.
@@ -282,6 +468,7 @@ impl Pdf {
             .filter(|p| known.contains(p))
             .collect();
         let text = self.document.extract_text(&wanted).map_err(map_error)?;
+        self.limits.check_text(&text)?;
         Ok(text)
     }
 
@@ -333,7 +520,9 @@ impl Pdf {
     /// The layout-preserved text of the given pages (1-based page numbers),
     /// in the order given. Unknown page numbers are skipped.
     pub fn text_layout_of_pages(&self, pages: &[u32]) -> Result<String, PdfToTextError> {
-        layout::extract_layout(&self.document, pages)
+        let text = layout::extract_layout(&self.document, pages)?;
+        self.limits.check_text(&text)?;
+        Ok(text)
     }
 
     /// The layout-preserved text of a single page (1-based). An unknown
@@ -373,7 +562,17 @@ impl Pdf {
     /// Every word on the given pages (1-based page numbers), in the order
     /// given. Unknown page numbers are skipped.
     pub fn words_of_pages(&self, pages: &[u32]) -> Result<Vec<Word>, PdfToTextError> {
-        layout::extract_words(&self.document, pages)
+        let words = layout::extract_words(&self.document, pages)?;
+        if let Some(max) = self.limits.max_words {
+            if words.len() > max {
+                return Err(PdfToTextError::LimitExceeded {
+                    kind: "words",
+                    found: words.len(),
+                    limit: max,
+                });
+            }
+        }
+        Ok(words)
     }
 
     /// Every word on a single page (1-based). An unknown page number
@@ -468,6 +667,24 @@ impl Pdf {
         Ok(Metadata::from(meta))
     }
 
+    /// Read the metadata of a PDF file, refusing files larger than
+    /// `max_bytes`. The size is checked before parsing.
+    pub fn metadata_from_path_limited(
+        path: impl AsRef<Path>,
+        max_bytes: u64,
+    ) -> Result<Metadata, PdfToTextError> {
+        let path = path.as_ref();
+        if let Ok(metadata) = std::fs::metadata(path) {
+            if metadata.len() > max_bytes {
+                return Err(PdfToTextError::TooLarge {
+                    size: metadata.len(),
+                    limit: max_bytes,
+                });
+            }
+        }
+        Self::metadata_from_path(path)
+    }
+
     /// The document's Info dictionary, when the trailer points at one.
     fn info_dict(&self) -> Option<&Dictionary> {
         let info = self.document.trailer.get(b"Info").ok()?;
@@ -494,6 +711,15 @@ impl Pdf {
 /// Convenience: extract the text of a PDF file in one call.
 pub fn extract_text(path: impl AsRef<Path>) -> Result<String, PdfToTextError> {
     Pdf::from_path(path)?.text()
+}
+
+/// Convenience: extract the text of a PDF file in one call, with
+/// limits for untrusted files.
+pub fn extract_text_limited(
+    path: impl AsRef<Path>,
+    limits: ReadLimits,
+) -> Result<String, PdfToTextError> {
+    Pdf::from_path_with_limits(path, limits, None)?.text()
 }
 
 /// Convenience: extract the text of a PDF file in one call, with the

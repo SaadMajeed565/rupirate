@@ -4,6 +4,11 @@
 //! The default for [`crate::Period::new`] is [`Boundaries::ExcludeEnd`],
 //! the usual half-open calendar interval `[start, end)`.
 
+use std::fmt;
+use std::str::FromStr;
+
+use crate::error::PeriodError;
+
 /// Endpoint inclusion of a period.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Boundaries {
@@ -36,6 +41,41 @@ impl Boundaries {
     /// `true` when the end instant is not part of the period.
     pub fn end_excluded(&self) -> bool {
         !self.end_included()
+    }
+
+    /// The snake-case name of this style (`"exclude_none"`,
+    /// `"exclude_start"`, `"exclude_end"`, `"exclude_all"`).
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Boundaries::ExcludeNone => "exclude_none",
+            Boundaries::ExcludeStart => "exclude_start",
+            Boundaries::ExcludeEnd => "exclude_end",
+            Boundaries::ExcludeAll => "exclude_all",
+        }
+    }
+}
+
+impl fmt::Display for Boundaries {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for Boundaries {
+    type Err = PeriodError;
+
+    /// Parse a boundary style name, case-insensitively
+    /// (`"exclude_end"`).
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "exclude_none" => Ok(Boundaries::ExcludeNone),
+            "exclude_start" => Ok(Boundaries::ExcludeStart),
+            "exclude_end" => Ok(Boundaries::ExcludeEnd),
+            "exclude_all" => Ok(Boundaries::ExcludeAll),
+            _ => Err(PeriodError::InvalidFormat {
+                input: crate::error::truncate_input(s),
+            }),
+        }
     }
 }
 

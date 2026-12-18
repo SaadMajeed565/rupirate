@@ -1,12 +1,15 @@
-//! Metadata verification against `pdfinfo` (poppler): patch a rendered
-//! PDF with `apply_metadata`, then confirm an independent reader sees the
-//! fields. Skips gracefully when `pdfinfo` is not installed.
+#![cfg(feature = "chrome")]
+
+//! Metadata verification against `pdfinfo` (poppler): render through
+//! the stub Chrome with metadata set on the builder, then confirm an
+//! independent reader sees the fields the patcher wrote. Skips
+//! gracefully when `pdfinfo` is not installed. (Patching twice is
+//! covered by the unit tests; the patcher itself is private now.)
 
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-use rupirate_pdf::meta::{apply_metadata, PdfMetadata};
-use rupirate_pdf::Pdf;
+use rupirate_pdf::{Pdf, PdfMetadata};
 
 fn stub() -> String {
     format!("{}/tests/stub-chrome.sh", env!("CARGO_MANIFEST_DIR"))
@@ -43,6 +46,17 @@ fn field(info: &str, key: &str) -> Option<String> {
     })
 }
 
+fn pdfinfo_of(bytes: &[u8], name: &str) -> String {
+    let path = std::env::temp_dir().join(name);
+    std::fs::File::create(&path)
+        .unwrap()
+        .write_all(bytes)
+        .unwrap();
+    let info = run_pdfinfo(&path);
+    let _ = std::fs::remove_file(&path);
+    info
+}
+
 #[tokio::test]
 async fn pdfinfo_sees_the_patched_metadata() {
     if !pdfinfo_available() {
@@ -51,28 +65,18 @@ async fn pdfinfo_sees_the_patched_metadata() {
     }
     let rendered = Pdf::from_html("<h1>Hi</h1>")
         .chrome_path(stub())
+        .metadata(
+            PdfMetadata::new()
+                .title("Invoice #42")
+                .author("Acme Corp")
+                .subject("April invoice")
+                .keywords(["invoice", "acme"])
+                .creator("rupirate-pdf"),
+        )
         .bytes()
         .await
         .expect("stub render failed");
-    let patched = apply_metadata(
-        &rendered,
-        &PdfMetadata {
-            title: Some("Invoice #42".to_string()),
-            author: Some("Acme Corp".to_string()),
-            subject: Some("April invoice".to_string()),
-            keywords: Some("invoice, acme".to_string()),
-            creator: Some("rupirate-pdf".to_string()),
-            ..Default::default()
-        },
-    )
-    .expect("metadata patch failed");
-
-    let path = std::env::temp_dir().join("rupirate-pdf-meta-test.pdf");
-    std::fs::File::create(&path)
-        .unwrap()
-        .write_all(&patched)
-        .unwrap();
-    let info = run_pdfinfo(&path);
+    let info = pdfinfo_of(&rendered, "rupirate-pdf-meta-test.pdf");
     assert_eq!(
         field(&info, "Title").as_deref(),
         Some("Invoice #42"),
@@ -103,53 +107,26 @@ async fn pdfinfo_sees_the_patched_metadata() {
         Some("1"),
         "pdfinfo output:\n{info}"
     );
-    let _ = std::fs::remove_file(&path);
 }
 
 #[tokio::test]
-async fn pdfinfo_sees_the_latest_patch_after_two_patches() {
+async fn pdfinfo_sees_the_html_title_fallback() {
     if !pdfinfo_available() {
         eprintln!("pdfinfo not installed; skipping metadata verification");
         return;
     }
-    let rendered = Pdf::from_html("<h1>Hi</h1>")
-        .chrome_path(stub())
-        .bytes()
-        .await
-        .expect("stub render failed");
-    let first = apply_metadata(
-        &rendered,
-        &PdfMetadata {
-            title: Some("First".to_string()),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let second = apply_metadata(
-        &first,
-        &PdfMetadata {
-            title: Some("Second".to_string()),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let path = std::env::temp_dir().join("rupirate-pdf-meta-test-2.pdf");
-    std::fs::File::create(&path)
-        .unwrap()
-        .write_all(&second)
-        .unwrap();
-    let info = run_pdfinfo(&path);
+    let rendered =
+        Pdf::from_html("<html><head><title>Fallback Title</title></head><body>Hi</body></html>")
+            .chrome_path(stub())
+            .bytes()
+            .await
+            .expect("stub render failed");
+    let info = pdfinfo_of(&rendered, "rupirate-pdf-meta-test-2.pdf");
     assert_eq!(
         field(&info, "Title").as_deref(),
-        Some("Second"),
+        Some("Fallback Title"),
         "pdfinfo output:\n{info}"
     );
-    assert_eq!(
-        field(&info, "Pages").as_deref(),
-        Some("1"),
-        "pdfinfo output:\n{info}"
-    );
-    let _ = std::fs::remove_file(&path);
 }
 
 #[tokio::test]
@@ -160,27 +137,14 @@ async fn pdfinfo_reads_non_ascii_metadata() {
     }
     let rendered = Pdf::from_html("<h1>Hi</h1>")
         .chrome_path(stub())
+        .metadata(PdfMetadata::new().title("Facture café"))
         .bytes()
         .await
         .expect("stub render failed");
-    let patched = apply_metadata(
-        &rendered,
-        &PdfMetadata {
-            title: Some("Facture café".to_string()),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let path = std::env::temp_dir().join("rupirate-pdf-meta-test-3.pdf");
-    std::fs::File::create(&path)
-        .unwrap()
-        .write_all(&patched)
-        .unwrap();
-    let info = run_pdfinfo(&path);
+    let info = pdfinfo_of(&rendered, "rupirate-pdf-meta-test-3.pdf");
     assert_eq!(
         field(&info, "Title").as_deref(),
         Some("Facture café"),
         "pdfinfo output:\n{info}"
     );
-    let _ = std::fs::remove_file(&path);
 }

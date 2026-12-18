@@ -19,7 +19,7 @@ You point it at a PDF and get the text back: whole documents, single pages, page
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["pdf_to_text"] }
+rupirate = { version = "0.4", features = ["pdf_to_text"] }
 ```
 
 ```bash
@@ -32,7 +32,7 @@ Examples use the facade paths (`rupirate::pdf_to_text::`). If you installed the 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-pdf-to-text = "0.1.5"
+rupirate-pdf-to-text = "0.2.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:

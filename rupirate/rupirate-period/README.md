@@ -14,14 +14,14 @@ Periods are immutable: every operation returns a new period, so a period you pas
 - `PeriodCollection` with overlap-all, subtract, gaps, union, and outer boundaries.
 - Iteration over every instant in a period at its precision, plus length and calendar duration parts.
 - `starting_at` and `ending_at` constructors, and `with_start` / `with_end` adjustments that keep the period's style.
-- Typed errors for reversed periods and bad input; nothing panics on bad input.
+- Typed errors for reversed periods, timeline overflow, and bad input; nothing panics on bad input.
 - Parsing and display as RFC 3339 `START..END`, and text visualization of labeled periods.
 
 ## Installation
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["period"] }
+rupirate = { version = "0.4", features = ["period"] }
 ```
 
 ```bash
@@ -34,7 +34,7 @@ Examples use the facade paths (`rupirate::period::`). If you installed the crate
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-period = "0.1.5"
+rupirate-period = "0.2"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:

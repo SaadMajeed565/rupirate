@@ -35,14 +35,18 @@
 
 mod boundaries;
 mod collection;
+mod duration;
 mod error;
+mod iter;
 mod period;
 mod precision;
 mod visualizer;
 
 pub use boundaries::Boundaries;
 pub use collection::PeriodCollection;
+pub use duration::PeriodDuration;
 pub use error::PeriodError;
-pub use period::{Period, PeriodDuration, PeriodIter};
+pub use iter::PeriodIter;
+pub use period::Period;
 pub use precision::Precision;
 pub use visualizer::visualize;

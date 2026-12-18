@@ -1,18 +1,30 @@
 //! Shared cache tests: a revoke on one `Permissions` instance must
 //! be visible to another instance sharing the framework's cache
 //! store. These tests run against the `database` cache store, so the
-//! two instances share a real store (the same in-memory SQLite the
+//! two instances share a real store (the same test database the
 //! permission tables live in).
 
 use laravel::Application;
-use rupirate_permission::{PermissionServiceProvider, Permissions};
+use rupirate_permission::{PermissionServiceProvider, Permissions, Roles};
+
+/// Database for the test app: in-memory SQLite by default, or the
+/// database named by `PERMISSION_TEST_DATABASE_URL` (for example a
+/// throwaway Postgres) so the whole suite can run against Postgres.
+/// Point it at a throwaway database only: refresh recreates tables
+/// in numbered copies of it.
+fn database_url() -> String {
+    std::env::var("PERMISSION_TEST_DATABASE_URL")
+        .ok()
+        .filter(|url| !url.is_empty())
+        .unwrap_or_else(|| "sqlite::memory:".to_string())
+}
 
 /// Test application with the database cache store, so the cache is
 /// shared (not the per-process `memory` store).
 fn create() -> Application {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_env("DATABASE_URL", "sqlite::memory:")
+        .with_env("DATABASE_URL", database_url())
         .with_env("CACHE_STORE", "database")
         .refresh_database()
         .with_providers(|providers| {
@@ -60,8 +72,8 @@ async fn revoke_on_one_instance_is_visible_to_another(app: Application) {
     let a = app.resolve::<Permissions>().await;
     let b = Permissions::new("web");
 
-    a.create_permission("deploy", None).await.unwrap();
-    a.give_permission("user", 1, "deploy", None).await.unwrap();
+    a.create("deploy", None).await.unwrap();
+    a.give("user", 1, "deploy", None).await.unwrap();
 
     // B sees the grant (it loads from the shared cache or the
     // database), and caches the list.
@@ -70,9 +82,7 @@ async fn revoke_on_one_instance_is_visible_to_another(app: Application) {
     // A revokes. B must see the revoke without any reset: the revoke
     // bumped the shared generation, so B's cached entry is a
     // mismatch and B re-queries.
-    a.revoke_permission("user", 1, "deploy", None)
-        .await
-        .unwrap();
+    a.revoke("user", 1, "deploy", None).await.unwrap();
     assert!(!b.can("user", 1, "deploy", None).await.unwrap());
 }
 
@@ -80,14 +90,16 @@ async fn revoke_on_one_instance_is_visible_to_another(app: Application) {
 async fn role_level_change_is_visible_to_another_instance(app: Application) {
     ensure_cache_tables().await;
     let a = app.resolve::<Permissions>().await;
+    let a_roles = app.resolve::<Roles>().await;
     let b = Permissions::new("web");
 
-    a.create_role("editor", None).await.unwrap();
-    a.create_permission("edit posts", None).await.unwrap();
-    a.assign_permission_to_role("editor", "edit posts", None)
+    a_roles.create("editor", None).await.unwrap();
+    a.create("edit posts", None).await.unwrap();
+    a_roles
+        .assign_permission("editor", "edit posts", None)
         .await
         .unwrap();
-    a.give_role("user", 1, "editor", None).await.unwrap();
+    a_roles.give("user", 1, "editor", None).await.unwrap();
 
     // B caches the inherited permission.
     assert!(b.can("user", 1, "edit posts", None).await.unwrap());
@@ -95,7 +107,8 @@ async fn role_level_change_is_visible_to_another_instance(app: Application) {
     // A removes the permission from the role. That is a role-level
     // write, so it only bumps the generation (it cannot enumerate the
     // affected models), and B must still see the change.
-    a.revoke_permission_from_role("editor", "edit posts", None)
+    a_roles
+        .revoke_permission("editor", "edit posts", None)
         .await
         .unwrap();
     assert!(!b.can("user", 1, "edit posts", None).await.unwrap());
@@ -107,8 +120,8 @@ async fn out_of_band_change_stays_stale_until_reset(app: Application) {
     let a = app.resolve::<Permissions>().await;
     let b = Permissions::new("web");
 
-    a.create_permission("deploy", None).await.unwrap();
-    a.give_permission("user", 1, "deploy", None).await.unwrap();
+    a.create("deploy", None).await.unwrap();
+    a.give("user", 1, "deploy", None).await.unwrap();
     assert!(b.can("user", 1, "deploy", None).await.unwrap());
 
     // Raw SQL removes the permission out of band: no service wrote,
@@ -125,6 +138,6 @@ async fn out_of_band_change_stays_stale_until_reset(app: Application) {
 
     // The reset bumps the generation, so B re-queries and the grant
     // is gone.
-    b.forget_cached_permissions().await;
+    b.forget_cached().await;
     assert!(!b.can("user", 1, "deploy", None).await.unwrap());
 }

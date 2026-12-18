@@ -401,7 +401,7 @@ fn load_keypair_accepts_pkcs1() {
     // the same keypair.
     use rsa::pkcs1::EncodeRsaPrivateKey as _;
     use rsa::pkcs8::EncodePrivateKey as _;
-    let private = rsa::RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048).unwrap();
+    let private = rsa::PrivateKey::new(&mut getrandom::SysRng, 2048).unwrap();
     let pkcs1 = private
         .to_pkcs1_pem(rsa::pkcs1::LineEnding::LF)
         .unwrap()

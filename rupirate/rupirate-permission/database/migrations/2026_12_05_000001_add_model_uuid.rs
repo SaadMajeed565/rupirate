@@ -28,11 +28,26 @@ use laravel::db::Transaction;
 /// The framework's migrations are forward-only (no down/rollback
 /// support), so there is no down migration for this one either.
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
+    // Drop the primary keys first, in their own statements. Postgres
+    // rejects `alter column model_id drop not null` while the column
+    // is still in a primary key, and the schema builder emits column
+    // changes before `drop_primary` within one alter, so combining
+    // them fails on Postgres (proven live 2026-12-15) even though
+    // SQLite's table rebuild accepts it.
+    tx.schema()
+        .alter("model_has_roles", |table| {
+            table.drop_primary();
+        })
+        .await?;
+    tx.schema()
+        .alter("model_has_permissions", |table| {
+            table.drop_primary();
+        })
+        .await?;
     tx.schema()
         .alter("model_has_roles", |table| {
             table.string("model_uuid").nullable();
             table.big_integer("model_id").nullable().change();
-            table.drop_primary();
             table.index(["model_type", "model_uuid"]);
         })
         .await?;
@@ -40,7 +55,6 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         .alter("model_has_permissions", |table| {
             table.string("model_uuid").nullable();
             table.big_integer("model_id").nullable().change();
-            table.drop_primary();
             table.index(["model_type", "model_uuid"]);
         })
         .await

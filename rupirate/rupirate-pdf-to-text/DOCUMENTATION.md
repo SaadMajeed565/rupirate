@@ -47,7 +47,7 @@ Add the crate to your `Cargo.toml`:
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["pdf_to_text"] }
+rupirate = { version = "0.4", features = ["pdf_to_text"] }
 ```
 
 ```bash
@@ -60,7 +60,7 @@ Examples use the facade paths (`rupirate::pdf_to_text::`). If you installed the 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-pdf-to-text = "0.1.5"
+rupirate-pdf-to-text = "0.2.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -213,7 +213,7 @@ let pdf = Pdf::from_bytes_limited(&bytes, 10_000_000).unwrap();
 println!("{} pages", pdf.page_count());
 ```
 
-`from_bytes_limited` refuses inputs larger than `max_bytes` before parsing, so a huge upload cannot exhaust memory in the parser. `from_path_limited` does the same for files: it checks the file size from the file metadata first, and a file that cannot be statted is loaded normally, with its read error reported as `Unreadable`. An oversized input returns `PdfToTextError::TooLarge`, which carries both the size found and the limit. There is no size limit by default: use the `*_limited` loaders whenever the input comes from an untrusted source.
+`from_bytes_limited` refuses inputs larger than `max_bytes` before parsing, so a huge upload cannot exhaust memory in the parser. `from_path_limited` does the same for files: it checks the file size from the file metadata first, and a file that cannot be statted is loaded normally, with its read error reported as `Unreadable`. An oversized input returns `PdfToTextError::TooLarge`, which carries both the size found and the limit. There is no size limit by default: use the `*_limited` loaders whenever the input comes from an untrusted source. For page, text, and word caps as well, load with `Pdf::from_bytes_with_limits` or `Pdf::from_path_with_limits` and a `ReadLimits` value; `ReadLimits::untrusted()` is a bounded starting point (32 MiB input, 1,000 pages, 16 MiB of text, 1,000,000 words), and both loaders also take an optional password, so limits and passwords combine. `extract_text_limited` and `Pdf::metadata_from_path_limited` cover the one-call shapes. A document or extraction past a cap returns `PdfToTextError::LimitExceeded`.
 
 ## Metadata
 
@@ -268,6 +268,7 @@ assert_eq!(meta.page_count as usize, pdf.page_count());
 | `Encrypted` | The PDF is encrypted and no password was given. |
 | `WrongPassword` | The password given for an encrypted PDF is wrong. |
 | `TooLarge { size, limit }` | The input exceeded the limit passed to a `*_limited` loader. |
+| `LimitExceeded { kind, found, limit }` | The document or extraction passed a `ReadLimits` cap. |
 
 Malformed input returns an error, never a panic: empty input, truncated files, a broken cross-reference table, and a startxref pointing past the end of the file all come back as `InvalidPdf`. A directory passed as a path comes back as `Unreadable`.
 

@@ -9,7 +9,8 @@ use laravel::testing::MakesHttpRequests;
 use laravel::time::Timestamp;
 use laravel::Application;
 use rupirate_permission::{
-    PermissionServiceProvider, Permissions, RequirePermission, RequireRole, RequireRoleOrPermission,
+    PermissionServiceProvider, Permissions, RequirePermission, RequireRole,
+    RequireRoleOrPermission, Roles,
 };
 
 /// A model user, for the middleware tests.
@@ -26,13 +27,25 @@ pub struct User {
     pub updated_at: Timestamp,
 }
 
+/// Database for the test app: in-memory SQLite by default, or the
+/// database named by `PERMISSION_TEST_DATABASE_URL` (for example a
+/// throwaway Postgres) so the whole suite can run against Postgres.
+/// Point it at a throwaway database only: refresh recreates tables
+/// in numbered copies of it.
+fn database_url() -> String {
+    std::env::var("PERMISSION_TEST_DATABASE_URL")
+        .ok()
+        .filter(|url| !url.is_empty())
+        .unwrap_or_else(|| "sqlite::memory:".to_string())
+}
+
 /// Test application: the permission provider, a session guard, a
 /// test-only login route (web), and routes behind the role and
 /// permission middleware.
 fn create() -> Application {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_env("DATABASE_URL", "sqlite::memory:")
+        .with_env("DATABASE_URL", database_url())
         .refresh_database()
         .with_providers(|providers| {
             providers.add(PermissionServiceProvider);
@@ -185,19 +198,16 @@ async fn login(app: &Application, user: &User) -> laravel::testing::TestResponse
     app.get(format!("/test-login?user_id={}", user.id)).await
 }
 
-async fn give_admin(permissions: &Permissions, user: &User) {
-    permissions.create_role("admin", None).await.unwrap();
-    permissions
-        .give_role("user", user.id, "admin", None)
-        .await
-        .unwrap();
+async fn give_admin(roles: &Roles, user: &User) {
+    roles.create("admin", None).await.unwrap();
+    roles.give("user", user.id, "admin", None).await.unwrap();
 }
 
 #[laravel::test(app = create)]
 async fn role_middleware_allows_a_user_with_the_role(app: Application) {
     let user = make_user("taylor@example.com").await;
-    let permissions = app.resolve::<Permissions>().await;
-    give_admin(&permissions, &user).await;
+    let roles = app.resolve::<Roles>().await;
+    give_admin(&roles, &user).await;
     let login_response = login(&app, &user).await;
     login_response.assert_ok();
 
@@ -231,12 +241,9 @@ async fn role_middleware_denies_a_guest_without_authenticate(app: Application) {
 async fn permission_middleware_allows_and_denies(app: Application) {
     let user = make_user("taylor@example.com").await;
     let permissions = app.resolve::<Permissions>().await;
+    permissions.create("edit posts", None).await.unwrap();
     permissions
-        .create_permission("edit posts", None)
-        .await
-        .unwrap();
-    permissions
-        .give_permission("user", user.id, "edit posts", None)
+        .give("user", user.id, "edit posts", None)
         .await
         .unwrap();
     let login_response = login(&app, &user).await;
@@ -250,7 +257,7 @@ async fn permission_middleware_allows_and_denies(app: Application) {
 
     // Revoke the permission: the same session must now be denied.
     permissions
-        .revoke_permission("user", user.id, "edit posts", None)
+        .revoke("user", user.id, "edit posts", None)
         .await
         .unwrap();
     app.get("/edit")
@@ -262,8 +269,8 @@ async fn permission_middleware_allows_and_denies(app: Application) {
 #[laravel::test(app = create)]
 async fn role_middleware_all_requires_every_role(app: Application) {
     let user = make_user("taylor@example.com").await;
-    let permissions = app.resolve::<Permissions>().await;
-    give_admin(&permissions, &user).await;
+    let roles = app.resolve::<Roles>().await;
+    give_admin(&roles, &user).await;
     let login_response = login(&app, &user).await;
     login_response.assert_ok();
 
@@ -273,11 +280,8 @@ async fn role_middleware_all_requires_every_role(app: Application) {
         .await
         .assert_status(403);
 
-    permissions.create_role("editor", None).await.unwrap();
-    permissions
-        .give_role("user", user.id, "editor", None)
-        .await
-        .unwrap();
+    roles.create("editor", None).await.unwrap();
+    roles.give("user", user.id, "editor", None).await.unwrap();
     app.get("/both")
         .with_cookies_from(&login_response)
         .await
@@ -288,9 +292,9 @@ async fn role_middleware_all_requires_every_role(app: Application) {
 #[laravel::test(app = create)]
 async fn role_middleware_scopes_by_guard(app: Application) {
     let user = make_user("taylor@example.com").await;
-    let permissions = app.resolve::<Permissions>().await;
+    let roles = app.resolve::<Roles>().await;
     // A web admin is not an api admin.
-    give_admin(&permissions, &user).await;
+    give_admin(&roles, &user).await;
     let login_response = login(&app, &user).await;
     login_response.assert_ok();
 
@@ -299,9 +303,9 @@ async fn role_middleware_scopes_by_guard(app: Application) {
         .await
         .assert_status(403);
 
-    permissions.create_role("admin", Some("api")).await.unwrap();
-    permissions
-        .give_role("user", user.id, "admin", Some("api"))
+    roles.create("admin", Some("api")).await.unwrap();
+    roles
+        .give("user", user.id, "admin", Some("api"))
         .await
         .unwrap();
     app.get("/api-admin")
@@ -314,8 +318,8 @@ async fn role_middleware_scopes_by_guard(app: Application) {
 #[laravel::test(app = create)]
 async fn role_middleware_with_an_empty_list_denies(app: Application) {
     let user = make_user("taylor@example.com").await;
-    let permissions = app.resolve::<Permissions>().await;
-    give_admin(&permissions, &user).await;
+    let roles = app.resolve::<Roles>().await;
+    give_admin(&roles, &user).await;
     let login_response = login(&app, &user).await;
     login_response.assert_ok();
 
@@ -330,9 +334,9 @@ async fn role_middleware_with_an_empty_list_denies(app: Application) {
 #[laravel::test(app = create)]
 async fn role_or_permission_middleware_allows_on_role(app: Application) {
     let user = make_user("taylor@example.com").await;
-    let permissions = app.resolve::<Permissions>().await;
     // The role alone is enough: the user holds no permission.
-    give_admin(&permissions, &user).await;
+    let roles = app.resolve::<Roles>().await;
+    give_admin(&roles, &user).await;
     let login_response = login(&app, &user).await;
     login_response.assert_ok();
 
@@ -348,12 +352,9 @@ async fn role_or_permission_middleware_allows_on_permission(app: Application) {
     let user = make_user("taylor@example.com").await;
     let permissions = app.resolve::<Permissions>().await;
     // The permission alone is enough: the user holds no role.
+    permissions.create("edit posts", None).await.unwrap();
     permissions
-        .create_permission("edit posts", None)
-        .await
-        .unwrap();
-    permissions
-        .give_permission("user", user.id, "edit posts", None)
+        .give("user", user.id, "edit posts", None)
         .await
         .unwrap();
     let login_response = login(&app, &user).await;
@@ -390,8 +391,8 @@ async fn role_or_permission_middleware_denies_a_guest(app: Application) {
 #[laravel::test(app = create)]
 async fn role_or_permission_middleware_empty_list_denies(app: Application) {
     let user = make_user("taylor@example.com").await;
-    let permissions = app.resolve::<Permissions>().await;
-    give_admin(&permissions, &user).await;
+    let roles = app.resolve::<Roles>().await;
+    give_admin(&roles, &user).await;
     let login_response = login(&app, &user).await;
     login_response.assert_ok();
 
@@ -405,7 +406,8 @@ async fn role_or_permission_middleware_empty_list_denies(app: Application) {
 async fn role_or_permission_middleware_all_requires_every_name(app: Application) {
     let user = make_user("taylor@example.com").await;
     let permissions = app.resolve::<Permissions>().await;
-    give_admin(&permissions, &user).await;
+    let roles = app.resolve::<Roles>().await;
+    give_admin(&roles, &user).await;
     let login_response = login(&app, &user).await;
     login_response.assert_ok();
 
@@ -417,12 +419,9 @@ async fn role_or_permission_middleware_all_requires_every_name(app: Application)
 
     // The second name as a permission: both names are now held, one
     // as a role and one as a permission.
+    permissions.create("edit posts", None).await.unwrap();
     permissions
-        .create_permission("edit posts", None)
-        .await
-        .unwrap();
-    permissions
-        .give_permission("user", user.id, "edit posts", None)
+        .give("user", user.id, "edit posts", None)
         .await
         .unwrap();
     app.get("/role-or-permission-all")

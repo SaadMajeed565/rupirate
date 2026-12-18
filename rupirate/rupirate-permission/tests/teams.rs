@@ -12,14 +12,26 @@
 use laravel::Application;
 use rupirate_permission::{
     clear_permissions_team_id, get_permissions_team_id, set_permissions_team_id,
-    PermissionServiceProvider, Permissions,
+    PermissionServiceProvider, Permissions, Roles,
 };
+
+/// Database for the test app: in-memory SQLite by default, or the
+/// database named by `PERMISSION_TEST_DATABASE_URL` (for example a
+/// throwaway Postgres) so the whole suite can run against Postgres.
+/// Point it at a throwaway database only: refresh recreates tables
+/// in numbered copies of it.
+fn database_url() -> String {
+    std::env::var("PERMISSION_TEST_DATABASE_URL")
+        .ok()
+        .filter(|url| !url.is_empty())
+        .unwrap_or_else(|| "sqlite::memory:".to_string())
+}
 
 /// Test application with teams enabled.
 fn create() -> Application {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_env("DATABASE_URL", "sqlite::memory:")
+        .with_env("DATABASE_URL", database_url())
         .with_env("PERMISSION_ENABLE_TEAMS", "true")
         .refresh_database()
         .with_providers(|providers| {
@@ -40,163 +52,107 @@ fn no_team() {
 
 #[laravel::test(app = create)]
 async fn role_in_one_team_is_invisible_in_another(app: Application) {
-    let permissions = app.resolve::<Permissions>().await;
-    permissions.create_role("editor", None).await.unwrap();
+    let roles = app.resolve::<Roles>().await;
+    roles.create("editor", None).await.unwrap();
 
     team(1);
-    permissions
-        .give_role("user", 1, "editor", None)
-        .await
-        .unwrap();
-    assert!(permissions
-        .has_role("user", 1, "editor", None)
-        .await
-        .unwrap());
+    roles.give("user", 1, "editor", None).await.unwrap();
+    assert!(roles.has("user", 1, "editor", None).await.unwrap());
 
     // Team 2 does not see it.
     team(2);
-    assert!(!permissions
-        .has_role("user", 1, "editor", None)
-        .await
-        .unwrap());
+    assert!(!roles.has("user", 1, "editor", None).await.unwrap());
 
     // Neither does the global scope.
     no_team();
-    assert!(!permissions
-        .has_role("user", 1, "editor", None)
-        .await
-        .unwrap());
+    assert!(!roles.has("user", 1, "editor", None).await.unwrap());
 }
 
 #[laravel::test(app = create)]
 async fn same_role_name_on_different_teams_are_different_roles(app: Application) {
-    let permissions = app.resolve::<Permissions>().await;
+    let roles = app.resolve::<Roles>().await;
 
     team(1);
-    let team_one = permissions.create_role("editor", None).await.unwrap();
+    let team_one = roles.create("editor", None).await.unwrap();
     team(2);
-    let team_two = permissions.create_role("editor", None).await.unwrap();
+    let team_two = roles.create("editor", None).await.unwrap();
     assert_ne!(team_one.id, team_two.id);
     assert_eq!(team_one.team_id, Some(1));
     assert_eq!(team_two.team_id, Some(2));
 
     // Each team assigns its own editor.
-    permissions
-        .give_role("user", 1, "editor", None)
-        .await
-        .unwrap();
+    roles.give("user", 1, "editor", None).await.unwrap();
     team(1);
-    permissions
-        .give_role("user", 1, "editor", None)
-        .await
-        .unwrap();
+    roles.give("user", 1, "editor", None).await.unwrap();
 
-    assert!(permissions
-        .has_role("user", 1, "editor", None)
-        .await
-        .unwrap());
+    assert!(roles.has("user", 1, "editor", None).await.unwrap());
     team(2);
-    assert!(permissions
-        .has_role("user", 1, "editor", None)
-        .await
-        .unwrap());
+    assert!(roles.has("user", 1, "editor", None).await.unwrap());
     no_team();
-    assert!(!permissions
-        .has_role("user", 1, "editor", None)
-        .await
-        .unwrap());
+    assert!(!roles.has("user", 1, "editor", None).await.unwrap());
 }
 
 #[laravel::test(app = create)]
 async fn global_role_is_assigned_per_team(app: Application) {
-    let permissions = app.resolve::<Permissions>().await;
+    let roles = app.resolve::<Roles>().await;
 
     // Created with no team set: a global role.
     no_team();
-    let global = permissions.create_role("admin", None).await.unwrap();
+    let global = roles.create("admin", None).await.unwrap();
     assert_eq!(global.team_id, None);
 
     // Assign it in team 1: visible in team 1 only.
     team(1);
-    permissions
-        .give_role("user", 1, "admin", None)
-        .await
-        .unwrap();
-    assert!(permissions
-        .has_role("user", 1, "admin", None)
-        .await
-        .unwrap());
+    roles.give("user", 1, "admin", None).await.unwrap();
+    assert!(roles.has("user", 1, "admin", None).await.unwrap());
     team(2);
-    assert!(!permissions
-        .has_role("user", 1, "admin", None)
-        .await
-        .unwrap());
+    assert!(!roles.has("user", 1, "admin", None).await.unwrap());
 
     // Assign the same global role in team 2: now visible there too.
-    permissions
-        .give_role("user", 1, "admin", None)
-        .await
-        .unwrap();
-    assert!(permissions
-        .has_role("user", 1, "admin", None)
-        .await
-        .unwrap());
+    roles.give("user", 1, "admin", None).await.unwrap();
+    assert!(roles.has("user", 1, "admin", None).await.unwrap());
 }
 
 #[laravel::test(app = create)]
 async fn assignment_with_no_team_is_visible_only_with_no_team(app: Application) {
-    let permissions = app.resolve::<Permissions>().await;
-    permissions.create_role("editor", None).await.unwrap();
+    let roles = app.resolve::<Roles>().await;
+    roles.create("editor", None).await.unwrap();
 
     // Assigned with no team set: the global scope sees it...
     no_team();
-    permissions
-        .give_role("user", 1, "editor", None)
-        .await
-        .unwrap();
-    assert!(permissions
-        .has_role("user", 1, "editor", None)
-        .await
-        .unwrap());
+    roles.give("user", 1, "editor", None).await.unwrap();
+    assert!(roles.has("user", 1, "editor", None).await.unwrap());
 
     // ...but no team does. A global assignment does not apply across
     // teams; that is the fail-closed reading of upstream Spatie, whose
     // pivot filter is an exact match.
     team(1);
-    assert!(!permissions
-        .has_role("user", 1, "editor", None)
-        .await
-        .unwrap());
+    assert!(!roles.has("user", 1, "editor", None).await.unwrap());
 }
 
 #[laravel::test(app = create)]
 async fn team_role_permissions_do_not_leak_through_inheritance(app: Application) {
     let permissions = app.resolve::<Permissions>().await;
-    permissions.create_permission("launch", None).await.unwrap();
+    let roles = app.resolve::<Roles>().await;
+    permissions.create("launch", None).await.unwrap();
 
     // A team-1 role with the launch permission.
     team(1);
-    permissions.create_role("owner", None).await.unwrap();
-    permissions
-        .assign_permission_to_role("owner", "launch", None)
+    roles.create("owner", None).await.unwrap();
+    roles
+        .assign_permission("owner", "launch", None)
         .await
         .unwrap();
-    permissions
-        .give_role("user", 1, "owner", None)
-        .await
-        .unwrap();
+    roles.give("user", 1, "owner", None).await.unwrap();
     assert!(permissions.can("user", 1, "launch", None).await.unwrap());
 
     // Team 2 must not inherit it through the role, directly, or via
     // the cached permission list.
     team(2);
     assert!(!permissions.can("user", 1, "launch", None).await.unwrap());
-    assert!(!permissions
-        .has_role("user", 1, "owner", None)
-        .await
-        .unwrap());
+    assert!(!roles.has("user", 1, "owner", None).await.unwrap());
     assert!(permissions
-        .permissions_of("user", 1, None)
+        .of_model("user", 1, None)
         .await
         .unwrap()
         .is_empty());
@@ -204,68 +160,41 @@ async fn team_role_permissions_do_not_leak_through_inheritance(app: Application)
 
 #[laravel::test(app = create)]
 async fn sync_and_revoke_are_scoped_to_the_active_team(app: Application) {
-    let permissions = app.resolve::<Permissions>().await;
-    permissions.create_role("editor", None).await.unwrap();
-    permissions.create_role("viewer", None).await.unwrap();
+    let roles = app.resolve::<Roles>().await;
+    roles.create("editor", None).await.unwrap();
+    roles.create("viewer", None).await.unwrap();
 
     // The user is an editor in team 1 and a viewer in team 2.
     team(1);
-    permissions
-        .give_role("user", 1, "editor", None)
-        .await
-        .unwrap();
+    roles.give("user", 1, "editor", None).await.unwrap();
     team(2);
-    permissions
-        .give_role("user", 1, "viewer", None)
-        .await
-        .unwrap();
+    roles.give("user", 1, "viewer", None).await.unwrap();
 
     // Syncing team 1 to nothing strips team 1 only.
     team(1);
-    permissions.sync_roles("user", 1, &[], None).await.unwrap();
-    assert!(!permissions
-        .has_role("user", 1, "editor", None)
-        .await
-        .unwrap());
+    roles.sync("user", 1, &[], None).await.unwrap();
+    assert!(!roles.has("user", 1, "editor", None).await.unwrap());
     team(2);
-    assert!(permissions
-        .has_role("user", 1, "viewer", None)
-        .await
-        .unwrap());
+    assert!(roles.has("user", 1, "viewer", None).await.unwrap());
 
     // Revoking in team 2 leaves team 1 alone (re-grant first).
     team(1);
-    permissions
-        .give_role("user", 1, "editor", None)
-        .await
-        .unwrap();
+    roles.give("user", 1, "editor", None).await.unwrap();
     team(2);
-    permissions
-        .revoke_role("user", 1, "viewer", None)
-        .await
-        .unwrap();
-    assert!(!permissions
-        .has_role("user", 1, "viewer", None)
-        .await
-        .unwrap());
+    roles.revoke("user", 1, "viewer", None).await.unwrap();
+    assert!(!roles.has("user", 1, "viewer", None).await.unwrap());
     team(1);
-    assert!(permissions
-        .has_role("user", 1, "editor", None)
-        .await
-        .unwrap());
+    assert!(roles.has("user", 1, "editor", None).await.unwrap());
 }
 
 #[laravel::test(app = create)]
 async fn cache_is_isolated_per_team(app: Application) {
     let permissions = app.resolve::<Permissions>().await;
-    permissions.create_permission("deploy", None).await.unwrap();
+    permissions.create("deploy", None).await.unwrap();
 
     // Team 1 gets the permission and caches the list.
     team(1);
-    permissions
-        .give_permission("user", 1, "deploy", None)
-        .await
-        .unwrap();
+    permissions.give("user", 1, "deploy", None).await.unwrap();
     assert!(permissions.can("user", 1, "deploy", None).await.unwrap());
 
     // Team 2 must not be served team 1's cached list.
@@ -275,92 +204,59 @@ async fn cache_is_isolated_per_team(app: Application) {
     // Revoking in team 1 leaves team 2 alone (it never had it) and
     // team 1 loses it.
     team(1);
-    permissions
-        .revoke_permission("user", 1, "deploy", None)
-        .await
-        .unwrap();
+    permissions.revoke("user", 1, "deploy", None).await.unwrap();
     assert!(!permissions.can("user", 1, "deploy", None).await.unwrap());
 }
 
 #[laravel::test(app = create)]
 async fn find_role_prefers_the_team_role_over_the_global_role(app: Application) {
-    let permissions = app.resolve::<Permissions>().await;
+    let roles = app.resolve::<Roles>().await;
 
     no_team();
-    let global = permissions.create_role("editor", None).await.unwrap();
-    let team_one = permissions
-        .create_role_in_team("editor", None, Some(1))
-        .await
-        .unwrap();
+    let global = roles.create("editor", None).await.unwrap();
+    let team_one = roles.create_in_team("editor", None, Some(1)).await.unwrap();
     assert_ne!(global.id, team_one.id);
 
     // In team 1 the team role wins.
     team(1);
     assert_eq!(
-        permissions
-            .find_role("editor", "web")
-            .await
-            .unwrap()
-            .unwrap()
-            .id,
+        roles.find("editor", "web").await.unwrap().unwrap().id,
         team_one.id
     );
     // In team 2 there is no team role, so the global one is found.
     team(2);
     assert_eq!(
-        permissions
-            .find_role("editor", "web")
-            .await
-            .unwrap()
-            .unwrap()
-            .id,
+        roles.find("editor", "web").await.unwrap().unwrap().id,
         global.id
     );
     // With no team set, the global role is found directly.
     no_team();
     assert_eq!(
-        permissions
-            .find_role("editor", "web")
-            .await
-            .unwrap()
-            .unwrap()
-            .id,
+        roles.find("editor", "web").await.unwrap().unwrap().id,
         global.id
     );
 }
 
 #[laravel::test(app = create)]
 async fn delete_role_removes_only_the_resolved_role(app: Application) {
-    let permissions = app.resolve::<Permissions>().await;
+    let roles = app.resolve::<Roles>().await;
 
     no_team();
-    permissions.create_role("editor", None).await.unwrap();
-    permissions
-        .create_role_in_team("editor", None, Some(1))
-        .await
-        .unwrap();
+    roles.create("editor", None).await.unwrap();
+    roles.create_in_team("editor", None, Some(1)).await.unwrap();
 
     // In team 1, delete removes the team role; the global survives.
     team(1);
-    assert!(permissions.delete_role("editor", None).await.unwrap());
+    assert!(roles.delete("editor", None).await.unwrap());
     assert_eq!(
-        permissions
-            .find_role("editor", "web")
-            .await
-            .unwrap()
-            .unwrap()
-            .team_id,
+        roles.find("editor", "web").await.unwrap().unwrap().team_id,
         None
     );
 
     // With no team set, delete removes the global role.
     no_team();
-    assert!(permissions.delete_role("editor", None).await.unwrap());
-    assert!(permissions
-        .find_role("editor", "web")
-        .await
-        .unwrap()
-        .is_none());
+    assert!(roles.delete("editor", None).await.unwrap());
+    assert!(roles.find("editor", "web").await.unwrap().is_none());
 }
 
 #[laravel::test(app = create)]
@@ -404,7 +300,7 @@ pub struct TeamUser {
 fn create_http() -> Application {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_env("DATABASE_URL", "sqlite::memory:")
+        .with_env("DATABASE_URL", database_url())
         .with_env("PERMISSION_ENABLE_TEAMS", "true")
         .refresh_database()
         .with_providers(|providers| {
@@ -505,14 +401,11 @@ async fn login_http(app: &Application, user: &TeamUser) -> laravel::testing::Tes
 #[laravel::test(app = create_http)]
 async fn set_team_from_header_scopes_the_check(app: Application) {
     let user = make_team_user("taylor@example.com").await;
-    let permissions = app.resolve::<Permissions>().await;
-    permissions.create_role("admin", None).await.unwrap();
+    let roles = app.resolve::<Roles>().await;
+    roles.create("admin", None).await.unwrap();
     // The user is an admin in team 1 only.
     set_permissions_team_id(1);
-    permissions
-        .give_role("user", user.id, "admin", None)
-        .await
-        .unwrap();
+    roles.give("user", user.id, "admin", None).await.unwrap();
     clear_permissions_team_id();
     let login_response = login_http(&app, &user).await;
     login_response.assert_ok();
@@ -542,13 +435,10 @@ async fn set_team_from_header_scopes_the_check(app: Application) {
 #[laravel::test(app = create_http)]
 async fn set_team_from_session_scopes_the_check(app: Application) {
     let user = make_team_user("taylor@example.com").await;
-    let permissions = app.resolve::<Permissions>().await;
-    permissions.create_role("admin", None).await.unwrap();
+    let roles = app.resolve::<Roles>().await;
+    roles.create("admin", None).await.unwrap();
     set_permissions_team_id(1);
-    permissions
-        .give_role("user", user.id, "admin", None)
-        .await
-        .unwrap();
+    roles.give("user", user.id, "admin", None).await.unwrap();
     clear_permissions_team_id();
     let login_response = login_http(&app, &user).await;
     login_response.assert_ok();

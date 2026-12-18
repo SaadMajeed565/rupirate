@@ -6,7 +6,7 @@
 //! [`Period::new_unchecked`] with the end before the start) and periods
 //! that cover no instant are ignored by every operation.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use std::ops::Index;
 
 use crate::period::from_effective;
@@ -54,6 +54,43 @@ impl PeriodCollection {
     /// Consume the collection and return its periods.
     pub(crate) fn into_inner(self) -> Vec<Period> {
         self.periods
+    }
+
+    /// Consume the collection and return its periods, in insertion
+    /// order.
+    pub fn into_periods(self) -> Vec<Period> {
+        self.periods
+    }
+
+    /// The period at `index`, or `None` when out of bounds.
+    pub fn get(&self, index: usize) -> Option<&Period> {
+        self.periods.get(index)
+    }
+
+    /// Total time covered by the collection: the union of the
+    /// members' effective intervals, so overlapping members are not
+    /// double-counted. Invalid and empty members cover nothing.
+    pub fn covered_duration(&self) -> Duration {
+        let spans = self.sorted_spans();
+        let mut total = Duration::zero();
+        let mut run: Option<(DateTime<Utc>, DateTime<Utc>)> = None;
+        for (_, s, e) in spans {
+            match run {
+                None => run = Some((s, e)),
+                Some((rs, re)) => {
+                    if s <= re {
+                        run = Some((rs, re.max(e)));
+                    } else {
+                        total += re - rs;
+                        run = Some((s, e));
+                    }
+                }
+            }
+        }
+        if let Some((rs, re)) = run {
+            total += re - rs;
+        }
+        total
     }
 
     /// Add a period to the collection.

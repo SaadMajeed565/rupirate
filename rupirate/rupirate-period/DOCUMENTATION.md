@@ -70,7 +70,7 @@ Add the crate to your `Cargo.toml`:
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["period"] }
+rupirate = { version = "0.4", features = ["period"] }
 ```
 
 ```bash
@@ -83,7 +83,7 @@ Examples use the facade paths (`rupirate::period::`). If you installed the crate
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-period = "0.1.5"
+rupirate-period = "0.2"
 ```
 
 Or depend on a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -511,7 +511,7 @@ assert_eq!(parts.days, 30);
 assert_eq!(format!("{parts}"), "1mo 30d");
 ```
 
-`is_empty` is true when the raw start equals the raw end. `is_effectively_empty` is true when the period covers no instant at its precision and boundaries, for example a single day with both endpoints excluded.
+`Period::shift(duration)` moves a period by a duration, keeping its precision and boundaries, and `PeriodCollection::covered_duration()` totals the union of a collection's members without double-counting overlaps. `is_empty` is true when the raw start equals the raw end. `is_effectively_empty` is true when the period covers no instant at its precision and boundaries, for example a single day with both endpoints excluded.
 
 ## Parsing and display
 
@@ -546,15 +546,16 @@ assert_eq!(out.lines().count(), 2);
 assert!(out.lines().next().unwrap().starts_with("A ["));
 ```
 
-The `width` argument is the bar width in characters, at least 1. Periods that are invalid or cover no instant render as `LABEL []` and do not affect the scale. An empty input renders an empty string.
+The `width` argument is the bar width in characters, clamped to `1..=10_000`. Control characters in labels are replaced with spaces, so a label cannot break the one-line-per-period shape. Periods that are invalid or cover no instant render as `LABEL []` and do not affect the scale. An empty input renders an empty string.
 
 ## Errors
 
-Errors live in `src/error.rs`. `PeriodError` has two variants:
+Errors live in `src/error.rs`. `PeriodError` is `#[non_exhaustive]`, so match it with a wildcard arm. It has three variants:
 
 | Variant | Meaning |
 | --- | --- |
 | `EndBeforeStart { start, end }` | The end instant is before the start instant |
+| `Overflow { start }` | The requested period would run past the representable timeline |
 | `InvalidFormat { input }` | The input could not be parsed as a period |
 
 ```rust

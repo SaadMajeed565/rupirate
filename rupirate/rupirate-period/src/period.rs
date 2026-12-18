@@ -29,7 +29,9 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::collection::PeriodCollection;
+use crate::duration::PeriodDuration;
 use crate::error::{truncate_input, PeriodError};
+use crate::iter::PeriodIter;
 use crate::{Boundaries, Precision};
 
 /// A date/time interval with precision and boundary control.
@@ -43,75 +45,6 @@ pub struct Period {
     end: DateTime<Utc>,
     precision: Precision,
     boundaries: Boundaries,
-}
-
-/// A calendar decomposition of a period's effective length.
-///
-/// `years`, `months` and `days` are whole calendar units; `hours`,
-/// `minutes` and `seconds` are the remaining time of day. The fields
-/// always add back up to the period's effective interval, so
-/// `2026-01-31` to `2026-03-29` decomposes as 1 month and 30 days.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct PeriodDuration {
-    /// Whole calendar years.
-    pub years: i64,
-    /// Whole calendar months after the years.
-    pub months: i64,
-    /// Whole days after the years and months.
-    pub days: i64,
-    /// Whole hours after the days.
-    pub hours: i64,
-    /// Whole minutes after the hours.
-    pub minutes: i64,
-    /// Whole seconds after the minutes.
-    pub seconds: i64,
-}
-
-impl PeriodDuration {
-    /// A zero decomposition.
-    pub fn zero() -> Self {
-        Self {
-            years: 0,
-            months: 0,
-            days: 0,
-            hours: 0,
-            minutes: 0,
-            seconds: 0,
-        }
-    }
-
-    /// `true` when every field is zero.
-    pub fn is_zero(&self) -> bool {
-        *self == Self::zero()
-    }
-}
-
-impl fmt::Display for PeriodDuration {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut parts: Vec<String> = Vec::new();
-        if self.years != 0 {
-            parts.push(format!("{}y", self.years));
-        }
-        if self.months != 0 {
-            parts.push(format!("{}mo", self.months));
-        }
-        if self.days != 0 {
-            parts.push(format!("{}d", self.days));
-        }
-        if self.hours != 0 {
-            parts.push(format!("{}h", self.hours));
-        }
-        if self.minutes != 0 {
-            parts.push(format!("{}m", self.minutes));
-        }
-        if self.seconds != 0 {
-            parts.push(format!("{}s", self.seconds));
-        }
-        if parts.is_empty() {
-            parts.push("0s".to_string());
-        }
-        write!(f, "{}", parts.join(" "))
-    }
 }
 
 /// Build a period whose effective interval is exactly `[start, end)`.
@@ -257,12 +190,7 @@ impl Period {
     pub fn starting_at(start: DateTime<Utc>, duration: Duration) -> Result<Self, PeriodError> {
         let end = start
             .checked_add_signed(duration)
-            .ok_or(PeriodError::EndBeforeStart {
-                start,
-                // Overflow has no representable end; surface the same
-                // invariant callers already handle for invalid ranges.
-                end: start,
-            })?;
+            .ok_or(PeriodError::Overflow { start })?;
         Self::new(start, end)
     }
 
@@ -273,7 +201,7 @@ impl Period {
     pub fn ending_at(end: DateTime<Utc>, duration: Duration) -> Result<Self, PeriodError> {
         let start = end
             .checked_sub_signed(duration)
-            .ok_or(PeriodError::EndBeforeStart { start: end, end })?;
+            .ok_or(PeriodError::Overflow { start: end })?;
         Self::new(start, end)
     }
 
@@ -742,32 +670,32 @@ impl Period {
         if start >= end {
             return PeriodCollection::new();
         }
-        let mut pieces = vec![(start, end)];
-        for other in others {
-            if !other.is_valid() {
+        // Merge the cutters into disjoint sorted spans first, so the
+        // sweep is linear in the number of cutters instead of
+        // quadratic in pieces x cutters on hostile input.
+        let mut cutters: Vec<(DateTime<Utc>, DateTime<Utc>)> = others
+            .iter()
+            .filter(|o| o.is_valid())
+            .map(|o| o.effective())
+            .filter(|(os, oe)| os < oe && *oe > start && *os < end)
+            .collect();
+        cutters.sort();
+        let mut pieces: Vec<(DateTime<Utc>, DateTime<Utc>)> = Vec::new();
+        let mut cursor = start;
+        for (os, oe) in cutters {
+            if oe <= cursor {
                 continue;
             }
-            let (os, oe) = other.effective();
-            if os >= oe {
-                continue;
+            if os > cursor {
+                pieces.push((cursor, os.min(end)));
             }
-            let mut next: Vec<(DateTime<Utc>, DateTime<Utc>)> = Vec::new();
-            for (ps, pe) in pieces {
-                if oe <= ps || os >= pe {
-                    next.push((ps, pe));
-                    continue;
-                }
-                if os > ps {
-                    next.push((ps, os));
-                }
-                if oe < pe {
-                    next.push((oe, pe));
-                }
-            }
-            pieces = next;
-            if pieces.is_empty() {
+            cursor = cursor.max(oe);
+            if cursor >= end {
                 break;
             }
+        }
+        if cursor < end {
+            pieces.push((cursor, end));
         }
         PeriodCollection::from_effective_pieces(pieces, self.precision, self.boundaries)
     }
@@ -803,9 +731,35 @@ impl Period {
         let len = e - s;
         let new_end = e
             .checked_add_signed(len)
-            .ok_or(PeriodError::EndBeforeStart { start: e, end: e })?;
+            .ok_or(PeriodError::Overflow { start: e })?;
         from_effective(e, new_end, self.precision, self.boundaries)
-            .ok_or(PeriodError::EndBeforeStart { start: e, end: e })
+            .ok_or(PeriodError::Overflow { start: e })
+    }
+
+    /// The same period moved by `duration` (negative moves it
+    /// backwards), keeping its precision and boundaries.
+    ///
+    /// Returns an error when either endpoint would leave the
+    /// representable timeline, or when this period is invalid.
+    pub fn shift(&self, duration: Duration) -> Result<Period, PeriodError> {
+        if !self.is_valid() {
+            return Err(PeriodError::EndBeforeStart {
+                start: self.start,
+                end: self.end,
+            });
+        }
+        let start = self
+            .start
+            .checked_add_signed(duration)
+            .ok_or(PeriodError::Overflow { start: self.start })?;
+        let end = self
+            .end
+            .checked_add_signed(duration)
+            .ok_or(PeriodError::Overflow { start: self.start })?;
+        let mut p = Period::new(start, end)?;
+        p.precision = self.precision;
+        p.boundaries = self.boundaries;
+        Ok(p)
     }
 
     /// A new period with the same start but a different end.
@@ -843,53 +797,6 @@ impl Period {
             end,
             precision: self.precision,
         }
-    }
-}
-
-/// Iterator over the instants of a period at its precision.
-///
-/// See [`Period::iter`].
-#[derive(Debug, Clone)]
-pub struct PeriodIter {
-    current: DateTime<Utc>,
-    end: DateTime<Utc>,
-    precision: Precision,
-}
-
-impl Iterator for PeriodIter {
-    type Item = DateTime<Utc>;
-
-    fn next(&mut self) -> Option<DateTime<Utc>> {
-        if self.current >= self.end {
-            return None;
-        }
-        let cur = self.current;
-        match self.precision.add_one(cur) {
-            Some(next) => self.current = next,
-            // Overflow: yield this last instant, then stop.
-            None => self.current = self.end,
-        }
-        Some(cur)
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        let remaining = self.precision.units_between(self.current, self.end);
-        if remaining < 0 {
-            (0, Some(0))
-        } else if remaining as u64 > usize::MAX as u64 {
-            (usize::MAX, None)
-        } else {
-            (remaining as usize, Some(remaining as usize))
-        }
-    }
-}
-
-impl IntoIterator for &Period {
-    type Item = DateTime<Utc>;
-    type IntoIter = PeriodIter;
-
-    fn into_iter(self) -> PeriodIter {
-        self.iter()
     }
 }
 
@@ -1060,7 +967,7 @@ pub(crate) mod tests {
     #[test]
     fn starting_at_rejects_duration_overflow() {
         let err = Period::starting_at(dt(2026, 1, 1), Duration::MAX).unwrap_err();
-        assert!(matches!(err, PeriodError::EndBeforeStart { .. }));
+        assert!(matches!(err, PeriodError::Overflow { .. }));
     }
 
     #[test]

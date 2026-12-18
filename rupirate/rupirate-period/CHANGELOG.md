@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.2.0] - 2026-12-15
+
+- `PeriodDuration` and `PeriodIter` moved to their own modules (`src/duration.rs`, `src/iter.rs`); public paths are unchanged. `PeriodIter` now implements `FusedIterator`.
+- Breaking: `PeriodError` is now `#[non_exhaustive]`; match it with a wildcard arm.
+- Timeline overflow is its own error, `PeriodError::Overflow`, instead of a misleading `EndBeforeStart` with equal endpoints. `starting_at`, `ending_at`, and `renew` return it when the result would leave the representable timeline.
+- `Precision::add_units` no longer panics or wraps on hostile counts: negative counts and counts that overflow the duration/month arithmetic return `None`.
+- `visualize` clamps its width to `1..=10_000` and replaces control characters in labels with spaces, so a hostile width cannot force a huge allocation and a label cannot break the one-line-per-period shape or inject terminal escapes.
+- `Period::subtract` merges its cutters before sweeping, so many cutters cost linearithmic time instead of pieces-times-cutters.
+- Added `Period::shift`, `PeriodCollection::covered_duration` (union length, no double-counting), `get`, and `into_periods`, plus `as_str` / `Display` / `FromStr` for `Precision` and `Boundaries`.
+- `DOCUMENTATION.md` now ships in the published crate (it was missing from the Cargo `include` list), the README documentation link no longer has a doubled `rupirate/` path segment, and the install snippets say 0.2.
+
 ## [0.1.5] - 2026-12-09
 
 - Docs only: README.md and DOCUMENTATION.md links to DOCUMENTATION.md and LICENSE now use absolute GitHub URLs, so they work from crates.io. No code changes.

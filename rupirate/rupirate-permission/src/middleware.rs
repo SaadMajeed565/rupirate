@@ -71,6 +71,7 @@ use laravel::http::{Middleware, Next, Request, Response};
 
 use crate::model_id::ModelId;
 use crate::permissions::Permissions;
+use crate::roles::Roles;
 
 /// Let through only requests whose user holds at least one of the
 /// listed roles (`.all()` to require every one instead).
@@ -121,7 +122,7 @@ where
     U::Id: Into<ModelId>,
 {
     async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
-        let permissions = laravel::resolve::<Permissions>().await?;
+        let roles = laravel::resolve::<Roles>().await?;
         let user: Option<U> = request.user().await?;
         let Some(user) = user else {
             log::warn!(
@@ -132,8 +133,8 @@ where
         };
         let id: ModelId = user.auth_id().into();
         let allowed = if self.all {
-            permissions
-                .has_all_roles(
+            roles
+                .has_all(
                     &self.model_type,
                     id.clone(),
                     &self.roles.iter().map(String::as_str).collect::<Vec<_>>(),
@@ -141,8 +142,8 @@ where
                 )
                 .await?
         } else {
-            permissions
-                .has_any_role(
+            roles
+                .has_any(
                     &self.model_type,
                     id.clone(),
                     &self.roles.iter().map(String::as_str).collect::<Vec<_>>(),
@@ -226,7 +227,7 @@ where
         let id: ModelId = user.auth_id().into();
         let allowed = if self.all {
             permissions
-                .has_all_permissions(
+                .has_all(
                     &self.model_type,
                     id.clone(),
                     &self
@@ -239,7 +240,7 @@ where
                 .await?
         } else {
             permissions
-                .has_any_permission(
+                .has_any(
                     &self.model_type,
                     id.clone(),
                     &self
@@ -319,6 +320,7 @@ where
     U::Id: Into<ModelId>,
 {
     async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+        let roles = laravel::resolve::<Roles>().await?;
         let permissions = laravel::resolve::<Permissions>().await?;
         let user: Option<U> = request.user().await?;
         let Some(user) = user else {
@@ -337,11 +339,11 @@ where
         } else if self.all {
             let mut ok = true;
             for name in &names {
-                if !permissions
-                    .has_role(&self.model_type, id.clone(), name, self.guard.as_deref())
+                if !roles
+                    .has(&self.model_type, id.clone(), name, self.guard.as_deref())
                     .await?
                     && !permissions
-                        .has_permission(&self.model_type, id.clone(), name, self.guard.as_deref())
+                        .has(&self.model_type, id.clone(), name, self.guard.as_deref())
                         .await?
                 {
                     ok = false;
@@ -350,11 +352,11 @@ where
             }
             ok
         } else {
-            permissions
-                .has_any_role(&self.model_type, id.clone(), &names, self.guard.as_deref())
+            roles
+                .has_any(&self.model_type, id.clone(), &names, self.guard.as_deref())
                 .await?
                 || permissions
-                    .has_any_permission(&self.model_type, id.clone(), &names, self.guard.as_deref())
+                    .has_any(&self.model_type, id.clone(), &names, self.guard.as_deref())
                     .await?
         };
         if !allowed {

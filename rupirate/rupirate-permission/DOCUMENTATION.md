@@ -4,6 +4,8 @@
 - [Installation](#installation)
   - [Migrations](#migrations)
 - [Getting Started](#getting-started)
+  - [Roles](#roles)
+  - [Permissions](#permissions)
 - [Checks](#checks)
   - [The main check](#the-main-check)
   - [Role checks](#role-checks)
@@ -20,6 +22,7 @@
 - [Caching](#caching)
 - [Logging](#logging)
 - [Commands](#commands)
+- [Migrating from 0.4](#migrating-from-04)
 - [Configuration](#configuration)
 - [Limitations](#limitations)
 - [License](#license)
@@ -35,13 +38,15 @@ The package has four core ideas:
 - A **model** is who holds them, named by its type and id, such as `("user", 42)`. Any model can hold roles and permissions, not only users.
 - A **guard** keeps names apart. A `web` role named `admin` is not the same as an `api` role named `admin`.
 
+The API has two concept classes. `Roles` owns everything about roles: creating them, putting permissions in them, giving them to models, and checking role membership. `Permissions` owns everything about permissions: creating them, giving them directly to models, and checking what a model may do. Assignment verbs live on the class of the thing being assigned, so you give a role through `Roles` and a permission through `Permissions`. Both classes share one internal engine, so guard scoping, team scoping, and cache invalidation behave the same whichever class a write goes through.
+
 This guide uses one example throughout: a blog app. It has two roles, `admin` and `editor`, and three permissions, `edit posts`, `delete posts`, and `publish posts`. Its user is Ada, with id `42`. Swap in your own names and ids. The flow stays the same.
 
 ## Installation
 
 ```toml
 # Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.3", features = ["permission"] }
+rupirate = { version = "0.4", features = ["permission"] }
 ```
 
 ```bash
@@ -54,7 +59,7 @@ Examples use the facade paths (`rupirate::permission::`). If you installed the c
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-permission = "0.4.1"
+rupirate-permission = "0.5.0"
 ```
 
 Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
@@ -75,7 +80,7 @@ Application::configure().with_providers(|providers| {
 });
 ```
 
-The provider registers the `Permissions` service as a singleton, registers the package migrations, and registers the console commands.
+The provider registers both concept classes, `Roles` and `Permissions`, as singletons built from the same config. It also registers the package migrations and the console commands.
 
 Then run `migrate` once.
 
@@ -94,18 +99,19 @@ The two later migrations are backward compatible. Existing rows get `NULL` in th
 ## Getting Started
 The examples below use the rupirate facade, the recommended way to use this package.
 
-You resolve the `Permissions` service and use it to create, assign, and check. The service lives in `src/permissions.rs`. Here is the whole flow for the blog app:
+You resolve the two concept classes and use each for its own concept. `Roles` lives in `src/roles.rs`, `Permissions` in `src/permissions.rs`, and the shared engine behind both in `src/core.rs`. Here is the whole flow for the blog app:
 
 ```rust
 use laravel::resolve;
-use rupirate::permission::Permissions;
+use rupirate::permission::{Permissions, Roles};
 
+let roles = resolve::<Roles>().await?;
 let permissions = resolve::<Permissions>().await?;
 
-permissions.create_role("editor", None).await?;
-permissions.create_permission("edit posts", None).await?;
-permissions.assign_permission_to_role("editor", "edit posts", None).await?;
-permissions.give_role("user", 42, "editor", None).await?;
+roles.create("editor", None).await?;
+permissions.create("edit posts", None).await?;
+roles.assign_permission("editor", "edit posts", None).await?;
+roles.give("user", 42, "editor", None).await?;
 
 if permissions.can("user", 42, "edit posts", None).await? {
     // Ada may edit posts.
@@ -116,67 +122,74 @@ Each method takes an optional guard as its last argument. Pass `None` to use the
 
 The methods below all take the same shape: a model type (`"user"`), a model id (`42`, or a UUID string), a name, and an optional guard.
 
-### Creating roles and permissions
+### Roles
 
-You create roles and permissions explicitly, before you assign them:
+You create roles explicitly, before you assign them:
 
 ```rust
-permissions.create_role("admin", None).await?;
-permissions.create_role("editor", None).await?;
-permissions.create_permission("edit posts", None).await?;
-permissions.create_permission("delete posts", None).await?;
-permissions.create_permission("publish posts", None).await?;
+roles.create("admin", None).await?;
+roles.create("editor", None).await?;
 ```
 
-`create_role` returns the existing role when one already exists with the same name and guard, so calling it twice is safe. `create_permission` behaves the same way. A name is trimmed, and an empty name or a name with control characters errors.
+`Roles::create` returns the existing role when one already exists with the same name and guard, so calling it twice is safe. A name is trimmed, and an empty name or a name with control characters errors. `roles.find("editor", "web")` looks one up, `roles.all()` lists every role, and `roles.delete("editor", None)` deletes one, removing it from every model that held it.
+
+### Permissions
+
+Permissions work the same way, through their own class:
+
+```rust
+permissions.create("edit posts", None).await?;
+permissions.create("delete posts", None).await?;
+permissions.create("publish posts", None).await?;
+```
+
+`Permissions::create` returns the existing permission when one already exists with the same name and guard. `permissions.find("edit posts", "web")` looks one up, `permissions.all()` lists every permission, and `permissions.delete("edit posts", None)` deletes one.
 
 ### Giving permissions to a role
 
-You put permissions in a role with `assign_permission_to_role`:
+You put permissions in a role with `Roles::assign_permission`, because the role is the thing being changed:
 
 ```rust
-permissions.assign_permission_to_role("editor", "edit posts", None).await?;
-permissions.assign_permission_to_role("editor", "publish posts", None).await?;
-permissions.assign_permission_to_role("admin", "edit posts", None).await?;
-permissions.assign_permission_to_role("admin", "delete posts", None).await?;
-permissions.assign_permission_to_role("admin", "publish posts", None).await?;
+roles.assign_permission("editor", "edit posts", None).await?;
+roles.assign_permission("editor", "publish posts", None).await?;
+roles.assign_permission("admin", "edit posts", None).await?;
+roles.assign_permission("admin", "delete posts", None).await?;
+roles.assign_permission("admin", "publish posts", None).await?;
 ```
 
-The `editor` role now holds `edit posts` and `publish posts`. The `admin` role holds all three.
+The `editor` role now holds `edit posts` and `publish posts`. The `admin` role holds all three. You read them back with `roles.permissions_of("editor", None)`, which errors when the role does not exist instead of reading as an empty list, and never auto-creates the role. `roles.revoke_permission("editor", "edit posts", None)` takes one back out.
 
 ### Giving a role to a user
 
-You give a role to a model with `give_role`, and a permission directly with `give_permission`:
+You give a role to a model with `Roles::give`, and a permission directly with `Permissions::give`:
 
 ```rust
-permissions.give_role("user", 42, "editor", None).await?;
-permissions.give_permission("user", 42, "delete posts", None).await?;
+roles.give("user", 42, "editor", None).await?;
+permissions.give("user", 42, "delete posts", None).await?;
 ```
 
 Ada now holds the `editor` role, so she inherits `edit posts` and `publish posts` through it. She also holds `delete posts` directly. A direct permission and a role permission are checked the same way by `can`.
 
 ### Taking it back
 
-You remove a role or a permission with `revoke_role` and `revoke_permission`:
+You remove a role with `Roles::revoke` and a direct permission with `Permissions::revoke`:
 
 ```rust
-permissions.revoke_role("user", 42, "editor", None).await?;
-permissions.revoke_permission("user", 42, "delete posts", None).await?;
+roles.revoke("user", 42, "editor", None).await?;
+permissions.revoke("user", 42, "delete posts", None).await?;
 ```
 
-You replace a whole set at once with `sync_roles` and `sync_permissions`:
+You replace a whole set at once with `sync` on each class:
 
 ```rust
-permissions.sync_roles("user", 42, &["admin"], None).await?;
-permissions.sync_permissions("user", 42, &[], None).await?;
+roles.sync("user", 42, &["admin"], None).await?;
+permissions.sync("user", 42, &[], None).await?;
 ```
 
-`sync_roles` gives Ada exactly the roles you list and removes the rest. `sync_permissions` does the same for direct permissions. Both syncs run inside one transaction, so a failure partway through leaves the old set untouched. Both dedupe repeated names first, so `&["admin", "admin"]` assigns the role once instead of failing.
-
-You delete a role or a permission entirely with `delete_role` and `delete_permission`. Deleting a role removes it from every model that held it.
+`roles.sync` gives Ada exactly the roles you list and removes the rest. `permissions.sync` does the same for direct permissions, leaving permissions inherited through roles untouched. Both syncs run inside one transaction, so a failure partway through leaves the old set untouched. Both dedupe repeated names first, so `&["admin", "admin"]` assigns the role once instead of failing.
 
 > [!WARNING]
-> Assign and revoke are strict by default. `give_role`, `give_permission`, and `assign_permission_to_role` do not create missing names: a typo like `"admn"` errors instead of silently creating a new role. Create roles and permissions explicitly first, or set `PERMISSION_CREATE_ON_ASSIGN=true` to opt back into auto-create.
+> Assign and revoke are strict by default. `Roles::give`, `Permissions::give`, and `Roles::assign_permission` do not create missing names: a typo like `"admn"` errors instead of silently creating a new role. Create roles and permissions explicitly first, or set `PERMISSION_CREATE_ON_ASSIGN=true` to opt back into auto-create.
 
 ## Checks
 
@@ -192,90 +205,93 @@ if permissions.can("user", 42, "edit posts", None).await? {
 }
 ```
 
-`has_permission` is the same check under its other name. `can` is an alias for it, matching Spatie's `can`.
+`permissions.has(...)` is the same check under the `has_*` name the rest of the family uses.
 
 ### Role checks
 
-`has_role` returns `true` when the model holds the role:
+Role checks live on `Roles`, because role membership is the thing being asked about. `roles.has` returns `true` when the model holds the role:
 
 ```rust
-if permissions.has_role("user", 42, "editor", None).await? {
+if roles.has("user", 42, "editor", None).await? {
     // Ada is an editor.
 }
 ```
 
-`has_any_role` returns `true` when the model holds at least one of the listed roles. `has_all_roles` returns `true` only when the model holds every one:
+`roles.has_any` returns `true` when the model holds at least one of the listed roles. `roles.has_all` returns `true` only when the model holds every one:
 
 ```rust
-permissions.has_any_role("user", 42, &["admin", "editor"], None).await?;
-permissions.has_all_roles("user", 42, &["admin", "editor"], None).await?;
+roles.has_any("user", 42, &["admin", "editor"], None).await?;
+roles.has_all("user", 42, &["admin", "editor"], None).await?;
 ```
 
 An empty list returns `false` for both. A check with nothing to check must never pass.
 
 ### Direct permissions
 
-`has_direct_permission` checks only permissions granted directly to the model. It ignores permissions inherited through roles:
+`permissions.has_direct` checks only permissions granted directly to the model. It ignores permissions inherited through roles:
 
 ```rust
 // Ada holds "delete posts" directly, so this is true.
-permissions.has_direct_permission("user", 42, "delete posts", None).await?;
+permissions.has_direct("user", 42, "delete posts", None).await?;
 
 // Ada holds "edit posts" only through the editor role, so this is false.
-permissions.has_direct_permission("user", 42, "edit posts", None).await?;
+permissions.has_direct("user", 42, "edit posts", None).await?;
 ```
 
 Use it when the distinction matters, for example when you want to know whether a permission was granted personally rather than inherited.
 
 ### Any and all
 
-`has_any_permission` returns `true` when the model holds at least one of the listed permissions. `has_all_permissions` returns `true` only when the model holds every one:
+`permissions.has_any` returns `true` when the model holds at least one of the listed permissions. `permissions.has_all` returns `true` only when the model holds every one:
 
 ```rust
-permissions.has_any_permission("user", 42, &["edit posts", "delete posts"], None).await?;
-permissions.has_all_permissions("user", 42, &["edit posts", "publish posts"], None).await?;
+permissions.has_any("user", 42, &["edit posts", "delete posts"], None).await?;
+permissions.has_all("user", 42, &["edit posts", "publish posts"], None).await?;
 ```
 
-An empty list returns `false` for `has_all_permissions`, for the same reason as the role checks. This is a deliberate break from upstream Spatie, whose `hasAllPermissions([])` is vacuously true.
+An empty list returns `false` for `has_all` on both classes, for the same reason as the role checks. This is a deliberate break from upstream Spatie, whose `hasAllPermissions([])` is vacuously true.
 
 ### Looking things up
 
 You list everything, or look one up by name and guard:
 
 ```rust
-let roles = permissions.roles().await?; // all guards, ordered by name
-let all = permissions.permissions().await?;
+let all_roles = roles.all().await?; // all guards, ordered by name
+let all_permissions = permissions.all().await?;
 
-let role = permissions.find_role("editor", "web").await?; // Option<Role>
-let permission = permissions.find_permission("edit posts", "web").await?;
+let role = roles.find("editor", "web").await?; // Option<Role>
+let permission = permissions.find("edit posts", "web").await?;
 ```
 
-`find_role` and `find_permission` return `None` when no role or permission exists with that name and guard. You list what one model holds with `roles_of` and `permissions_of`:
+`find` on either class returns `None` when no role or permission exists with that name and guard. You list what one model holds with `of_model` on each class:
 
 ```rust
-let roles = permissions.roles_of("user", 42, None).await?;
-let granted = permissions.permissions_of("user", 42, None).await?;
+let held_roles = roles.of_model("user", 42, None).await?;
+let granted = permissions.of_model("user", 42, None).await?;
+let direct = permissions.direct_of_model("user", 42, None).await?;
 ```
 
-`permissions_of` returns direct permissions plus permissions inherited through roles. `roles_of` returns the model's roles.
+`permissions.of_model` returns direct permissions plus permissions inherited through roles. `permissions.direct_of_model` returns only the direct ones. `roles.of_model` returns the model's roles, and `roles.permissions_of("editor", None)` returns what a role holds.
 
-`Role` and `Permission` both carry `id`, `name`, `guard_name`, `created_at`, and `updated_at`. They live in `src/roles.rs`. `Role` also carries `team_id` (`Option<i64>`, `None` for a global role).
+`Role` and `Permission` both carry `id`, `name`, `guard_name`, `created_at`, and `updated_at`. `Role` lives in `src/roles.rs` and also carries `team_id` (`Option<i64>`, `None` for a global role). `Permission` lives in `src/permissions.rs`.
 
 | Method | Returns | What it answers |
 |---|---|---|
-| `can` / `has_permission` | `bool` | Does the model hold this permission, directly or through a role? |
-| `has_role` | `bool` | Does the model hold this role? |
-| `has_any_role` | `bool` | Does the model hold at least one of these roles? |
-| `has_all_roles` | `bool` | Does the model hold every one of these roles? |
-| `has_any_permission` | `bool` | Does the model hold at least one of these permissions? |
-| `has_all_permissions` | `bool` | Does the model hold every one of these permissions? |
-| `has_direct_permission` | `bool` | Does the model hold this permission directly, not through a role? |
-| `roles_of` | `Vec<Role>` | Which roles does the model hold? |
-| `permissions_of` | `Vec<Permission>` | Which permissions does the model hold, direct and inherited? |
-| `roles` | `Vec<Role>` | Every role, all guards, ordered by name. |
-| `permissions` | `Vec<Permission>` | Every permission, all guards, ordered by name. |
-| `find_role` | `Option<Role>` | The role with this name and guard, if one exists. |
-| `find_permission` | `Option<Permission>` | The permission with this name and guard, if one exists. |
+| `permissions.can` / `permissions.has` | `bool` | Does the model hold this permission, directly or through a role? |
+| `roles.has` | `bool` | Does the model hold this role? |
+| `roles.has_any` | `bool` | Does the model hold at least one of these roles? |
+| `roles.has_all` | `bool` | Does the model hold every one of these roles? |
+| `permissions.has_any` | `bool` | Does the model hold at least one of these permissions? |
+| `permissions.has_all` | `bool` | Does the model hold every one of these permissions? |
+| `permissions.has_direct` | `bool` | Does the model hold this permission directly, not through a role? |
+| `roles.of_model` | `Vec<Role>` | Which roles does the model hold? |
+| `permissions.of_model` | `Vec<Permission>` | Which permissions does the model hold, direct and inherited? |
+| `permissions.direct_of_model` | `Vec<Permission>` | Which permissions does the model hold directly? |
+| `roles.permissions_of` | `Vec<Permission>` | Which permissions does this role hold? |
+| `roles.all` | `Vec<Role>` | Every role, all guards, ordered by name. |
+| `permissions.all` | `Vec<Permission>` | Every permission, all guards, ordered by name. |
+| `roles.find` | `Option<Role>` | The role with this name and guard, if one exists. |
+| `permissions.find` | `Option<Permission>` | The permission with this name and guard, if one exists. |
 
 ## Middleware
 
@@ -331,8 +347,8 @@ A name that is both a role and a permission passes on either. With `.all()`, eve
 Set `PERMISSION_ENABLE_WILDCARD=true` to turn on Spatie-style wildcard matching on permission checks. The matching lives in `src/wildcard.rs`. A granted permission name becomes a pattern. Parts are separated by dots, subparts by commas, and `*` means ALL, not ANY.
 
 ```rust
-permissions.create_permission("posts.*", None).await?;
-permissions.give_permission("user", 42, "posts.*", None).await?;
+permissions.create("posts.*", None).await?;
+permissions.give("user", 42, "posts.*", None).await?;
 
 // All of these are now true:
 permissions.can("user", 42, "posts.create", None).await?;
@@ -347,7 +363,7 @@ permissions.can("user", 42, "posts", None).await?;
 
 `*.create` matches any `*.create`. `posts.create,edit` matches `posts.create` and `posts.edit`. A granted permission implies everything below it, so granting `posts` also implies `posts.create`.
 
-Wildcards apply in `can`, `has_permission`, `has_any_permission`, `has_all_permissions`, `has_direct_permission`, and the middleware. Roles never use wildcards.
+Wildcards apply in `permissions.can`, `permissions.has`, `permissions.has_any`, `permissions.has_all`, `permissions.has_direct`, and the middleware. Roles never use wildcards.
 
 Wildcards are off by default, so checks are exact name matches unless you opt in. A granted permission with an empty part (for example `posts..create`) is malformed, and the check errors instead of matching silently.
 
@@ -384,30 +400,30 @@ web.middleware(SetTeam::fixed(1))
     .get("/admin", index);
 ```
 
-In service code, the same context is available through `Permissions::set_team_id`, `clear_team_id`, and `current_team_id`, or the free functions `set_permissions_team_id`, `clear_permissions_team_id`, and `get_permissions_team_id`. `Permissions::with_teams(true)` enables teams on a service built in code instead of from config.
+In service code, the same context is available through `set_team_id`, `clear_team_id`, and `current_team_id` on either class, or the free functions `set_permissions_team_id`, `clear_permissions_team_id`, and `get_permissions_team_id`. `with_teams(true)` on either class enables teams on a service built in code instead of from config.
 
 The team id comes from the session or the header as an integer. An unparsable header value is logged and ignored, and the request keeps whatever team was already set, usually none. A missing session value is left unset. `SetTeam` never fails a request on its own. Attach it before `RequireRole`, `RequirePermission`, or `RequireRoleOrPermission`, or the check runs before the team is set.
 
 ### Team roles and assignments
 
-A role created while a team is active belongs to that team. `create_role` uses the active team, and `create_role_in_team` takes an explicit `Option<i64>`:
+A role created while a team is active belongs to that team. `roles.create` uses the active team, and `roles.create_in_team` takes an explicit `Option<i64>`:
 
 ```rust
-permissions.set_team_id(1);
-permissions.create_role("editor", None).await?; // team 1 role
+roles.set_team_id(1);
+roles.create("editor", None).await?; // team 1 role
 
-permissions.create_role_in_team("viewer", None, Some(2)).await?; // team 2 role
-permissions.create_role_in_team("admin", None, None).await?; // global role
+roles.create_in_team("viewer", None, Some(2)).await?; // team 2 role
+roles.create_in_team("admin", None, None).await?; // global role
 ```
 
-The same name can exist as a different role on each team, and the unique index is `(team_id, name, guard_name)`. A role created with no team set is global: it can be assigned in any team. `find_role` prefers the team role over the global role with the same name, and falls back to the global role when the team has none.
+The same name can exist as a different role on each team, and the unique index is `(team_id, name, guard_name)`. A role created with no team set is global: it can be assigned in any team. `roles.find` prefers the team role over the global role with the same name, and falls back to the global role when the team has none.
 
 An assignment is always scoped to the team it was made in, and the pivot team is an exact match. A role assigned in team 1 is visible only in team 1. A role assigned with no team set is visible only when no team is set. It does not apply across teams.
 
 > [!WARNING]
 > This is the fail-closed reading of upstream Spatie, whose pivot filter is an exact match. A forgotten team set can never silently grant access in every team. To give a user a role in a team, assign it in that team.
 
-`sync_roles` and `sync_permissions` only touch the active team's rows. `delete_role` removes only the role `find_role` resolves: the team role when one exists, else the global role. `permission:show` prints the team of each role when teams are enabled.
+`roles.sync` and `permissions.sync` only touch the active team's rows. `roles.delete` removes only the role `roles.find` resolves: the team role when one exists, else the global role. `permission:show` prints the team of each role when teams are enabled.
 
 With teams on, the cache key gains a team segment, so a cached list for one team is never served to another.
 
@@ -421,10 +437,10 @@ The store must be shared and durable for this to work. Set `CACHE_STORE=database
 
 A cache failure never fails a check. The database is queried instead, and the entry is simply not stored.
 
-You clear the cached permissions with `forget_cached_permissions`, or with the `permission:cache-reset` command, after out-of-band database changes. It bumps the shared generation, so every stored entry becomes a miss on its next read, on every instance sharing the store. It never flushes the whole cache store, so other data in the store is untouched.
+You clear the cached permissions with `permissions.forget_cached()`, or with the `permission:cache-reset` command, after out-of-band database changes. It bumps the shared generation, so every stored entry becomes a miss on its next read, on every instance sharing the store. It never flushes the whole cache store, so other data in the store is untouched.
 
 ```rust
-permissions.forget_cached_permissions().await;
+permissions.forget_cached().await;
 ```
 
 ## Logging
@@ -449,6 +465,30 @@ The commands live in `src/commands.rs`.
 | `permission:show` | List all roles and permissions, with their guards (and their team, when teams are enabled). |
 | `permission:cache-reset` | Clear the cached permissions on every instance sharing the store (it bumps the shared generation). |
 
+## Migrating from 0.4
+
+Before 0.5.0 every method sat on `Permissions`, roles included. In 0.5.0 role work moves to its own class, `Roles`, and both classes use short method names. Nothing else changes: the schema, the config, the guards, the teams, the cache, and every behaviour stay the same.
+
+Every old method still works. The pre-0.5.0 names remain on `Permissions` as deprecated shims delegating to the same engine, so existing code compiles with a warning that names the new home. Migrate at your own pace:
+
+| Before 0.5.0 (`permissions.…`) | 0.5.0 |
+|---|---|
+| `create_role` / `create_role_in_team` | `roles.create` / `roles.create_in_team` |
+| `delete_role` / `find_role` / `roles()` | `roles.delete` / `roles.find` / `roles.all()` |
+| `assign_permission_to_role` | `roles.assign_permission` |
+| `revoke_permission_from_role` | `roles.revoke_permission` |
+| `give_role` / `revoke_role` / `sync_roles` | `roles.give` / `roles.revoke` / `roles.sync` |
+| `roles_of` | `roles.of_model` |
+| `has_role` / `has_any_role` / `has_all_roles` | `roles.has` / `roles.has_any` / `roles.has_all` |
+| `create_permission` / `delete_permission` / `find_permission` / `permissions()` | `permissions.create` / `permissions.delete` / `permissions.find` / `permissions.all()` |
+| `give_permission` / `revoke_permission` / `sync_permissions` | `permissions.give` / `permissions.revoke` / `permissions.sync` |
+| `permissions_of` | `permissions.of_model` |
+| `has_permission` | `permissions.has` (or `permissions.can`, unchanged) |
+| `has_any_permission` / `has_all_permissions` / `has_direct_permission` | `permissions.has_any` / `permissions.has_all` / `permissions.has_direct` |
+| `forget_cached_permissions` | `permissions.forget_cached` |
+
+Resolve the new class next to the old one: `let roles = resolve::<Roles>().await?;`. The provider registers both as singletons. Code that builds the service by hand builds each class the same way, for example `Roles::new("web").with_teams(true)`.
+
 ## Configuration
 
 The config struct lives in `src/config.rs`. Every setting is an env var.
@@ -461,24 +501,25 @@ The config struct lives in `src/config.rs`. Every setting is an env var.
 | `PERMISSION_ENABLE_TEAMS` | `false` | Scope roles and permissions per team. |
 | `PERMISSION_CACHE_TTL_SECONDS` | `3600` | How long a cached permission list lives in the shared cache store, in seconds. |
 
-You can also build the service in code instead of from config:
+You can also build each class in code instead of from config. Both take the same builders, because both wrap the same config:
 
 ```rust
-use rupirate::permission::Permissions;
+use rupirate::permission::{Permissions, Roles};
 
+let roles = Roles::new("web").with_teams(true);
 let permissions = Permissions::new("web")
     .with_wildcard(true)
     .with_teams(true);
 ```
 
-`with_cache_ttl` sets the cache lifetime. `with_options` takes the default guard and the create-on-assign flag together.
+`with_cache_ttl` sets the cache lifetime. `with_options` takes the default guard and the create-on-assign flag together. `from_config` builds either class from a `PermissionConfig`, which is how the provider registers them.
 
 ## Limitations
 
-- The migrations are verified on SQLite only. Postgres and MySQL run the same schema-builder calls, but the table rebuilds (used to drop the pivot primary keys and to make `model_id` nullable) have not been run live against either. Existing rows are preserved by the rebuild: a manual check on a populated SQLite database confirmed every row survives both new migrations with the new columns `NULL`.
-- The shared cache is verified on the `database` store only. The `redis` store is untested, though the code path is the same for every driver.
+- The migrations and the full test suite are verified on SQLite and on live Postgres 16.16 (2026-12-17). Setting `PERMISSION_TEST_DATABASE_URL` to a throwaway Postgres database runs every database test against Postgres instead of in-memory SQLite; `tests/live_postgres.rs` additionally proves a fresh install and an upgrade from the pre-uuid schema, where existing rows survive both later migrations with `model_uuid` and `team_id` `NULL` and string model ids work afterwards. MySQL runs the same schema-builder calls but has not been run live.
+- The shared cache is verified on the `database` store in the test suite and on a live Redis 7.0 server (2026-12-15: direct and role-level revokes on one instance visible to a second instance through Redis).
 - The two model pivots no longer have a composite primary key. The key had to go: it cannot hold the nullable `model_uuid` column, and it blocked the same role in two teams. The service prevents duplicate rows with an existence check before insert, so a duplicate only appears when two requests assign the same role at the same instant. A duplicate row is harmless: checks are set-based, reads dedupe by id, and sync and revoke delete every matching row.
-- No live multi-instance run has been done. The cross-instance proof is two `Permissions` instances sharing one store in a test, which is the same store mechanism real instances share.
+- No live multi-instance run has been done. The cross-instance proof is two instances sharing one store in a test, including writes through `Roles` read back through `Permissions`, which is the same store mechanism real instances share.
 - The crate has never run in a real app. It is tested, not battle-tested.
 
 ## License

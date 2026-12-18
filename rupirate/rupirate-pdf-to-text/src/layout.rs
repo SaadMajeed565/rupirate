@@ -123,7 +123,13 @@ fn collect_fragments(doc: &Document, page: u32) -> Result<Vec<Fragment>, PdfToTe
                 tlm = identity;
             }
             "ET" => {}
-            "q" => ctm_stack.push(ctm),
+            "q" => {
+                // A hostile content stream can push q forever; the
+                // PDF spec only requires 28 levels of nesting.
+                if ctm_stack.len() < 256 {
+                    ctm_stack.push(ctm);
+                }
+            }
             "Q" => {
                 if let Some(saved) = ctm_stack.pop() {
                     ctm = saved;
@@ -141,7 +147,13 @@ fn collect_fragments(doc: &Document, page: u32) -> Result<Vec<Fragment>, PdfToTe
                     encoding = None;
                 }
                 if let Some(size) = operation.operands.get(1).and_then(as_f32) {
-                    font_size = size;
+                    // A hostile font size (negative, NaN, enormous)
+                    // would poison every position computed from it.
+                    font_size = if size.is_finite() {
+                        size.abs().min(10_000.0)
+                    } else {
+                        0.0
+                    };
                 }
             }
             "Td" | "TD" => {
@@ -451,9 +463,15 @@ fn as_f32(obj: &Object) -> Option<f32> {
     }
 }
 
-/// The first six operands as f32, or fewer when an operand is not numeric.
+/// The operands as f32, or empty when any operand is not numeric:
+/// filtering non-numeric operands out would shift the remaining
+/// values into the wrong matrix slots.
 fn operands_f32(operands: &[Object]) -> Vec<f32> {
-    operands.iter().filter_map(as_f32).collect()
+    let values: Option<Vec<f32>> = operands.iter().map(as_f32).collect();
+    match values {
+        Some(values) if values.iter().all(|v| v.is_finite()) => values,
+        _ => Vec::new(),
+    }
 }
 
 #[cfg(test)]

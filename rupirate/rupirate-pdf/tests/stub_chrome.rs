@@ -1,3 +1,5 @@
+#![cfg(feature = "chrome")]
+
 //! End-to-end tests against a fake Chrome (tests/stub-chrome.sh) that
 //! honors the CLI contract: `--print-to-pdf=OUT` writes a minimal valid
 //! PDF, `--version` prints a version string, and every invocation records
@@ -209,19 +211,31 @@ async fn timeout_kills_a_hung_chrome() {
 
 #[tokio::test]
 async fn invalid_options_fail_before_spawning() {
-    // Even with a missing browser, a bad scale fails with InvalidScale:
-    // validation runs before any process starts.
+    // Even with a missing browser, bad margins fail with
+    // InvalidMargins: validation runs before any process starts.
     let pdf = Pdf::from_html("x")
-        .scale(f32::NAN)
+        .margins(Margins::all(-1.0))
         .chrome_path("/nonexistent/chromium-xyz");
-    assert!(matches!(pdf.bytes().await, Err(PdfError::InvalidScale(_))));
+    assert!(matches!(
+        pdf.bytes().await,
+        Err(PdfError::InvalidMargins(_))
+    ));
+    // A printpdf-only option on the Chrome engine is an error, not
+    // a silent no-op, and also fails before spawning.
+    let pdf = Pdf::from_html("x")
+        .page_numbers(true)
+        .chrome_path("/nonexistent/chromium-xyz");
+    assert!(matches!(
+        pdf.bytes().await,
+        Err(PdfError::UnsupportedForEngine { .. })
+    ));
 }
 
 #[tokio::test]
 async fn metadata_is_patched_into_the_rendered_pdf() {
     let bytes = Pdf::from_html("<h1>Hi</h1>")
         .chrome_path(stub())
-        .meta(PdfMetadata {
+        .metadata(PdfMetadata {
             title: Some("Invoice #42".to_string()),
             author: Some("Acme Corp".to_string()),
             ..Default::default()
@@ -303,6 +317,7 @@ async fn leading_dash_url_is_rejected_as_unsafe() {
     assert!(matches!(pdf.bytes().await, Err(PdfError::UnsafeTarget(_))));
 }
 
+#[cfg(feature = "laravel")]
 #[tokio::test]
 async fn view_outside_the_application_fails_cleanly() {
     // No #[laravel::test] here, so no application context exists. The
@@ -312,6 +327,7 @@ async fn view_outside_the_application_fails_cleanly() {
     assert!(matches!(pdf.bytes().await, Err(PdfError::ViewRender(_))));
 }
 
+#[cfg(feature = "laravel")]
 #[tokio::test]
 async fn header_view_outside_the_application_fails_cleanly() {
     let pdf = Pdf::from_html("<h1>Hi</h1>")
@@ -362,4 +378,36 @@ async fn concurrent_renders_do_not_share_temp_files() {
     let second = second.unwrap();
     assert!(first.starts_with(b"%PDF-"));
     assert!(second.starts_with(b"%PDF-"));
+}
+
+#[tokio::test]
+async fn html_title_becomes_document_title_on_chrome() {
+    let bytes = Pdf::from_html(
+        "<html><head><title>Invoice 42</title></head><body><h1>Hi</h1></body></html>",
+    )
+    .chrome_path(stub())
+    .bytes()
+    .await
+    .unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(
+        text.contains("/Title (Invoice 42)"),
+        "title fallback: {text}"
+    );
+}
+
+#[tokio::test]
+async fn file_source_renders_through_the_stub() {
+    let path = temp_path("source.html");
+    std::fs::write(&path, "<h1>From file</h1>").unwrap();
+    let bytes = Pdf::from_file(&path)
+        .chrome_path(stub())
+        .bytes()
+        .await
+        .unwrap();
+    assert!(bytes.starts_with(b"%PDF-"));
+    let _ = std::fs::remove_file(&path);
+    // A missing file is a clean io error.
+    let pdf = Pdf::from_file("/nonexistent/rupirate-pdf-missing.html").chrome_path(stub());
+    assert!(matches!(pdf.bytes().await, Err(PdfError::Io(_))));
 }

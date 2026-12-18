@@ -17,14 +17,14 @@ use serde_json::json;
 fn test_key_and_jwks() -> (String, String) {
     use rsa::pkcs8::EncodePrivateKey;
     use rsa::traits::PublicKeyParts as _;
-    let private = rsa::RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048).unwrap();
+    let private = rsa::PrivateKey::new(&mut getrandom::SysRng, 2048).unwrap();
     let private_pem = private
         .to_pkcs8_pem(rsa::pkcs8::LineEnding::LF)
         .unwrap()
         .to_string();
-    let public = rsa::RsaPublicKey::from(&private);
-    let n = URL_SAFE_NO_PAD.encode(public.n().to_bytes_be());
-    let e = URL_SAFE_NO_PAD.encode(public.e().to_bytes_be());
+    let public = rsa::PublicKey::from(&private);
+    let n = URL_SAFE_NO_PAD.encode(public.n_bytes());
+    let e = URL_SAFE_NO_PAD.encode(public.e_bytes());
     let kid = {
         use sha2::Digest as _;
         let canonical = format!("{{\"e\":\"{e}\",\"kty\":\"RSA\",\"n\":\"{n}\"}}");

@@ -3,16 +3,17 @@ name = "rupirate-pdf"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.2.1"
+version = "0.4.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
-description = "PDF from HTML, a view, or a URL via headless Chrome, Browsershot-style, for Laravel Rust (Spatie PDF style API)."
-keywords = ["laravel", "laravel-rust", "pdf", "browsershot", "chrome"]
+description = "PDF generation from HTML, a view, a file, or a URL: headless Chrome or in-process printpdf engine features, Laravel Rust integration opt-in."
+keywords = ["laravel", "laravel-rust", "pdf", "chrome", "printpdf"]
 # What ships in the published crate. `tests/` is not shipped: consumers
 # do not run this crate's tests.
 include = [
     "src/**/*",
+    "resources/**/*",
     "README.md",
     "DOCUMENTATION.md",
     "CHANGELOG.md",
@@ -23,17 +24,39 @@ include = [
 name = "rupirate_pdf"
 path = "src/lib.rs"
 
+[features]
+# A plain install is the framework-free core only: the `Pdf` builder,
+# `PdfRenderer`, paper/margins/metadata types, and a plain `PdfConfig`
+# struct. No engine and no Laravel Rust are compiled in, so a plain
+# install renders nothing until an engine feature is enabled
+# (`bytes()` returns `PdfError::NoEngine`).
+default = []
+# Headless Chrome engine, via `rupirate-browsershot`: browser-exact
+# rendering, URL sources, header/footer HTML. Needs a Chrome/Chromium
+# binary where the app runs.
+chrome = ["dep:rupirate-browsershot", "dep:tokio"]
+# In-process printpdf engine (the former `rupirate-dompdf`): no
+# browser, runs anywhere, approximate CSS, real page numbers,
+# registered images/fonts, PDF/A-3 marking.
+printpdf = ["dep:printpdf"]
+# Laravel Rust integration: `PdfServiceProvider`, the
+# environment-backed `PdfConfig` section, view sources, header/footer
+# views, storage disks, download/inline responses, and the `pdf:make`
+# console command. Never a default: framework integration is opt-in.
+laravel = ["dep:laravel-rust", "dep:serde", "dep:serde_json"]
+
 [dependencies]
-laravel-rust = { version = "0.3", default-features = false }
-rupirate-browsershot = { version = "0.1", path = "../rupirate-browsershot" }
-base64 = "0.22"
-serde = "1"
-serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["rt", "fs"] }
+laravel-rust = { version = "0.4", default-features = false, features = ["minijinja"], optional = true }
+rupirate-browsershot = { version = "0.1", path = "../rupirate-browsershot", optional = true }
+printpdf = { version = "0.13", features = ["png", "jpeg", "gif", "webp", "bmp"], optional = true }
+serde = { version = "1", optional = true }
+serde_json = { version = "1", optional = true }
+tokio = { version = "1", features = ["rt", "fs"], optional = true }
 
 [dev-dependencies]
 base64 = "0.22"
-laravel-rust = { version = "0.3", default-features = false, features = ["minijinja"] }
+laravel-rust = { version = "0.4", default-features = false, features = ["minijinja"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt"] }

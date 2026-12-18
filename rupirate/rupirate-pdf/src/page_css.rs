@@ -2,8 +2,8 @@
 //!
 //! The plain Chrome CLI cannot express paper size, margins, landscape, or
 //! header/footer HTML, so for sources the crate owns (raw HTML and rendered
-//! views) those options are applied with CSS instead, before the HTML is
-//! handed to Browsershot:
+//! views, files) those options are applied with CSS instead, before the
+//! HTML is handed to Browsershot:
 //!
 //! - an `@page` rule carries the paper size, orientation, and margins;
 //! - header and footer HTML are wrapped in fixed-position divs, which
@@ -11,13 +11,13 @@
 //!
 //! The injected `<style>` goes first in `<head>`, so author CSS in the
 //! source wins over the builder options. URL sources cannot be rewritten
-//! this way; their options stay unsupported (see
-//! [`crate::pdf::Pdf::unsupported_options`]).
+//! this way; page options set explicitly on a URL render are
+//! `PdfError::UnsupportedForEngine` instead of silent no-ops.
 
 use crate::pdf::Margins;
 
 /// Everything the print CSS needs, borrowed from the builder.
-pub struct PrintInjection<'a> {
+pub(crate) struct PrintInjection<'a> {
     /// Named paper size, e.g. `A4`. Ignored when `custom_paper` is set.
     pub paper_size: &'a str,
     /// Custom paper size in millimetres (width, height), if set.
@@ -33,7 +33,7 @@ pub struct PrintInjection<'a> {
 }
 
 /// The `@page` rule for these options, without the `<style>` wrapper.
-pub fn page_rule(injection: &PrintInjection<'_>) -> String {
+pub(crate) fn page_rule(injection: &PrintInjection<'_>) -> String {
     let mut rule = String::from("@page { size: ");
     match injection.custom_paper {
         Some((width, height)) => {
@@ -45,11 +45,39 @@ pub fn page_rule(injection: &PrintInjection<'_>) -> String {
             rule.push_str(&format!("{width}mm {height}mm;"));
         }
         None => {
-            rule.push_str(injection.paper_size);
-            if injection.landscape {
-                rule.push_str(" landscape");
+            // The paper size lands inside a <style> element: only a
+            // known size may pass, so a hostile size cannot break
+            // out of the style block. Sizes CSS names directly
+            // (A3/A4/A5/B4/B5/Letter/Legal/Ledger) keep their name;
+            // the rest are emitted as millimetre dimensions, which
+            // Chrome honours for every size.
+            let paper = crate::paper::PaperSize::from_name(injection.paper_size.trim())
+                .unwrap_or(crate::paper::PaperSize::A4);
+            match paper {
+                crate::paper::PaperSize::A3
+                | crate::paper::PaperSize::A4
+                | crate::paper::PaperSize::A5
+                | crate::paper::PaperSize::B4
+                | crate::paper::PaperSize::B5
+                | crate::paper::PaperSize::Letter
+                | crate::paper::PaperSize::Legal
+                | crate::paper::PaperSize::Ledger => {
+                    rule.push_str(paper.name());
+                    if injection.landscape {
+                        rule.push_str(" landscape");
+                    }
+                    rule.push(';');
+                }
+                _ => {
+                    let (width, height) = paper.dimensions_mm();
+                    let (width, height) = if injection.landscape {
+                        (height, width)
+                    } else {
+                        (width, height)
+                    };
+                    rule.push_str(&format!("{width}mm {height}mm;"));
+                }
             }
-            rule.push(';');
         }
     }
     if let Some(margins) = injection.margins {
@@ -69,7 +97,7 @@ pub fn page_rule(injection: &PrintInjection<'_>) -> String {
 /// neither). Header and footer divs go right after `<body>` (or after
 /// `<html>`, or prepended). Matching is case-insensitive, because HTML
 /// tags are.
-pub fn inject(html: &str, injection: &PrintInjection<'_>) -> String {
+pub(crate) fn inject(html: &str, injection: &PrintInjection<'_>) -> String {
     let style = format!("<style data-rupirate-pdf>{}</style>", page_rule(injection));
     let mut out = insert_after_tag(html, "head", &style).unwrap_or_else(|| {
         insert_after_tag(html, "html", &format!("<head>{style}</head>"))
@@ -97,26 +125,42 @@ pub fn inject(html: &str, injection: &PrintInjection<'_>) -> String {
 ///
 /// Returns `None` when no such tag exists.
 fn insert_after_tag(html: &str, tag: &str, insert: &str) -> Option<String> {
+    // Iterative, not recursive: hostile HTML full of `<headx`
+    // near-misses must not overflow the stack.
     let lower = html.to_ascii_lowercase();
     let needle = format!("<{tag}");
-    let start = lower.find(&needle)?;
-    let after_name = start + needle.len();
-    let rest = &lower[after_name..];
-    // The tag ends at the first `>` after its name. Reject a match where
-    // the next character is not whitespace, `/`, or `>`, so `<header>`
-    // never matches a search for `head`.
-    let next = rest.chars().next()?;
-    if !matches!(next, ' ' | '\t' | '\n' | '\r' | '/' | '>') {
-        // Look for a later occurrence of the same tag.
-        return insert_after_tag(&html[start + 1..], tag, insert)
-            .map(|s| format!("{}{}", &html[..start + 1], s));
+    let bytes = html.as_bytes();
+    let mut from = 0usize;
+    loop {
+        let start = lower[from..].find(&needle)? + from;
+        let after_name = start + needle.len();
+        let next = bytes.get(after_name).copied()?;
+        if !matches!(next, b' ' | b'\t' | b'\n' | b'\r' | b'/' | b'>') {
+            from = start + 1;
+            continue;
+        }
+        // The tag ends at the first unquoted `>`: a `>` inside an
+        // attribute value does not end it.
+        let mut quote = 0u8;
+        let mut k = after_name;
+        let tag_end = loop {
+            if k >= bytes.len() {
+                return None;
+            }
+            match (quote, bytes[k]) {
+                (0, b'"' | b'\'') => quote = bytes[k],
+                (q, c) if c == q => quote = 0,
+                (0, b'>') => break k + 1,
+                _ => {}
+            }
+            k += 1;
+        };
+        let mut out = String::with_capacity(html.len() + insert.len());
+        out.push_str(&html[..tag_end]);
+        out.push_str(insert);
+        out.push_str(&html[tag_end..]);
+        return Some(out);
     }
-    let tag_end = after_name + rest.find('>')? + 1;
-    let mut out = String::with_capacity(html.len() + insert.len());
-    out.push_str(&html[..tag_end]);
-    out.push_str(insert);
-    out.push_str(&html[tag_end..]);
-    Some(out)
 }
 
 #[cfg(test)]
@@ -157,6 +201,19 @@ mod tests {
         assert_eq!(page_rule(&inj), "@page { size: 57mm 500mm; }");
         inj.landscape = true;
         assert_eq!(page_rule(&inj), "@page { size: 500mm 57mm; }");
+    }
+
+    #[test]
+    fn page_rule_non_css_sizes_use_millimetres() {
+        let mut inj = injection();
+        inj.paper_size = "Executive";
+        assert_eq!(page_rule(&inj), "@page { size: 184.15mm 266.7mm; }");
+        inj.paper_size = "Tabloid";
+        inj.landscape = true;
+        assert_eq!(page_rule(&inj), "@page { size: 431.8mm 279.4mm; }");
+        inj.paper_size = "B5";
+        inj.landscape = false;
+        assert_eq!(page_rule(&inj), "@page { size: B5; }");
     }
 
     #[test]

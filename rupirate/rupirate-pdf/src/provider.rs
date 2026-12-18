@@ -5,7 +5,7 @@ use laravel::foundation::ServiceProvider;
 use crate::config::PdfConfig;
 use crate::pdf::PdfRenderer;
 
-/// Entry point for the pdf package.
+/// Entry point for the pdf package (`laravel` feature).
 ///
 /// Install it in an application with:
 ///
@@ -14,6 +14,11 @@ use crate::pdf::PdfRenderer;
 ///     providers.add(rupirate_pdf::PdfServiceProvider);
 /// })
 /// ```
+///
+/// The provider registers the [`PdfRenderer`] singleton and
+/// discovers the `pdf:make` command. View sources need the
+/// `minijinja` feature, which this crate's `laravel` feature
+/// enables on `laravel-rust`.
 pub struct PdfServiceProvider;
 
 impl ServiceProvider for PdfServiceProvider {

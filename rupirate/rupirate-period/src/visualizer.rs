@@ -13,11 +13,21 @@ use crate::Period;
 /// B [==]
 /// ```
 ///
-/// `width` is the bar width in characters (at least 1). Periods that are
-/// invalid or cover no instant render as `LABEL []` and do not affect
-/// the scale. An empty input renders an empty string.
+/// `width` is the bar width in characters, clamped to
+/// `1..=10_000` so a hostile width cannot force a huge allocation.
+/// Labels have control characters (including newlines and terminal
+/// escapes) replaced with spaces, so a label cannot break the
+/// one-line-per-period shape or inject terminal sequences. Periods
+/// that are invalid or cover no instant render as `LABEL []` and do
+/// not affect the scale. An empty input renders an empty string.
 pub fn visualize(periods: &[(&str, &Period)], width: usize) -> String {
-    let width = width.max(1);
+    let width = width.clamp(1, 10_000);
+    let sanitize = |label: &str| -> String {
+        label
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect()
+    };
     let mut lines: Vec<String> = Vec::with_capacity(periods.len());
     let displayable: Vec<(usize, i64, i64)> = periods
         .iter()
@@ -34,7 +44,7 @@ pub fn visualize(periods: &[(&str, &Period)], width: usize) -> String {
     if displayable.is_empty() {
         return periods
             .iter()
-            .map(|(label, _)| format!("{label} []"))
+            .map(|(label, _)| format!("{} []", sanitize(label)))
             .collect::<Vec<_>>()
             .join("\n");
     }
@@ -43,7 +53,7 @@ pub fn visualize(periods: &[(&str, &Period)], width: usize) -> String {
     let span = (overall_end - overall_start).max(1) as f64;
     for (label, p) in periods {
         if !p.is_valid() || p.is_effectively_empty() {
-            lines.push(format!("{label} []"));
+            lines.push(format!("{} []", sanitize(label)));
             continue;
         }
         let start = ((p.effective_start().timestamp() - overall_start) as f64 / span * width as f64)
@@ -58,7 +68,7 @@ pub fn visualize(periods: &[(&str, &Period)], width: usize) -> String {
             "=".repeat(end - start),
             " ".repeat(width - end)
         );
-        lines.push(format!("{label} [{bar}]"));
+        lines.push(format!("{} [{bar}]", sanitize(label)));
     }
     lines.join("\n")
 }

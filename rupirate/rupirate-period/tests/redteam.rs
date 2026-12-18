@@ -298,3 +298,103 @@ fn boundaries_exclude_all_behaves_as_empty_everywhere() {
     let rest = jan().subtract(&[p]);
     assert_eq!(rest.len(), 2);
 }
+
+// ------------------------------------------------- 0.2.0 hardening pass
+
+#[test]
+fn overflow_is_its_own_error() {
+    use rupirate_period::PeriodError;
+    let jan = Period::new(dt(2026, 1, 1), dt(2026, 2, 1)).unwrap();
+    assert!(matches!(
+        Period::starting_at(dt(2026, 1, 1), chrono::Duration::MAX),
+        Err(PeriodError::Overflow { .. })
+    ));
+    assert!(matches!(
+        Period::ending_at(dt(2026, 1, 1), chrono::Duration::MAX),
+        Err(PeriodError::Overflow { .. })
+    ));
+    assert!(matches!(
+        jan.shift(chrono::Duration::MAX),
+        Err(PeriodError::Overflow { .. })
+    ));
+    // A negative duration is still the end-before-start error.
+    assert!(matches!(
+        Period::starting_at(dt(2026, 1, 1), chrono::Duration::days(-1)),
+        Err(PeriodError::EndBeforeStart { .. })
+    ));
+    // Shifting keeps style and length.
+    let moved = jan.shift(chrono::Duration::days(31)).unwrap();
+    assert_eq!(moved.start(), dt(2026, 2, 1));
+    assert_eq!(moved.length(), jan.length());
+}
+
+#[test]
+fn add_units_never_panics_on_hostile_counts() {
+    use rupirate_period::Precision;
+    let t = dt(2026, 1, 1);
+    for precision in [
+        Precision::Year,
+        Precision::Month,
+        Precision::Day,
+        Precision::Hour,
+        Precision::Minute,
+        Precision::Second,
+    ] {
+        assert_eq!(precision.add_units(t, -1), None);
+        assert_eq!(precision.add_units(t, i64::MIN), None);
+        assert_eq!(precision.add_units(t, i64::MAX), None);
+        assert_eq!(precision.add_units(t, 0), Some(t));
+    }
+    assert_eq!(Precision::Day.add_units(t, 31), Some(dt(2026, 2, 1)));
+    assert_eq!("day".parse::<Precision>().unwrap(), Precision::Day);
+    assert_eq!(Precision::Month.to_string(), "month");
+    assert!("fortnight".parse::<Precision>().is_err());
+}
+
+#[test]
+fn boundaries_names_round_trip() {
+    use rupirate_period::Boundaries;
+    for style in [
+        Boundaries::ExcludeNone,
+        Boundaries::ExcludeStart,
+        Boundaries::ExcludeEnd,
+        Boundaries::ExcludeAll,
+    ] {
+        assert_eq!(style.as_str().parse::<Boundaries>().unwrap(), style);
+        assert_eq!(style.to_string(), style.as_str());
+    }
+    assert!("exclude_middle".parse::<Boundaries>().is_err());
+}
+
+#[test]
+fn visualizer_clamps_width_and_sanitizes_labels() {
+    let jan = Period::new(dt(2026, 1, 1), dt(2026, 2, 1)).unwrap();
+    // A hostile width cannot force a huge allocation.
+    let out = rupirate_period::visualize(&[("A", &jan)], usize::MAX);
+    assert_eq!(out.lines().count(), 1);
+    assert!(out.len() < 10_100);
+    // Newlines and terminal escapes in labels cannot break the shape.
+    let out = rupirate_period::visualize(&[("A\nB\u{1b}[31m", &jan)], 10);
+    assert_eq!(out.lines().count(), 1);
+    assert!(!out.contains('\u{1b}'));
+}
+
+#[test]
+fn collection_covered_duration_unions_overlaps() {
+    use rupirate_period::PeriodCollection;
+    let c = PeriodCollection::from_periods(vec![
+        Period::new(dt(2026, 1, 1), dt(2026, 1, 20)).unwrap(),
+        Period::new(dt(2026, 1, 10), dt(2026, 2, 1)).unwrap(),
+        Period::new(dt(2026, 3, 1), dt(2026, 3, 11)).unwrap(),
+        Period::new_unchecked(dt(2026, 5, 1), dt(2026, 1, 1)),
+    ]);
+    // Jan 1..Feb 1 (31 days) plus Mar 1..Mar 11 (10 days), no double count.
+    assert_eq!(c.covered_duration(), chrono::Duration::days(41));
+    assert_eq!(
+        PeriodCollection::new().covered_duration(),
+        chrono::Duration::zero()
+    );
+    assert_eq!(c.get(0).unwrap().start(), dt(2026, 1, 1));
+    assert!(c.get(99).is_none());
+    assert_eq!(c.into_periods().len(), 4);
+}
