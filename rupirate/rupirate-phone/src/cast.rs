@@ -1,8 +1,7 @@
-//! Storing a phone number: the model cast, adapted to Rust.
+//! Storing a phone number.
 //!
-//! Upstream casts a model attribute to a phone object. Laravel
-//! Rust models hold typed columns, so the cast here is the type
-//! itself: [`PhoneNumber`] serializes as its E.164 string and
+//! Laravel Rust models hold typed columns, so the cast here is
+//! the type itself: [`PhoneNumber`] serializes as its E.164 string and
 //! deserializes by parsing and validating, which makes it safe to
 //! use in a JSON column, a validated request, or any serde
 //! boundary. For a plain text column, store

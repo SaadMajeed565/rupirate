@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 — 2026-12-19
+
+Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.
+
 ## 0.2.0 — 2026-12-15
 
 - Phase A quality sweep. New concept types `Rule`/`RuleKind`, `AgentGroup`, `Decision` (via `check`), and shared `RobotsDirectives`; `crawl_delay_seconds`, `agents`/`groups`/`group_for`, `host` (Yandex `Host:`), builder `try_*` methods returning `BuildError`, `build_document`, strict `try_read_from_url`/`try_read_from_file`, `Robots::timeout`, `allow_local_files`, and agent-specific meta/header checks in `Robots`.

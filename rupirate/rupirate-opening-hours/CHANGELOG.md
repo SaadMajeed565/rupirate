@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 — 2026-12-19
+
+Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.
+
 ## [0.2.0] - 2026-12-15
 
 - The single-file crate is split by concept: `src/time.rs` (`Time`, `TimeRange`, `OpeningHoursForDay`, `SearchOptions`), `src/schedule.rs` (`OpeningHours`), `src/builder.rs`, `src/definition.rs` (JSON definitions), `src/structured_data.rs` (schema.org), and `src/error.rs`. Public paths are unchanged.

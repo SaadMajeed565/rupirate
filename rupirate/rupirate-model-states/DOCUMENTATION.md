@@ -1,4 +1,4 @@
-# rupirate-model-states Documentation
+# rupirate-model-states
 
 - [Introduction](#introduction)
 - [Installation](#installation)
@@ -21,22 +21,40 @@
 - [A Second Machine on One Model](#a-second-machine-on-one-model)
 - [Errors](#errors)
 - [Configuration](#configuration)
+- [API Reference](#api-reference)
+  - [HasStates](#hasstates)
+  - [StateField](#statefield)
+  - [Transitions](#transitions)
 - [Limitations](#limitations)
 - [License](#license)
 
 ## Introduction
 
-Model states gives a model a typed state machine on one string column. You declare the states as a Rust enum, the allowed moves between them, and the state new rows start in. Everything else is refused: an undeclared transition, an unknown state name, a create that tries to start mid-machine.
+`rupirate-model-states` gives a model a typed state machine on one string column. You declare the states as a Rust enum, the allowed moves between them, and the state new rows start in. Everything else is refused: an undeclared transition, an unknown state name, a create that tries to start mid-machine.
 
 The pieces are separate types, one per concept. `State` is the enum of states and their stored names. `Transitions` is the allowed-move map. `StateField` binds a column, an initial state, a map, and any guards and hooks. `HasStates` is the trait your model implements to expose the machine. `States` is an injectable service holding application-wide defaults for fields built at runtime.
 
-The running example is an `Order` that moves `pending` to `paid` to `shipped` to `delivered`, and can be cancelled before it ships.
+The running example is an `Order` that moves `pending` to `paid` to `shipped` to `delivered`, and can be cancelled before it ships. Every section reuses that order.
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending
+    pending --> paid
+    paid --> shipped
+    shipped --> delivered
+    pending --> cancelled
+    paid --> cancelled
+```
+
+Examples use the facade paths (`rupirate::model_states::`). If you installed the crate directly, swap the prefix for `rupirate_model_states::` and every example works unchanged.
 
 ## Installation
 
+Recommended, through the rupirate facade (one dependency, enable only what you need):
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["model_states"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["model_states"] }
 ```
 
 ```bash
@@ -46,28 +64,26 @@ cargo add rupirate --features model_states
 
 Examples use the facade paths (`rupirate::model_states::`). If you installed the crate directly, use `rupirate_model_states::` instead.
 
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-model-states = "0.1.0"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-model-states = { path = "../rupirate-model-states" }
+rupirate-model-states = "0.1.1"
 ```
 
 Register the provider:
 
 ```rust
+use laravel::Application;
+use rupirate::model_states::ModelStatesServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::model_states::ModelStatesServiceProvider);
-})
+    providers.add(ModelStatesServiceProvider);
+});
 ```
 
-Add a string `state` column to the model's table. Give it the initial state as the database default as a second line of defence, and an index if you query by state:
+
+The provider registers the `States` service from the configuration, for code that builds fields at runtime. No package migration is needed, and there is no config file to publish. Add a string `state` column to the model's table. Give it the initial state as the database default as a second line of defence, and an index if you query by state:
 
 ```rust
 table.string("state").default("pending");
@@ -229,7 +245,7 @@ order.allowed_next_states()?;                 // [Paid, Cancelled]
 
 ### Querying by state
 
-`where_state`, `where_state_in`, and `where_state_not` return a query you can keep building on:
+`where_state` and `where_state_in` return a query you can keep building on. The excluding form, `where_state_not`, lives on the field itself: `Order::state_field().where_state_not(OrderState::Cancelled)`.
 
 ```rust
 let pending = Order::where_state(OrderState::Pending).get().await?;
@@ -293,8 +309,7 @@ An audit row written in an after hook therefore exists exactly when the transiti
 
 Hooks receive a copy of the model, before the change for a before hook and after it for an after hook. Mutating the copy changes nothing. Hooks validate and record; they do not edit the model.
 
-> [!WARNING]
-> Guards and before/after hooks can run more than once when the database retries a deadlocked transaction. Keep them idempotent. Writes to the same connection roll back with a failed attempt; external calls do not, which is what committed hooks are for.
+**Warning:** Guards and before/after hooks can run more than once when the database retries a deadlocked transaction. Keep them idempotent. Writes to the same connection roll back with a failed attempt; external calls do not, which is what committed hooks are for.
 
 ### Committed hooks
 
@@ -348,8 +363,7 @@ update!(order { state: "paid".to_string() }).await?;    // allowed, no hooks run
 
 Guards and hooks do not run for a direct assignment. Use `transition_to` when they should.
 
-> [!WARNING]
-> Writes through a query (`Order::query().filter(..).update(..)`, `insert`, `upsert`) run no hooks in Laravel Rust, so they bypass the machine entirely. Transition through `transition_to`, or treat query writes as an admin path and guard them yourself.
+**Warning:** Writes through a query (`Order::query().filter(..).update(..)`, `insert`, `upsert`) run no hooks in Laravel Rust, so they bypass the machine entirely. Transition through `transition_to`, or treat query writes as an admin path and guard them yourself.
 
 ## Racing Transitions
 
@@ -440,9 +454,65 @@ Nothing is written when a refusal is returned, apart from the committed-hook cas
 
 The provider registers a `States` service built from this configuration, for code that builds fields at runtime. A model's own `StateField` carries its own settings and does not read this configuration, so two models can differ while the service keeps one application-wide default.
 
+## API Reference
+
+### HasStates
+
+Your model implements `HasStates` once, for its main machine. The trait provides the rest:
+
+| Method | What it does |
+|---|---|
+| `state_field()` | The field definition you declare |
+| `states_creating(draft)` | Call from `Hooks::creating`; sets or validates the initial state |
+| `states_updating(changes)` | Call from `Hooks::updating`; checks direct assignments |
+| `transition_to(state)` | Move through the map, with guards, hooks, and compare-and-swap |
+| `force_transition_to(state)` | Skip the map for an admin correction; guards and hooks still run |
+| `current_state()` | The typed state, or `UnknownState` for an undeclared stored value |
+| `is_in_state(state)` | Whether the stored value names that state |
+| `can_transition_to(state)` | Whether the map allows the move; guards can still veto |
+| `allowed_next_states()` | The states reachable from the current one |
+| `where_state(state)` | Query scope for one state |
+| `where_state_in(&[states])` | Query scope for several states; an empty list matches nothing |
+
+### StateField
+
+A `StateField` binds one column to one machine. A second machine on the same model is a plain `StateField` value with the same operations, taking the model as an argument:
+
+| Method | What it does |
+|---|---|
+| `StateField::new(column, initial, transitions)` | Declare the machine |
+| `allow_any_initial_state()` | Let creates start mid-machine, for imports |
+| `guard(closure)` | Veto a transition with a reason |
+| `before_transition(hook)` | Run inside the transaction, before the write |
+| `after_transition(hook)` | Run inside the transaction, after the write |
+| `on_committed(hook)` | Run after the commit, for external side effects |
+| `parse_state(name)` | Parse a submitted name against the allowlist |
+| `creating(draft)` / `updating(changes)` | The hook helpers for a second machine |
+| `transition_to(model, state)` | Move the model through this field |
+| `force_transition_to(model, state)` | Skip the map on this field |
+| `repair_state(model, state)` | Put an unknown stored value back into the machine |
+| `where_state(state)` / `where_state_in(&[states])` / `where_state_not(state)` | Query scopes on this field |
+| `validate()` | Check the definition before any query runs |
+
+### Transitions
+
+| Method | What it does |
+|---|---|
+| `Transitions::new()` | An empty map; everything is refused |
+| `allow(from, to)` | Allow one move |
+| `allow_to(from, &[targets])` | Allow one state to several targets |
+| `allow_from(&[sources], to)` | Allow several states to one target |
+| `allow_any_to(to)` | Allow every other declared state to `to` |
+| `can(from, to)` | Whether a move is allowed |
+| `allowed_from(state)` / `allowed_to(state)` | Reachable states, or states that can arrive |
+| `is_final(state)` | Whether a state has no outgoing moves |
+| `pairs()` | Every declared move |
+
+The `States` service builds fields with application-wide defaults: `States::new(strict_initial)`, `States::from_config(config)`, `strict_initial()`, and `field(column, initial, transitions)`.
+
 ## Limitations
 
-- The state column is a string column holding the state's `name`. There is no per-state class with behaviour methods as in the PHP package; behaviour lives in guards, hooks, and your own matches on the enum.
+- The state column is a string column holding the state's `name`. There is no per-state class with behaviour methods; behaviour lives in guards, hooks, and your own matches on the enum.
 - Writes through a query run no hooks, so they bypass the machine. See Direct Assignments.
 - Guards see the loaded model, which another writer may have changed since. The compare-and-swap protects the state itself; a guard that depends on other columns should re-read them in a before hook, inside the transaction.
 - Transition history is not stored. Write an audit row from an after hook.

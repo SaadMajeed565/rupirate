@@ -1,13 +1,12 @@
 //! Parse and generate `robots.txt` files, and answer the question every
 //! crawler asks: *am I allowed to fetch this URL?*
 //!
-//! The crate mirrors Spatie's `robots-txt` family (the PHP package and its
-//! Rust port): [`RobotsTxt`] parses the file, [`RobotsMeta`] reads a page's
-//! robots meta tag, [`RobotsHeaders`] reads `X-Robots-Tag` response headers,
-//! and [`Robots`] checks all three together over HTTP. [`RobotsTxtBuilder`]
-//! generates a document. Two extras beyond upstream are kept: sitemap
-//! directives are collected ([`RobotsTxt::sitemaps`]) and documents can be
-//! built and rendered back to text ([`RobotsTxt::to_text`]).
+//! [`RobotsTxt`] parses the file, [`RobotsMeta`] reads a page's robots
+//! meta tag, [`RobotsHeaders`] reads `X-Robots-Tag` response headers, and
+//! [`Robots`] checks all three together over HTTP. [`RobotsTxtBuilder`]
+//! generates a document, sitemap directives are collected
+//! ([`RobotsTxt::sitemaps`]), and a parsed document renders back to text
+//! ([`RobotsTxt::to_text`]).
 //!
 //! ```rust
 //! use rupirate_robots_txt::RobotsTxt;

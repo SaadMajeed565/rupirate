@@ -3,11 +3,11 @@ name = "rupirate-phone"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
-description = "libphonenumber-grade phone number parsing, validation, and formatting (E.164, national, international) with a validation rule and model cast helpers, for Laravel Rust. A port of propaganistas/laravel-phone."
+description = "Phone number parsing, validation, and formatting for Laravel Rust: E.164, national, and international forms, country and line-type detection, a validation rule, and storage cast helpers."
 keywords = ["laravel", "laravel-rust", "phone", "libphonenumber", "validation"]
 
 # What ships in the published crate. `tests/` is not shipped: consumers
@@ -28,8 +28,7 @@ path = "src/lib.rs"
 # No features: validation rules and the SMS recipient type are always
 # available in the framework.
 laravel-rust = { version = "0.4", default-features = false }
-# The Rust port of Google's libphonenumber (whisperfish/rust-phonenumber),
-# the same metadata upstream's giggsey/libphonenumber-for-php wraps. It is
+# libphonenumber metadata and parsing (whisperfish/rust-phonenumber),
 # wrapped behind this crate's own types, so the backend can be swapped
 # without breaking the public API.
 phonenumber = "0.3"

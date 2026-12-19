@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 — 2026-12-19
+
+Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.
+
 ## 0.3.0 — 2026-12-15
 
 - Phase A quality sweep. `forget_url`, `CachedResponse::is_cacheable`/`header`/`is_expired`/`strip_hop_by_hop`, entry expiry stamps, `Age` on hits, `304` answers to matching `If-None-Match`, and config validation at boot.

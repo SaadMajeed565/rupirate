@@ -1,12 +1,15 @@
 # rupirate-money
 
-Currency-safe money for Laravel Rust: integer minor units, checked arithmetic, allocation, exact exchange rates, and formatting.
+[![crates.io](https://img.shields.io/crates/v/rupirate-money.svg)](https://crates.io/crates/rupirate-money)
+[![downloads](https://img.shields.io/crates/d/rupirate-money.svg)](https://crates.io/crates/rupirate-money)
+[![license](https://img.shields.io/crates/l/rupirate-money.svg)](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-money/LICENSE)
+[![docs.rs](https://docs.rs/rupirate-money/badge.svg)](https://docs.rs/rupirate-money)
 
-Laravel Rust ships an exact `Decimal` primitive and nothing above it: no currency type, no ISO subunit table, no formatting, no allocation. This package is that layer. It is inspired by `akaunting/laravel-money` and `brick/money` for Laravel PHP, rebuilt natively in Rust without float-based amounts. It is not affiliated with Akaunting, Brick, or Laravel.
+Currency-safe money for Laravel Rust: integer minor units, checked arithmetic, allocation, exact exchange rates, and formatting. Amounts are exact integers in one currency, never floats, so a price, its tax, and its split shares always add back up to the cent.
 
 ## Features
 
-- A `Money` type in integer minor units: `1999` USD is $19.99, `500` JPY is ¥500, `1234` KWD is 1.234 dinars, with the exponent read from a built-in ISO 4217 table.
+- A `Money` type in integer minor units: `1999` USD is $19.99, `500` JPY is ¥500, `1234` KWD is 1.234 dinars, with the exponent read from a built-in table of 64 ISO 4217 currencies.
 - Overflow-checked arithmetic that refuses currency mismatches, plus ratio math (tax, percentages) with an explicit `RoundingMode` at every call site. No float ever enters an amount path.
 - `split` and weighted `allocate` whose shares always sum back to the whole, remainder units assigned deterministically.
 - Exact rational `ExchangeRates` you supply: decimal-text rates, subunit-aware conversion, exact inverses, and a missing rate is an error, never a guessed 1.0.
@@ -15,9 +18,11 @@ Laravel Rust ships an exact `Decimal` primitive and nothing above it: no currenc
 
 ## Installation
 
+Recommended, through the rupirate facade (one dependency, enable only what you need):
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["money"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["money"] }
 ```
 
 ```bash
@@ -27,44 +32,44 @@ cargo add rupirate --features money
 
 Examples use the facade paths (`rupirate::money::`). If you installed the crate directly, use `rupirate_money::` instead.
 
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-money = "0.1.0"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-money = { path = "../rupirate-money" }
+rupirate-money = "0.1.1"
 ```
 
 Register the provider:
 
 ```rust
+use laravel::Application;
+use rupirate::money::MoneyServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::money::MoneyServiceProvider);
-})
+    providers.add(MoneyServiceProvider);
+});
 ```
+
+The provider registers the configuration so `MoneyRule::default_currency()` can read `MONEY_DEFAULT_CURRENCY`. Amounts, arithmetic, and formatting work without it. No migration is needed.
 
 ## Quick Start
 
-The examples below use the rupirate facade, the recommended way to use this package.
-
-Parse an amount, add tax, split the bill:
+Parse an amount, add 8.25% tax, split the bill three ways:
 
 ```rust
-use rupirate::money::{Currency, Money, MoneyFormatter, RoundingMode};
+use rupirate::money::{Currency, Money, MoneyError, MoneyFormatter, RoundingMode};
 
-let usd = Currency::from_code("USD")?;
-let price = Money::parse("19.99", usd.clone())?;
-let tax = price.multiply_ratio(825, 10_000, RoundingMode::HalfUp)?;
-let total = price.add(&tax)?;
-let shares = total.split(3)?;
+fn checkout() -> Result<Vec<Money>, MoneyError> {
+    let usd = Currency::from_code("USD")?;
+    let price = Money::parse("19.99", usd)?;
+    let tax = price.multiply_ratio(825, 10_000, RoundingMode::HalfUp)?;
+    let total = price.add(&tax)?;
+    let shares = total.split(3)?;
 
-assert_eq!(MoneyFormatter::new().format(&total), "$21.64");
-assert_eq!(shares.iter().map(Money::minor).sum::<i64>(), total.minor());
+    assert_eq!(MoneyFormatter::new().format(&total), "$21.64");
+    assert_eq!(shares.iter().map(Money::minor).sum::<i64>(), total.minor());
+    Ok(shares)
+}
 ```
 
 Require a positive USD amount on a checkout form:
@@ -95,8 +100,8 @@ See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupir
 
 - Amounts are signed 64-bit minor units. That covers about 92 quadrillion dollars, and anything past it is a checked overflow error, never a wrap.
 - Exchange rates are yours to supply. The package never fetches a rate, so conversions are reproducible but only as fresh as your rates.
-- The built-in table covers the common ISO 4217 currencies. Define the rest, or non-ISO units, with `Currency::custom`.
+- The built-in table holds 64 ISO 4217 currencies, listed in the guide. It is not the full ISO 4217 list. Define any other currency, or a non-ISO unit, with `Currency::custom`.
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-money/LICENSE).

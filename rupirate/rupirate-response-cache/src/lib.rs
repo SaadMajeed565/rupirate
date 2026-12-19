@@ -1,7 +1,8 @@
-//! Response Cache — full-page response caching for Laravel Rust.
+//! Response Cache: full-page response caching for Laravel Rust.
 //!
-//! Spatie `spatie/laravel-responsecache` style: GET/HEAD responses are
-//! stored in the application cache and served on repeat requests.
+//! Successful public GET and HEAD responses are stored in the
+//! application cache and served on repeat requests, with an
+//! `X-Cache` header marking hits and misses.
 //!
 //! ```ignore
 //! // src/app.rs

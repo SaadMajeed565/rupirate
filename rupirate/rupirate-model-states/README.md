@@ -1,8 +1,11 @@
 # rupirate-model-states
 
-Typed state machines on model columns, for Laravel Rust.
+[![crates.io](https://img.shields.io/crates/v/rupirate-model-states.svg)](https://crates.io/crates/rupirate-model-states)
+[![downloads](https://img.shields.io/crates/d/rupirate-model-states.svg)](https://crates.io/crates/rupirate-model-states)
+[![license](https://img.shields.io/crates/l/rupirate-model-states.svg)](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-model-states/LICENSE)
+[![docs.rs](https://docs.rs/rupirate-model-states/badge.svg)](https://docs.rs/rupirate-model-states)
 
-A model declares its states as a Rust enum, its allowed moves as a transition map, and the two together as a state field. New rows start in the initial state, a direct assignment that skips the machine is refused, and every transition writes with a compare-and-swap inside a transaction, so an invalid move changes nothing and two racing moves cannot both win. It is a port of `spatie/laravel-model-states` for Laravel PHP, rebuilt natively in Rust with typed states instead of state class names in configuration. It is not affiliated with Spatie or Laravel.
+Typed state machines on model columns, for Laravel Rust. A model declares its states as a Rust enum, its allowed moves as a transition map, and the two together as a state field. New rows start in the initial state, a direct assignment that skips the machine is refused, and every transition writes with a compare-and-swap inside a transaction, so an invalid move changes nothing and two racing moves cannot both win.
 
 ## Features
 
@@ -17,9 +20,11 @@ A model declares its states as a Rust enum, its allowed moves as a transition ma
 
 ## Installation
 
+Recommended, through the rupirate facade (one dependency, enable only what you need):
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["model_states"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["model_states"] }
 ```
 
 ```bash
@@ -29,32 +34,30 @@ cargo add rupirate --features model_states
 
 Examples use the facade paths (`rupirate::model_states::`). If you installed the crate directly, use `rupirate_model_states::` instead.
 
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-model-states = "0.1.0"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-model-states = { path = "../rupirate-model-states" }
+rupirate-model-states = "0.1.1"
 ```
 
 Register the provider:
 
 ```rust
+use laravel::Application;
+use rupirate::model_states::ModelStatesServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::model_states::ModelStatesServiceProvider);
-})
+    providers.add(ModelStatesServiceProvider);
+});
 ```
 
-Add a string `state` column to the model's table, with the initial state as the database default as a second line of defence, and an index if you query by state.
+
+The provider registers the `States` service for fields built at runtime. Models need no registration beyond their own `Hooks`. Add a string `state` column to the model's table, with the initial state as the database default as a second line of defence, and an index if you query by state. No package migration is needed.
 
 ## Quick Start
 
-The examples below use the rupirate facade, the recommended way to use this package.
+An order that moves from pending to paid to shipped, and can be cancelled before it ships:
 
 ```rust
 use laravel::model::{model, Changes, Draft, Hooks};
@@ -119,12 +122,17 @@ impl Hooks for Order {
 Create orders as usual; each one starts as `pending`. Then move them:
 
 ```rust
-order.transition_to(OrderState::Paid).await?;
-order.transition_to(OrderState::Cancelled).await?; // allowed from paid
+async fn pay_and_list(order: &mut Order) -> laravel::Result<Vec<Order>> {
+    order.transition_to(OrderState::Paid).await?;
+    assert_eq!(order.state, "paid");
 
-// Orders waiting for payment:
-let pending = Order::where_state(OrderState::Pending).get().await?;
+    // Orders still waiting for payment:
+    let pending = Order::where_state(OrderState::Pending).get().await?;
+    Ok(pending)
+}
 ```
+
+A move the map does not declare, such as pending straight to shipped, is refused and writes nothing.
 
 ## Configuration
 
@@ -140,7 +148,7 @@ See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupir
 
 ## Limitations
 
-- The state column is a string column holding the state's `name`. There is no per-state class with behaviour methods as in the PHP package; behaviour lives in guards, hooks, and your own matches on the enum.
+- The state column is a string column holding the state's `name`. There is no per-state class with behaviour methods; behaviour lives in guards, hooks, and your own matches on the enum.
 - Writes through a query (`update`, `insert`, `upsert`) run no hooks in Laravel Rust, so they bypass the machine. Transition through `transition_to`, or treat query writes as an admin path.
 - Guards and before/after hooks can run more than once when the database retries a deadlocked transaction, so keep them idempotent. External side effects belong in committed hooks.
 - Transition history is not stored. Write an audit row from an after hook if you need one; it commits exactly when the transition does.

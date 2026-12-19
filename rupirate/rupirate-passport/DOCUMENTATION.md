@@ -1,4 +1,4 @@
-# Passport
+# rupirate-passport
 
 - [Introduction](#introduction)
 - [Installation](#installation)
@@ -58,13 +58,13 @@
 - [Security](#security)
 - [Production Checklist](#production-checklist)
 - [Troubleshooting](#troubleshooting)
-- [Reference](#reference)
+- [API Reference](#api-reference)
+  - [Concept classes](#concept-classes)
   - [Routes](#routes)
   - [Token endpoint grants](#token-endpoint-grants)
   - [Errors](#errors)
   - [Commands](#commands)
   - [Migrations](#migrations)
-- [Coming from Laravel Passport](#coming-from-laravel-passport)
 - [Configuration](#configuration)
 - [Limitations](#limitations)
 - [License](#license)
@@ -84,6 +84,21 @@ Four roles take part in the flow:
 
 The flow goes like this. Server 2 sends the user to Server 1. The user signs in and agrees. Server 1 sends the user back to Server 2 with a short code. Server 2 swaps that code for an access token at Server 1. Server 2 shows the access token to Server 1's API. Every section in this guide is one version of that flow.
 
+```mermaid
+sequenceDiagram
+    participant Ada
+    participant Client as Server 2 (client 1)
+    participant Passport as Server 1 (Passport)
+    participant API as Server 1 API
+    Client->>Ada: redirect to /oauth/authorize with PKCE challenge
+    Ada->>Passport: sign in and approve scopes
+    Passport-->>Client: redirect back with authorization code
+    Client->>Passport: POST /oauth/token (code, verifier, client secret)
+    Passport-->>Client: access token, refresh token, ID token
+    Client->>API: GET /api/notes, Authorization: Bearer <redacted>
+    API-->>Client: Ada's notes
+```
+
 Passport never sees a user's password. Users sign in through Server 1's own login page, and Passport only ever sees the session that login made. There is no password grant and no implicit grant, by design.
 
 The service lives in `src/passport.rs`, and the concept classes live in `src/api.rs`. `Passport` is the server: configuration, hooks, and scope and metadata questions. Everything that acts on one concept lives on that concept's class, reached from `Passport`: `passport.clients()` for client management and client authentication, `passport.tokens()` for issuing, validating, and revoking tokens, `passport.grants()` for the OAuth grants, `passport.users()` for a user's tokens, authorized clients, and consent, `passport.admin()` for statistics and purging, `passport.audit()` for the audit trail, `passport.keys()` for signing keys, and `passport.registration()` for dynamic client registration. Each class is a borrowed view of the same service, so you resolve `Passport` once and call the concept you mean. The old flat methods on `Passport` (`create_client`, `revoke_token`, `admin_stats`, and friends) still work, but they are deprecated aliases for the concept classes and will be removed in a future release. The provider lives in `src/provider.rs`. The config struct lives in `src/config.rs`.
@@ -92,34 +107,25 @@ The service lives in `src/passport.rs`, and the concept classes live in `src/api
 
 ### Add the dependency
 
-Add the crate to your app's `Cargo.toml` through the rupirate facade (recommended - one dependency, enable only what you need):
+Recommended: install through the rupirate facade, one dependency with only the features you enable.
 
 ```toml
-rupirate = { version = "0.4", features = ["passport"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["passport"] }
 ```
 
 ```bash
-# Or with cargo:
 cargo add rupirate --features passport
 ```
 
 Examples use the facade paths (`rupirate::passport::`). If you installed the crate directly, use `rupirate_passport::` instead.
 
-Or install the crate directly from crates.io:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-passport = "0.4.0"
+rupirate-passport = "0.4.1"
 ```
-
-Or, from a local checkout of <https://github.com/SaadMajeed565/rupirate>, use the path dependency:
-
-```toml
-[dependencies]
-rupirate-passport = { path = "../rupirate-passport" }
-```
-
-The path is relative to your app's `Cargo.toml`.
 
 ### Register the provider
 
@@ -142,7 +148,7 @@ The provider registers the config section, the `Passport` service, the `/oauth` 
 $ laravel migrate
 ```
 
-This creates 13 tables in your app's database. The 18 migration files live in the crate under `database/migrations/` and are registered by the provider, so `laravel migrate` picks them up on its own. You do not copy them anywhere. The tables are listed in [Migrations](#migrations).
+This creates 14 tables in your app's database. The 19 migration files live in the crate under `database/migrations/` and are registered by the provider, so `laravel migrate` picks them up on its own. You do not copy them anywhere. The tables are listed in [Migrations](#migrations).
 
 Only the SHA-256 of a token is stored, never the token itself. A stolen database dump does not hand out live tokens.
 
@@ -240,7 +246,7 @@ The authorize and token handlers live in `src/http.rs`. The consent page is the 
 
 ### Make a PKCE pair
 
-Server 2 makes a random `code_verifier` for each login and sends only its hash, the `code_challenge`, with the authorize request. The server checks they match when the code is swapped, so a stolen code is useless without the verifier.
+Server 2 makes a random `code_verifier` for each login. The client code in this section uses `base64 = "0.22"`, `rand = "0.8"`, and `sha2 = "0.10"` in Server 2's `Cargo.toml`. It and sends only its hash, the `code_challenge`, with the authorize request. The server checks they match when the code is swapped, so a stolen code is useless without the verifier.
 
 ```rust
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
@@ -323,10 +329,9 @@ A row appears in `oauth_consents` recording what they agreed to, so the next tim
 
 The page is a view Passport renders (`passport::authorize`). There is no hook or setting to customize it. The only way to show your own screen is to turn Passport's routes off (`PASSPORT_ROUTES=false`) and write your own authorize handlers.
 
-For an app you control and trust, you can skip the consent screen entirely. Set the client's `skip_consent` flag, with `ClientOptions.skip_consent` at creation or `set_client_skip_consent` later, and the authorize flow goes straight to the code without showing the screen.
+For an app you control and trust, you can skip the consent screen entirely. Set the client's `skip_consent` flag, with `ClientOptions.skip_consent` at creation or `clients().set_skip_consent` later, and the authorize flow goes straight to the code without showing the screen.
 
-> [!WARNING]
-> Only set `skip_consent` for your own first-party apps. A third-party client with this flag is a security hole.
+**Warning:** Only set `skip_consent` for your own first-party apps. A third-party client with this flag is a security hole.
 
 ### Handle the callback
 
@@ -429,8 +434,7 @@ Keep both tokens in the user's session. The access token lasts 60 minutes. The r
 
 If the swap fails with `invalid_grant`, check that the `redirect_uri` matches the registered one exactly, and that the `code_verifier` is the one that made the `code_challenge`. See [Troubleshooting](#troubleshooting).
 
-> [!WARNING]
-> Do not retry a code exchange blindly. A replayed code revokes the tokens it issued, so a legitimate client that retries an exchange it did not get a response to will revoke its own tokens.
+**Warning:** Do not retry a code exchange blindly. A replayed code revokes the tokens it issued, so a legitimate client that retries an exchange it did not get a response to will revoke its own tokens.
 
 ### Check the ID token
 
@@ -506,7 +510,8 @@ The method lives in `src/passport.rs` (`passport.tokens().personal_access()`). A
 
 ```rust
 let pair = passport
-    .personal_access_token(42, 1, "My script", &["read".into()])
+    .tokens()
+    .personal_access(42, 1, "My script", &["read".into()])
     .await
     .map_err(|e| laravel::Error::msg(e.to_string()))?;
 ```
@@ -545,7 +550,8 @@ Or make it from code with an empty redirect list:
 
 ```rust
 let (client, secret) = passport
-    .create_client("Worker", None, &[], false)
+    .clients()
+    .create("Worker", None, &[], false)
     .await?;
 ```
 
@@ -995,10 +1001,9 @@ $ curl -X POST https://auth.example.com/oauth/introspect \
 
 The server looks the token up in `oauth_access_tokens` and answers. A dead token returns `{ "active": false }`. `client_id` and `user_id` are numbers, and there is no `username` field. Introspection is rate-limited, see [Security](#security).
 
-A token only answers to the client it was issued to. A resource server that needs to validate tokens issued to other clients must be marked as one: set `resource_server` on the client (a field on `ClientOptions`, or `set_client_resource_server(id, true)`). Cross-client introspection is recorded in the audit trail.
+A token only answers to the client it was issued to. A resource server that needs to validate tokens issued to other clients must be marked as one: set `resource_server` on the client (a field on `ClientOptions`, or `clients().set_resource_server(id, true)`). Cross-client introspection is recorded in the audit trail.
 
-> [!WARNING]
-> The server does not check the token's audience. The resource server must check the `aud` and `scope` in the response itself before accepting a token.
+**Warning:** The server does not check the token's audience. The resource server must check the `aud` and `scope` in the response itself before accepting a token.
 
 ### Revoke a token
 
@@ -1008,7 +1013,7 @@ $ curl -X POST https://auth.example.com/oauth/revoke \
   -d token=opaque-random-string
 ```
 
-The token's row in `oauth_access_tokens` gets marked revoked, and an event lands in `oauth_audit_log`. Revoking through this endpoint needs client credentials. A user can also revoke their own tokens with just a session, see [Token Management for Users](#token-management-for-users). The service methods are `revoke_token`, `revoke_refresh_token`, `revoke_token_for_client`, and `revoke_refresh_token_for_client` in `src/passport.rs`.
+The token's row in `oauth_access_tokens` gets marked revoked, and an event lands in `oauth_audit_log`. Revoking through this endpoint needs client credentials. A user can also revoke their own tokens with just a session, see [Token Management for Users](#token-management-for-users). The service methods are `tokens().revoke`, `tokens().revoke_refresh`, `tokens().revoke_for_client`, and `tokens().revoke_refresh_for_client` in `src/api.rs`.
 
 ## Scopes
 
@@ -1039,25 +1044,28 @@ Redirect URIs follow RFC 8252. A confidential client accepts only `https` URIs, 
 
 ```rust
 let (client, secret) = passport
-    .create_client("Web App", Some(42), &["https://app.example/callback".into()], false)
+    .clients()
+    .create("Web App", Some(42), &["https://app.example/callback".into()], false)
     .await?;
 ```
 
-`create_client` returns the client and the plaintext secret. The secret is shown once, then only its hash (or its encrypted form) lives in `oauth_clients`. A client needs no redirect URIs at creation. An empty list is fine. The authorize flow fails later if there is no matching URI, so a client-credentials-only client can be made with none. A public client has no secret:
+`clients().create` returns the client and the plaintext secret. The secret is shown once, then only its hash (or its encrypted form) lives in `oauth_clients`. A client needs no redirect URIs at creation. An empty list is fine. The authorize flow fails later if there is no matching URI, so a client-credentials-only client can be made with none. A public client has no secret:
 
 ```rust
 let client = passport
-    .create_public_client("Mobile App", Some(42), &["com.example.app:/callback".into()])
+    .clients()
+    .create_public("Mobile App", Some(42), &["com.example.app:/callback".into()])
     .await?;
 ```
 
-For per-client settings, use `create_client_with_options` (or `create_public_client_with_options`):
+For per-client settings, use `clients().create_with_options` (or `clients().create_public_with_options`):
 
 ```rust
 use rupirate::passport::ClientOptions;
 
 let (client, secret) = passport
-    .create_client_with_options(
+    .clients()
+    .create_with_options(
         "Web App",
         Some(42),
         &["https://app.example/callback".into()],
@@ -1083,13 +1091,14 @@ let client = passport.clients().find(1).await?; // None if there is no client 1
 passport.clients().update(1, Some("Web App".into()), None).await?;
 ```
 
-`list_clients` reads the client's rows out of `oauth_clients`. `update_client` changes the name and redirect URIs on the row. To change per-client settings, token lifetimes or allowed scopes, use `update_client_options`:
+`clients().list` reads the client's rows out of `oauth_clients`. `clients().update` changes the name and redirect URIs on the row. To change per-client settings, token lifetimes or allowed scopes, use `clients().update_options`:
 
 ```rust
 use rupirate::passport::ClientOptions;
 
 passport
-    .update_client_options(
+    .clients()
+    .update_options(
         1,
         ClientOptions {
             access_token_minutes: Some(30),
@@ -1156,12 +1165,11 @@ $ curl -X POST https://auth.example.com/oauth/register \
 }
 ```
 
-No secret is made, and no secret hash is stored. The redirect URI is your app's reverse-domain scheme (`com.example.app:/callback`), or an `https` App Link / Universal Link. The client lands in `oauth_clients` with no secret. You can also make one from code with `create_public_client`, see [Managing Clients](#managing-clients).
+No secret is made, and no secret hash is stored. The redirect URI is your app's reverse-domain scheme (`com.example.app:/callback`), or an `https` App Link / Universal Link. The client lands in `oauth_clients` with no secret. You can also make one from code with `clients().create_public`, see [Managing Clients](#managing-clients).
 
 The flow for a public client is the same as the web app, with two differences. There is no client secret. The token swap sends only `client_id`, `code`, `redirect_uri`, and `code_verifier`. And PKCE is required. The server turns away a public client that leaves out the `code_challenge`.
 
-> [!WARNING]
-> Never ship a client secret inside a mobile app or SPA. Anything in the app can be pulled out. If your app needs stronger binding, use DPoP.
+**Warning:** Never ship a client secret inside a mobile app or SPA. Anything in the app can be pulled out. If your app needs stronger binding, use DPoP.
 
 ## Token Management for Users
 
@@ -1191,7 +1199,7 @@ Take back everything a client got for this user:
 $ curl -X POST https://auth.example.com/oauth/authorized-apps/{client_id}/revoke
 ```
 
-That revokes every token for that user and client. The service methods are `list_user_tokens`, `revoke_user_token`, `list_authorized_clients`, and `revoke_tokens_for_user_client` in `src/passport.rs`.
+That revokes every token for that user and client. The service methods are `users().list_tokens`, `users().revoke_token`, `users().list_authorized_clients`, and `users().revoke_tokens_for_client` in `src/api.rs`.
 
 ## Logout
 
@@ -1210,7 +1218,8 @@ Or from code with the service method:
 
 ```rust
 let client = passport
-    .set_client_logout_uris(
+    .clients()
+    .set_logout_uris(
         1,
         Some("https://app.example/logout".into()),
         Some("https://app.example/backchannel-logout".into()),
@@ -1219,7 +1228,7 @@ let client = passport
     .await?;
 ```
 
-Each URI is checked like a redirect URI: `https`, or `http` on localhost, and no fragment. `update_client` and `update_client_options` cannot set them.
+Each URI is checked like a redirect URI: `https`, or `http` on localhost, and no fragment. `clients().update` and `clients().update_options` cannot set them.
 
 When the user signs out of your app, send them to the logout URL so the authorization server knows too (RP-initiated logout):
 
@@ -1258,17 +1267,18 @@ $ curl https://auth.example.com/oauth/admin/audit \
   -H "Authorization: Bearer ADMIN_TOKEN"
 ```
 
-Each one reads out of the database, clients from `oauth_clients`, tokens from `oauth_access_tokens`, events from `oauth_audit_log`, and returns JSON. The admin API is read-only. There is no endpoint to create, revoke, or disable a client through it. Use the service methods (`create_client`, `revoke_client`) from your own code instead. A flag without a token logs a warning and leaves the API off.
+Each one reads out of the database, clients from `oauth_clients`, tokens from `oauth_access_tokens`, events from `oauth_audit_log`, and returns JSON. The admin API is read-only. There is no endpoint to create, revoke, or disable a client through it. Use the service methods (`clients().create`, `clients().revoke`) from your own code instead. A flag without a token logs a warning and leaves the API off.
 
 ### The audit trail
 
-The audit methods live in `src/passport.rs` (`record_audit`, `list_audit_events`). Every important event goes into `oauth_audit_log`: client created, token issued, token revoked, consent given, consent revoked, family revoked on reuse, client revoked, token family revoked, and all of a user's tokens revoked. Read it from code:
+The audit methods live in `src/api.rs` (`audit().record`, `audit().list`). Every important event goes into `oauth_audit_log`: client created, token issued, token revoked, consent given, consent revoked, family revoked on reuse, client revoked, token family revoked, and all of a user's tokens revoked. Read it from code:
 
 ```rust
 use rupirate::passport::AuditFilter;
 
 let events = passport
-    .list_audit_events(
+    .audit()
+    .list(
         AuditFilter {
             event: Some("refresh_reuse_detected".into()),
             client_id: None,
@@ -1285,7 +1295,7 @@ Or from the command line:
 $ laravel passport:audit
 ```
 
-It prints the 20 most recent events, one line each. It takes no flags. To filter by event, client, or user, use `list_audit_events` from code.
+It prints the 20 most recent events, one line each. It takes no flags. To filter by event, client, or user, use `audit().list` from code.
 
 ## JWT Access Tokens and Client Auth
 
@@ -1301,18 +1311,17 @@ The token is a signed JWT with `jti` set to the token row id. The row is still w
 
 A JWT access token carries `iss`, `sub`, `aud`, `exp`, `iat`, `jti`, `scope`, and `client_id`. A DPoP-bound token also carries `cnf` with the bound key thumbprint.
 
-> [!NOTE]
-> JWT access tokens are still checked against the database. Passport writes a row for every token, even JWTs, and checks it on every request. A revoked JWT gets turned away. A setup that checks JWTs without looking at revocation would accept a revoked token. Do not do that.
+**Note:** JWT access tokens are still checked against the database. Passport writes a row for every token, even JWTs, and checks it on every request. A revoked JWT gets turned away. A setup that checks JWTs without looking at revocation would accept a revoked token. Do not do that.
 
-A resource server that only validates tokens, with no database and no server code, depends on the crate with `default-features = false, features = ["verify-only"]` and uses `verify::JwtVerifier` in `src/verify.rs`:
+A resource server that only validates tokens, with no database and no server code, depends on the crate directly with `default-features = false, features = ["verify-only"]` and uses `verify::JwtVerifier` in `src/verify.rs`. This build has no framework, no database, and no server code, and it is not available through the facade:
 
 ```toml
 [dependencies]
-rupirate-passport = { version = "0.4.0", default-features = false, features = ["verify-only"] }
+rupirate-passport = { version = "0.4.1", default-features = false, features = ["verify-only"] }
 ```
 
 ```rust
-use rupirate::passport::verify::JwtVerifier;
+use rupirate_passport::verify::JwtVerifier;
 
 let verifier = JwtVerifier::from_jwks_url("https://auth.example.com/.well-known/jwks.json")
     .unwrap()
@@ -1324,7 +1333,7 @@ assert_eq!(claims.client_id, "42");
 Or introspect an opaque token at the server with `verify::IntrospectionClient`:
 
 ```rust
-use rupirate::passport::verify::IntrospectionClient;
+use rupirate_passport::verify::IntrospectionClient;
 
 let client = IntrospectionClient::new(
     "https://auth.example.com/oauth/introspect",
@@ -1356,7 +1365,8 @@ Register a client's JWKS:
 
 ```rust
 passport
-    .set_client_jwks(1, Some("https://app.example/.well-known/jwks.json".into()), None)
+    .clients()
+    .set_jwks(1, Some("https://app.example/.well-known/jwks.json".into()), None)
     .await?;
 ```
 
@@ -1374,7 +1384,7 @@ The assertion has to be single-use, its id lands in `oauth_client_assertion_jtis
 
 ## Key Rotation
 
-The rotation methods live in `src/passport.rs` (`add_signing_key`, `retire_signing_key`, `current_signing_kid`). To rotate, add the new key first, then retire the old one:
+The rotation methods live in `src/api.rs` (`keys().add`, `keys().retire`, `keys().current_kid`). To rotate, add the new key first, then retire the old one:
 
 ```rust
 // 1. Add the new key. It becomes the current signing key at once, and its
@@ -1447,6 +1457,7 @@ The test helper lives in `src/passport.rs` (`passport.tokens().acting_as()`). Us
 
 ```rust
 let token = passport
+    .tokens()
     .acting_as(42, &["read".into()])
     .await?;
 
@@ -1456,29 +1467,33 @@ let token = passport
 
 The token is a real row in `oauth_access_tokens`, so your route sees a real token. The helper creates a personal access client called `acting_as` the first time it runs and reuses it after that.
 
-> [!WARNING]
-> `acting_as` is test-only. Never call it from application code. A production route that mints tokens without authorization is an open door.
+**Warning:** `acting_as` is test-only. Never call it from application code. A production route that mints tokens without authorization is an open door.
 
-You can also test with a real flow. Create a client and a user, then call the service directly:
+You can also test with a real flow. Create a client, then call the service directly:
 
 ```rust
-use rupirate::passport::{Passport, PassportConfig};
+use laravel::container::Inject;
+use rupirate::passport::Passport;
 
-let passport = Passport::new(PassportConfig::default());
-let (client, _secret) = passport
-    .create_client("Test", None, &[], false)
-    .await?;
-
-let token = passport
-    .client_credentials(&client, &["read".into()])
-    .await
-    .map_err(|e| laravel::Error::msg(e.to_string()))?;
-
-// Send the request with:
-// Authorization: Bearer {token.access_token}
+pub async fn issue_for_worker(
+    passport: Inject<Passport>,
+) -> laravel::Result<String> {
+    let (client, _secret) = passport
+        .clients()
+        .create("Test", None, &[], false)
+        .await?;
+    let pair = passport
+        .grants()
+        .client_credentials(&client, &["read".into()])
+        .await
+        .map_err(|e| laravel::Error::msg(e.to_string()))?;
+    // Send the request with:
+    // Authorization: Bearer {pair.access_token}
+    Ok(pair.access_token)
+}
 ```
 
-The calls above write the same rows a real flow would: a client row in `oauth_clients` and a token row in `oauth_access_tokens`. Your route sees a real token. For unit tests, call the `Passport` methods directly (`create_client`, `client_credentials`, `personal_access_token`) and check the returned `TokenPair` and `AccessToken`.
+The calls above write the same rows a real flow would: a client row in `oauth_clients` and a token row in `oauth_access_tokens`. Your route sees a real token. For unit tests, call the concept methods directly (`clients().create`, `grants().client_credentials`, `tokens().personal_access`) and check the returned `TokenPair` and `AccessToken`.
 
 ## Security
 
@@ -1488,20 +1503,18 @@ Set a signing key. Without `PASSPORT_JWT_PRIVATE_KEY_PEM`, Passport makes an eph
 
 Set the issuer. ID tokens carry it. If it is still `http://localhost:8000` in production, other servers will turn them away.
 
-> [!WARNING]
-> Never put a client secret in the browser. Only your server sends it. A secret in a mobile app or SPA can be pulled out. Use a public client with PKCE instead, or DPoP.
+**Warning:** Never put a client secret in the browser. Only your server sends it. A secret in a mobile app or SPA can be pulled out. Use a public client with PKCE instead, or DPoP.
 
 Always use PKCE. It is required for public clients and a good idea for confidential ones. It stops code interception.
 
-> [!WARNING]
-> When a user changes their password, revoke all their tokens. A stolen refresh token survives a password change unless you kill it:
+**Warning:** When a user changes their password, revoke all their tokens. A stolen refresh token survives a password change unless you kill it:
 >
-> ```rust
-> passport.users().revoke_all_tokens(42).await?;
-> ```
 
-> [!NOTE]
-> `client_secret_jwt` needs `PASSPORT_SECRET_ENCRYPTION_KEY` set, or it is not advertised. Without the key, a standard client signing with the raw secret will fail, because the server only has the SHA-256 hash of it. See [JWT client auth](#jwt-client-auth).
+```rust
+passport.users().revoke_all_tokens(42).await?;
+```
+
+**Note:** `client_secret_jwt` needs `PASSPORT_SECRET_ENCRYPTION_KEY` set, or it is not advertised. Without the key, a standard client signing with the raw secret will fail, because the server only has the SHA-256 hash of it. See [JWT client auth](#jwt-client-auth).
 
 Redirect URIs must match exactly. A redirect URI has to be `https`, or `http` on localhost, and it must not have a fragment. The authorize flow turns away any URI that is not registered exactly, trailing slash included.
 
@@ -1558,7 +1571,24 @@ Check the issuer (`iss` has to be your real domain), the signature (the JWKS at 
 
 You hit the rate limit (60 per minute, keyed by IP address). Back off and try again. If your clients really need more, raise `PASSPORT_TOKEN_RATE_LIMIT_PER_MINUTE`. See [Security](#security) for how the limit is keyed.
 
-## Reference
+## API Reference
+
+### Concept classes
+
+Day-to-day work goes through the concept classes in `src/api.rs`, reached from the `Passport` service. Each class is a borrowed view of the same service.
+
+| Accessor | Class | Covers |
+|---|---|---|
+| `passport.clients()` | `Clients` | Create, list, update, and revoke clients. Rotate secrets. Client authentication, JWKS, logout URIs, sector identifier, auth lockout. |
+| `passport.tokens()` | `Tokens` | Personal access tokens, validation, introspection, revocation, token families, `acting_as`, DPoP nonces and proofs. |
+| `passport.grants()` | `Grants` | Authorization codes, client credentials, refresh, device flow, PAR, token exchange, CIBA. |
+| `passport.users()` | `Users` | A user's tokens, authorized clients, consent, subject identifiers, backchannel logout tokens. |
+| `passport.admin()` | `Admin` | Whether the admin API is enabled, statistics, client and token listings, purging expired rows. |
+| `passport.audit()` | `Audit` | Recording and listing audit events. |
+| `passport.keys()` | `SigningKeys` | Adding and retiring signing keys, the current key ID, the key count. |
+| `passport.registration()` | `Registration` | Dynamic client registration: register, read, update, delete. |
+
+The old flat methods on `Passport` still work, but they are deprecated aliases for these classes. New code uses the concept classes.
 
 ### Routes
 
@@ -1645,7 +1675,7 @@ The commands live in `src/commands.rs`.
 | `passport:purge` | None | Delete expired auth codes and expired or revoked tokens |
 | `passport:audit` | None | Print the 20 most recent audit events |
 
-`passport:client` has no `--public` flag. A public client is made through dynamic registration with `token_endpoint_auth_method` set to `none`, or from code with `create_public_client`. `passport:purge` deletes expired rows from `oauth_access_tokens`, `oauth_refresh_tokens`, `oauth_auth_codes`, `oauth_device_codes`, and the rest. Run it on a schedule, daily is enough. A revoked refresh token is kept until it expires, because it is the tripwire that detects reuse, so purge never deletes one early.
+`passport:client` has no `--public` flag. A public client is made through dynamic registration with `token_endpoint_auth_method` set to `none`, or from code with `clients().create_public`. `passport:purge` deletes expired rows from `oauth_access_tokens`, `oauth_refresh_tokens`, `oauth_auth_codes`, `oauth_device_codes`, and the rest. Run it on a schedule, daily is enough. A revoked refresh token is kept until it expires, because it is the tripwire that detects reuse, so purge never deletes one early.
 
 ### Migrations
 
@@ -1671,6 +1701,7 @@ The migration files live in `database/migrations/`. The provider registers them,
 | `2026_12_03_000016_add_secret_encryption_and_skip_consent.rs` | `oauth_clients` (secret encryption, `skip_consent`) |
 | `2026_12_03_000017_add_resource_server_to_oauth_clients.rs` | `oauth_clients` (adds `resource_server`) |
 | `2026_12_03_000018_add_family_id_to_oauth_auth_codes.rs` | `oauth_auth_codes` (adds `family_id`) |
+| `2026_12_15_000019_create_oauth_client_auth_lockouts_table.rs` | `oauth_client_auth_lockouts` |
 
 What each table holds:
 
@@ -1689,29 +1720,7 @@ What each table holds:
 | `oauth_registration_tokens` | Tokens for dynamic client registration |
 | `oauth_ciba_requests` | CIBA requests waiting for the user to decide |
 | `oauth_audit_log` | Every important event: token issued, token revoked, family revoked |
-
-## Coming from Laravel Passport
-
-If you used `laravel/passport` in PHP, the ideas map like this:
-
-| Laravel Passport (PHP) | Passport (Rust) |
-|---|---|
-| `Passport::tokensExpireIn()` | `PASSPORT_ACCESS_TOKEN_MINUTES` |
-| `Passport::refreshTokensExpireIn()` | `PASSPORT_REFRESH_TOKEN_MINUTES` |
-| `Passport::personalAccessTokensExpireIn()` | `PASSPORT_PERSONAL_TOKEN_MINUTES` |
-| `Passport::tokensCan([...])` | `PASSPORT_SCOPES` |
-| `Passport::actingAs($user, $scopes)` | `acting_as(user_id, scopes)` (test-only) |
-| `Passport::routes()` | `routes = true` in config |
-| `Passport::hashClientSecrets()` | Secrets are hashed by default, AES-256-GCM-encrypted when `PASSPORT_SECRET_ENCRYPTION_KEY` is set |
-| `HasApiTokens` trait | `passport.tokens().personal_access()` |
-| `CheckClientCredentials` middleware | `authenticate_with_passport` |
-| `CheckScopes` middleware | `require_passport_scope()` |
-| `artisan passport:client` | `laravel passport:client` |
-| `artisan passport:keys` | `PASSPORT_JWT_PRIVATE_KEY_PEM` |
-| `artisan passport:purge` | `laravel passport:purge` |
-| `skipsAuthorization()` | `skip_consent` on the client (first-party only) |
-
-The biggest difference: there are no Eloquent models and no Blade views. Your app gives us the login page and the user model; Passport gives you the OAuth2 server. The tables above take the place of Passport's PHP tables, and hooks take the place of the PHP callbacks.
+| `oauth_client_auth_lockouts` | Failed client-authentication counts and lockout deadlines, one row per client |
 
 ## Configuration
 
@@ -1755,7 +1764,7 @@ The config struct lives in `src/config.rs`. Every setting is an env var. Change 
 ## Limitations
 
 - This package has never run in a real app. It is tested, not proven in production.
-- Passport has not been validated against the OpenID conformance suite, so no conformance is claimed.
+- OpenID Connect support is implemented from the specifications and covered by this package's own tests. It has not been validated against the OpenID conformance suite, and no OpenID conformance is claimed. Treat discovery, ID token, and UserInfo behavior as unproven against third-party relying parties until you test your client against it.
 - No mTLS (RFC 8705). The framework does not expose the TLS peer certificate to handlers (re-verified against the installed laravel-rust 0.4 source on 2026-12-17: handlers can read only `ConnectInfo<SocketAddr>`), so there is no certificate to check. The reason is recorded in code in `src/mtls.rs`. The `oauth_clients.tls_client_auth_subject_dn` column is reserved for the day the framework exposes it, and it is not read today.
 - No SAML2 bearer grant (RFC 7522). Pure-Rust XML canonicalization and XMLDSig crates now exist, but none has been vetted and adopted as a dependency, and hand-rolled canonicalization risks accepting forgeries. The reason is recorded in code in `src/saml.rs`.
 - No password grant and no implicit grant, by design.

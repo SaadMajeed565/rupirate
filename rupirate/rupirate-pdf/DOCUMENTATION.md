@@ -23,69 +23,80 @@
 - [Testing](#testing)
 - [Configuration](#configuration)
 - [Migrating from rupirate-dompdf](#migrating-from-rupirate-dompdf)
+- [API Reference](#api-reference)
 - [Limitations](#limitations)
 - [License](#license)
 
 ## Introduction
 
-You render a PDF from HTML, an HTML file, a MiniJinja view, or a URL. You build the render with one fluent builder, then you call `bytes()`, `save()`, `download()`, `inline()`, or `base64()` to get the result. Outputs are async on both engines.
+Pdf generates PDFs from HTML, an HTML file, a MiniJinja view, or a URL. You build the render with one fluent builder, then call `bytes()`, `save()`, `download()`, `inline()`, or `base64()` to get the result. Outputs are async on both engines.
 
-Which one should you use? `rupirate-pdf` **generates** PDFs from HTML, a file, a view, or a URL (Chrome or printpdf engine). `rupirate-pdf-to-text` does the opposite job: it **extracts** text, layout, word positions, and metadata from PDFs that already exist. They share no API because they share no task; depend on the one whose direction you need, or both. `rupirate-browsershot` is the low-level headless-Chrome capture engine: screenshots and PDFs you drive yourself. This crate builds on it (its `chrome` feature) with a document-shaped builder — paper, margins, headers/footers, metadata — and adds the no-browser `printpdf` engine. Use browsershot for screenshots; use pdf for documents.
+There is one package and one vocabulary for PDF generation. The engine is an implementation choice, not a different API. The `chrome` feature renders through headless Chrome, so the PDF matches Chrome exactly and gains URL sources and header and footer HTML, at the cost of needing a Chrome binary where the app runs. The `printpdf` feature renders in-process with no browser, so it runs anywhere, but its CSS support is approximate. Pick the engine per document with `.engine(..)`, or for every document with `PDF_ENGINE`.
 
-Since 0.4.0 there is one package and one vocabulary for PDF generation in rupirate. The former `rupirate-dompdf` is the `printpdf` engine feature of this crate; the former Chrome-only `rupirate-pdf` is the `chrome` engine feature. Chrome versus printpdf is an implementation difference, not a purpose difference, so it is a feature and a per-document choice, not two crates with two builders.
+The core pieces are:
 
-You use one running example through this guide: an invoice PDF for Acme Corp, invoice number 42. The view is `pdf.invoice`, the header view is `pdf.header`, and the footer view is `pdf.footer`.
+- **`PdfRenderer`** (`src/pdf.rs`) is the configured entry point your handlers inject. Each call returns a fresh `Pdf` builder, so two requests never share a document's state.
+- **`Pdf`** (`src/pdf.rs`) is the builder: source, engine, paper, margins, headers and footers, metadata, and the async outputs. `Pdf::from_html`, `Pdf::from_file`, `Pdf::from_url`, and `Pdf::from_view` build one with default settings, with no framework required.
+- **`Engine`**, **`PaperSize`**, **`Orientation`**, **`Margins`**, and **`Unit`** (`src/pdf.rs`, `src/paper.rs`) are the page vocabulary both engines share.
+- **`PdfMetadata`** (`src/meta.rs`) is the one metadata type for both engines.
+- **`PdfConfig`** (`src/config.rs`) holds the defaults. With the `laravel` feature it is an environment-backed config section. Without it, it is a plain struct.
+- **`PdfServiceProvider`** (`src/provider.rs`, `laravel` feature) registers the renderer and the `pdf:make` command.
+
+**Note:** This package generates PDFs. Extracting text from PDFs that already exist is a separate job with a separate package, `rupirate-pdf-to-text`. Screenshots are `rupirate-browsershot`, the low-level headless-Chrome capture engine under this package's `chrome` feature.
+
+This guide uses one running example: an invoice PDF for Acme Corp, invoice number 42. The view is `pdf.invoice`, the header view is `pdf.header`, and the footer view is `pdf.footer`.
 
 ## Installation
 
-You add the crate, enable an engine, and — for the Laravel Rust integration — register the provider. The crate needs no migration and ships no database tables.
+Recommended: install through the rupirate facade, one dependency with only the features you enable. The `pdf` facade feature enables the Chrome engine and the Laravel Rust integration. The `pdf_printpdf` facade feature adds the in-process printpdf engine as well, so both engines are available and you choose per document:
 
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-# `pdf` is the Chrome engine; `pdf_printpdf` is the no-browser engine.
-rupirate = { version = "0.5", features = ["pdf"] }
-# rupirate = { version = "0.5", features = ["pdf_printpdf"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["pdf"] }
+# Both engines:
+# rupirate = { version = "0.5.1", features = ["pdf_printpdf"] }
 ```
 
 ```bash
-# Or with cargo:
 cargo add rupirate --features pdf
 ```
 
 Examples use the facade paths (`rupirate::pdf::`). If you installed the crate directly, use `rupirate_pdf::` instead.
 
+Or install the crate directly. A plain install is the framework-free core only: the builder, the types, and a plain `PdfConfig`. It renders nothing until you enable an engine. Enable `laravel` for the provider, views, disks, download and inline responses, and the `pdf:make` command:
+
 ```toml
-# Or install the crate directly. A plain install is the framework-free
-# core only (builder, types, plain PdfConfig) and renders nothing:
-# enable an engine, and `laravel` for the provider, views, disks,
-# download/inline responses, and the pdf:make command.
 [dependencies]
-rupirate-pdf = { version = "0.4", features = ["chrome", "laravel"] }
-# No-browser instead:
-# rupirate-pdf = { version = "0.4", features = ["printpdf", "laravel"] }
+rupirate-pdf = { version = "0.4.1", features = ["chrome", "laravel"] }
+# No browser instead:
+# rupirate-pdf = { version = "0.4.1", features = ["printpdf", "laravel"] }
 # Framework-free, both engines:
-# rupirate-pdf = { version = "0.4", features = ["chrome", "printpdf"] }
+# rupirate-pdf = { version = "0.4.1", features = ["chrome", "printpdf"] }
 ```
 
 | Feature | What it adds |
 |---|---|
-| `chrome` | Headless Chrome engine via `rupirate-browsershot`: browser-exact rendering, URL sources, header/footer HTML, SSRF guards. Needs a Chrome/Chromium binary where the app runs. |
-| `printpdf` | In-process printpdf engine: no browser, approximate CSS, real page numbers, registered images/fonts, PDF/A-3 marking. |
-| `laravel` | `PdfServiceProvider`, the environment-backed `PdfConfig` section, view sources, header/footer views, storage disks, download/inline responses, the `pdf:make` command. Never a default. |
+| `chrome` | Headless Chrome engine: browser-exact rendering, URL sources, header and footer HTML, SSRF guards. Needs a Chrome or Chromium binary where the app runs. |
+| `printpdf` | In-process printpdf engine: no browser, approximate CSS, real page numbers, registered images and fonts, PDF/A-3 marking. |
+| `laravel` | `PdfServiceProvider`, the environment-backed `PdfConfig` section, view sources, header and footer views, storage disks, download and inline responses, the `pdf:make` command. Never a default. |
 
-There is no `all` feature. A plain install compiles the builder and types with no engine and no framework; `bytes()` then returns `PdfError::NoEngine`.
+There is no `all` feature, and framework integration is never a default. A plain install compiles the builder and types with no engine and no framework, and `bytes()` then returns `PdfError::NoEngine`. The plain install is also light: the core depends on `thiserror` only, and each engine brings its own dependencies only when you enable it.
+
+Register the provider, with the `laravel` feature:
 
 ```rust
+use laravel::Application;
+
 Application::configure().with_providers(|providers| {
     providers.add(rupirate::pdf::PdfServiceProvider);
-})
+});
 ```
 
-For the Chrome engine you also install a headless Chromium or Chrome binary where the app runs. The crate finds it as described in [Choosing the Chrome binary](#choosing-the-chrome-binary) and never downloads one.
+The provider registers the `PdfRenderer` singleton and discovers the `pdf:make` command. There are no migrations and no database tables.
+
+For the Chrome engine you also install a headless Chromium or Chrome binary where the app runs. The crate finds it as described in [Choosing the Chrome binary](#choosing-the-chrome-binary) and never downloads one. The printpdf engine needs no binary.
 
 ## Getting Started
-
-The examples below use the rupirate facade, the recommended way to use this package.
 
 You inject `PdfRenderer` into a handler and build a PDF from HTML. The provider registers the renderer as a singleton; each call returns a fresh builder, so two requests never share a document's state.
 
@@ -131,11 +142,11 @@ The engine is selected per document with `.engine(..)`, or for every document by
 | Fonts | System fonts and web fonts Chrome can load | System fonts via fontconfig, `add_font`, `default_font` |
 | Extras | SSRF guards, user agent, proxy, domain blocking | PDF/A-3 marking, renderer warnings |
 
-Options only one engine can honour are named for what they are (`header_html` vs `header_text`), and using one with the wrong engine is `PdfError::UnsupportedForEngine` at render time — never a silent no-op. That includes the old recorded-but-ignored options: `scale`, `page_ranges`, `tagged`, and `document_outline` are gone entirely until an engine can actually do them, and the `PAGE_NUMBER` / `TOTAL_PAGES` header placeholders (which Chrome printed literally) are gone in favour of printpdf's real `page_numbers(true)`.
+Options only one engine can honour are named for what they are (`header_html` vs `header_text`), and using one with the wrong engine is `PdfError::UnsupportedForEngine` at render time, never a silent no-op. There are no recorded-but-ignored options. Anything an engine cannot do is either absent from the builder or an error at render time. Page numbers are printpdf's real `page_numbers(true)`, not a header placeholder.
 
 Only options you set explicitly on the builder are wrong-engine errors. Configuration values for the other engine (a `PDF_CHROME_PATH` while printpdf renders, a `PDF_DEFAULT_FONT` while Chrome renders) are simply not used, so one config can serve both engines.
 
-The printpdf engine renders synchronously inside the async output methods: CPU-bound work on the executor thread, as the former dompdf blocked the handler. Wrap hot paths in `spawn_blocking` if that matters. The Chrome engine already renders on a blocking thread.
+The printpdf engine renders synchronously inside the async output methods: CPU-bound work on the executor thread, Wrap hot paths in `spawn_blocking` if that matters. The Chrome engine already renders on a blocking thread.
 
 ## Rendering from HTML
 
@@ -159,7 +170,7 @@ You pass a path to `file()` (or `Pdf::from_file`). The file is read at render ti
 let bytes = renderer.file("storage/templates/invoice.html").bytes().await?;
 ```
 
-A missing file is `PdfError::Io`. Note the timing change from dompdf, whose `load_file` read immediately: here every source resolves inside the async output call, so the error surfaces from `bytes()` / `save()` / `download()`.
+A missing file is `PdfError::Io`. Every source resolves inside the async output call, so the error surfaces from `bytes()` / `save()` / `download()`.
 
 ## Rendering from a view
 
@@ -195,7 +206,7 @@ let bytes = renderer
 
 Private URLs are blocked by default: loopback, RFC1918, link-local, and cloud metadata hosts all fail with `PdfError::UnsafeTarget`. You lift the block with `allow_private_network(true)` only when you trust every URL you render. `file://` URLs are blocked the same way, and `allow_file_urls(true)` lifts that block.
 
-The crate cannot rewrite a remote page, so paper size, orientation, margins, and header/footer cannot apply to URL sources. Setting any of them explicitly on a URL render is `PdfError::UnsupportedForEngine` instead of the old record-and-ignore. Configured defaults are not errors; they are simply not applied to a page the crate does not own.
+The crate cannot rewrite a remote page, so paper size, orientation, margins, and header/footer cannot apply to URL sources. Setting any of them explicitly on a URL render is `PdfError::UnsupportedForEngine` instead of being silently ignored. Configured defaults are not errors; they are simply not applied to a page the crate does not own.
 
 ## Paper size and orientation
 
@@ -209,9 +220,9 @@ let pdf = renderer
     .paper(PaperSize::A4);
 ```
 
-The sizes are A0, A1, A2, A3, A4, A5, A6, B4, B5, Letter, Legal, Executive, Folio, Tabloid, and Ledger. `PaperSize::from_name("a4")` parses a name case-insensitively (both predecessors' aliases work: `us-letter`, `us-legal`, `us-executive`) and returns `None` for anything unknown. `PaperSize::ALL` lists every size, `name()` gives the canonical name (`A4`, `Letter`), and `dimensions_mm()` the portrait millimetres. An unknown name on the builder is `PdfError::InvalidPaperSize` at render time, never silently kept. `Pdf::is_valid_paper_size("A4")` answers the same question for a string.
+The sizes are A0, A1, A2, A3, A4, A5, A6, B4, B5, Letter, Legal, Executive, Folio, Tabloid, and Ledger. `PaperSize::from_name("a4")` parses a name case-insensitively (the aliases `us-letter`, `us-legal`, and `us-executive` also work) and returns `None` for anything unknown. `PaperSize::ALL` lists every size, `name()` gives the canonical name (`A4`, `Letter`), and `dimensions_mm()` the portrait millimetres. An unknown name on the builder is `PdfError::InvalidPaperSize` at render time, never silently kept. `Pdf::is_valid_paper_size("A4")` answers the same question for a string.
 
-`Ledger` is Tabloid rotated (431.8 × 279.4 mm). The former dompdf treated the name `"ledger"` as an alias of portrait Tabloid; that alias is gone, so migrating dompdf users who asked for `"ledger"` now get the rotated page the name describes.
+`Ledger` is Tabloid rotated (431.8 × 279.4 mm). Asking for `"ledger"` gets the rotated page the name describes.
 
 You set an exact width and height with `custom_paper_size()`:
 
@@ -284,7 +295,7 @@ let pdf = renderer
     .skip_first_page_header_footer(true);
 ```
 
-`page_numbers(true)` prints real page numbers in the footer — the capability the Chrome CLI cannot express, which is why there is no header placeholder constant any more.
+`page_numbers(true)` prints real page numbers in the footer, the capability the Chrome CLI cannot express, which is why there is no header placeholder constant any more.
 
 ## Images and fonts
 
@@ -300,7 +311,7 @@ let pdf = renderer
     .header_html(format!("<img src=\"{image}\" alt=\"Acme\">"));
 ```
 
-printpdf engine: remote resources are never fetched — the renderer has no HTTP client, so an `<img src="https://...">` is skipped silently. Register image bytes under the `src` the HTML uses instead. Registered images win over data URIs with the same `src`. Supported formats are PNG, JPEG, GIF, WebP, and BMP.
+printpdf engine: remote resources are never fetched, the renderer has no HTTP client, so an `<img src="https://...">` is skipped silently. Register image bytes under the `src` the HTML uses instead. Registered images win over data URIs with the same `src`. Supported formats are PNG, JPEG, GIF, WebP, and BMP.
 
 ```rust
 let pdf = renderer
@@ -316,7 +327,7 @@ let pdf = renderer
     .add_font("Invoice", ttf_bytes);
 ```
 
-`default_font("Noto Sans")` (or `PDF_DEFAULT_FONT`) sets the document's default font family. The name is sanitized before it is injected as CSS, so quotes and style-breaking characters are dropped rather than interpreted, and an author's own `body` font-family still wins. printpdf always embeds subset fonts; there is no font-embedding toggle (the former dompdf `set_font_embedding` was a no-op and is gone).
+`default_font("Noto Sans")` (or `PDF_DEFAULT_FONT`) sets the document's default font family. The name is sanitized before it is injected as CSS, so quotes and style-breaking characters are dropped rather than interpreted, and an author's own `body` font-family still wins. printpdf always embeds subset fonts. There is no font-embedding toggle.
 
 ## Metadata
 
@@ -340,7 +351,7 @@ let pdf = renderer
 
 When no title is set, the HTML `<title>` becomes the document title on both engines.
 
-The printpdf engine writes metadata into the info dictionary directly. Chrome's CLI has no metadata flags, so on that engine the metadata is patched into the finished PDF as an incremental update: the crate appends a new Info dictionary, a new xref subsection, and a new trailer. The original bytes stay untouched. Encrypted PDFs and PDFs with an xref stream are rejected with `PdfError::Metadata` instead of being mangled — but only when you set metadata explicitly; a title taken only from the HTML `<title>` fallback is best-effort, so an unpatchable PDF still renders.
+The printpdf engine writes metadata into the info dictionary directly. Chrome's CLI has no metadata flags, so on that engine the metadata is patched into the finished PDF as an incremental update: the crate appends a new Info dictionary, a new xref subsection, and a new trailer. The original bytes stay untouched. Encrypted PDFs and PDFs with an xref stream are rejected with `PdfError::Metadata` instead of being mangled, but only when you set metadata explicitly; a title taken only from the HTML `<title>` fallback is best-effort, so an unpatchable PDF still renders.
 
 Creation dates use raw PDF date strings (`D:...`), so you format application dates first. A malformed date fails with `PdfError::Metadata` before rendering, on both engines.
 
@@ -393,7 +404,7 @@ async fn show_invoice(renderer: Inject<PdfRenderer>) -> laravel::Result<laravel:
 }
 ```
 
-A download name is one filename: it must not be empty and must not contain `/`, `\`, a quote, a NUL byte, or a control character. A bad name fails with `PdfError::InvalidName` before rendering. Names are validated, not sanitized — the former dompdf silently dropped hostile characters; the unified builder errors instead, so a hostile name can never reach a header. Non-ASCII names use the RFC 5987 encoding in the inline disposition.
+A download name is one filename: it must not be empty and must not contain `/`, `\`, a quote, a NUL byte, or a control character. A bad name fails with `PdfError::InvalidName` before rendering. Names are validated, not sanitized. A hostile name errors instead of being cleaned up, so it can never reach a header. Non-ASCII names use the RFC 5987 encoding in the inline disposition.
 
 ## Base64 output and warnings
 
@@ -406,7 +417,7 @@ let encoded = renderer
     .await?;
 ```
 
-`bytes_with_warnings()` returns the bytes with the renderer's warnings (image decoding notes and the like from the printpdf engine; always empty for Chrome, which reports failures as errors). This replaces dompdf's `warnings()` state and `set_warnings` toggle: warnings come back with the render that produced them.
+`bytes_with_warnings()` returns the bytes with the renderer's warnings (image decoding notes and the like from the printpdf engine; always empty for Chrome, which reports failures as errors). Warnings come back with the render that produced them. There is no warnings state to toggle or read afterwards.
 
 ```rust
 let (bytes, warnings) = renderer
@@ -455,8 +466,7 @@ let pdf = renderer
 | `allow_private_network(..)` | Allow loopback, private, and metadata hosts. Default false. |
 | `allow_file_urls(..)` | Allow `file://` targets and `file:` references in HTML. Default false. |
 
-> [!WARNING]
-> `--no-sandbox` is on by default, so Chrome runs without its sandbox. That is what containers running as root need, because Chrome's sandbox cannot start there. Rendering untrusted HTML with the sandbox off gives a compromised renderer the app's privileges, so turn it off with `no_sandbox(false)` whenever the sandbox is available.
+**Warning:** `--no-sandbox` is on by default, so Chrome runs without its sandbox. That is what containers running as root need, because Chrome's sandbox cannot start there. Rendering untrusted HTML with the sandbox off gives a compromised renderer the app's privileges, so turn it off with `no_sandbox(false)` whenever the sandbox is available.
 
 `Pdf` debug output redacts the source HTML, the proxy URL, and the user agent.
 
@@ -498,7 +508,7 @@ laravel pdf:make https://internal.example/report --allow-private-network --outpu
 | `--disk` | Storage disk to write to instead of the filesystem. |
 | `--allow-private-network` | Allow private-network URLs (Chrome engine). |
 
-The old `--format` flag is gone; `--paper-size` covers every size. Options the selected engine cannot honour fail the command with the render error instead of warning and rendering with defaults.
+`--paper-size` covers every size. Options the selected engine cannot honour fail the command with the render error instead of warning and rendering with defaults.
 
 ## Testing
 
@@ -515,17 +525,17 @@ A stub proves the render path, the option handling, and the error paths. It does
 
 With the `laravel` feature you configure the package with env vars. The provider reads them into `PdfConfig`, and `PdfRenderer::new` takes the defaults from there. Without the feature, `PdfConfig` is a plain struct with the same defaults (`PdfConfig::default()`), and `PdfRenderer::new(&config)` builds from it directly. Builder methods override the configured defaults per render.
 
-| Setting | Env | Default |
+| Env var | Default | Description |
 |---|---|---|
-| `engine` | `PDF_ENGINE` | empty (Chrome when compiled, else printpdf) |
-| `chrome_path` | `PDF_CHROME_PATH` | empty (auto-resolve) |
-| `paper_size` | `PDF_PAPER_SIZE` | `A4` |
-| `landscape` | `PDF_LANDSCAPE` | `false` |
-| `timeout_secs` | `PDF_TIMEOUT_SECS` | `30` |
-| `virtual_time_budget_ms` | `PDF_VIRTUAL_TIME_BUDGET_MS` | `5000` |
-| `no_sandbox` | `PDF_NO_SANDBOX` | `true` |
-| `max_html_bytes` | `PDF_MAX_HTML_BYTES` | `10000000` |
-| `default_font` | `PDF_DEFAULT_FONT` | empty |
+| `PDF_ENGINE` | `` (empty) | Default engine, `chrome` or `printpdf`. Empty means Chrome when compiled, otherwise printpdf. |
+| `PDF_CHROME_PATH` | `` (empty) | Path to the Chrome binary. Empty means auto-resolve. |
+| `PDF_PAPER_SIZE` | `A4` | Default paper size by name. |
+| `PDF_LANDSCAPE` | `false` | Default orientation. `true` is landscape. |
+| `PDF_TIMEOUT_SECS` | `30` | Seconds before a Chrome render is killed. |
+| `PDF_VIRTUAL_TIME_BUDGET_MS` | `5000` | Milliseconds of virtual time Chrome waits for JavaScript and network to settle. |
+| `PDF_NO_SANDBOX` | `true` | Pass `--no-sandbox` to Chrome. |
+| `PDF_MAX_HTML_BYTES` | `10000000` | Largest HTML input a render accepts, in bytes. `0` disables the limit. |
+| `PDF_DEFAULT_FONT` | `` (empty) | Default font family for rendered text on the printpdf engine. Empty means the built-in default. |
 
 Config values for the engine that is not selected are ignored, so one config serves both engines. An unknown `PDF_ENGINE`, or one whose feature is not compiled in, is a render-time error.
 
@@ -538,7 +548,7 @@ Config values for the engine that is not selected are ignored, so one config ser
 | `Dompdf::load_html/load_view/load_file` | `PdfRenderer::html/view/file`, or `Pdf::from_html/from_file` standalone (dompdf had no standalone entry point) |
 | `Document::load_html/load_file` (replace) | Build a new `Pdf` from the new source |
 | `set_paper(p, o)` | `.paper(p).orientation(o)` |
-| `set_paper_by_name("a4", "landscape")` | `.paper_size("A4").landscape(true)` — unknown names now error instead of keeping current values |
+| `set_paper_by_name("a4", "landscape")` | `.paper_size("A4").landscape(true)`, unknown names now error instead of keeping current values |
 | `set_paper_custom_mm(w, h)` | `.custom_paper_size(w, h, Unit::Millimeter)` |
 | `set_margins_mm(t, r, b, l)` | `.margins(Margins::new(t, r, b, l))` |
 | `set_header_text` / `set_footer_text` / `set_page_numbers` / `set_skip_first_page_header_footer` | same names without `set_` |
@@ -559,16 +569,63 @@ Config values for the engine that is not selected are ignored, so one config ser
 
 Behaviour deltas: `"ledger"` now means Ledger (Tabloid rotated), not dompdf's portrait-Tabloid alias. Unknown paper/orientation names error instead of silently keeping current values. A hostile download filename is `PdfError::InvalidName` instead of being sanitized. File sources read at render time, so a missing or oversized file errors from the output call, not at load.
 
-Migrating from `rupirate-pdf` 0.3: enable `features = ["chrome", "laravel"]` for the old behaviour (facade users are unaffected; the `pdf` facade feature enables both). `Format` becomes `PaperSize` (a superset), `format()` becomes `paper()`, `meta()` becomes `metadata()`, `PdfMetadata.keywords` is a `Vec<String>`, and `scale` / `page_ranges` / `tagged` / `document_outline` / `unsupported_options` / `PAGE_NUMBER` / `TOTAL_PAGES` are removed — they were recorded but never applied. Wrong-engine and URL-source page options now error instead of being silently ignored. The `page_css` and `meta` modules are private.
+Migrating from `rupirate-pdf` 0.3: enable `features = ["chrome", "laravel"]` for the old behaviour (facade users are unaffected; the `pdf` facade feature enables both). `Format` becomes `PaperSize` (a superset), `format()` becomes `paper()`, `meta()` becomes `metadata()`, `PdfMetadata.keywords` is a `Vec<String>`, and `scale` / `page_ranges` / `tagged` / `document_outline` / `unsupported_options` / `PAGE_NUMBER` / `TOTAL_PAGES` are removed, they were recorded but never applied. Wrong-engine and URL-source page options now error instead of being silently ignored. The `page_css` and `meta` modules are private.
+
+## API Reference
+
+### Sources and outputs
+
+| Method | Effect |
+|---|---|
+| `renderer.html(html)` / `Pdf::from_html(html)` | Build from raw HTML. |
+| `renderer.file(path)` / `Pdf::from_file(path)` | Build from an HTML file, read at render time. |
+| `renderer.url(url)` / `Pdf::from_url(url)` | Build from a URL. Chrome engine only. |
+| `renderer.view(name, data)` / `Pdf::from_view(name, data)` | Build from a MiniJinja view. `laravel` feature. |
+| `pdf.bytes().await` | Render to PDF bytes. |
+| `pdf.bytes_with_warnings().await` | Render to bytes plus renderer warnings. |
+| `pdf.save(path).await` | Render and write to a file or, with `disk(..)`, a storage disk. Returns the path written. |
+| `pdf.download().await` / `pdf.inline().await` | Render to a download or inline response. `laravel` feature. Consumes the builder. |
+| `pdf.base64().await` | Render to a base64 string. |
+
+### Builder options
+
+| Method | Engine | Effect |
+|---|---|---|
+| `engine(Engine)` | both | Choose `Engine::Chrome` or `Engine::PrintPdf` for this document. |
+| `paper(PaperSize)` / `paper_size(name)` / `custom_paper_size(w, h, unit)` | both | Page size. |
+| `landscape(bool)` / `orientation(Orientation)` | both | Page orientation. |
+| `margins(Margins)` / `margins_unit(t, r, b, l, unit)` | both | Page margins. |
+| `name(filename)` | both | Download and inline filename. Validated, not sanitized. |
+| `metadata(PdfMetadata)` | both | Title, author, subject, keywords, creator, creation date. |
+| `max_html_bytes(n)` | both | Per-render HTML size cap. `0` disables it. |
+| `when(condition, f)` / `unless(condition, f)` | both | Apply options conditionally. |
+| `header_html(html)` / `footer_html(html)` | Chrome | Header and footer HTML, repeated per page. |
+| `header_view(name, data)` / `footer_view(name, data)` | Chrome | Header and footer views. `laravel` feature. |
+| `timeout_secs(n)` / `virtual_time_budget_ms(n)` | Chrome | Render timeout and JavaScript settle budget. |
+| `chrome_path(path)` / `no_sandbox(bool)` | Chrome | Browser binary and sandbox flag. |
+| `allow_private_network(bool)` / `allow_file_urls(bool)` | Chrome | Lift the SSRF guards. Default off. |
+| `user_agent(s)` / `proxy_server(s)` / `block_domain(s)` / `block_domains(list)` | Chrome | Browser-level options. |
+| `disk(name)` | both | Write `save()` through a storage disk. `laravel` feature. |
+| `header_text(s)` / `footer_text(s)` | printpdf | Header and footer text stamps. |
+| `page_numbers(bool)` / `skip_first_page_header_footer(bool)` | printpdf | Real page numbers, and skipping the first page. |
+| `default_font(family)` | printpdf | Default font family. |
+| `pdf_a(bool)` | printpdf | Mark the PDF as PDF/A-3. |
+| `add_image(src, bytes)` / `add_font(family, bytes)` | printpdf | Register image and font bytes. |
+
+Using an option with the wrong engine is `PdfError::UnsupportedForEngine` at render time. `Engine::compiled()` lists the engines this build has, `Engine::default_engine()` reports the default, and `renderer.engine()` reports the configured default.
+
+### Errors
+
+Every render returns `Result<_, PdfError>`. The variants are `BrowserNotFound`, `Timeout`, `CommandFailed`, `InvalidPaperSize`, `InvalidMargins`, `InvalidName`, `InvalidArgument`, `UnsafeTarget`, `DisallowedOutputPath`, `ViewRender`, `Storage`, `Metadata`, `PrintPdf`, `UnsupportedForEngine`, `NoEngine`, `EngineNotCompiled`, and `Io`. With the `laravel` feature, `?` in a handler returning `laravel::Result` converts the error for you.
 
 ## Limitations
 
 - A plain install renders nothing: enable `chrome` and/or `printpdf`. With no engine compiled in, `bytes()` returns `PdfError::NoEngine`. Framework integration (`laravel`) is never a default feature.
 - Chrome engine: Chrome must be installed where the app runs; a missing binary fails with `PdfError::BrowserNotFound`. The injected `@page` rule and the repeating fixed header/footer divs are implemented per the CSS rules Chrome's print pipeline follows, but no runnable Chrome exists on the build machine, so real Chrome has not confirmed them here. The suite proves the injection and the render path against a fake Chrome instead. Metadata patching is verified against `pdfinfo` on stub-rendered PDFs, not on real Chrome output; Chrome's writer uses classic xref tables, which is what the patcher expects, but that has not been confirmed against a real Chrome PDF here.
 - Chrome engine: the hostname guard cannot see through DNS. A hostname that resolves to a private IP is not blocked, so you only render URLs you trust, or you run Chrome behind network egress controls. HTML that contains a literal `file:` anywhere, including in prose, is rejected unless `allow_file_urls(true)` is set; Browsershot's scan is intentionally strict, because the same text can be a link target once the page renders. Large HTML travels to Chrome as a data URL, which has a length limit in Chrome; very large documents should render from a URL or a file instead.
-- printpdf engine: CSS support is approximate — everyday HTML and CSS (headings, paragraphs, tables, inline styles) render; JavaScript does not run, and flexbox, grid, and absolute positioning render approximately or not at all. For browser-exact rendering, use the Chrome engine. Images support PNG, JPEG, GIF, WebP, and BMP only, and remote images are never fetched; register their bytes with `add_image`. `pdf_a(true)` marks the file PDF/A-3 with an ICC output intent and XMP metadata, but no conformance checker has validated the output. Rendering blocks the executor thread; wrap hot paths in `spawn_blocking`.
+- printpdf engine: CSS support is approximate, everyday HTML and CSS (headings, paragraphs, tables, inline styles) render; JavaScript does not run, and flexbox, grid, and absolute positioning render approximately or not at all. For browser-exact rendering, use the Chrome engine. Images support PNG, JPEG, GIF, WebP, and BMP only, and remote images are never fetched; register their bytes with `add_image`. `pdf_a(true)` marks the file PDF/A-3 with an ICC output intent and XMP metadata, but no conformance checker has validated the output. Rendering blocks the executor thread; wrap hot paths in `spawn_blocking`.
 - Drivers other than the two engines (Cloudflare, Gotenberg, WeasyPrint) are out of scope. Extraction is `rupirate-pdf-to-text`; screenshots are `rupirate-browsershot`.
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-pdf/LICENSE).

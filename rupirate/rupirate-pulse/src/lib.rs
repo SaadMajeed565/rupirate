@@ -8,8 +8,7 @@
 //! does not provide is the in-app observability layer: no
 //! aggregated metrics store, no dashboard, no supervisor
 //! configuration, and no public failed-jobs reader. This package
-//! is that layer — `laravel/pulse` and `laravel/horizon` rebuilt
-//! natively as one dashboard, one concept per type:
+//! is that layer, as one dashboard with one concept per type:
 //!
 //! - [`Pulse`]: the entry point and bounded recording buffer.
 //!   Recording is fail-open: it never blocks, never writes on the
@@ -28,8 +27,8 @@
 //!   the `queue:work` commands your process manager runs. The
 //!   framework has no supervisor process or worker registry, so
 //!   pulse reports recent activity as activity and does not invent
-//!   worker state. Unlike upstream Horizon there is no Redis
-//!   assumption: metrics live in the application database.
+//!   worker state. There is no Redis assumption: metrics live
+//!   in the application database.
 //! - Cards: queue depths and a live [`Servers`] snapshot.
 //! - [`Aggregates`]: minute-bucket storage with pruning, so
 //!   storage is bounded by keys times minutes kept.
@@ -41,9 +40,9 @@
 //! Which recorders compile is a feature choice, all on by
 //! default: `requests` (middleware, usage, slow routes,
 //! exceptions), `queries` (slow queries), and `queues` (slow jobs
-//! and the queue operations above). A queue-only install — the
-//! former rupirate-horizon — is `default-features = false,
-//! features = ["queues"]` and records no routes or queries.
+//! and the queue operations above). A queue-only install is
+//! `default-features = false, features = ["queues"]` and records
+//! no routes or queries.
 //!
 //! Recorded values are sanitized before storage: paths collapse
 //! identifiers to `{id}`, SQL is fingerprinted so literals

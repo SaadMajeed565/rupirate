@@ -1,9 +1,8 @@
-//! Phone — libphonenumber-grade phone numbers for Laravel Rust.
+//! Phone: phone numbers for Laravel Rust.
 //!
 //! The framework's `laravel::sms::PhoneNumber` only checks that an
 //! SMS recipient looks sendable. This package is the layer above
-//! it, in the shape of `propaganistas/laravel-phone` rebuilt
-//! natively: parse a number in whatever form a user typed it,
+//! it: parse a number in whatever form a user typed it,
 //! validate it against the libphonenumber metadata, detect its
 //! country and line type from its digits, and write it back as
 //! E.164, national, international, or an RFC 3966 `tel:` URI.

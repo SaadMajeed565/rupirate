@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.5.1 — 2026-12-19
+
+Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.
+
 
 Docs correction: README claimed audit logging of grants, revokes,
 syncs, and deletes; the package does not implement audit logging.

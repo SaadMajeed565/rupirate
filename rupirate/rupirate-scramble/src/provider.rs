@@ -21,8 +21,8 @@ use crate::Scramble;
 /// The live routes serve a snapshot: the application takes one with
 /// `Scramble::snapshot(&app)` in `main`, after `Application::create()`,
 /// and the routes answer 503 until it does. The provider cannot generate
-/// the document at request time: Laravel Rust 0.2 exposes the route table
-/// on `Application` but not to request handlers.
+/// the document at request time: the route table lives on `Application`,
+/// not in request handlers.
 pub struct ScrambleServiceProvider;
 
 impl ServiceProvider for ScrambleServiceProvider {

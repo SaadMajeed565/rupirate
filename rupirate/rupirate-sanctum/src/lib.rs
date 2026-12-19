@@ -1,5 +1,4 @@
-//! API-token and SPA-cookie authentication for Laravel Rust, in the
-//! spirit of laravel/sanctum.
+//! API-token and SPA-cookie authentication for Laravel Rust.
 //!
 //! This package is the gap the framework leaves: Laravel Rust 0.1.4
 //! has session auth and the `RequestGuard` pattern, but no

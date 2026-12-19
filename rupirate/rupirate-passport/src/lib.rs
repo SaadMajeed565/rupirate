@@ -1,8 +1,8 @@
-//! Passport — a full OAuth2 server for Laravel Rust.
+//! Passport: a full OAuth2 server for Laravel Rust.
 //!
-//! The laravel/passport idea, in Rust: clients, authorization codes
-//! (with PKCE), client credentials, refresh tokens, personal access
-//! tokens, scopes, revocation, and introspection.
+//! Clients, authorization codes (with PKCE), client credentials,
+//! refresh tokens, personal access tokens, scopes, revocation, and
+//! introspection.
 //!
 //! ```ignore
 //! use laravel::Application;
@@ -14,9 +14,9 @@
 //! });
 //! ```
 //!
-//! Then run `migrate` once — the package ships migrations for the
+//! Then run `migrate` once. The package ships migrations for the
 //! `oauth_clients`, `oauth_access_tokens`, `oauth_refresh_tokens`, and
-//! `oauth_auth_codes` tables — and create a client:
+//! `oauth_auth_codes` tables, and more. Then create a client:
 //!
 //! ```bash
 //! laravel passport:client --name="My App" --redirect=https://example.com/callback
@@ -61,8 +61,8 @@
 //! }
 //! ```
 //!
-//! A resource server that only validates tokens — no database, no
-//! server — depends on the crate with `default-features = false,
+//! A resource server that only validates tokens, with no database and no
+//! server, depends on the crate with `default-features = false,
 //! features = ["verify-only"]` and uses `verify::JwtVerifier`
 //! (see `src/verify.rs`). The examples above are `ignore`, not
 //! `no_run`, so they still compile-check under the `server` feature

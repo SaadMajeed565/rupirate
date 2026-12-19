@@ -9,9 +9,8 @@
 //! `?filter[]=&sort=&include=&fields[]=&append=` parameters against that
 //! allow-list: an unlisted name is a typed `400` naming what is
 //! allowed, and never reaches SQL, then applies them on top of the
-//! framework's own query builder. In the shape of Spatie's
-//! `laravel-query-builder`, rebuilt natively in Rust so the
-//! allow-list is typed columns and relation methods, not strings.
+//! framework's own query builder. The allow-list is typed columns
+//! and relation methods, not strings.
 
 pub mod append;
 pub mod config;

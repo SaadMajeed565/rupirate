@@ -2,43 +2,76 @@
 
 - [Introduction](#introduction)
 - [Installation](#installation)
+  - [Recorder features](#recorder-features)
+  - [Migrations](#migrations)
 - [Getting Started](#getting-started)
 - [Recorders](#recorders)
-  - [Usage and Slow Routes](#usage-and-slow-routes)
-  - [Slow Queries](#slow-queries)
-  - [Slow Jobs](#slow-jobs)
+  - [Usage and slow routes](#usage-and-slow-routes)
+  - [Slow queries](#slow-queries)
+  - [Slow jobs](#slow-jobs)
   - [Exceptions](#exceptions)
+  - [Recording by hand](#recording-by-hand)
 - [Cards](#cards)
-  - [Queues](#queues)
-  - [Servers](#servers)
+  - [Queue depths](#queue-depths)
+  - [Server snapshot](#server-snapshot)
 - [Queue Operations](#queue-operations)
-  - [Job Metrics](#job-metrics)
-  - [Failed Jobs](#failed-jobs)
-  - [Supervisor Pools](#supervisor-pools)
+  - [Job metrics](#job-metrics)
+  - [Failed jobs](#failed-jobs)
+  - [Supervisor pools](#supervisor-pools)
 - [The Dashboard](#the-dashboard)
+  - [Enabling the dashboard](#enabling-the-dashboard)
+  - [Dashboard routes](#dashboard-routes)
+  - [Your own dashboard handlers](#your-own-dashboard-handlers)
 - [Storage, Buffering, and Sampling](#storage-buffering-and-sampling)
 - [Commands](#commands)
-- [Configuration](#configuration)
 - [Security Model](#security-model)
+- [Configuration](#configuration)
+  - [Building the service in code](#building-the-service-in-code)
 - [Migrating from rupirate-horizon](#migrating-from-rupirate-horizon)
+- [API Reference](#api-reference)
+  - [Pulse](#pulse)
+  - [Summary and queue types](#summary-and-queue-types)
+  - [PulseError](#pulseerror)
 - [Limitations](#limitations)
 - [License](#license)
 
 ## Introduction
 
-The framework exports OpenTelemetry traces and structured logs. Answering "which routes, queries, and jobs got slow this hour, and what is throwing" still means leaving the application for a tracing backend.
+`rupirate-pulse` is the in-app performance and queue-operations layer for your Laravel Rust application. It records which routes, queries, and jobs got slow, what is throwing, how your queues are moving, and which jobs failed, then shows all of it as cards on one dashboard.
 
-This package is the in-app layer, in the shape of laravel/pulse and laravel/horizon rebuilt natively in Rust as one package. Recorders aggregate production signals into minute buckets in your database, queue operations track throughput and failed jobs, and one token-gated dashboard shows all of it as cards.
+The core pieces are:
 
-The running example is a shop application whose checkout page feels slow and whose invoice queue is backing up. Pulse shows the slow route, the slow query behind it, the exceptions it throws, the queue depth and oldest pending job, and the failed invoices — without a separate metrics stack.
+- **`Pulse`**, the entry point and the bounded recording buffer. You resolve it from the container and take the recorder or card you need from it.
+- **Recorders**, one type per signal: `Usage`, `SlowRoutes`, `SlowQueries`, `SlowJobs`, and `Exceptions`. Recorders sanitize and buffer. They never write to the database and never fail the work they observe.
+- **Queue operations**: `JobMetrics` for throughput, outcomes, and runtimes; `Queues` for current depths; `FailedJobs` for inspection, deletion, and opt-in retry; and `Supervisors` for worker pools rendered as commands.
+- **Cards**: queue depths and a live `Servers` snapshot, read at dashboard time.
+- **`Aggregates`**, the minute-bucket storage behind the summary cards.
+- **`DashboardAuth`** and the `require_pulse_token` middleware, the one gate on the dashboard. The dashboard is off by default and refuses everyone until a token is set.
 
-Dependency health belongs to rupirate-health and external marketing analytics to rupirate-analytics. Pulse keeps the running app's own signals and does not duplicate either.
+Recording is fail-open and bounded. A recorder pushes a sanitized entry into a capped in-memory buffer, a background loop flushes the buffer into minute aggregates in your database, and a full buffer drops entries and counts the loss instead of blocking your application. Storage is bounded by distinct keys times minutes kept, never by requests served or jobs run.
+
+```mermaid
+flowchart LR
+    R[Request middleware] --> B[Bounded buffer]
+    Q[Query listener] --> B
+    J[Job events] --> B
+    B -->|background flush| A[(pulse_aggregates)]
+    J --> M[(pulse_job_metrics)]
+    A --> D[Dashboard and summary]
+    M --> D
+```
+
+This guide uses one example throughout: a shop application. Its checkout page at `/checkout` feels slow, its `SendInvoice` job runs on the `database` connection's `invoices` queue, and that queue is backing up. Pulse shows the slow route, the slow query behind it, the exceptions it throws, the queue depth and oldest pending invoice, and the failed invoices. Swap in your own routes, queues, and jobs. The flow stays the same.
+
+Dependency health checks belong to `rupirate-health` and external marketing analytics to `rupirate-analytics`. Pulse keeps the running application's own signals.
 
 ## Installation
 
+Recommended: install through the rupirate facade, one dependency with only the features you enable.
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["pulse"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["pulse"] }
 ```
 
 ```bash
@@ -46,247 +79,735 @@ rupirate = { version = "0.4", features = ["pulse"] }
 cargo add rupirate --features pulse
 ```
 
-Examples use the facade paths (`rupirate::pulse::`). If you installed the crate directly, use `rupirate_pulse::` instead.
-
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-pulse = "0.2.0"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-pulse = { path = "../rupirate-pulse" }
+rupirate-pulse = "0.2.1"
 ```
 
-Register the provider in `src/app.rs`:
+Examples in this guide use the facade paths (`rupirate::pulse::...`). If you installed the crate directly, use `rupirate_pulse::...` instead. Everything else is identical.
+
+Register the provider in your application. The provider lives in `src/provider.rs`:
 
 ```rust
+use laravel::Application;
+use rupirate::pulse::PulseServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::pulse::PulseServiceProvider);
-})
+    providers.add(PulseServiceProvider);
+});
 ```
 
-Run `migrate` once. It creates the `pulse_aggregates` table, and `pulse_job_metrics` with the `queues` feature.
+The provider discovers the `PULSE_*` configuration, registers one `Pulse` service, registers the migrations and the `pulse:prune` and `pulse:summary` commands, and validates the configuration at boot. A bad setting fails the boot with a message naming the setting. At boot it also registers the slow-query listener, hands the queues card the framework queue manager, and starts the background flush loop in every process that records, web, worker, or console. With the `queues` feature it listens to the framework `JobProcessed` event for slow jobs and job metrics. It registers the dashboard routes only when `PULSE_DASHBOARD_ENABLED=true`.
 
-Recorder families are features, all on by default: `requests` (middleware, usage, slow routes, exceptions), `queries` (slow queries), and `queues` (slow jobs, depths, job metrics, failed jobs, supervisor pools). A queue-only install — the former rupirate-horizon — is `default-features = false, features = ["queues"]` and records no routes or queries; an app-only install drops `queues`. Every combination carries the same dependency tree.
+Then run the migrations:
+
+```bash
+cargo run -- migrate
+```
+
+### Recorder features
+
+Which recorders compile is a cargo feature choice. All three families are on by default, and the facade install gets all three:
+
+| Feature | What it records |
+|---|---|
+| `requests` | The `record_pulse` middleware, request usage, slow routes, and exceptions. |
+| `queries` | Slow queries, through the framework database listener. |
+| `queues` | Slow jobs, queue depths, job metrics, failed-job inspection and retry, and supervisor pools. |
+
+A queue-only install records no routes or queries. It is a direct install with the other families turned off:
+
+```toml
+[dependencies]
+rupirate-pulse = { version = "0.2.1", default-features = false, features = ["queues"] }
+```
+
+An application-only install drops `queues` the same way. Every combination carries the same dependency tree. The features gate the code surface, not the install size.
+
+### Migrations
+
+The package ships two migration files:
+
+| File | What it does |
+|---|---|
+| `database/migrations/2026_12_15_000001_create_pulse_aggregates_table.rs` | Creates `pulse_aggregates`: one row per minute bucket, signal kind, and sanitized key, with a unique key on those three columns. |
+| `database/queue_migrations/2026_12_18_000001_create_pulse_job_metrics_table.rs` | Creates `pulse_job_metrics`, with the `queues` feature: one row per minute bucket, connection, queue, job, and outcome. |
+
+Both tables aggregate at write time. A busy minute increments counters on existing rows instead of adding a row per request or per job.
 
 ## Getting Started
 
-Attach the middleware to the routes you want measured, usually your `web` and `api` groups:
+Attach the `record_pulse` middleware to the routes you want measured. In the shop, that is the checkout route:
 
 ```rust
-use rupirate::pulse::record_pulse;
+use laravel::routing::Router;
+use laravel::Application;
+use rupirate::pulse::{record_pulse, PulseServiceProvider};
 
-route.get("/checkout", checkout).middleware(record_pulse);
+async fn checkout() -> &'static str {
+    "checkout"
+}
+
+fn app() {
+    Application::configure()
+        .with_providers(|providers| {
+            providers.add(PulseServiceProvider);
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|route: &mut Router| {
+                route.get("/checkout", checkout).middleware(record_pulse);
+            });
+        });
+}
 ```
 
-Slow queries, slow jobs, and job throughput need no wiring: the provider registers on the framework query listener and job events at boot.
+**Note:** The framework gives packages no global-middleware registration, so attachment is explicit. A route without the middleware is not measured. Attach it to your `web` and `api` groups to measure the whole application.
 
-Read the last hour in code:
+Slow queries, slow jobs, and job throughput need no wiring. The provider registers on the framework query listener and job events at boot, in every process that registers the provider. Register the provider in your worker processes too, or their jobs record nothing.
+
+Watch the shop's invoice queue by naming it in the environment:
+
+```bash
+PULSE_QUEUES=database:invoices
+```
+
+Read the last hour back in code. `pulse.summary(...)` flushes the buffer first, so the cards include the current minute:
 
 ```rust
 use laravel::container::Inject;
 use rupirate::pulse::Pulse;
 
-async fn report(pulse: Inject<Pulse>) -> laravel::Result<()> {
+async fn shop_report(pulse: Inject<Pulse>) -> laravel::Result<()> {
     let summary = pulse.summary(3600).await?;
+    println!(
+        "Last hour: {} requests, {} exceptions",
+        summary.total_requests, summary.total_exceptions
+    );
     for totals in &summary.slow_routes {
-        println!("{}: max {} ms", totals.key, totals.max_duration_ms);
+        println!(
+            "slow route {}: {} time(s), max {} ms",
+            totals.key, totals.count, totals.max_duration_ms
+        );
+    }
+    for totals in &summary.slow_queries {
+        println!(
+            "slow query {}: {} time(s), max {} ms",
+            totals.key, totals.count, totals.max_duration_ms
+        );
+    }
+
+    let queues = pulse.job_metrics().summary(3600).await?;
+    println!(
+        "Jobs: {} attempts, {} failed ({:.1}% failure rate)",
+        queues.totals.attempts,
+        queues.totals.failed,
+        queues.totals.failure_rate * 100.0
+    );
+
+    for depth in pulse.queues().depths().await {
+        println!(
+            "{}:{} pending {:?}, oldest pending at {:?}",
+            depth.connection, depth.queue, depth.pending, depth.oldest_pending_at
+        );
+    }
+
+    let failed = pulse.failed_jobs().list(25, 0).await?;
+    println!("{} failed job(s) shown", failed.len());
+    Ok(())
+}
+```
+
+The window is in seconds and clamps to between 60 seconds and 31 days. Each summary card holds at most 10 keys when you read through `pulse.summary(...)`.
+
+Enable the dashboard when you want the cards in a browser, and schedule pruning daily:
+
+```bash
+PULSE_DASHBOARD_ENABLED=true
+PULSE_ACCESS_TOKEN=replace-with-a-long-random-token
+```
+
+```bash
+cargo run -- pulse:prune
+```
+
+The rest of this guide takes each piece in turn, using the same shop.
+
+## Recorders
+
+Each signal is its own type, reached from `Pulse`: `usage()`, `slow_routes()`, `slow_queries()`, `slow_jobs()`, and `exceptions()`. The recorder types live in `src/recorders/`. Which of them exist depends on the features you compiled.
+
+Recorders only sanitize and buffer. They never touch the database, never block on I/O, and never change the response or fail the job they observe.
+
+### Usage and slow routes
+
+The middleware in `src/middleware.rs` times every request it wraps, then feeds three recorders after the response is built. `Usage` records counts and durations per method and normalized path, subject to `PULSE_SAMPLE_RATE`. A request at or above `PULSE_SLOW_ROUTE_MS` (1000 ms by default) also records through `SlowRoutes`, regardless of sampling. A 5xx response records through `Exceptions`.
+
+Paths normalize before recording. Identifier-shaped segments, such as numbers, UUIDs, emails, and long tokens, collapse to `{id}`, so `/users/42` and `/users/43` aggregate together under `GET /users/{id}` and no identifier is stored. The query string, headers, and body are never read.
+
+Excluded path prefixes never record, so monitoring does not monitor itself. `PULSE_EXCLUDE_PATHS` defaults to `pulse,health,up`. The check matches whole prefixes: `/pulse` and `/pulse/api/summary` are excluded, `/pulse-check` is not.
+
+You can also feed the recorders directly, for requests served outside the middleware:
+
+```rust
+use rupirate::pulse::Pulse;
+
+fn record_checkout(pulse: &Pulse) {
+    // Sampled usage, and a slow-route entry because 2400 ms is
+    // past the default 1000 ms threshold.
+    pulse.usage().record("GET", "/checkout", 2400);
+    pulse.slow_routes().record("GET", "/checkout", 2400);
+    // Below the threshold, this records usage only.
+    pulse.slow_routes().record("GET", "/checkout", 120);
+}
+```
+
+### Slow queries
+
+The provider registers `SlowQueries` on the framework database listener, which reports every successful query with its elapsed time and SQL. Only queries at or above `PULSE_SLOW_QUERY_MS` (1000 ms by default) are fingerprinted and buffered. Everything else costs one comparison.
+
+Recorded SQL is a fingerprint. String literals, numbers, and comments are removed, `IN (?, ?, ?)` collapses to `IN (?)`, and whitespace normalizes, so two executions of one query shape share a key and no literal value is stored. Query bindings are never read, so no bound value can reach storage. Pulse's own aggregate writes are ignored, so recording cannot feed itself.
+
+For custom instrumentation, record a statement with an explicit duration:
+
+```rust
+use rupirate::pulse::Pulse;
+
+fn record_query(pulse: &Pulse) {
+    // Records under a fingerprint with the literal removed.
+    pulse
+        .slow_queries()
+        .record_sql("SELECT * FROM orders WHERE email = 'ada@example.com'", 2400);
+    // Below the default threshold: records nothing.
+    pulse
+        .slow_queries()
+        .record_sql("SELECT * FROM orders WHERE id = 42", 10);
+}
+```
+
+### Slow jobs
+
+The provider listens to the framework `JobProcessed` event, which every worker attempt dispatches with its duration and outcome. Attempts at or above `PULSE_SLOW_JOB_MS` (1000 ms by default) record by job name through `SlowJobs`. This is the slow tail. Every attempt's throughput and outcome record through job metrics, covered below, from the same event.
+
+For a custom worker, record an attempt with explicit fields:
+
+```rust
+use rupirate::pulse::Pulse;
+
+fn record_invoice_job(pulse: &Pulse) {
+    pulse.slow_jobs().record_attempt("SendInvoice", 3200);
+}
+```
+
+### Exceptions
+
+The middleware records every 5xx response by method, normalized path, and status, for example `GET /checkout 500`. Excluded paths are skipped.
+
+Handled exceptions record explicitly, by name. The framework exposes no global exception-report hook a package can subscribe to, so your error handling calls the recorder:
+
+```rust
+use rupirate::pulse::Pulse;
+
+fn record_payment_failure(pulse: &Pulse, error: &str) {
+    pulse.exceptions().record("PaymentFailed", Some(error));
+}
+```
+
+Only the name is stored by default. Set `PULSE_STORE_EXCEPTION_MESSAGES=true` to keep the message beside the name, sanitized and truncated either way. Messages carry user data. Names aggregate.
+
+### Recording by hand
+
+`Pulse::push` buffers one entry of your own kind and key:
+
+```rust
+use rupirate::pulse::Pulse;
+
+fn record_export(pulse: &Pulse) {
+    pulse.push("export", "nightly-report".to_owned(), 1500);
+}
+```
+
+The kind must be a `&'static str`. Hand-pushed keys still pass the buffer's defenses: control characters are stripped and the key truncates to 191 characters. Entries of a kind the summary does not know are stored in `pulse_aggregates` but appear on no summary card. Read them back with `pulse.aggregates().buckets(since)`.
+
+`pulse.buffered()` reports entries waiting in the buffer and `pulse.dropped()` reports entries dropped because the buffer was full, since boot. A rising dropped count means flushes cannot keep up. Raise `PULSE_BUFFER_CAPACITY` or lower `PULSE_SAMPLE_RATE`.
+
+## Cards
+
+Cards read live state at dashboard time. Nothing about them is stored.
+
+### Queue depths
+
+`pulse.queues().depths()` reads the current depth of every watched queue through the framework queue manager. Watched queues come from `PULSE_QUEUES`, as `connection:queue` pairs separated by commas. An entry without a connection uses the default connection, and an empty setting reports the default connection's `default` queue. At most 32 queues may be watched.
+
+```rust
+use rupirate::pulse::Pulse;
+
+async fn invoice_depth(pulse: &Pulse) {
+    for depth in pulse.queues().depths().await {
+        println!(
+            "{}:{} pending {:?}, delayed {:?}, reserved {:?}, oldest pending at {:?}, approximate {}",
+            depth.connection,
+            depth.queue,
+            depth.pending,
+            depth.delayed,
+            depth.reserved,
+            depth.oldest_pending_at,
+            depth.approximate
+        );
+    }
+}
+```
+
+Each `QueueDepth` carries the connection, the queue, pending, delayed, and reserved counts, the oldest pending job's dispatch time as Unix seconds, and whether the counts are estimates, as on SQS. The oldest-pending age is the wait-time signal: a growing age means workers are behind.
+
+A driver that cannot count reports `None` depths rather than invented zeros. The `sync` and `discard` connections report real zeros, as the framework does. If the provider could not resolve a queue manager at boot, depths are `None` and the queue names still report.
+
+### Server snapshot
+
+`pulse.servers().snapshot()` reads a live snapshot of the host this process runs on: 1, 5, and 15 minute load averages, total and available memory, uptime, and the CPU count available to the process.
+
+```rust
+use rupirate::pulse::Pulse;
+
+fn host(pulse: &Pulse) {
+    let server = pulse.servers().snapshot();
+    println!(
+        "load {:?} / {:?} / {:?}, cpus {:?}",
+        server.load_1m, server.load_5m, server.load_15m, server.cpus
+    );
+}
+```
+
+Values come from `/proc` on Linux at read time. Nothing is stored and no heartbeat daemon runs. Fields the platform does not expose are `None`, never invented. For a fleet view, run pulse on each host or export to your metrics system.
+
+## Queue Operations
+
+The `queues` feature is on by default and runs under the same provider, configuration, and dashboard as the performance recorders. Reach each concept from `Pulse`: `job_metrics()`, `queues()`, `failed_jobs()`, and `supervisors()`.
+
+### Job metrics
+
+Every job attempt the framework reports through `JobProcessed` aggregates into `pulse_job_metrics`: one row per minute, connection, queue, job, and outcome. Storage is bounded by queues times jobs times minutes kept, never by jobs run. Metrics live in your application database, and depths come from whichever driver each connection uses. There is no Redis assumption.
+
+Outcomes record as the framework reports them, such as `succeeded`, `failed`, and `retrying`. `PULSE_QUEUE_RECORDING_ENABLED=false` stops throughput recording while keeping depths and failed-job inspection. `PULSE_ENABLED=false` stops everything. A recording failure is logged and swallowed. Monitoring must never fail the job it monitors.
+
+Read a window back as a `QueueSummary`:
+
+```rust
+use rupirate::pulse::Pulse;
+
+async fn invoice_metrics(pulse: &Pulse) -> laravel::Result<()> {
+    let summary = pulse.job_metrics().summary(3600).await?;
+
+    println!(
+        "{} attempts, {} succeeded, {} failed, {} retrying",
+        summary.totals.attempts,
+        summary.totals.succeeded,
+        summary.totals.failed,
+        summary.totals.retrying
+    );
+    println!(
+        "average {:.0} ms, max {} ms, failure rate {:.1}%",
+        summary.totals.average_duration_ms,
+        summary.totals.max_duration_ms,
+        summary.totals.failure_rate * 100.0
+    );
+
+    // Totals per connection:queue and per job name.
+    if let Some(invoices) = summary.queues.get("database:invoices") {
+        println!("invoices queue: {} attempts", invoices.attempts);
+    }
+    if let Some(job) = summary.jobs.get("SendInvoice") {
+        println!("SendInvoice: {} failed", job.failed);
+    }
+
+    // Attempts per minute, oldest first, for charting.
+    for point in &summary.throughput {
+        println!(
+            "{}: {} attempts, {} failed",
+            point.bucket_start, point.attempts, point.failed
+        );
+    }
+
+    // When each queue last recorded an attempt, Unix seconds.
+    for (queue, at) in &summary.last_activity {
+        println!("{queue} last active at {at}");
     }
     Ok(())
 }
 ```
 
-Enable the dashboard when you want the cards in a browser:
+`failure_rate` is the share of attempts that failed for good, from 0.0 to 1.0. Attempts that will retry count under `retrying`, not `failed`. `last_activity` is the worker signal the framework exposes. There is no worker registry to read, so recent activity is reported as activity, not dressed up as worker state.
+
+For a custom worker, record an attempt with explicit fields and time:
+
+```rust
+use rupirate::pulse::Pulse;
+
+async fn record_attempt(pulse: &Pulse) -> laravel::Result<()> {
+    pulse
+        .job_metrics()
+        .record_attempt("database", "invoices", "SendInvoice", "succeeded", 240, 1_700_000_040)
+        .await
+}
+```
+
+Names truncate to 255 characters and the outcome to 64, so a pathological job name cannot bloat the table. The raw buckets are available through `pulse.job_metrics().buckets(since)`, oldest first, capped at 10,000 rows.
+
+**Note:** Job metrics start when the provider is registered in the worker process. Jobs run by a process without the provider are not recorded, and sync jobs dispatch no job events.
+
+### Failed jobs
+
+The framework keeps failed jobs in a database table. `pulse.failed_jobs()` reads that table, named by `PULSE_FAILED_JOBS_TABLE` and checked as a plain identifier, and presents each job safe to show an operator.
+
+The payload is never included. A `FailedJob` carries the id, connection, queue, the job name and display name when the payload parses, and the shape of its data: keys and value types only, never values. Job payloads routinely carry personal data and secrets. The error text is scrubbed of obvious secrets and truncated to `PULSE_ERROR_PREVIEW_CHARS` (500 by default), with `error_truncated` telling you whether it was cut. The full payload and error stay in the table, under your own access control.
+
+```rust
+use rupirate::pulse::Pulse;
+
+async fn failed_invoices(pulse: &Pulse) -> laravel::Result<()> {
+    let total = pulse.failed_jobs().count().await?;
+    println!("{total} failed job(s) stored");
+
+    // Newest first. The limit clamps to 1..=100.
+    for job in pulse.failed_jobs().list(25, 0).await? {
+        println!(
+            "{} {}:{} {:?} failed at {}, retryable: {}",
+            job.id, job.connection, job.queue, job.job_name, job.failed_at, job.retryable
+        );
+        println!("  data shape: {:?}", job.data_shape);
+        println!("  error: {}", job.error_preview);
+    }
+
+    if let Some(job) = pulse.failed_jobs().find("01JEXAMPLEID").await? {
+        println!("found {} on {}", job.id, job.queue);
+    }
+    Ok(())
+}
+```
+
+Delete one failed job with `forget`. It returns whether a row was removed. Deleting is final. The payload goes with it:
+
+```rust
+use rupirate::pulse::Pulse;
+
+async fn forget_one(pulse: &Pulse) -> laravel::Result<()> {
+    let removed = pulse.failed_jobs().forget("01JEXAMPLEID").await?;
+    println!("removed: {removed}");
+    Ok(())
+}
+```
+
+Retry is opt-in and narrow. Set `PULSE_RETRY_CONNECTION` to the one database queue connection whose failed jobs may retry, and pulse reinserts the payload into `PULSE_JOBS_TABLE` unchanged with attempts reset, then deletes the failed row:
 
 ```bash
-PULSE_DASHBOARD_ENABLED=true
-PULSE_ACCESS_TOKEN=a-long-random-token-value
+PULSE_RETRY_CONNECTION=database
+PULSE_JOBS_TABLE=jobs
 ```
-
-Schedule `pulse:prune` daily.
-
-## Recorders
-
-Each signal is its own type, reached from `Pulse`: `usage()`, `slow_routes()`, `slow_queries()`, `slow_jobs()`, and `exceptions()`. Recorders sanitize and buffer; they never write to the database and never fail the work they observe.
-
-### Usage and Slow Routes
-
-The middleware times every request it wraps. Usage records counts and durations per method and normalized path, subject to `PULSE_SAMPLE_RATE`. A request at or above `PULSE_SLOW_ROUTE_MS` also records as a slow route, regardless of sampling.
-
-Paths normalize before recording: identifier segments (numbers, UUIDs, emails, long tokens) collapse to `{id}`, so `/users/42` and `/users/43` aggregate together and no identifier is stored. The query string, headers, and body are never read.
-
-> [!NOTE]
-> The framework gives packages no global-middleware registration, so attachment is explicit. A route without the middleware is not measured.
-
-Excluded path prefixes (`PULSE_EXCLUDE_PATHS`, defaulting to the dashboard, health, and liveness paths) never record, so monitoring does not monitor itself.
-
-### Slow Queries
-
-The provider registers on the framework database listener, which reports every successful query with its elapsed time and SQL. Only queries at or above `PULSE_SLOW_QUERY_MS` record; everything else costs one comparison.
-
-Recorded SQL is a fingerprint: string literals, numbers, and comments are removed and `IN (?, ?, ?)` collapses to `IN (?)`. Query bindings are never read. The framework hides bound values unless a query opts into `bind_visible`, and pulse drops them either way, so no bound value can reach storage.
-
-Pulse's own aggregate writes are ignored by the recorder, so recording cannot feed itself.
-
-### Slow Jobs
-
-The provider listens to the framework `JobProcessed` event, which every worker attempt dispatches with its duration. Attempts at or above `PULSE_SLOW_JOB_MS` record by job name. Recording happens in every worker process that registers the provider.
-
-### Exceptions
-
-The middleware records every 5xx response by method, normalized path, and status. The framework exposes no global exception-report hook a package can subscribe to, so handled exceptions record explicitly:
 
 ```rust
-pulse.exceptions().record("PaymentFailed", Some(&error.to_string()));
+use rupirate::pulse::Pulse;
+
+async fn retry_one(pulse: &Pulse) -> laravel::Result<()> {
+    pulse.failed_jobs().retry("01JEXAMPLEID").await
+}
 ```
 
-Only the name is stored by default. Set `PULSE_STORE_EXCEPTION_MESSAGES=true` to keep the message beside it, sanitized and truncated. Messages carry user data; names aggregate.
+Each `FailedJob` reports `retryable` so your interface only offers the action where it works. An unknown id fails with `PulseError::FailedJobNotFound`. Retry while disabled, or for a job that failed on another connection, fails with `PulseError::RetryNotAllowed`. The framework exposes no public requeue for other drivers, and pulse does not fake one. Use the framework `queue:retry` command there.
 
-## Cards
+**Warning:** A retried payload goes back exactly as stored. Its dispatch timestamp and deduplication id inside the payload are not refreshed, because the payload format is the framework's private shape.
 
-### Queues
+If your application discards failed jobs and the table does not exist, reads fail with a framework error naming the table. The dashboard summary reports a failed count of 0 in that case rather than failing the whole summary.
 
-The queues card reads current depths for `PULSE_QUEUES` through the framework queue manager at dashboard time, including the oldest pending job's dispatch time and whether the counts are estimates (as on SQS). A driver that cannot count reports unknown depths rather than invented zeros; the `sync` and `discard` connections report real zeros, as the framework does.
+### Supervisor pools
 
-### Servers
+Workers are `queue:work` processes your process manager runs. The framework has no supervisor process or worker registry to configure, so a `SupervisorPool` declares what should run and renders the exact commands. Pulse does not start, stop, or balance processes it cannot see.
 
-The servers card is a live snapshot of this host: load averages, memory, uptime, and CPU count, read from `/proc` on Linux. Nothing is stored and no heartbeat daemon runs. Fields the platform does not expose report as unknown. For a fleet view, run pulse on each host or export to your metrics system.
-
-## Queue Operations
-
-The `queues` feature (on by default) is the former rupirate-horizon, under the same provider, config, and dashboard. Reach each concept from `Pulse`: `job_metrics()`, `queues()`, `failed_jobs()`, and `supervisors()`.
-
-### Job Metrics
-
-Every job attempt the framework reports through `JobProcessed` aggregates into `pulse_job_metrics`, one row per minute, connection, queue, job, and outcome — storage bounded by queues times jobs times minutes kept, never by jobs run. There is no Redis assumption: metrics live in the application database and depths come from whichever driver each connection uses.
+A pool is a name, a connection, its queues in priority order, a process count, and a concurrency. The shop runs three invoice workers, each running two jobs at a time, draining `high` before `invoices`:
 
 ```rust
-let queues = pulse.job_metrics().summary(3600).await?;
-println!("{} attempts, {:.1}% failed", queues.totals.attempts, queues.totals.failure_rate * 100.0);
+use rupirate::pulse::{Pulse, PulseError, SupervisorPool};
+
+fn shop_pools(pulse: &Pulse) -> Result<(), PulseError> {
+    let supervisors = pulse.supervisors().with_pool(
+        SupervisorPool::new("invoices", "database")
+            .queues(&["high", "invoices"])
+            .processes(3)
+            .concurrency(2),
+    )?;
+
+    for (name, commands) in supervisors.commands()? {
+        for command in commands {
+            println!("{name}: cargo run -- {command}");
+        }
+    }
+    Ok(())
+}
 ```
 
-The summary carries totals overall, per `connection:queue`, and per job, attempts-per-minute throughput points for charting, and each queue's last activity. Last activity is the honest worker signal the framework exposes: there is no worker registry to read, so recent activity is reported as activity, not dressed up as worker state. `PULSE_QUEUE_RECORDING_ENABLED=false` stops throughput recording while keeping depths and failed-job inspection; `PULSE_ENABLED=false` stops everything. A recording failure is logged and swallowed: monitoring must never fail the job it monitors.
+This prints the same command three times, once per process:
 
-### Failed Jobs
-
-The framework keeps failed jobs in a database table but exposes no public reader. `pulse.failed_jobs()` reads the same table (`PULSE_FAILED_JOBS_TABLE`, identifier-checked) with redacted payloads: the job name and the shape of its data — keys and value types only, never values, because payloads routinely carry personal data and secrets. Error text is scrubbed of obvious secrets and truncated to `PULSE_ERROR_PREVIEW_CHARS`; the full payload and error stay in the table under your own access control.
-
-Deletion is `forget(id)`. Retry is opt-in and narrow: set `PULSE_RETRY_CONNECTION` to a database queue connection and pulse reinserts the payload into `PULSE_JOBS_TABLE` unchanged with attempts reset, then deletes the failed row. The framework exposes no public requeue for other drivers, and pulse does not fake one — use `queue:retry` there. Unknown IDs and disallowed retries are `PulseError::FailedJobNotFound` and `PulseError::RetryNotAllowed`.
-
-### Supervisor Pools
-
-The framework has no supervisor process or worker registry to configure: workers are `queue:work` processes your process manager runs. A `SupervisorPool` therefore declares a connection, its queues in priority order, process count, and concurrency, validates the shape (plain identifiers only, so a rendered command never needs shell quoting and cannot smuggle flags), and renders the exact commands to run, one per process:
-
-```rust
-use rupirate::pulse::SupervisorPool;
-
-let supervisors = pulse.supervisors()
-    .with_pool(SupervisorPool::new("emails", "database").queues(&["high", "emails"]).processes(3))?;
-for (name, commands) in supervisors.commands()? { /* hand to your process manager */ }
+```text
+invoices: cargo run -- queue:work database --queue=high,invoices --concurrency=2
 ```
 
-Pulse does not start, stop, or balance processes it cannot see; claiming otherwise would be a dashboard fiction.
+The framework worker claims jobs safely across processes, so a pool is one command run `processes` times under your process manager. Hand the commands to your process manager configuration or your deployment checklist.
+
+Pool names, connections, and queues must be plain identifiers: letters, digits, dashes, and underscores, at most 64 characters. A pool holds 1 to 32 queues, 1 to 256 processes, and a concurrency of 1 to 256. Validation runs when you add a pool and when you render commands, so a rendered command never needs shell quoting and cannot smuggle flags. An invalid pool, or a pool name already taken, fails with `PulseError::InvalidInput` naming the broken rule. Defaults are one process, concurrency 1, and the `default` queue.
 
 ## The Dashboard
 
-The dashboard is off by default. Enable it and set a token:
+The dashboard shows the cards as one HTML page and as JSON. It is off by default, because it shows routes, SQL fingerprints, exceptions, queue depths and throughput, failed jobs, and host state.
+
+### Enabling the dashboard
+
+Enable it and set a token of at least 16 characters:
 
 ```bash
-curl -H "X-Pulse-Token: $PULSE_ACCESS_TOKEN" https://shop.example.com/pulse
+PULSE_DASHBOARD_ENABLED=true
+PULSE_ACCESS_TOKEN=replace-with-a-long-random-token
 ```
 
-`GET /pulse` renders the cards as HTML, including job throughput and the newest failed jobs; `GET /pulse/api/summary?window=3600` returns them as JSON with queue depths, the queue summary, the failed-job count, the server snapshot, and buffer counters. With the `queues` feature, `GET /pulse/api/failed?limit=50&offset=0` lists failed jobs (redacted), `POST /pulse/api/failed/{id}/retry` retries one, and `DELETE /pulse/api/failed/{id}` deletes one. The window clamps to 31 days.
+Then present the token in the `X-Pulse-Token` header:
 
-Every route requires the token, compared in constant time. With no token set, the dashboard refuses everyone even when enabled. Recorded keys are escaped at render time as well as sanitized at record time, so a hostile path or job name cannot become markup.
+```bash
+curl -H "X-Pulse-Token: replace-with-a-long-random-token" https://shop.example.com/pulse
+```
 
-For session-based authorization instead of a token, leave the dashboard disabled and mount your own handlers over `Pulse` behind your auth middleware.
+Every dashboard route requires the token, compared in constant time. With no token set, the dashboard refuses everyone even when enabled. A disabled dashboard and a wrong token get the same refusal, so probing cannot tell them apart. `PULSE_DASHBOARD_PREFIX` moves the dashboard under another path prefix, such as `ops/pulse`.
+
+Recorded keys are escaped at render time as well as sanitized at record time, so a hostile path or job name cannot become markup. Dashboard responses carry `cache-control: no-store` and `x-content-type-options: nosniff`, and the HTML page carries a `default-src 'none'` content security policy.
+
+### Dashboard routes
+
+With the default prefix, the routes are:
+
+| Route | What it returns |
+|---|---|
+| `GET /pulse` | The cards as HTML: last hour requests and exceptions, load, dropped entries, slow routes, slow queries, slow jobs, exceptions, busiest routes, queue depths, job throughput, and the newest 25 failed jobs. |
+| `GET /pulse/api/summary?window=3600` | The cards as JSON: `summary`, `queues`, `server`, `buffered`, and `dropped`, plus `queue_summary` and `failed_count` with the `queues` feature. |
+| `GET /pulse/api/failed?limit=50&offset=0` | Failed jobs as JSON, redacted. `queues` feature only. |
+| `POST /pulse/api/failed/{id}/retry` | Retry one failed job. `queues` feature only, and only where retry is enabled. |
+| `DELETE /pulse/api/failed/{id}` | Delete one failed job. `queues` feature only. |
+
+The `window` parameter is in seconds, defaults to 3600, and clamps to between 60 seconds and 31 days. The failed list `limit` defaults to 50 and clamps to 1..=100.
+
+Refusals map to HTTP statuses through `PulseError`: 403 for a missing or wrong token and for a disallowed retry, 404 for an unknown failed job id, and 422 for invalid input.
+
+### Your own dashboard handlers
+
+Authorization is a shared token, because the provider registers the dashboard without an application user type to authorize against. For session-based authorization, leave the dashboard disabled and mount your own handlers over the `Pulse` concepts behind your own auth middleware. The summary, depths, metrics, and failed jobs are all public API, as the examples above show.
+
+To gate your own handlers with the same token check, use the `require_pulse_token` middleware or `pulse.dashboard_auth().authorized(presented)`:
+
+```rust
+use rupirate::pulse::Pulse;
+
+fn may_see(pulse: &Pulse, presented: Option<&str>) -> bool {
+    pulse.dashboard_auth().authorized(presented)
+}
+```
+
+`authorized` is false when the dashboard is disabled, when no token is configured, and when no token is presented. It fails closed in every direction.
 
 ## Storage, Buffering, and Sampling
 
-Aggregates live in `pulse_aggregates`, one row per minute, signal kind, and key, and job metrics in `pulse_job_metrics`, one row per minute, connection, queue, job, and outcome. Storage is bounded by distinct keys times minutes kept, never by requests served or jobs run. `pulse:prune` deletes buckets in both tables older than `PULSE_RETENTION_DAYS`.
+Aggregates live in `pulse_aggregates`, one row per minute, signal kind, and key. Job metrics live in `pulse_job_metrics`, one row per minute, connection, queue, job, and outcome. Signal kinds are `route`, `slow_route`, `slow_query`, `slow_job`, and `exception`. `pulse:prune` deletes buckets in both tables older than `PULSE_RETENTION_DAYS` (7 by default). Schedule it daily. Aggregation bounds the storage, and pruning bounds the history.
 
-Recorders push into a capped in-memory buffer (`PULSE_BUFFER_CAPACITY`). A background loop the provider starts flushes every `PULSE_FLUSH_SECONDS` in every process that records, web or worker, so recording never writes on the request path. Dashboard reads and `pulse.flush()` also flush on demand. A full buffer drops entries and counts them in `pulse.dropped()` instead of blocking: a rising count means flushes cannot keep up, so raise the buffer or lower the sample rate.
+Recorders push into a capped in-memory buffer, `PULSE_BUFFER_CAPACITY` entries (1024 by default). A background loop the provider starts flushes every `PULSE_FLUSH_SECONDS` (5 by default) in every process that records, so recording never writes to the database on the request path. Dashboard reads flush first, and you can flush by hand:
 
-`PULSE_SAMPLE_RATE` keeps a percent of requests for usage. Slow routes, slow queries, slow jobs, and exceptions always record.
+```rust
+use rupirate::pulse::Pulse;
 
-> [!WARNING]
-> Buffered entries are lost if the process exits before a flush. Pulse is operational signal, not an audit log; do not build billing or compliance on it.
+async fn flush_now(pulse: &Pulse) -> laravel::Result<()> {
+    let flushed = pulse.flush().await?;
+    println!("flushed {flushed} entries, {} dropped since boot", pulse.dropped());
+    Ok(())
+}
+```
+
+`flush` returns how many entries were written. A flush failure loses those entries. Recording is best-effort by design and never retries on the request path. `pulse.flush_if_due()` flushes when the configured interval has elapsed and logs failures instead of returning them, for custom flush scheduling.
+
+One flush costs one upsert per distinct bucket, kind, and key, capped at 1024 distinct keys per flush. Excess entries drop with a log line, so hostile traffic minting unique paths cannot turn one flush into unbounded rows.
+
+`PULSE_SAMPLE_RATE` keeps a percent of requests for usage, from 1 to 100. Sampling applies to usage only. Slow routes, slow queries, slow jobs, and exceptions always record. Sampled totals are therefore a share of traffic, not a census. At a rate of 10, `total_requests` counts roughly one request in ten.
+
+**Warning:** Buffered entries are lost if the process exits before a flush. Pulse is operational signal, not an audit log. Do not build billing or compliance on it.
+
+Reading the raw aggregate buckets is public API, newest first, capped at 20,000 rows so a dashboard request cannot load unbounded history:
+
+```rust
+use rupirate::pulse::Pulse;
+
+async fn raw_buckets(pulse: &Pulse) -> laravel::Result<()> {
+    let since = 1_700_000_000;
+    for bucket in pulse.aggregates().buckets(since).await? {
+        println!(
+            "{} {} {}: {} time(s), max {} ms",
+            bucket.bucket_start, bucket.kind, bucket.entry_key, bucket.count, bucket.max_duration_ms
+        );
+    }
+    Ok(())
+}
+```
+
+`pulse.aggregates().summary(window_seconds, per_card)` reads a summary with your own card size, at most 100 keys per card. `pulse.aggregates().prune()` and `pulse.job_metrics().prune()` delete old buckets directly and return the rows removed.
 
 ## Commands
 
-| Command | Does |
+| Command | What it does |
 |---|---|
-| `pulse:summary` | Print the window's requests, exceptions, slow routes, slow queries, and — with `queues` — job attempts, failures, and per-queue totals. `--window` sets seconds. |
-| `pulse:prune` | Delete aggregate and job-metric buckets older than the retention. |
+| `cargo run -- pulse:summary` | Prints the window's requests, exceptions, slow routes, slow queries, and exceptions, plus job attempts, failures, and per-queue totals with the `queues` feature. `--window` sets the window in seconds and defaults to 3600. |
+| `cargo run -- pulse:prune` | Deletes aggregate and job-metric buckets older than `PULSE_RETENTION_DAYS` and prints how many rows went. |
 
-## Configuration
-
-| Env | Default | Meaning |
-|---|---|---|
-| `PULSE_ENABLED` | `true` | Whether recorders record at all |
-| `PULSE_DASHBOARD_ENABLED` | `false` | Register the dashboard routes |
-| `PULSE_DASHBOARD_PREFIX` | `pulse` | Path prefix the dashboard is served under |
-| `PULSE_ACCESS_TOKEN` | _(empty)_ | Token for the `X-Pulse-Token` header; empty refuses everyone |
-| `PULSE_RETENTION_DAYS` | `7` | Days of minute aggregates `pulse:prune` keeps |
-| `PULSE_SLOW_ROUTE_MS` | `1000` | Request duration that also records as a slow route |
-| `PULSE_SLOW_QUERY_MS` | `1000` | Query duration that records as a slow query |
-| `PULSE_SLOW_JOB_MS` | `1000` | Job duration that records as a slow job |
-| `PULSE_BUFFER_CAPACITY` | `1024` | Most entries buffered between flushes; past this they drop |
-| `PULSE_FLUSH_SECONDS` | `5` | Shortest interval between background flushes |
-| `PULSE_SAMPLE_RATE` | `100` | Percent of requests recorded for usage; slow and exceptions always record |
-| `PULSE_QUEUES` | _(empty)_ | Watched queues as `connection:queue` pairs, comma separated |
-| `PULSE_EXCLUDE_PATHS` | `pulse,health,up` | Path prefixes never recorded |
-| `PULSE_STORE_EXCEPTION_MESSAGES` | `false` | Keep sanitized exception messages beside names |
-| `PULSE_QUEUE_RECORDING_ENABLED` | `true` | Record job attempts into `pulse_job_metrics` |
-| `PULSE_FAILED_JOBS_TABLE` | `failed_jobs` | Failed-jobs table to inspect; plain identifier |
-| `PULSE_JOBS_TABLE` | `jobs` | Jobs table a retry inserts into; plain identifier |
-| `PULSE_RETRY_CONNECTION` | _(empty)_ | The one connection whose failed jobs may retry; empty disables retry |
-| `PULSE_ERROR_PREVIEW_CHARS` | `500` | Longest failed-job error text the dashboard shows |
-
-A bad value fails the boot with a message naming the setting: a short dashboard token, a threshold outside its range, a sample rate outside 1 to 100, or a table name that is not a plain identifier (table names cannot be bound parameters, so the identifier check is the injection guard).
+```bash
+cargo run -- pulse:summary --window=3600
+cargo run -- pulse:prune
+```
 
 ## Security Model
 
-- The dashboard is off by default, token-gated in constant time, and refuses everyone with no token set.
-- Recorded keys are sanitized before storage: normalized paths, fingerprinted SQL, truncated names, redacted exception text. Query strings, headers, bodies, and bindings are never read.
+- The dashboard is off by default, token-gated in constant time, and refuses everyone with no token set. A token shorter than 16 characters fails the boot.
+- Recorded keys are sanitized before storage: normalized paths, fingerprinted SQL, truncated names, and redacted exception text. Query strings, headers, bodies, and query bindings are never read.
 - Exception messages are off by default.
-- Failed-job payloads show name and data shape only, never values; error previews are scrubbed and truncated, and retry is disabled until one database connection is opted in.
+- Failed-job payloads show the job name and data shape only, never values. Error previews are scrubbed and truncated. Retry is disabled until one database connection is opted in.
 - Dashboard rendering escapes every recorded key.
-- Recording is bounded and fail-open: capped buffer, drop counter, sampling, and flush failures logged and swallowed. Instrumentation never breaks the application.
+- Recording is bounded and fail-open: a capped buffer, a drop counter, sampling, per-flush key caps, and flush failures logged and swallowed. Instrumentation never breaks the application.
+- The two configurable table names must be plain identifiers. Table names cannot be bound parameters, so the identifier check is the injection guard.
+- The configuration holds the dashboard token and has no `Debug` implementation, so it cannot leak into a log line by accident. Never serialize or log `pulse.config()`.
+
+## Configuration
+
+Every setting is a `PULSE_*` environment variable, read into `PulseConfig` in `src/config.rs`. A bad value fails the boot with a message naming the setting.
+
+| Env var | Default | Effect |
+|---|---|---|
+| `PULSE_ENABLED` | `true` | Whether recorders record at all. Off makes the middleware and listeners no-ops and stops job metrics. |
+| `PULSE_DASHBOARD_ENABLED` | `false` | Register the dashboard routes. |
+| `PULSE_DASHBOARD_PREFIX` | `pulse` | Path prefix the dashboard is served under. A plain path prefix, at most 64 characters. |
+| `PULSE_ACCESS_TOKEN` | _(empty)_ | Token dashboard requests present in `X-Pulse-Token`. Empty refuses everyone. At least 16 characters when the dashboard is enabled. |
+| `PULSE_RETENTION_DAYS` | `7` | Days of minute aggregates and job metrics `pulse:prune` keeps. From 1 to 365. |
+| `PULSE_SLOW_ROUTE_MS` | `1000` | A request at or above this duration also records as a slow route. From 1 to 3,600,000. |
+| `PULSE_SLOW_QUERY_MS` | `1000` | A query at or above this duration records as a slow query. From 1 to 3,600,000. |
+| `PULSE_SLOW_JOB_MS` | `1000` | A job attempt at or above this duration records as a slow job. From 1 to 3,600,000. |
+| `PULSE_BUFFER_CAPACITY` | `1024` | Most entries the buffer holds between flushes. Past this, entries drop and count. From 1 to 100,000. |
+| `PULSE_FLUSH_SECONDS` | `5` | Interval between background flushes, in seconds. At most 3600. Values below 1 clamp to 1. |
+| `PULSE_SAMPLE_RATE` | `100` | Percent of requests recorded for usage, from 1 to 100. Slow routes and exceptions always record. |
+| `PULSE_QUEUES` | _(empty)_ | Queues the dashboard reports depths for, as `connection:queue` pairs separated by commas. Empty reports the default connection's `default` queue. At most 32 queues. |
+| `PULSE_EXCLUDE_PATHS` | `pulse,health,up` | Path prefixes never recorded, comma separated. At most 32 prefixes. |
+| `PULSE_STORE_EXCEPTION_MESSAGES` | `false` | Keep the sanitized exception message beside the exception name. |
+| `PULSE_QUEUE_RECORDING_ENABLED` | `true` | Record job attempts into `pulse_job_metrics`. `PULSE_ENABLED=false` turns this off too. |
+| `PULSE_FAILED_JOBS_TABLE` | `failed_jobs` | The failed-jobs table to inspect. Must be a plain identifier. |
+| `PULSE_JOBS_TABLE` | `jobs` | The jobs table a retry inserts into. Must be a plain identifier. |
+| `PULSE_RETRY_CONNECTION` | _(empty)_ | The one queue connection whose failed jobs may retry. Empty disables retry entirely. |
+| `PULSE_ERROR_PREVIEW_CHARS` | `500` | Longest failed-job error text shown, in characters. From 1 to 10,000. |
+
+A shop tuning example:
+
+```bash
+PULSE_SLOW_ROUTE_MS=500
+PULSE_SLOW_QUERY_MS=250
+PULSE_SAMPLE_RATE=25
+PULSE_QUEUES=database:invoices,database:default
+PULSE_RETENTION_DAYS=14
+```
+
+### Building the service in code
+
+The provider builds `Pulse` from the environment for the container. In tests, build it directly from a `PulseConfig`. Every field is public, and `PulseConfig::default()` carries the defaults above:
+
+```rust
+use rupirate::pulse::{Pulse, PulseConfig};
+
+fn test_pulse() -> Pulse {
+    let config = PulseConfig {
+        slow_route_ms: 500,
+        sample_rate: 25,
+        ..PulseConfig::default()
+    };
+    config.validate().expect("valid pulse config");
+    Pulse::new(config)
+}
+```
+
+`config.validate()` returns an error naming the first unsafe setting. `config.watched_queues()` parses `PULSE_QUEUES` into `WatchedQueue` values, `config.is_excluded(path)` applies the excluded prefixes, and `config.prefix()` returns the dashboard prefix without slashes.
 
 ## Migrating from rupirate-horizon
 
-Horizon merged into pulse in 0.2.0: one dashboard, token, config, and command pair instead of two. For a queue-only install use `default-features = false, features = ["queues"]`, which records no routes or queries.
+Queue operations lived in a separate package, `rupirate-horizon`, before pulse 0.2.0. They are part of pulse now: one dashboard, one token, one configuration, and one command pair instead of two. For a queue-only install, use `default-features = false, features = ["queues"]` on a direct install, which records no routes or queries.
 
-| Horizon 0.1 | Pulse 0.2 |
+| rupirate-horizon 0.1 | rupirate-pulse 0.2 |
 |---|---|
 | `Horizon` / `HorizonServiceProvider` | `Pulse` / `PulseServiceProvider` |
-| `HorizonConfig`, `HORIZON_*` env | `PulseConfig`, `PULSE_*` env (`HORIZON_RECORDING_ENABLED` → `PULSE_QUEUE_RECORDING_ENABLED`; retention, dashboard, token, and queues keep their meaning under `PULSE_*`) |
-| `HorizonError` | `PulseError` (same variants plus pulse's) |
-| `horizon.metrics()` (`Metrics`/`Summary`/`Totals`/`MetricBucket`) | `pulse.job_metrics()` (`JobMetrics`/`QueueSummary`/`QueueTotals`/`JobMetricBucket`) |
-| `horizon.queues().depths(&manager)` | `pulse.queues().depths()` (provider-resolved manager; `QueueDepth` also gains `oldest_pending_at`/`approximate`) |
+| `HorizonConfig`, `HORIZON_*` env vars | `PulseConfig`, `PULSE_*` env vars. `HORIZON_RECORDING_ENABLED` becomes `PULSE_QUEUE_RECORDING_ENABLED`. Retention, dashboard, token, and queues keep their meaning under `PULSE_*`. |
+| `HorizonError` | `PulseError`, with the same variants plus the pulse ones. |
+| `horizon.metrics()` (`Metrics` / `Summary` / `Totals` / `MetricBucket`) | `pulse.job_metrics()` (`JobMetrics` / `QueueSummary` / `QueueTotals` / `JobMetricBucket`) |
+| `horizon.queues().depths(&manager)` | `pulse.queues().depths()`, with the provider-resolved manager. `QueueDepth` also gains `oldest_pending_at` and `approximate`. |
 | `horizon.failed_jobs()` / `horizon.supervisors()` | `pulse.failed_jobs()` / `pulse.supervisors()` |
-| `/horizon`, `X-Horizon-Token`, `horizon:prune`, `horizon:summary` | `/pulse`, `X-Pulse-Token`, `pulse:prune`, `pulse:summary` (failed endpoints under `/pulse/api/failed`) |
-| `horizon_metrics` table | `pulse_job_metrics` table; old data is not migrated and the old table can be dropped after upgrading |
+| `/horizon`, `X-Horizon-Token`, `horizon:prune`, `horizon:summary` | `/pulse`, `X-Pulse-Token`, `pulse:prune`, `pulse:summary`. Failed-job endpoints sit under `/pulse/api/failed`. |
+| `horizon_metrics` table | `pulse_job_metrics` table. Old data is not migrated. Drop the old table after upgrading. |
 
-Pulse 0.1 users: `QueueDepth` gains `oldest_pending_at` and `approximate`, `PulseError` gains the failed-job variants, and the default install now also records job throughput and serves the failed-job dashboard endpoints (retry still disabled until `PULSE_RETRY_CONNECTION` is set). Drop the `queues` feature or set `PULSE_QUEUE_RECORDING_ENABLED=false` to opt out of throughput recording.
+Pulse 0.1 users: `QueueDepth` gains `oldest_pending_at` and `approximate`, `PulseError` gains the failed-job variants, and the default install now also records job throughput and serves the failed-job dashboard endpoints. Retry stays disabled until `PULSE_RETRY_CONNECTION` is set. Turn off the `queues` feature or set `PULSE_QUEUE_RECORDING_ENABLED=false` to opt out of throughput recording.
+
+## API Reference
+
+### Pulse
+
+`Pulse` lives in `src/pulse.rs`. Resolve it from the container, or build it with `Pulse::new(config)` in tests.
+
+| Method | What it does |
+|---|---|
+| `config()` | The `PulseConfig` every recorder runs under. Holds the token. Never serialize or log it. |
+| `usage()`, `slow_routes()`, `exceptions()` | Request recorders. `requests` feature. |
+| `slow_queries()` | The slow-query recorder. `queries` feature. |
+| `slow_jobs()`, `queues()`, `job_metrics()`, `failed_jobs()`, `supervisors()` | Queue operations. `queues` feature. |
+| `servers()` | The server snapshot card. Always present. |
+| `aggregates()` | Minute-bucket storage: `record`, `buckets`, `summary`, `prune`. |
+| `dashboard_auth()` | Token authorization for your own handlers. |
+| `summary(window_seconds)` | Flush, then read the dashboard `Summary`. Window clamps to 60 seconds to 31 days, 10 keys per card. |
+| `push(kind, key, duration_ms)` | Buffer one entry by hand. |
+| `flush()` | Write buffered entries. Returns how many were flushed. |
+| `flush_if_due()` | Flush when the interval has elapsed, logging failures. |
+| `buffered()` / `dropped()` | Entries waiting, and entries dropped since boot. |
+| `in_sample()` | Whether this request is in the usage sample. |
+
+Recorder methods: `Usage::record(method, path, duration_ms)`, `SlowRoutes::record(method, path, duration_ms)`, `Exceptions::record_response(method, path, status)`, `Exceptions::record(name, message)`, `SlowQueries::record_sql(sql, duration_ms)`, and `SlowJobs::record_attempt(job_name, duration_ms)`. None of them return a result. Recording never fails the caller.
+
+### Summary and queue types
+
+`Summary` (in `src/aggregates.rs`) carries `since`, the cards `routes`, `slow_routes`, `slow_queries`, `slow_jobs`, and `exceptions` as `Vec<KeyTotals>`, and `total_requests` and `total_exceptions`. A `KeyTotals` is a `key`, a `count`, an `average_duration_ms`, and a `max_duration_ms`. Busiest routes rank by count. Slow cards rank by longest duration. Exceptions rank by count.
+
+`QueueSummary` (in `src/job_metrics.rs`) carries `since`, overall `totals`, `queues` and `jobs` maps of `QueueTotals`, `throughput` points per minute, and `last_activity` per queue. A `QueueTotals` is `attempts`, `succeeded`, `failed`, `retrying`, `average_duration_ms`, `max_duration_ms`, and `failure_rate`.
+
+`QueueDepth` (in `src/recorders/queues.rs`) and `FailedJob` (in `src/failed_jobs.rs`) are covered in their sections above. `ServerSnapshot` (in `src/recorders/servers.rs`) carries the load, memory, uptime, and CPU fields, each optional.
+
+### PulseError
+
+`PulseError` lives in `src/error.rs`. Messages name the rule, never a recorded value.
+
+| Variant | Meaning | HTTP status |
+|---|---|---|
+| `Unauthorized` | The dashboard is disabled, or the request carried no valid token. One refusal covers both. | 403 |
+| `RetryNotAllowed` | Retry is disabled, or the job's connection is not the configured retry connection. | 403 |
+| `FailedJobNotFound` | No failed job has this id. | 404 |
+| `InvalidInput(String)` | The input was invalid, such as a malformed supervisor pool. | 422 |
+
+`error.status()` returns the status and `error.into_laravel_error()` converts into a framework error carrying it.
 
 ## Limitations
 
-- Request recording needs the middleware attached; the framework gives packages no global-middleware registration.
-- There is no cache hit/miss card: the framework cache exposes no event hook a package can subscribe to. There is no per-user usage card: a package has no application user type to read. Both are absent rather than faked.
-- Handled exceptions record explicitly; only 5xx responses are automatic.
-- The server card is a live single-host snapshot, not stored fleet heartbeats.
-- Buffered entries are lost on process exit before a flush.
-- The dashboard authorizes by shared token, not by user session.
-- No worker registry exists in the framework, so pulse reports recent queue activity and depths, never invented worker state. Supervisor pools render commands; your process manager runs them.
-- Failed-job retry works only for a database queue connection you opt in, and the reinserted payload's dispatch timestamp and deduplication ID are not refreshed, because the payload format is the framework's private shape. Other drivers keep `queue:retry`.
-- Job metrics start when the provider is registered in the worker process. Jobs run by a process without the provider are not recorded, and sync jobs dispatch no events.
+- Request recording needs the middleware attached. A route without it is not measured.
+- Handled exceptions record explicitly. Only 5xx responses record automatically.
+- There is no cache hit/miss card and no per-user usage card. The framework exposes no cache event hook and no application user type for a package to read, so both are absent rather than faked.
+- The server card is a live single-host snapshot from `/proc`, not stored fleet heartbeats. On platforms without `/proc`, its fields report as unknown.
+- Buffered entries are lost on process exit before a flush, and a failed flush loses its entries. Pulse is operational signal, not an audit log.
+- Sampled usage totals are a share of traffic, not a census, whenever `PULSE_SAMPLE_RATE` is below 100.
+- The dashboard authorizes by shared token, not by user session. Mount your own handlers over the same concepts for session authorization.
+- No worker registry exists in the framework, so pulse reports recent queue activity and depths, never invented worker state. Supervisor pools render commands. Your process manager runs them.
+- Failed-job retry works only for a database queue connection you opt in, and the reinserted payload's dispatch timestamp and deduplication id are not refreshed. Other drivers keep `queue:retry`.
+- Job metrics and slow jobs record only in processes that register the provider. Sync jobs dispatch no job events and record nothing.
+- The package test suite runs on SQLite. The aggregates and job-metrics SQL is plain upsert-style SQL and the migrations use the framework schema builder, but Postgres and MySQL have not been run live.
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-pulse/LICENSE).

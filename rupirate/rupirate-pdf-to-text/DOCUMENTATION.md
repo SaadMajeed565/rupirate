@@ -1,7 +1,5 @@
 # rupirate-pdf-to-text
 
-## Contents
-
 - [Introduction](#introduction)
 - [Installation](#installation)
 - [Getting Started](#getting-started)
@@ -22,6 +20,7 @@
   - [Metadata from a loaded document](#metadata-from-a-loaded-document)
 - [Errors](#errors)
 - [Configuration](#configuration)
+- [API Reference](#api-reference)
 - [Limitations](#limitations)
 - [License](#license)
 
@@ -39,41 +38,33 @@ The core pieces are:
 
 The running example in this guide is an invoice PDF, `invoice.pdf`: two pages, a line-items table on page 1, and totals on page 2. Every example reads that file.
 
-This crate parses PDFs in-process with lopdf. It never shells out to `pdftotext`, so there is no binary to install and no way for a file name to become a command injection. The workspace crate `rupirate-medialibrary` renders PDF previews as images with `pdftoppm`; this crate does the complementary job, the text layer, and the two do not overlap.
+This crate parses PDFs in-process with lopdf. It never shells out to `pdftotext`, so there is no binary to install and no way for a file name to become a command injection. Generating PDFs is the opposite job and a separate package, `rupirate-pdf`. This package only reads PDFs that already exist.
 
 ## Installation
 
-Add the crate to your `Cargo.toml`:
+Recommended: install through the rupirate facade, one dependency with only the features you enable.
 
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["pdf_to_text"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["pdf_to_text"] }
 ```
 
 ```bash
-# Or with cargo:
 cargo add rupirate --features pdf_to_text
+```
+
+Or install the crate directly:
+
+```toml
+[dependencies]
+rupirate-pdf-to-text = "0.2.1"
 ```
 
 Examples use the facade paths (`rupirate::pdf_to_text::`). If you installed the crate directly, use `rupirate_pdf_to_text::` instead.
 
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-pdf-to-text = "0.2.0"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
-
-```toml
-[dependencies]
-rupirate-pdf-to-text = { path = "../rupirate-pdf-to-text" }
-```
-
-The crate needs no system packages, no config file, and no service provider.
+There is no provider to register, no migration, no config file, and no system package to install. The crate parses PDFs in-process.
 
 ## Getting Started
-The examples below use the rupirate facade, the recommended way to use this package.
 
 ```rust
 use rupirate::pdf_to_text::Pdf;
@@ -85,7 +76,7 @@ println!("{}", pdf.text().unwrap());
 
 You load the file with `Pdf::from_path` and read its text with `text`. The text comes back as one string, pages in order. When the file is already in memory, use `Pdf::from_bytes` instead. For a single call with no `Pdf` value, use the `extract_text` helper.
 
-## Extracting text
+## Extracting Text
 
 `Pdf` in `src/lib.rs` holds the extraction methods. They all return the text in content-stream order, which is the reading order for ordinary prose.
 
@@ -127,7 +118,7 @@ println!("{}", pages[0]);
 
 `text_per_page` returns one string per page, in page order. A page with no extractable text contributes an empty string. This is the form to use when you index a document page by page.
 
-## Layout-preserving extraction
+## Layout-Preserving Extraction
 
 `text_layout` in `src/lib.rs`, backed by the walker in `src/layout.rs`, re-assembles lines from the text positions instead of the content-stream order. Use it for the invoice table: the plain `text` call may return the cells column by column, while `text_layout` returns them row by row.
 
@@ -160,7 +151,7 @@ assert!(lines[0].ends_with("Amount"));
 
 A gap between two runs on one line becomes spaces. The count grows with the gap and is capped at 16 spaces, so wide columns stay readable without producing very long lines. Glyph widths are estimated as half the font size, because real glyph widths need the font width table, which lopdf does not expose. Column spacing is therefore approximate and may differ from `pdftotext -layout`, which inserts a small fixed number of spaces for a gap. The row and column structure is preserved either way.
 
-## Words with boxes
+## Words With Boxes
 
 ```rust
 use rupirate::pdf_to_text::Pdf;
@@ -176,7 +167,7 @@ for word in &words {
 
 `words` returns every word in the document, in page order, as `Word` values. Each word carries its 1-based page and a bounding box in PDF points, with the origin at the bottom-left of the page. The box is derived from the text baseline and the font size: the bottom edge sits a quarter of the font size below the baseline and the top edge three quarters above it. The box is an estimate, good enough to highlight a hit, not exact enough to crop a glyph. `words_of_pages` and `words_of_page` take the same page arguments as the text methods, and an unknown page yields an empty list.
 
-## Password-protected PDFs
+## Password-Protected PDFs
 
 ### Opening with a password
 
@@ -200,10 +191,9 @@ assert!(matches!(err, PdfToTextError::Encrypted));
 
 An encrypted PDF opened without a password returns `PdfToTextError::Encrypted`. This matters because lopdf loads such a file without complaining and reports zero pages, which would otherwise come back as an empty string and look like a document with no text. A wrong password returns `PdfToTextError::WrongPassword` instead, so the two cases stay distinct. There is no way to open an encrypted PDF without its password.
 
-> [!WARNING]
-> Do not log the password, and do not put it in an error message. The error variants never contain the password.
+**Warning:** Do not log the password, and do not put it in an error message. The error variants never contain the password.
 
-## Size limits
+## Size Limits
 
 ```rust
 use rupirate::pdf_to_text::Pdf;
@@ -217,7 +207,7 @@ println!("{} pages", pdf.page_count());
 
 ## Metadata
 
-### The fast path
+### The Fast Path
 
 ```rust
 use rupirate::pdf_to_text::Pdf;
@@ -272,12 +262,59 @@ assert_eq!(meta.page_count as usize, pdf.page_count());
 
 Malformed input returns an error, never a panic: empty input, truncated files, a broken cross-reference table, and a startxref pointing past the end of the file all come back as `InvalidPdf`. A directory passed as a path comes back as `Unreadable`.
 
-> [!NOTE]
-> Plain `text` inserts spaces around TJ arrays: lopdf adds a space for a kern below -100 and another after the array, so a kerned word can read `"Hel lo "` from `text` while `text_layout` reads `"Hello"`. Prefer the layout form when kerned words matter.
+**Note:** Plain `text` inserts spaces around TJ arrays: lopdf adds a space for a kern below -100 and another after the array, so a kerned word can read `"Hel lo "` from `text` while `text_layout` reads `"Hello"`. Prefer the layout form when kerned words matter.
 
 ## Configuration
 
-This crate has no environment variables, no config file, and no service provider. Passwords and size limits are arguments to the loading methods, and nothing is stored between calls. The only per-call settings are the password on the `*_with_password` loaders and the byte limit on the `*_limited` loaders.
+This crate has no environment variables, no config file, and no service provider. Passwords and limits are arguments to the loading methods, and nothing is stored between calls.
+
+`ReadLimits` is the one configuration type. Every field is off (`None`) by default. `ReadLimits::untrusted()` is a bounded starting point for uploads, and the `with_*` methods tune one field at a time:
+
+| Field | `ReadLimits::untrusted()` | Checked |
+|---|---|---|
+| `max_bytes` | 32 MiB | Before parsing. The input is refused with `TooLarge`. |
+| `max_pages` | 1,000 | Right after loading. Refused with `LimitExceeded`. |
+| `max_text_bytes` | 16 MiB | On extraction, against the text your code would receive. |
+| `max_words` | 1,000,000 | On word extraction. |
+
+```rust
+use rupirate::pdf_to_text::{Pdf, ReadLimits};
+
+let limits = ReadLimits::untrusted().with_max_pages(100);
+let pdf = Pdf::from_path_with_limits("upload.pdf", limits, None).unwrap();
+assert_eq!(pdf.limits(), limits);
+```
+
+The byte limit is the one that bounds the parser itself. Text and word limits bound what your code receives, and the page limit bounds the document shape, but decompression inside the parser is bounded by the input size and lopdf. Always set `max_bytes` for untrusted files.
+
+## API Reference
+
+### Loading
+
+| Method | Effect |
+|---|---|
+| `Pdf::from_path(path)` / `Pdf::from_bytes(bytes)` | Load a PDF from a file or from memory. |
+| `Pdf::from_path_with_password(path, password)` / `Pdf::from_bytes_with_password(bytes, password)` | Load an encrypted PDF. The password is ignored when the PDF is not encrypted. |
+| `Pdf::from_path_limited(path, max_bytes)` / `Pdf::from_bytes_limited(bytes, max_bytes)` | Load, refusing inputs over the byte limit before parsing. |
+| `Pdf::from_path_with_limits(path, limits, password)` / `Pdf::from_bytes_with_limits(bytes, limits, password)` | Load with a `ReadLimits` value and an optional password. |
+| `extract_text(path)` | Load a file and return its text in one call. |
+| `extract_text_limited(path, limits)` / `extract_text_with_password(path, password)` | The one-call forms with limits or a password. |
+
+### Extraction
+
+| Method | Returns |
+|---|---|
+| `pdf.page_count()` | Number of pages. |
+| `pdf.text()` | The text of every page, in page order. |
+| `pdf.text_of_page(page)` / `pdf.text_of_pages(&[pages])` / `pdf.text_of_page_range(first, last)` | Plain text for one page, given pages, or an inclusive range. Page numbers are 1-based. |
+| `pdf.text_per_page()` | One string per page, in page order. |
+| `pdf.text_layout()` and its `text_layout_of_page`, `text_layout_of_pages`, and `text_layout_of_page_range` forms | Layout-preserved text, lines re-assembled from positions. |
+| `pdf.words()` / `pdf.words_of_page(page)` / `pdf.words_of_pages(&[pages])` | Every word with its page and approximate bounding box. |
+| `pdf.metadata()` | Metadata from the loaded document. |
+| `Pdf::metadata_from_path(path)` / `Pdf::metadata_from_bytes(bytes)` | Metadata without loading the whole document. Password and limited forms exist for the path variant, and a password form for bytes. |
+| `pdf.limits()` | The `ReadLimits` the document was loaded with. |
+
+Unknown page numbers are skipped, never errors. An unknown single page yields an empty string, and a reversed range yields an empty string.
 
 ## Limitations
 
@@ -292,4 +329,4 @@ This crate has no environment variables, no config file, and no service provider
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-pdf-to-text/LICENSE).

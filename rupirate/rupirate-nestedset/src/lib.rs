@@ -17,9 +17,7 @@
 //!
 //! Ancestors, descendants, children, and siblings are range queries
 //! over the left and right values, the point of the nested-set
-//! model: one indexed query instead of a recursive walk. In the
-//! shape of kalnoy's `laravel-nestedset`, rebuilt on Laravel Rust's
-//! model hooks, query builder, and transactions.
+//! model: one indexed query instead of a recursive walk.
 
 pub mod config;
 pub(crate) mod engine;

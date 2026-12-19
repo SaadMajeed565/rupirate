@@ -13,17 +13,22 @@
 - [Validation](#validation)
 - [Storage](#storage)
 - [Configuration](#configuration)
+- [API Reference](#api-reference)
+  - [Money](#money)
+  - [Currency and Currencies](#currency-and-currencies)
+  - [Exchange Rate Types](#exchange-rate-types)
+  - [Formatting, Validation, and Storage](#formatting-validation-and-storage)
 - [Limitations](#limitations)
 - [License](#license)
 
 ## Introduction
 
-Laravel Rust ships an exact `Decimal` primitive and nothing above it: no currency type, no ISO subunit table, no formatting, no allocation. This package is that layer. It is inspired by `akaunting/laravel-money` and `brick/money` for Laravel PHP, rebuilt natively in Rust without float-based amounts. It is not affiliated with Akaunting, Brick, or Laravel.
+`rupirate-money` is the money layer for Laravel Rust. The framework ships an exact `Decimal` primitive and nothing above it: no currency type, no subunit table, no formatting, no allocation. This package adds that layer, with no float-based amounts anywhere.
 
 The package is one type per concept:
 
 - `Money` is the amount: signed 64-bit integer minor units in one currency.
-- `Currency` and `Currencies` are the ISO 4217 code, subunit exponent, and symbol, plus the built-in table.
+- `Currency` and `Currencies` are the ISO 4217 code, subunit exponent, and symbol, plus the built-in table of 64 currencies.
 - `ExchangeRate` and `ExchangeRates` convert between currencies at exact rational rates you supply.
 - `MoneyFormatter` is display: symbol or code, grouping, separators, negative style.
 - `MoneyRule` is the framework validation rule, with bounds.
@@ -31,13 +36,17 @@ The package is one type per concept:
 
 No float ever enters an amount path. Parsing is strict decimal text, arithmetic is checked integer math, and every operation that can produce a fraction of a minor unit takes an explicit `RoundingMode`.
 
-The running example is a checkout: a USD price, 8.25% tax, a total split three ways.
+The running example is a checkout: a $19.99 USD price, 8.25% tax, a $21.64 total split three ways. Every section reuses those names and amounts.
+
+Examples use the facade paths (`rupirate::money::`). If you installed the crate directly, swap the prefix for `rupirate_money::` and every example works unchanged.
 
 ## Installation
 
+Recommended, through the rupirate facade (one dependency, enable only what you need):
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["money"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["money"] }
 ```
 
 ```bash
@@ -47,42 +56,45 @@ cargo add rupirate --features money
 
 Examples use the facade paths (`rupirate::money::`). If you installed the crate directly, use `rupirate_money::` instead.
 
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-money = "0.1.0"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-money = { path = "../rupirate-money" }
+rupirate-money = "0.1.1"
 ```
 
 Register the provider:
 
 ```rust
+use laravel::Application;
+use rupirate::money::MoneyServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::money::MoneyServiceProvider);
-})
+    providers.add(MoneyServiceProvider);
+});
 ```
 
-The provider registers the configuration so `MoneyRule::default_currency()` can read `MONEY_DEFAULT_CURRENCY`. Amounts, arithmetic, and formatting work without it.
+
+The provider registers the configuration so `MoneyRule::default_currency()` can read `MONEY_DEFAULT_CURRENCY`. Amounts, arithmetic, and formatting work without it. No migration is needed, and there is no config file to publish. Configuration comes from the environment, as the Configuration section shows.
 
 ## Getting Started
 
+Parse the checkout price, add tax as an exact ratio, and split the total. Each step returns a `Result`, because overflow, a currency mismatch, and malformed text are all refused rather than corrected:
+
 ```rust
-use rupirate::money::{Currency, Money, MoneyFormatter, RoundingMode};
+use rupirate::money::{Currency, Money, MoneyError, MoneyFormatter, RoundingMode};
 
-let usd = Currency::from_code("USD")?;
-let price = Money::parse("19.99", usd.clone())?;
-let tax = price.multiply_ratio(825, 10_000, RoundingMode::HalfUp)?;
-let total = price.add(&tax)?;
-let shares = total.split(3)?;
+fn checkout() -> Result<Vec<Money>, MoneyError> {
+    let usd = Currency::from_code("USD")?;
+    let price = Money::parse("19.99", usd)?;
+    let tax = price.multiply_ratio(825, 10_000, RoundingMode::HalfUp)?;
+    let total = price.add(&tax)?;
+    let shares = total.split(3)?;
 
-assert_eq!(MoneyFormatter::new().format(&total), "$21.64");
-assert_eq!(shares.iter().map(Money::minor).sum::<i64>(), total.minor());
+    assert_eq!(MoneyFormatter::new().format(&total), "$21.64");
+    assert_eq!(shares.iter().map(Money::minor).sum::<i64>(), total.minor());
+    Ok(shares)
+}
 ```
 
 Minor units are the storage and arithmetic form: `price.minor()` is `1999`. That is the same convention rupirate-cashier uses for Stripe amounts, so a cashier total becomes a `Money` with `Money::from_minor(total, currency)` and no conversion.
@@ -105,11 +117,28 @@ assert!(Currencies::knows("PKR"));
 let all = Currencies::all();
 ```
 
-Codes are case-insensitive. An unknown code is an error, never a guessed exponent. For a code the table does not carry, or a non-ISO unit such as loyalty points, define it:
+Codes are case-insensitive and may have surrounding whitespace. An unknown code is an error, never a guessed exponent.
+
+The built-in table holds exactly 64 currencies. It is not the full ISO 4217 list:
+
+| Exponent | Currencies |
+|---|---|
+| 0 | JPY, KRW, ISK, CLP, VND, UGX, XAF, XOF, XPF |
+| 2 | USD, EUR, GBP, CHF, CAD, AUD, NZD, CNY, HKD, SGD, INR, PKR, BDT, LKR, NPR, AED, SAR, QAR, TRY, ZAR, NGN, KES, GHS, EGP, MAD, DZD, PLN, CZK, HUF, SEK, NOK, DKK, RUB, UAH, BRL, MXN, ARS, COP, PEN, THB, IDR, MYR, PHP, TWD, ILS, AFN, MMK, KHR |
+| 3 | KWD, BHD, OMR, JOD, TND, LYD, IQD |
+
+Every zero-decimal and three-decimal currency in the table is listed above, because those are the entries a cents-assuming implementation gets wrong. `Currencies::all()` returns the same 64 as values, and `Currencies::knows(code)` tests membership. For a code the table does not carry, or a non-ISO unit such as loyalty points, define it:
 
 ```rust
-let points = Currency::custom("PTS", 0, "pts")?;
+use rupirate::money::{Currency, Money, MoneyError};
+
+fn points_balance() -> Result<Money, MoneyError> {
+    let points = Currency::custom("PTS", 0, "pts")?;
+    Money::parse("250", points)
+}
 ```
+
+A custom code is 3 to 8 ASCII letters or digits starting with a letter, the exponent is at most 6 (`MAX_EXPONENT`), and the symbol is 1 to 8 printable characters.
 
 Two currencies are equal only when code and exponent both match, so a custom `USD` with the wrong exponent can never silently combine with real dollars.
 
@@ -202,8 +231,7 @@ Rate text is strict decimal: digits with at most one point, no sign, no exponent
 
 The subunit exponents of both currencies are part of the math, so converting into JPY or KWD needs no caller adjustment. When only the inverse direction is registered it is used exactly, because the inverse of a rational is exact. A pair with no registered rate is a `MissingRate` error, never a guessed 1.0. Converting into the amount's own currency returns it unchanged and needs no rate.
 
-> [!WARNING]
-> A rate is only as fresh as the value you registered. Refresh rates from your provider on your own schedule, and record the rate used alongside any converted amount you store.
+**Warning:** A rate is only as fresh as the value you registered. Refresh rates from your provider on your own schedule, and record the rate used alongside any converted amount you store.
 
 ## Formatting
 
@@ -260,8 +288,7 @@ let back = MoneyCast::from_storage(minor, &code)?;
 
 An unknown stored code is rejected rather than silently trusted. Custom currencies read back through `MoneyCast::from_storage_with`, which checks the stored code against the currency you name.
 
-> [!WARNING]
-> Store minor units in an integer column. A float column, or a decimal string a later edit can re-round, is how exact amounts quietly change.
+**Warning:** Store minor units in an integer column. A float column, or a decimal string a later edit can re-round, is how exact amounts quietly change.
 
 For JSON boundaries, `Money` serializes as an object and deserializes by validating both parts:
 
@@ -281,13 +308,79 @@ The bridge to framework code that already speaks `Decimal` is exact text, never 
 
 An unknown code fails the boot with a clear message instead of quietly rejecting every amount.
 
+## API Reference
+
+### Money
+
+| Method | What it does |
+|---|---|
+| `Money::from_minor(minor, currency)` | Build from integer minor units |
+| `Money::zero(currency)` | The zero amount |
+| `Money::parse(text, currency)` | Strict decimal text, excess precision refused |
+| `Money::parse_rounded(text, currency, mode)` | Parse with an explicit rounding mode |
+| `minor()` / `currency()` | The stored parts |
+| `is_zero()` / `is_positive()` / `is_negative()` | Sign checks |
+| `add` / `subtract` / `negate` / `abs` | Checked arithmetic, same currency only |
+| `multiply_int(factor)` | Checked integer multiplication |
+| `multiply_ratio(numerator, denominator, mode)` | Exact ratio math, such as tax |
+| `divide_int(divisor, mode)` | Division that drops the remainder |
+| `split(parts)` | Equal shares that sum back to the whole |
+| `allocate(&[ratios])` | Weighted shares that sum back to the whole |
+| `compare(other)` | Ordering, same currency only |
+| `Money::sum(amounts, currency)` | Total an iterator, mixed currencies refused |
+| `to_plain_string()` | Machine form, such as `19.99` |
+| `to_decimal()` / `Money::from_decimal(value, currency)` | Exact bridge to the framework `Decimal` |
+
+### Currency and Currencies
+
+| Method | What it does |
+|---|---|
+| `Currency::from_code(code)` | Look up one of the 64 built-in currencies |
+| `Currency::custom(code, exponent, symbol)` | Define a currency outside the table |
+| `code()` / `exponent()` / `symbol()` | The currency parts |
+| `subunit_factor()` | Minor units in one major unit |
+| `Currencies::all()` | Every built-in currency |
+| `Currencies::knows(code)` | Whether the table carries a code |
+
+### Exchange Rate Types
+
+| Method | What it does |
+|---|---|
+| `ExchangeRate::new(from, to, numerator, denominator)` | A rate from an exact ratio |
+| `ExchangeRate::from_decimal_str(from, to, text)` | A rate from strict decimal text |
+| `inverse()` | The exact inverse rate |
+| `convert(amount, mode)` | Convert one amount at this rate |
+| `ExchangeRates::new()` / `add(rate)` | A registry of rates you supply |
+| `rate(from, to)` | The registered rate, or its exact inverse |
+| `convert(amount, to, mode)` | Convert through the registry |
+
+### Formatting, Validation, and Storage
+
+| Method | What it does |
+|---|---|
+| `MoneyFormatter::new()` | Symbol prefix, comma grouping, dot decimal |
+| `with_code()` | Show the code instead of the symbol |
+| `without_grouping()` | No thousands grouping |
+| `separators(group, decimal)` | Custom grouping and decimal separators |
+| `accounting()` | Negatives in parentheses |
+| `format(amount)` | The display string |
+| `MoneyRule::new(currency)` | Validation rule for one currency |
+| `MoneyRule::default_currency()` | Rule reading `MONEY_DEFAULT_CURRENCY` |
+| `min(amount)` / `max(amount)` | Bounds on the rule |
+| `allow_negative()` / `allow_zero()` | Permit what the rule refuses by default |
+| `MoneyCast::to_storage(amount)` | The `(minor, code)` storage pair |
+| `MoneyCast::from_storage(minor, code)` | Read a built-in currency back |
+| `MoneyCast::from_storage_with(minor, currency)` | Read a custom currency back |
+
+Every refusal is a `MoneyError`: `UnknownCurrency`, `InvalidCurrency`, `CurrencyMismatch`, `Overflow`, `InvalidAmount`, `ExcessPrecision`, `InvalidAllocation`, `InvalidRate`, `MissingRate`, or `DivisionByZero`.
+
 ## Limitations
 
 - Amounts are signed 64-bit minor units. That covers about 92 quadrillion dollars, and anything past it is a checked overflow error, never a wrap.
 - Exchange rates are yours to supply. The package never fetches a rate, so conversions are reproducible but only as fresh as your rates.
-- The built-in table covers the common ISO 4217 currencies. Define the rest, or non-ISO units, with `Currency::custom`. Custom currencies do not deserialize from JSON, since a bare code cannot carry a custom exponent; read them through `MoneyCast::from_storage_with`.
+- The built-in table holds 64 ISO 4217 currencies, listed under Currencies. It is not the full ISO 4217 list. Define any other currency, or a non-ISO unit, with `Currency::custom`. Custom currencies do not deserialize from JSON, since a bare code cannot carry a custom exponent; read them through `MoneyCast::from_storage_with`.
 - Formatting is display only, with separators you choose. There is no locale database and no formatted-output parser.
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-money/LICENSE).

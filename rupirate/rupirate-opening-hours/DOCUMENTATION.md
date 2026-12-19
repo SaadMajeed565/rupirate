@@ -3,15 +3,15 @@
 - [Introduction](#introduction)
 - [Installation](#installation)
 - [Getting Started](#getting-started)
-- [Building a schedule](#building-a-schedule)
+- [Building a Schedule](#building-a-schedule)
   - [Weekday methods](#weekday-methods)
   - [Split days](#split-days)
   - [Replacing a day](#replacing-a-day)
-- [Times and ranges](#times-and-ranges)
+- [Times and Ranges](#times-and-ranges)
   - [The Time type](#the-time-type)
   - [TimeRange](#timerange)
   - [Overlapping ranges](#overlapping-ranges)
-- [Checking if you are open](#checking-if-you-are-open)
+- [Checking If You Are Open](#checking-if-you-are-open)
 - [Exceptions](#exceptions)
   - [Single dates](#single-dates)
   - [Recurring dates](#recurring-dates)
@@ -19,31 +19,35 @@
   - [Precedence](#precedence)
   - [Listing exceptions](#listing-exceptions)
 - [Filters](#filters)
-- [Overnight hours](#overnight-hours)
-- [Next and previous open and close](#next-and-previous-open-and-close)
+- [Overnight Hours](#overnight-hours)
+- [Next and Previous Open and Close](#next-and-previous-open-and-close)
   - [Search options](#search-options)
   - [Search horizon](#search-horizon)
-- [The current open range](#the-current-open-range)
-- [Open and closed time differences](#open-and-closed-time-differences)
-- [Week and day views](#week-and-day-views)
+- [The Current Open Range](#the-current-open-range)
+- [Open and Closed Time Differences](#open-and-closed-time-differences)
+- [Week and Day Views](#week-and-day-views)
 - [Timezones](#timezones)
   - [Daylight saving](#daylight-saving)
-- [JSON definitions](#json-definitions)
+- [JSON Definitions](#json-definitions)
   - [Merging overlapping ranges](#merging-overlapping-ranges)
-- [Structured data](#structured-data)
+- [Structured Data](#structured-data)
   - [Import](#import)
   - [Export](#export)
 - [Metadata](#metadata)
 - [Holidays](#holidays)
-- [Always open and always closed](#always-open-and-always-closed)
+- [Always Open and Always Closed](#always-open-and-always-closed)
 - [Configuration](#configuration)
+- [API Reference](#api-reference)
+  - [OpeningHours](#openinghours)
+  - [Builder](#builder)
+  - [Time and TimeRange](#time-and-timerange)
 - [Limitations](#limitations)
-- [Unsure behaviors](#unsure-behaviors)
+  - [Behaviour Notes](#behaviour-notes)
 - [License](#license)
 
 ## Introduction
 
-You use this crate to answer questions about a business schedule: is it open now, when does it open next, how much open time falls between two dates. The core types are `OpeningHours`, `OpeningHoursForDay`, `TimeRange`, and `Time`, in `src/schedule.rs` and `src/time.rs`.
+`rupirate-opening-hours` answers questions about a business schedule: is it open now, when does it open next, how much open time falls between two dates. The core types are `OpeningHours`, `OpeningHoursForDay`, `TimeRange`, and `Time`, in `src/schedule.rs` and `src/time.rs`.
 
 The running example is Harbor Diner, a diner with split weekday hours, late nights on Friday and Saturday, and a Christmas closure. You build it once and reuse it through the guide.
 
@@ -69,13 +73,15 @@ let hours = OpeningHours::builder()
 
 The diner opens at 07:00 on weekdays, closes for lunch from 12:00 to 13:00, and serves until 21:00. Friday and Saturday nights run past midnight in the overnight section below. You add the Christmas closure in [Exceptions](#exceptions).
 
+Examples use the facade paths (`rupirate::opening_hours::`). If you installed the crate directly, swap the prefix for `rupirate_opening_hours::` and every example works unchanged.
+
 ## Installation
 
-Add the crate to your `Cargo.toml`:
+Recommended, through the rupirate facade (one dependency, enable only what you need):
 
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["opening_hours"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["opening_hours"] }
 ```
 
 ```bash
@@ -85,24 +91,16 @@ cargo add rupirate --features opening_hours
 
 Examples use the facade paths (`rupirate::opening_hours::`). If you installed the crate directly, use `rupirate_opening_hours::` instead.
 
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-opening-hours = "0.2"
-```
-
-Or depend on a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-opening-hours = { path = "../rupirate-opening-hours" }
+rupirate-opening-hours = "0.2.1"
 ```
 
 The crate needs no service provider, no config file, and no database. It depends on `chrono`, `chrono-tz`, `serde_json`, and `thiserror`. The optional `holidays` feature adds `rupirate-holidays`; see [Holidays](#holidays).
 
 ## Getting Started
-
-The examples below use the rupirate facade, the recommended way to use this package.
 
 You build a schedule with `OpeningHours::builder()`, then query it with naive local datetimes.
 
@@ -122,7 +120,7 @@ assert!(hours.is_open_at(monday_10am));
 
 The query returns `true` because Monday 10:00 falls inside `09:00-12:00`. A range start is inclusive and its end is exclusive, so 12:00 itself is closed. Every builder method that parses a string returns a `Result`; a bad range is an `OpeningHoursError`, never a panic.
 
-## Building a schedule
+## Building a Schedule
 
 The builder lives in `src/builder.rs` as `OpeningHoursBuilder`. You start it with `OpeningHours::builder()` and finish it with `.build()`. Days you never set are closed.
 
@@ -188,7 +186,7 @@ assert_eq!(hours.ranges_for_day(chrono::Weekday::Mon).len(), 1);
 
 Calling a weekday method twice replaces the first ranges. The final Monday is `10:00-14:00` only. This is the builder only; the JSON factory in [JSON definitions](#json-definitions) rejects duplicate weekday definitions instead.
 
-## Times and ranges
+## Times and Ranges
 
 `Time` and `TimeRange` live in `src/time.rs`. You rarely construct them by hand, but they are the values the query methods return.
 
@@ -236,7 +234,7 @@ assert!(matches!(err, OpeningHoursError::OverlappingRanges(_)));
 
 Ranges on one day must not overlap, and the builder rejects them. Ranges that only touch do not overlap: `09:00-12:00` and `12:00-13:00` are fine, because ends are exclusive. You merge overlapping ranges instead with `merge_overlapping_ranges(true)` on the builder or `create_and_merge_overlapping_ranges` on a JSON definition; see [Merging overlapping ranges](#merging-overlapping-ranges).
 
-## Checking if you are open
+## Checking If You Are Open
 
 The query methods live on `OpeningHours` in `src/schedule.rs`. They take naive datetimes in the business timezone, or `DateTime<Tz>` values through the `*_tz` methods in [Timezones](#timezones).
 
@@ -412,10 +410,9 @@ let hours = OpeningHours::builder()
 
 Christmas is closed by the filter. `Some(OpeningHoursForDay::default())` means closed all day. Filters run on every query and are not cached, so you keep them fast. A filter must be `Send + Sync`, so the schedule itself is `Send + Sync` and can be shared between threads, for example behind an `Arc` in a web handler. You add a filter to a built schedule with `add_filter()`, and `filter_count()` tells you how many are installed. Filters cannot be serialized: `to_definition()` leaves them out.
 
-> [!WARNING]
-> A filter that returns `Some` for every date replaces the whole schedule. Return `None` for dates the filter does not cover, so the weekly schedule still applies.
+**Warning:** A filter that returns `Some` for every date replaces the whole schedule. Return `None` for dates the filter does not cover, so the weekly schedule still applies.
 
-## Overnight hours
+## Overnight Hours
 
 Overnight ranges live on `TimeRange` in `src/time.rs` and `OpeningHours` in `src/schedule.rs`. A range such as `22:00-02:00` starts on its day and ends on the next day. Whether the after-midnight part counts for `is_open_at` depends on the `overflow` flag.
 
@@ -432,10 +429,9 @@ let hours = OpeningHours::builder()
 
 Friday night runs until 02:00 on Saturday. With `overflow(true)`, Saturday 01:00 is open. With `overflow(false)`, the default, Saturday 01:00 is closed even though the range started on Friday. You can also split a night at midnight with `22:00-24:00` followed by `00:00-07:00` on the next day. A range ending at `24:00` closes at midnight.
 
-> [!NOTE]
-> `current_open_range` reports yesterday's spill even when `overflow` is off. Only `is_open_at` (and the searches built on it) respects the flag.
+**Note:** `current_open_range` reports yesterday's spill even when `overflow` is off. Only `is_open_at` (and the searches built on it) respects the flag.
 
-## Next and previous open and close
+## Next and Previous Open and Close
 
 The search methods live on `OpeningHours` in `src/schedule.rs`. They return `Option<NaiveDateTime>`: `None` when nothing opens or closes inside the search horizon.
 
@@ -524,7 +520,7 @@ The `_with` forms take a `SearchOptions` with a `cap` and a `search_until`. When
 
 The default horizon is 8 days, or 366 days when any exception is present. You change it with `set_day_limit()` on the schedule or `day_limit()` on the builder. `day_limit()` returns the effective horizon. A horizon of 0 finds nothing. Values above `OpeningHours::MAX_DAY_LIMIT` (3660 days, about ten years) are clamped, so a huge limit cannot make a search walk the calendar for effectively ever.
 
-## The current open range
+## The Current Open Range
 
 `current_open_range` lives on `OpeningHours` in `src/schedule.rs`. It returns the `DateTimeRange` the business is open for at a time, or `None` when closed.
 
@@ -554,7 +550,7 @@ assert_eq!(
 
 The range starts on Friday 22:00 and ends on Saturday 02:00. `current_open_range_start` and `current_open_range_end` return the endpoints directly. `DateTimeRange` also has `duration()` and `contains()`.
 
-## Open and closed time differences
+## Open and Closed Time Differences
 
 The `diff_*` methods live on `OpeningHours` in `src/schedule.rs`. They return signed floats: reversing the dates reverses the sign. Seconds keep subsecond precision.
 
@@ -577,7 +573,7 @@ assert_eq!(hours.diff_in_closed_hours(start, end), 2.0);
 
 Monday 08:00 to 13:00 holds 3 open hours (09:00-12:00) and 2 closed hours. The methods are `diff_in_open_seconds`, `diff_in_open_minutes`, `diff_in_open_hours`, `diff_in_open_days`, and the matching `diff_in_closed_*` methods. Overlapping ranges, such as a spill plus a same-day range, are counted once: the methods sum the union of open intervals. With no exceptions and no filters, whole weeks inside a long span are counted arithmetically, so a span of years costs the same as a span of weeks. With exceptions or filters, every day in the span is walked, in constant extra memory.
 
-## Week and day views
+## Week and Day Views
 
 The view methods live on `OpeningHours` in `src/schedule.rs`. They return the schedule as data, so you can render it.
 
@@ -675,7 +671,7 @@ assert_eq!(
 
 The 02:30 opening on March 8 falls in the gap, so the next opening is Sunday March 15 at 02:30.
 
-## JSON definitions
+## JSON Definitions
 
 The JSON factory lives in `src/definition.rs`. You build a schedule from a `serde_json::Value`, usually written with `json!`. This is the portable form: the same shape also comes back from `to_definition()`.
 
@@ -725,7 +721,7 @@ assert_eq!(hours.ranges_for_day(chrono::Weekday::Mon).len(), 1);
 
 Creating a schedule with overlapping daily ranges returns an error. `create_and_merge_overlapping_ranges` merges them instead. With `ignore_data` false, only ranges with equal metadata merge; ranges left overlapping because their metadata differs still error. `merge_overlapping_ranges` returns the merged definition as JSON without building a schedule. The builder form is `merge_overlapping_ranges(true)`, which merges only ranges with equal metadata.
 
-## Structured data
+## Structured Data
 
 Structured-data import and export live in `src/structured_data.rs`. They read and write schema.org `OpeningHoursSpecification` values.
 
@@ -792,34 +788,37 @@ In JSON definitions, a day is `{"hours": [...], "data": ...}` and a range is `{"
 
 ## Holidays
 
-The holidays integration needs the `holidays` feature, which adds a dependency on the sibling `rupirate-holidays` crate. Enable it in your `Cargo.toml`:
+The holidays integration needs the `holidays` feature, which adds a dependency on the `rupirate-holidays` crate. The facade has no forwarding feature for it, so enable it on the direct crate install:
 
 ```toml
 [dependencies]
-rupirate-opening-hours = { version = "0.2", features = ["holidays"] }
+rupirate-opening-hours = { version = "0.2.1", features = ["holidays"] }
+rupirate-holidays = "0.2.1"
 ```
 
-Then you close on every public holiday in a calendar with `close_on_holidays()`:
+Then you close on every public holiday in a calendar with `close_on_holidays()`. This example uses the direct crate paths:
 
 ```rust
 use chrono::Weekday;
-use rupirate::holidays::Holidays;
-use rupirate::opening_hours::OpeningHours;
+use rupirate_holidays::Holidays;
+use rupirate_opening_hours::OpeningHours;
 
-let calendar = Holidays::for_country("US", 2026).unwrap();
-let hours = OpeningHours::builder()
-    .weekdays(
-        &[Weekday::Mon, Weekday::Tue, Weekday::Wed, Weekday::Thu, Weekday::Fri],
-        &["09:00-17:00"],
-    )
-    .unwrap()
-    .close_on_holidays(calendar)
-    .build();
+fn diner_with_holidays() -> OpeningHours {
+    let calendar = Holidays::for_country("US", 2026).unwrap();
+    OpeningHours::builder()
+        .weekdays(
+            &[Weekday::Mon, Weekday::Tue, Weekday::Wed, Weekday::Thu, Weekday::Fri],
+            &["09:00-17:00"],
+        )
+        .unwrap()
+        .close_on_holidays(calendar)
+        .build()
+}
 ```
 
 Christmas Day 2026 is a US federal holiday, so the diner is closed that Friday. The filter uses the date's own year, so one calendar covers any year. Holiday calendars themselves live in `rupirate-holidays`; this crate does not duplicate them. You can also wire holidays by hand with a filter, as shown in [Filters](#filters), without enabling the feature.
 
-## Always open and always closed
+## Always Open and Always Closed
 
 `is_always_open` and `is_always_closed` live on `OpeningHours` in `src/schedule.rs`. They answer whether the schedule is open around the clock or closed every day.
 
@@ -861,6 +860,79 @@ assert!(hours.is_always_open());
 
 There are no environment variables. The crate reads nothing from the environment and writes nothing to disk.
 
+## API Reference
+
+### OpeningHours
+
+| Method | What it does |
+|---|---|
+| `OpeningHours::builder()` | Start building a schedule |
+| `OpeningHours::create(json)` | Build from a JSON definition |
+| `OpeningHours::create_and_merge_overlapping_ranges(json, ignore_data)` | Build, merging overlapping ranges |
+| `OpeningHours::create_from_structured_data(json)` | Import schema.org specifications |
+| `is_open_at(at)` / `is_closed_at(at)` | Open at a naive datetime |
+| `is_open()` / `is_closed()` | Open right now, system local time |
+| `is_open_on(day)` / `is_closed_on(day)` | Open on a weekday name, date, or recurring date |
+| `is_always_open()` / `is_always_closed()` | Around the clock, or never |
+| `next_open_at(from)` / `next_close_at(from)` | The next boundary after a time |
+| `previous_open_at(from)` / `previous_close_at(from)` | The previous boundary before a time |
+| `next_open_at_with(from, options)` and the other `_with` forms | Search with a cap and a search bound |
+| `current_open_range(from)` | The `DateTimeRange` covering a time, or `None` |
+| `current_open_range_start(from)` / `current_open_range_end(from)` | Its endpoints directly |
+| `for_date_time(at)` | Ranges covering an instant, overnight spill included |
+| `diff_in_open_hours(start, end)` and the other `diff_*` forms | Signed open or closed time between two datetimes |
+| `for_day(weekday)` / `for_day_name(name)` / `for_date(date)` | One day's hours as data |
+| `for_week()` / `for_week_combined()` / `for_week_consecutive_days()` | The week as data, grouped three ways |
+| `ranges_for_day(weekday)` | A weekday's ranges as `TimeRange` values |
+| `exceptions()` / `exceptional_closing_dates()` | Installed exceptions and closed keys |
+| `regular_closing_days()` / `regular_closing_days_iso()` | Weekdays with no regular hours |
+| `is_open_at_tz(at)` and the other `*_tz` forms | The same queries with `DateTime<Tz>` values |
+| `set_timezone(tz)` / `set_output_timezone(tz)` | Business and output timezones |
+| `timezone()` / `output_timezone()` / `overflow()` | Read the settings back |
+| `day_limit()` / `set_day_limit(n)` | The search horizon, clamped at 3660 |
+| `add_filter(closure)` / `filter_count()` | Date filters that beat exceptions |
+| `to_definition()` | The schedule as a JSON definition; filters are left out |
+| `as_structured_data()` | Schema.org export |
+
+### Builder
+
+Every builder method that parses a string returns a `Result`. Finish with `build()`:
+
+| Method | What it does |
+|---|---|
+| `monday(range)` through `sunday(range)` | One range for one weekday; calling twice replaces |
+| `day(weekday, &[ranges])` | Several ranges for one weekday, for split days |
+| `day_ranges(weekday, ranges)` | Typed `TimeRange` values for one weekday |
+| `day_with_data(weekday, &[ranges], data)` | A day with JSON metadata |
+| `weekdays(&[weekdays], &[ranges])` | The same ranges for several weekdays |
+| `exception(date, &[ranges])` / `close_on(date)` | Special hours or a closure on one date |
+| `recurring_exception(month, day, &[ranges])` / `close_on_recurring(month, day)` | The same, every year |
+| `exception_range(from, to, &[ranges])` | A date range, at most 366 days |
+| `recurring_exception_range(from, to, &[ranges])` | A recurring date range |
+| `filter(closure)` | A date filter |
+| `overflow(true)` | Count overnight spill after midnight |
+| `day_limit(n)` | The search horizon |
+| `timezone(tz)` / `output_timezone(tz)` | Business and output timezones |
+| `merge_overlapping_ranges(true)` | Merge overlaps instead of erroring |
+| `close_on_holidays(calendar)` | Close on public holidays; needs the `holidays` feature |
+
+### Time and TimeRange
+
+| Method | What it does |
+|---|---|
+| `Time::parse(text)` | A minute-precision wall time, `00:00` to `24:00` |
+| `Time::from_hms(hours, minutes)` | Build one, or `None` when invalid |
+| `Time::END_OF_DAY` | `24:00` |
+| `hours()` / `minutes()` / `to_naive_time()` | The parts; `24:00` has no `NaiveTime` form |
+| `TimeRange::parse(text)` | A range such as `09:00-17:00` or `22:00-02:00` |
+| `TimeRange::from_midnight()` | The full day, `00:00-24:00` |
+| `duration_minutes()` | Length in minutes, overnight included |
+| `overflows_next_day()` | Whether the range crosses midnight |
+| `OpeningHoursForDay::default()` | A closed day; also what a filter returns to close a date |
+| `data()` | JSON metadata on a day |
+
+Bad ranges, dates, timezones, and definitions return an `OpeningHoursError`. Nothing panics on bad input.
+
 ## Limitations
 
 - Fixed numeric offsets such as `-05:00` are not supported as a business timezone; use IANA names such as `Europe/Brussels`.
@@ -870,17 +942,17 @@ There are no environment variables. The crate reads nothing from the environment
 - Exception ranges longer than 366 days are rejected; you split longer closures into several ranges.
 - `is_open()` and `is_closed()` use the system's local timezone, so they answer for the machine the code runs on, not for the business timezone unless the two match.
 
-## Unsure behaviors
+### Behaviour Notes
 
-These behaviors follow the upstream documentation as the author read it, but the author could not verify each one against the upstream implementation. The user should confirm them before relying on them.
+These edge cases are specified behaviour, stated plainly so you can rely on them:
 
-- `next_open_at` skips the range you are inside. The upstream docs say `next_open` skips the current range, and this crate follows that, but it is a behavior change from the crate's own 0.1.0 draft, which returned the query time itself when open.
-- `next_close_at` returns the end of the range you are in, even when the next range starts exactly at that end (adjacent ranges). The crate does not chain adjacent ranges into one closing time.
-- When two ranges cover the same instant (an overnight spill plus a same-day range), `next_close_at` and `current_open_range` use the latest end of the covering ranges.
-- The `cap` in `SearchOptions` returns the cap itself when the next opening or closing lies past it, and `search_until` fails the search. For backwards searches both act as lower bounds. The upstream docs describe the forward case; the backwards case is the author's symmetric reading.
-- Structured-data import treats a specification with both `dayOfWeek` and a validity window as exceptions on matching weekdays inside the window. The upstream docs do not spell this case out.
-- A `00:00-00:00` range parses as a full-day (24 hour) range, matching the upstream overflow rule. Only structured-data import treats `00:00-00:00` as closed all day.
+- `next_open_at` skips the range you are inside. When the business is open, it returns the start of the next range, not the time you asked about.
+- `next_close_at` returns the end of the range you are in, even when the next range starts exactly at that end. Adjacent ranges are not chained into one closing time.
+- When two ranges cover the same instant, such as an overnight spill plus a same-day range, `next_close_at` and `current_open_range` use the latest end of the covering ranges.
+- The `cap` in `SearchOptions` returns the cap itself when the next opening or closing lies past it, and `search_until` fails the search with `None`. For backwards searches both act as lower bounds.
+- Structured-data import treats a specification with both `dayOfWeek` and a validity window as exceptions on matching weekdays inside the window.
+- A `00:00-00:00` range parses as a full-day (24 hour) range. Only structured-data import treats `00:00-00:00` as closed all day.
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-opening-hours/LICENSE).

@@ -3,11 +3,11 @@ name = "rupirate-money"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
-description = "Currency-safe money for Laravel Rust: integer minor units, checked arithmetic, allocation, exact exchange rates, formatting, a validation rule, and storage cast helpers. Inspired by akaunting/laravel-money and brick/money."
+description = "Currency-safe money for Laravel Rust: integer minor units, checked arithmetic, allocation, exact exchange rates, formatting, a validation rule, and storage cast helpers."
 keywords = ["laravel", "laravel-rust", "money", "currency", "billing"]
 
 # What ships in the published crate. `tests/` is not shipped: consumers

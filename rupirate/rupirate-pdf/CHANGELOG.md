@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1 — 2026-12-19
+
+Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.
+
 ## 0.4.0 — 2026-12-18
 
 - Unified PDF generation: `rupirate-dompdf` folds into this crate as the `printpdf` engine feature, and the Chrome renderer becomes the `chrome` engine feature. One builder vocabulary (`PdfRenderer` + consuming fluent `Pdf`), one paper type (`PaperSize`, fifteen sizes), one metadata type (`PdfMetadata`), one config (`PdfConfig`, `PDF_*` env). The engine is chosen per document with `.engine(..)` or by `PDF_ENGINE` (default: Chrome when compiled, else printpdf). A plain install is the framework-free core only — no engine, no Laravel Rust; `laravel` (provider, views, disks, download/inline, `pdf:make`) is opt-in and never default. Facade: `pdf` keeps the Chrome behaviour, new `pdf_printpdf` is the no-browser path, `dompdf` is removed.

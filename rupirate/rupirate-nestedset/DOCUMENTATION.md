@@ -1,4 +1,4 @@
-# rupirate-nestedset Documentation
+# rupirate-nestedset
 
 - [Introduction](#introduction)
 - [Installation](#installation)
@@ -27,20 +27,27 @@
 - [Concurrency](#concurrency)
 - [The Tree Service](#the-tree-service)
 - [Configuration](#configuration)
+- [API Reference](#api-reference)
+  - [NestedSet](#nestedset)
+  - [Options and Scopes](#options-and-scopes)
 - [Limitations](#limitations)
 - [License](#license)
 
 ## Introduction
 
-Nested set stores a tree in four columns: a nullable parent key, a left and a right value that bound each subtree, and a depth. A node's descendants are the rows whose left and right values sit inside its own, so ancestors and descendants are single indexed range queries instead of recursive walks.
+`rupirate-nestedset` stores a tree in four columns: a nullable parent key, a left and a right value that bound each subtree, and a depth. A node's descendants are the rows whose left and right values sit inside its own, so ancestors and descendants are single indexed range queries instead of recursive walks.
 
-You declare the columns once in `NestedSetOptions` (`src/options.rs`), optionally scope the tree so each tenant or menu keeps its own, and wire three hooks. New rows land as roots, moves place whole subtrees, and every structural write renumbers the tree densely inside one transaction, so the numbering never accumulates gaps or duplicates. The running example is a shop's categories, one tree per tenant.
+You declare the columns once in `NestedSetOptions` (`src/options.rs`), optionally scope the tree so each tenant or menu keeps its own, and wire three hooks. New rows land as roots, moves place whole subtrees, and every structural write renumbers the tree densely inside one transaction, so the numbering never accumulates gaps or duplicates. The running example is a shop's categories, one tree per tenant: Electronics with Phones and Laptops under it, plus Books as a second root. Every section reuses those categories.
+
+Examples use the facade paths (`rupirate::nestedset::`). If you installed the crate directly, swap the prefix for `rupirate_nestedset::` and every example works unchanged.
 
 ## Installation
 
+Recommended, through the rupirate facade (one dependency, enable only what you need):
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["nestedset"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["nestedset"] }
 ```
 
 ```bash
@@ -50,28 +57,26 @@ cargo add rupirate --features nestedset
 
 Examples use the facade paths (`rupirate::nestedset::`). If you installed the crate directly, use `rupirate_nestedset::` instead.
 
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-nestedset = "0.1.0"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-nestedset = { path = "../rupirate-nestedset" }
+rupirate-nestedset = "0.1.1"
 ```
 
 Register the provider:
 
 ```rust
+use laravel::Application;
+use rupirate::nestedset::NestedSetServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::nestedset::NestedSetServiceProvider);
-})
+    providers.add(NestedSetServiceProvider);
+});
 ```
 
-Add the four columns in a migration. The parent column is nullable and holds the model's key type; the other three are big integers. Index the scope columns with `lft` and with `rgt`, and index `parent_id` for children queries:
+
+The provider registers the `Tree` service from the configuration, for code that builds options at runtime. No package migration is needed, and there is no config file to publish. Add the four columns in a migration. The parent column is nullable and holds the model's key type; the other three are big integers. Index the scope columns with `lft` and with `rgt`, and index `parent_id` for children queries:
 
 ```rust
 table.big_integer("parent_id").nullable();
@@ -132,8 +137,8 @@ impl Hooks for Category {
 Create a root and a child:
 
 ```rust
-let electronics = create!(Category { tenant_id: 1, name: "Electronics".into() }).await?;
-let mut phones = create!(Category { tenant_id: 1, name: "Phones".into() }).await?;
+let electronics = create!(Category { tenant_id: 1, name: "Electronics" }).await?;
+let mut phones = create!(Category { tenant_id: 1, name: "Phones" }).await?;
 phones.append_to(&electronics).await?;
 ```
 
@@ -160,18 +165,28 @@ A create must set the scope column; a draft without it fails instead of silently
 `TreeScope::where_eq` pins a column to a fixed value, so only matching rows form the tree and rows outside it are never renumbered. Combine it with `and_by` and `and_where_eq`:
 
 ```rust
+use rupirate::nestedset::{NestedSetOptions, TreeScope};
+
+let options = NestedSetOptions::create(
+    Category::parent_id,
+    Category::lft,
+    Category::rgt,
+    Category::depth,
+)
 .within(
     TreeScope::by(Category::tenant_id)
-        .and_where_eq(Category::archived, false),
-)
+        .and_where_eq(Category::tenant_id, 1),
+);
 ```
+
+That form pins the tree to tenant 1 alone. In the running example the `by` form is the right one, because every tenant keeps its own tree.
 
 ## Creating Nodes
 
 A create places the node as the last root of its tree:
 
 ```rust
-let books = create!(Category { tenant_id: 1, name: "Books".into() }).await?;
+let books = create!(Category { tenant_id: 1, name: "Books" }).await?;
 // books.parent_id is None, books.depth is 0
 ```
 
@@ -180,19 +195,26 @@ let books = create!(Category { tenant_id: 1, name: "Books".into() }).await?;
 Create the node, then place it. A create that sets `parent_id`, `lft`, `rgt`, or `depth` itself is refused:
 
 ```rust
-let mut phones = create!(Category { tenant_id: 1, name: "Phones".into() }).await?;
+let mut phones = create!(Category { tenant_id: 1, name: "Phones" }).await?;
 phones.append_to(&electronics).await?;
 ```
 
-> [!NOTE]
-> This differs from the PHP package, where setting `parent_id` on save places the node. Laravel Rust runs the creating hook before the insert, outside a transaction, so shifting a subtree to make room there could not be made atomic with the insert. `append_to` after the create is one call and fully transactional.
+**Note:** Setting `parent_id` on create does not place the node. Laravel Rust runs the creating hook before the insert, outside a transaction, so shifting a subtree to make room there could not be made atomic with the insert. `append_to` after the create is one call and fully transactional.
 
 ### Not placing on create
 
 For an import that loads a whole tree and repairs it once, opt out of placement. Rows keep whatever the create set, or the column defaults, until a move or `fix_tree` numbers them:
 
 ```rust
-NestedSetOptions::create(/* columns */).do_not_place_when_creating()
+use rupirate::nestedset::NestedSetOptions;
+
+let options = NestedSetOptions::create(
+    Category::parent_id,
+    Category::lft,
+    Category::rgt,
+    Category::depth,
+)
+.do_not_place_when_creating();
 ```
 
 ## Moving Nodes
@@ -324,8 +346,7 @@ let report = electronics.fix_tree().await?;
 println!("rewrote {} of {} rows", report.rewritten, report.nodes);
 ```
 
-> [!WARNING]
-> `fix_tree` cannot repair a broken parent column: a parent that is not in the tree, a node that is its own parent, or a parent cycle. It refuses with `CorruptTree` and writes nothing, because no renumbering can invent the missing parent. Fix the parent column by hand, then run `fix_tree` again. Structural writes refuse the same way until then.
+**Warning:** `fix_tree` cannot repair a broken parent column: a parent that is not in the tree, a node that is its own parent, or a parent cycle. It refuses with `CorruptTree` and writes nothing, because no renumbering can invent the missing parent. Fix the parent column by hand, then run `fix_tree` again. Structural writes refuse the same way until then.
 
 This is also the import path: insert rows through a query with `parent_id` set and the numbering columns at their defaults, then run `fix_tree` once on any row of the tree.
 
@@ -334,7 +355,16 @@ This is also the import path: insert rows through a query with `parent_id` set a
 Options cap how deep the tree may nest, roots at depth `0`. The default is 100. A move that would take the moved subtree past the limit is refused with `DepthExceeded` and writes nothing; parts of the tree the move does not touch are not judged. Set a shallower limit for menus:
 
 ```rust
-NestedSetOptions::create(/* columns */).max_depth(2)
+use rupirate::nestedset::{NestedSetOptions, TreeScope};
+
+let options = NestedSetOptions::create(
+    Category::parent_id,
+    Category::lft,
+    Category::rgt,
+    Category::depth,
+)
+.within(TreeScope::by(Category::tenant_id))
+.max_depth(2);
 ```
 
 Nodes already deeper than the limit, from a lowered limit or a hand edit, are reported by `verify_tree` and left where they are.
@@ -385,6 +415,51 @@ Models do not use this service; their own options carry their own settings.
 | `NESTEDSET_MAX_DEPTH` | `100` | The deepest level options built by the injected `Tree` service allow. Roots are depth `0`. |
 
 A model's own `NestedSetOptions` carry their own settings and do not read this configuration.
+
+## API Reference
+
+### NestedSet
+
+Your model implements `NestedSet` with one method, `nested_set_options()`. The trait provides the rest. Moves return whether the node's place changed:
+
+| Method | What it does |
+|---|---|
+| `tree_creating(draft)` | Call from `Hooks::creating`; places the new row as a root |
+| `tree_updating(changes)` | Call from `Hooks::updating`; refuses direct tree-column changes |
+| `tree_deleting()` | Call from `Hooks::deleting`; refuses a plain delete with children |
+| `append_to(parent)` / `prepend_to(parent)` | Move under a parent, last or first child |
+| `insert_before(sibling)` / `insert_after(sibling)` | Move next to a sibling |
+| `make_root()` / `make_root_first()` | Move to the roots, last or first |
+| `move_up()` / `move_down()` | Swap with the sibling before or after |
+| `ancestors()` / `descendants()` | Range queries, root first and tree order |
+| `children()` / `siblings()` / `parent_node()` | Direct relations, read fresh |
+| `tree_roots()` / `tree_ordered()` | Queries you can keep building on |
+| `parent_key()` / `tree_depth()` | Loaded values, no query |
+| `is_root()` / `is_leaf()` / `descendant_count()` | Loaded-value checks |
+| `is_ancestor_of(other)` / `is_descendant_of(other)` | Compare stored values in one tree |
+| `left_value()` / `right_value()` | The loaded numbering values |
+| `delete_subtree()` | Delete the node and its descendants, renumber densely |
+| `delete_promoting_children()` | Delete the node, children take its place |
+| `verify_tree()` | Report every wrong numbering value |
+| `fix_tree()` | Renumber densely from the parent column |
+
+### Options and Scopes
+
+| Method | What it does |
+|---|---|
+| `NestedSetOptions::create(parent, left, right, depth)` | Declare the four columns |
+| `within(scope)` | Scope the tree |
+| `do_not_place_when_creating()` | Leave placement to a later move or `fix_tree`, for imports |
+| `max_depth(depth)` | Cap nesting; roots are depth 0, default 100 |
+| `validate()` | Check the options before any query runs |
+| `TreeScope::whole_table()` | The whole table is one tree |
+| `TreeScope::by(column)` | One tree per value of a row column |
+| `TreeScope::where_eq(column, value)` | Only matching rows form the tree |
+| `and_by(column)` / `and_where_eq(column, value)` | Add scope conditions |
+| `Tree::new(max_depth)` / `Tree::from_config(config)` | The runtime options service |
+| `tree.options(parent, left, right, depth)` | Build options with the service defaults |
+
+`TreeIntegrity::check(&options, &conditions)` and `TreeIntegrity::fix(options, conditions)` are the engine behind `verify_tree` and `fix_tree`. A `TreeReport` carries `nodes`, `rewritten`, and `issues`, and `is_healthy()` answers whether the tree is sound. `MAX_TREE_NODES` is the 10,000-node cap on one structural write.
 
 ## Limitations
 

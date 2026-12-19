@@ -1,7 +1,6 @@
 use laravel::db::Transaction;
 
-/// Lock flags on the settings table (spatie/laravel-settings v3 stores a
-/// `locked` column the same way): a locked setting can't be written or
+/// Lock flags on the settings table: a locked setting can't be written or
 /// deleted until it is unlocked with `Settings::unlock`.
 ///
 /// Existing rows get `locked = false`, so nothing already stored changes

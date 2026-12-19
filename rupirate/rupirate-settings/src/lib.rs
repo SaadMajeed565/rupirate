@@ -1,8 +1,7 @@
-//! Settings — a typed, cached key-value store for Laravel Rust.
+//! Settings: a typed, cached key-value store for Laravel Rust.
 //!
-//! The spatie/laravel-settings idea, in Rust: settings live in a database
-//! table as JSON, are read through a typed API, and are cached in memory
-//! so a hot setting costs no query.
+//! Settings live in a database table as JSON, are read through a typed
+//! API, and are cached in memory so a hot setting costs no query.
 //!
 //! Install the provider in your app:
 //!

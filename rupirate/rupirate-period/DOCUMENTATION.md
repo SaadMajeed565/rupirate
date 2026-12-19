@@ -3,36 +3,37 @@
 - [Introduction](#introduction)
 - [Installation](#installation)
 - [Getting Started](#getting-started)
-- [Creating periods](#creating-periods)
-  - [Rounding down](#rounding-down)
-  - [Date strings](#date-strings)
-- [Precision and boundaries](#precision-and-boundaries)
+- [Creating Periods](#creating-periods)
+  - [Rounding Down](#rounding-down)
+  - [Date Strings](#date-strings)
+- [Precision and Boundaries](#precision-and-boundaries)
   - [Precision](#precision)
   - [Boundaries](#boundaries)
-  - [The effective interval](#the-effective-interval)
-- [Comparing periods](#comparing-periods)
-  - [Overlap and touch](#overlap-and-touch)
+  - [The Effective Interval](#the-effective-interval)
+- [Comparing Periods](#comparing-periods)
+  - [Overlap and Touch](#overlap-and-touch)
   - [Contains](#contains)
-  - [Start and end comparisons](#start-and-end-comparisons)
+  - [Start and End Comparisons](#start-and-end-comparisons)
   - [Equality](#equality)
-- [Operations on two periods](#operations-on-two-periods)
-  - [Intersection and union](#intersection-and-union)
+- [Operations on Two Periods](#operations-on-two-periods)
+  - [Intersection and Union](#intersection-and-union)
   - [Gap](#gap)
   - [Subtraction](#subtraction)
-  - [Symmetric difference](#symmetric-difference)
+  - [Symmetric Difference](#symmetric-difference)
   - [Renewal](#renewal)
 - [PeriodCollection](#periodcollection)
-  - [Overlap all](#overlap-all)
-  - [Subtracting from a collection](#subtracting-from-a-collection)
-  - [Boundaries and gaps](#boundaries-and-gaps)
-  - [Union and intersect](#union-and-intersect)
-  - [Map, filter, reduce](#map-filter-reduce)
-- [Iterating a period](#iterating-a-period)
-- [Length and duration](#length-and-duration)
-- [Parsing and display](#parsing-and-display)
-- [Visualizing periods](#visualizing-periods)
+  - [Overlap All](#overlap-all)
+  - [Subtracting From a Collection](#subtracting-from-a-collection)
+  - [Boundaries and Gaps](#boundaries-and-gaps)
+  - [Union and Intersect](#union-and-intersect)
+  - [Map, Filter, Reduce](#map-filter-reduce)
+- [Iterating a Period](#iterating-a-period)
+- [Length and Duration](#length-and-duration)
+- [Parsing and Display](#parsing-and-display)
+- [Visualizing Periods](#visualizing-periods)
 - [Errors](#errors)
 - [Configuration](#configuration)
+- [API Reference](#api-reference)
 - [Limitations](#limitations)
 - [License](#license)
 
@@ -66,37 +67,36 @@ assert!(booking_a.touches(&booking_b));
 
 ## Installation
 
-Add the crate to your `Cargo.toml`:
+Recommended: install through the rupirate facade, one dependency with only the features you enable.
 
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["period"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["period"] }
 ```
 
 ```bash
-# Or with cargo:
 cargo add rupirate --features period
+```
+
+Or install the crate directly:
+
+```toml
+[dependencies]
+rupirate-period = "0.2.1"
 ```
 
 Examples use the facade paths (`rupirate::period::`). If you installed the crate directly, use `rupirate_period::` instead.
 
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-period = "0.2"
-```
-
-Or depend on a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+The examples also use `chrono` directly, because every instant is a `chrono::DateTime<Utc>`. Add it to your own `Cargo.toml`:
 
 ```toml
 [dependencies]
-rupirate-period = { path = "../rupirate-period" }
+chrono = "0.4"
 ```
 
-The crate needs only `chrono` and `thiserror`. It has no service provider, no migrations, and no config file.
+There is no provider to register, no migration, and no config file.
 
 ## Getting Started
-The examples below use the rupirate facade, the recommended way to use this package.
 
 You create a period from a start and an end, then ask it questions. `Period::new` builds the usual half-open interval `[start, end)` at second precision, so the end instant itself is not part of the period.
 
@@ -115,7 +115,7 @@ assert!(!january.contains(Utc.with_ymd_and_hms(2026, 2, 1, 0, 0, 0).unwrap()));
 
 The end of one booking is the start of the next, and the two do not overlap. That is the convention the rest of this guide uses.
 
-## Creating periods
+## Creating Periods
 
 The constructors live in `src/period.rs`. `Period::new` takes a start and an end and returns an error when the end is before the start. An empty period, where start and end are equal, is allowed.
 
@@ -140,7 +140,7 @@ let moved = ten_days.with_start(Utc.with_ymd_and_hms(2026, 1, 2, 0, 0, 0).unwrap
 assert_eq!(moved.duration(), Duration::days(9));
 ```
 
-### Rounding down
+### Rounding Down
 
 `Period::make` builds a period with an explicit precision and boundary style, and it rounds both endpoints down to the precision first. A day-precision period made from `2026-01-01 10:30` starts at `2026-01-01 00:00`.
 
@@ -155,9 +155,9 @@ assert_eq!(p.start(), Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap());
 assert_eq!(p.length(), 2);
 ```
 
-### Date strings
+### Date Strings
 
-`Period::from_date_strs` builds a period from date strings, as in Spatie's `Period::make('2021-01-01', '2021-01-31')`. Each side accepts `YYYY-MM-DD` (midnight UTC) or an RFC 3339 timestamp. The result uses day precision with both endpoints included.
+`Period::from_date_strs` builds a period from date strings. Each side accepts `YYYY-MM-DD` (midnight UTC) or an RFC 3339 timestamp. The result uses day precision with both endpoints included.
 
 ```rust
 use rupirate::period::Period;
@@ -169,7 +169,7 @@ assert!(january.contains(chrono::DateTime::from_timestamp(1767225600, 0).unwrap(
 
 The last assertion holds because 1767225600 is 2026-01-01 00:00:00 UTC, the first included day.
 
-## Precision and boundaries
+## Precision and Boundaries
 
 Precision and boundaries live in `src/precision.rs` and `src/boundaries.rs`. Together they decide what a period covers.
 
@@ -207,7 +207,7 @@ assert!(a.overlaps(&b));
 
 The two periods share 1 February, so with included boundaries they overlap. With `ExcludeEnd` on both they would only touch. You change a period's boundaries with `with_boundaries`, and you ask about them with `is_start_included`, `is_start_excluded`, `is_end_included`, and `is_end_excluded`.
 
-### The effective interval
+### The Effective Interval
 
 Every comparison in this crate reduces a period to its effective half-open interval first. The effective start is the start rounded down to the precision, moved one precision unit inward when the start is excluded. The effective end is the end rounded down to the precision, moved one precision unit outward when the end is included.
 
@@ -231,11 +231,11 @@ assert_eq!(p.included_end(), Utc.with_ymd_and_hms(2026, 1, 31, 0, 0, 0).unwrap()
 
 Instants are compared at whole-second resolution at the finest precision. Sub-second parts are truncated when a period is reduced to its effective interval, so a period starting at `00:00:00.5` effectively starts at `00:00:00`.
 
-## Comparing periods
+## Comparing Periods
 
 The comparison methods live in `src/period.rs`. They all use the effective intervals, and they all return `false` for an invalid period.
 
-### Overlap and touch
+### Overlap and Touch
 
 `overlaps` is true when the two periods share an instant. Back-to-back periods do not overlap. `touches` is true when one period ends exactly where the other starts, without overlapping. `touches_or_overlaps` covers both cases, and `overlaps_with_any` checks a list.
 
@@ -263,7 +263,7 @@ assert!(!booking_a.contains_period(&january));
 
 An effectively empty period is contained when its instant lies strictly inside the other period, or when both periods are the same empty instant.
 
-### Start and end comparisons
+### Start and End Comparisons
 
 Ten methods compare a period's included endpoints with a date, which is rounded down to the period's precision first: `starts_before`, `starts_before_or_at`, `starts_after`, `starts_after_or_at`, `starts_at`, and the matching `ends_*` methods.
 
@@ -301,11 +301,11 @@ assert_ne!(a, b);
 
 The derived `PartialEq` compares the raw stored fields instead, so it says the two periods above are different. Use `equals` when you mean "covers the same time".
 
-## Operations on two periods
+## Operations on Two Periods
 
 The operations live in `src/period.rs`. Results keep the receiver's precision and boundaries when that style can represent the result. Near the edges of the timeline the result falls back to a plain half-open period with the same effective interval.
 
-### Intersection and union
+### Intersection and Union
 
 `intersect` returns the shared part, or `None` when the periods do not overlap. `overlap` folds the intersection over a list, and `overlap_any` returns each pairwise intersection as a collection. `union` returns the smallest period covering both, or `None` when a gap separates them.
 
@@ -345,7 +345,7 @@ assert_eq!(free[0].included_end(), dt(2026, 1, 9));
 
 Subtracting everything leaves an empty collection. Subtracting the same period twice changes nothing the second time.
 
-### Symmetric difference
+### Symmetric Difference
 
 `diff_symmetric` returns the parts covered by exactly one of the two periods, in ascending order: this period minus the other, plus the other minus this period.
 
@@ -392,7 +392,7 @@ assert!(bookings.overlaps_with(&Period::new(dt(2026, 1, 19), dt(2026, 1, 21)).un
 
 You can also build a collection from a vector with `PeriodCollection::from_periods`, index into it with `bookings[0]`, and iterate it with a `for` loop. Invalid periods and periods that cover no instant are ignored by every operation below.
 
-### Overlap all
+### Overlap All
 
 `overlap_all` returns the instant common to every period in the collection, as a collection holding one period, or an empty collection when the periods share no instant.
 
@@ -408,7 +408,7 @@ assert_eq!(common[0].start(), dt(2026, 1, 15));
 assert_eq!(common[0].end(), dt(2026, 1, 25));
 ```
 
-### Subtracting from a collection
+### Subtracting From a Collection
 
 `subtract` removes every period in a list from every member. `subtract_collection` removes every period in another collection instead.
 
@@ -420,7 +420,7 @@ assert_eq!(rest[0].end(), dt(2026, 1, 15));
 assert_eq!(rest[1].start(), dt(2026, 1, 26));
 ```
 
-### Boundaries and gaps
+### Boundaries and Gaps
 
 `boundaries` returns the smallest period covering every member, or `None` for an empty collection. `gaps` returns the gaps between the members in ascending order, merging overlapping or touching members into runs first.
 
@@ -435,7 +435,7 @@ assert_eq!(gaps[0].start(), dt(2026, 1, 20));
 assert_eq!(gaps[0].end(), dt(2026, 1, 25));
 ```
 
-### Union and intersect
+### Union and Intersect
 
 `union` merges all members into the smallest set of periods that covers the same instants: overlapping or touching members are joined, and the result is in ascending order. `intersect` keeps only the part of each member that overlaps a given period.
 
@@ -449,7 +449,7 @@ let hit = bookings.intersect(&Period::new(dt(2026, 1, 12), dt(2026, 1, 26)).unwr
 assert_eq!(hit.len(), 3);
 ```
 
-### Map, filter, reduce
+### Map, Filter, Reduce
 
 `map`, `filter`, and `reduce` work like the iterator methods of the same names. `map` applies a function to every period, `filter` keeps the periods that pass a test, and `reduce` folds the periods into one value from an initial value.
 
@@ -461,7 +461,7 @@ let total_days = bookings.reduce(0, |acc, p| acc + p.effective_duration().num_da
 assert_eq!(total_days, 13);
 ```
 
-## Iterating a period
+## Iterating a Period
 
 `iter` yields every instant in the period at its precision, starting at the included start. You can also use the period in a `for` loop. A day-precision period from 1 January to 31 January with both endpoints included yields 31 dates.
 
@@ -486,7 +486,7 @@ assert_eq!(months.len(), 3);
 
 Month and year steps are calendar steps: adding one month to 31 January gives 28 February (or 29 in a leap year). The iterator stops instead of overflowing at the end of the timeline. Iterating a long period at a fine precision yields many items, so prefer `length()` when you only need the count.
 
-## Length and duration
+## Length and Duration
 
 `length` counts the precision units the effective interval spans. A day-precision period from 1 January to 31 January with both endpoints included has length 31. An effectively empty period has length 0, and so does an invalid period.
 
@@ -498,8 +498,7 @@ assert_eq!(booking_a.length(), 5 * 24 * 3600);
 
 The second assertion holds because `booking_a` uses second precision, so its length counts seconds. Use `effective_duration` for a calendar length that does not depend on precision, and `duration` for the raw `end - start`.
 
-> [!NOTE]
-> `length()` counts precision units, not days. A second-precision period reports seconds. When you want days, build the period at day precision or divide `effective_duration()`.
+**Note:** `length()` counts precision units, not days. A second-precision period reports seconds. When you want days, build the period at day precision or divide `effective_duration()`.
 
 `duration_parts` splits the effective length into calendar units: whole years, months, and days, then hours, minutes, and seconds. The fields always add back up to the effective interval.
 
@@ -513,7 +512,7 @@ assert_eq!(format!("{parts}"), "1mo 30d");
 
 `Period::shift(duration)` moves a period by a duration, keeping its precision and boundaries, and `PeriodCollection::covered_duration()` totals the union of a collection's members without double-counting overlaps. `is_empty` is true when the raw start equals the raw end. `is_effectively_empty` is true when the period covers no instant at its precision and boundaries, for example a single day with both endpoints excluded.
 
-## Parsing and display
+## Parsing and Display
 
 `Display` writes `START..END` in RFC 3339, and `Period::parse` (or `str::parse`) reads it back. Each side also accepts a bare `YYYY-MM-DD` date at midnight UTC.
 
@@ -530,9 +529,9 @@ assert_eq!(bare, original);
 
 A parsed period uses second precision with the end excluded. It keeps its instants but not the original precision or boundary style. An offset timestamp such as `2026-01-01T01:00:00+01:00` parses to the same UTC instant as `2026-01-01T00:00:00+00:00`.
 
-## Visualizing periods
+## Visualizing Periods
 
-`visualize` renders labeled periods as text bars, mirroring Spatie's `Visualizer`. Each period becomes one line: a label, then a bar of `=` characters positioned inside brackets, scaled to the overall span of the displayable periods. `PeriodCollection::visualize` does the same with position labels (`0`, `1`, ...).
+`visualize` renders labeled periods as text bars. Each period becomes one line: a label, then a bar of `=` characters positioned inside brackets, scaled to the overall span of the displayable periods. `PeriodCollection::visualize` does the same with position labels (`0`, `1`, ...).
 
 ```rust
 let out = rupirate::period::visualize(
@@ -566,8 +565,7 @@ let parse_err = Period::parse("not a period").unwrap_err();
 assert!(parse_err.to_string().contains("invalid period format"));
 ```
 
-> [!WARNING]
-> `Period::new_unchecked` builds a period without validation. Only use it for inputs you have already validated. Every method treats an inverted unchecked period conservatively, but the period itself stays invalid: `is_valid()` returns `false` and `duration()` returns a negative value.
+**Warning:** `Period::new_unchecked` builds a period without validation. Only use it for inputs you have already validated. Every method treats an inverted unchecked period conservatively, but the period itself stays invalid: `is_valid()` returns `false` and `duration()` returns a negative value.
 
 The `InvalidFormat` error echoes at most the first 100 characters of the input, so a hostile multi-kilobyte string cannot bloat the error.
 
@@ -586,16 +584,75 @@ This crate has no environment variables, no config file, and no service provider
 | Parsing | RFC 3339 or `YYYY-MM-DD`; `Display` writes `START..END` |
 | Display | RFC 3339 `START..END`; precision and boundary style are not stored |
 
+## API Reference
+
+### Creating and adjusting
+
+| Method | Effect |
+|---|---|
+| `Period::new(start, end)` | Half-open `[start, end)` at second precision. |
+| `Period::make(start, end, precision, boundaries)` | Any precision and boundary style. Endpoints round down first. |
+| `Period::from_date_strs(start, end)` | Day precision, both endpoints included, from `YYYY-MM-DD` or RFC 3339 strings. |
+| `Period::parse(input)` / `str::parse` | Parse `START..END`. Second precision, end excluded. |
+| `Period::starting_at(start, duration)` / `Period::ending_at(end, duration)` | Build from one endpoint and a duration. |
+| `Period::new_unchecked(start, end)` | Skip validation. For inputs you have already validated. |
+| `with_start(start)` / `with_end(end)` | Move one endpoint, keeping precision and boundaries. |
+| `with_precision(precision)` / `with_boundaries(boundaries)` | Change the style. The raw endpoints do not move. |
+| `shift(duration)` / `renew()` | Move the period, or build the same-length period right after it. |
+
+### Reading a period
+
+| Method | Returns |
+|---|---|
+| `start()` / `end()` | The raw endpoints. |
+| `precision()` / `boundaries()` | The period's style. |
+| `effective_start()` / `effective_end()` | The half-open bounds every comparison uses. |
+| `included_start()` / `included_end()` | The first and last covered instants. |
+| `is_start_included()` and friends | Whether each endpoint is included. |
+| `length()` | Precision units spanned. Seconds at second precision, days at day precision. |
+| `duration()` / `effective_duration()` | Raw `end - start`, and the effective interval's length. |
+| `duration_parts()` | Calendar decomposition: years, months, days, hours, minutes, seconds. |
+| `is_empty()` / `is_effectively_empty()` / `is_valid()` | Raw emptiness, covered-nothing emptiness, and validity. |
+| `iter()` | Every covered instant at the period's precision. |
+
+### Comparing and combining
+
+| Method | Returns |
+|---|---|
+| `overlaps(other)` / `touches(other)` / `touches_or_overlaps(other)` | Whether the periods share an instant, meet exactly, or either. |
+| `contains(instant)` / `contains_period(other)` | Containment of an instant or a whole period. |
+| `equals(other)` | Semantic equality: same covered instants at the same precision. |
+| `starts_before(date)` and the other `starts_*` / `ends_*` methods | Endpoint comparisons against a date. |
+| `intersect(other)` / `overlap(&[others])` / `overlap_any(&[others])` | The shared part, folded over a list, or each pairwise share. |
+| `union(other)` / `gap(other)` | The covering period, or the period between two disjoint periods. `None` when neither applies. |
+| `subtract(&[others])` / `diff_symmetric(other)` | The uncovered parts, or the parts covered by exactly one period. |
+
+### PeriodCollection
+
+| Method | Returns |
+|---|---|
+| `PeriodCollection::new()` / `from_periods(vec)` / `add(period)` | Build a collection. |
+| `len()` / `is_empty()` / `get(index)` / `iter()` / `as_slice()` / `into_periods()` | Read the members. Indexing and `for` loops work too. |
+| `contains(instant)` / `contains_period(other)` / `overlaps_with(other)` | Whether any member covers or overlaps. |
+| `overlap_all()` | The instant common to every member, or an empty collection. |
+| `subtract(&[periods])` / `subtract_collection(other)` | Remove periods from every member. |
+| `boundaries()` / `gaps()` / `union()` / `intersect(period)` | Outer bounds, gaps between members, merged members, and the parts overlapping a period. |
+| `covered_duration()` | Total covered time, without double-counting overlaps. |
+| `map(f)` / `filter(f)` / `reduce(init, f)` | Transform, select, and fold. |
+| `visualize(width)` | Text bars with position labels. |
+
+`Precision` is `Year`, `Month`, `Day`, `Hour`, `Minute`, or `Second`. `Boundaries` is `ExcludeNone`, `ExcludeStart`, `ExcludeEnd`, or `ExcludeAll`. The free function `visualize(&[(label, &period)], width)` renders labeled periods as text bars.
+
 ## Limitations
 
 - UTC only. There is no timezone-aware period type, and no daylight-saving handling is needed because every instant is UTC.
-- Periods of different precisions compare without a precision-mismatch error, unlike `spatie/period`. Each period is reduced to its own effective interval first. Containment between periods of different precisions works the same way.
+- Periods of different precisions compare without a precision-mismatch error. Each period is reduced to its own effective interval first. Containment between periods of different precisions works the same way.
 - `length()` counts precision units, so the number it returns depends on the period's precision. A second-precision period reports seconds.
 - `Display` writes RFC 3339 timestamps, so a parsed period keeps its instants but not its original precision or boundary style.
-- There is no serde support. Spatie's package has none either, so this is a deliberate omission, not a gap against upstream.
-- `duration()` returns the raw `end - start` as a `chrono::Duration`, not Spatie's `PeriodDuration` object. Use `duration_parts()` for the calendar decomposition.
+- There is no serde support. Store a period as its `Display` string or as its two endpoints, and parse it back.
+- `duration()` returns the raw `end - start` as a `chrono::Duration`. Use `duration_parts()` for the calendar decomposition into years, months, days, hours, minutes, and seconds.
 - Iteration yields every instant at the period's precision. A second-precision period over a year yields about 31 million items, so check `length()` first when the span is large.
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-period/LICENSE).

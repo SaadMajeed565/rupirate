@@ -3,40 +3,63 @@
 - [Introduction](#introduction)
 - [Installation](#installation)
 - [Getting Started](#getting-started)
-- [Caching a response](#caching-a-response)
-- [Cache keys](#cache-keys)
-- [What is never cached](#what-is-never-cached)
+- [Caching a Response](#caching-a-response)
+- [Cache Keys](#cache-keys)
+- [What Is Never Cached](#what-is-never-cached)
+  - [Requests that bypass](#requests-that-bypass)
+  - [Responses that are refused](#responses-that-are-refused)
+- [Lifetimes](#lifetimes)
+  - [Per-route lifetimes](#per-route-lifetimes)
+  - [Response cache headers](#response-cache-headers)
 - [Vary](#vary)
-- [Per-route lifetimes](#per-route-lifetimes)
-- [Opting out](#opting-out)
-- [Bypass header and excluded headers](#bypass-header-and-excluded-headers)
-- [Minimum requests](#minimum-requests)
-- [Debug headers](#debug-headers)
+- [Opting Out](#opting-out)
+- [Bypass Header and Excluded Headers](#bypass-header-and-excluded-headers)
+  - [Bypass header](#bypass-header)
+  - [Excluded headers](#excluded-headers)
+- [Minimum Requests](#minimum-requests)
+- [Debug Headers](#debug-headers)
 - [Events](#events)
 - [Replacers](#replacers)
-- [The ResponseCache service](#the-responsecache-service)
+  - [The CSRF token replacer](#the-csrf-token-replacer)
+  - [Your own replacer](#your-own-replacer)
+- [The ResponseCache Service](#the-responsecache-service)
 - [Commands](#commands)
 - [Invalidation](#invalidation)
 - [Configuration](#configuration)
+- [API Reference](#api-reference)
+  - [Middleware](#middleware)
+  - [ResponseCache](#responsecache)
+  - [CachedResponse](#cachedresponse)
 - [Limitations](#limitations)
 - [License](#license)
 
 ## Introduction
 
-You add one middleware to a public route group, and the first visitor renders the page while every later visitor gets the stored copy. The package has four parts you work with: the middleware, the cache key, the stored entry, and the cache store.
+`rupirate-response-cache` is full-page response caching for your Laravel Rust application. The middleware stores successful public GET and HEAD responses in your application cache and serves them again on repeat requests. Your handler runs once per page per lifetime instead of once per visitor.
 
-- The middleware (`src/middleware.rs`) decides what to cache, serves hits, and stores misses.
-- The cache key (`src/response_cache.rs`) names one entry: method, path, and a hash of the query string.
-- The stored entry (`CachedResponse`) holds the status, headers, and body bytes of one response.
-- The cache store holds the entries. It is the application's default store unless you name another one.
+The core pieces are:
 
-The running example in this guide is your public pricing page at `https://example.com/pricing`. It is a plain GET page with no signed-in content, so it is exactly the kind of page this package is for. You cache it, vary it by language, forget it when the prices change, and clear it when you deploy.
+- **`cache_response`**, the middleware. Append it to a route group and public pages cache themselves.
+- **`CacheResponse`**, the same middleware as a struct with a per-route lifetime.
+- **`do_not_cache_response`**, the opt-out middleware for routes that must never be cached.
+- **`ResponseCache`**, the service behind the middleware: keys, storage, forgetting, and clearing, for your own code.
+- **`CachedResponse`**, one stored response: status, headers, body, and its `Vary` state.
+- **`Replacer`** and **`CsrfTokenReplacer`**, for dynamic parts of a cached page that must change per request.
+- **Events** for hits, misses, and clearing, and two console commands.
+
+The safety rules are the point. The cache key is method, URL, and query hash, with nothing about the visitor in it, so the package is strict about what may enter or leave the shared cache. Credentialed requests never read or write it. Responses that set a cookie, or are marked private or no-store, are never stored or served. A signed-in user's page cannot be served to the next guest asking for the same URL.
+
+A cache failure never fails the request. A missed lookup runs the handler, and a failed store is ignored.
+
+This guide uses one example throughout: a shop with public product pages. `GET /products/42` is the same page for every anonymous visitor, so it caches well. The account pages are signed-in and never cache. Swap in your own pages. The flow stays the same.
 
 ## Installation
 
+Recommended: install through the rupirate facade, one dependency with only the features you enable.
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["response_cache"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["response_cache"] }
 ```
 
 ```bash
@@ -44,404 +67,551 @@ rupirate = { version = "0.4", features = ["response_cache"] }
 cargo add rupirate --features response_cache
 ```
 
-Examples use the facade paths (`rupirate::response_cache::`). If you installed the crate directly, use `rupirate_response_cache::` instead.
-
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-response-cache = "0.3.0"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-response-cache = { path = "../rupirate-response-cache" }
+rupirate-response-cache = "0.3.1"
 ```
 
-Register the provider in `src/app.rs` (`src/provider.rs`):
+Examples in this guide use the facade paths (`rupirate::response_cache::...`). If you installed the crate directly, use `rupirate_response_cache::...` instead. Everything else is identical.
+
+Register the provider, then append the middleware to the route group you want cached. The provider lives in `src/provider.rs`. Providers cannot register middleware themselves, so both steps are yours:
 
 ```rust
-Application::configure()
-    .with_providers(|providers| {
-        providers.add(rupirate::response_cache::ResponseCacheServiceProvider);
-    });
-```
+use laravel::Application;
+use rupirate::response_cache::{cache_response, ResponseCacheServiceProvider};
 
-No migration is needed. The package stores entries in the application cache, not in the database.
-
-## Getting Started
-The examples below use the rupirate facade, the recommended way to use this package.
-
-Add the middleware to the route group that serves your public pages (`src/middleware.rs`):
-
-```rust
-Application::configure()
-    .with_middleware(|middleware, _| {
-        middleware.web(|web| {
-            web.append(rupirate::response_cache::cache_response);
+fn app() {
+    Application::configure()
+        .with_providers(|providers| {
+            providers.add(ResponseCacheServiceProvider);
+        })
+        .with_middleware(|middleware, _| {
+            middleware.web(|web| {
+                web.append(cache_response);
+            });
         });
-    });
-```
-
-Providers cannot register middleware themselves, so this step is explicit. Apply the middleware to public, anonymous route groups. Do not append it to a whole `web` group that serves signed-in pages: the cache key has no user in it, so a cached page is served to everyone who asks for the URL.
-
-Hit your pricing page twice. The first response carries `X-Cache: MISS` and renders the page. The second carries `X-Cache: HIT` and never runs your handler.
-
-## Caching a response
-
-`src/middleware.rs` runs the cache around your handler. The flow is the same for every request:
-
-```rust
-// First request: your handler runs, the response is stored.
-GET /pricing -> 200, X-Cache: MISS
-
-// Second request: the stored response is served, the handler never runs.
-GET /pricing -> 200, X-Cache: HIT
-```
-
-A cache failure never fails the request. A lookup that errors is a miss, and a store that errors is ignored, so your page still renders. An oversized body is passed through whole and uncached instead of failing the request.
-
-## Cache keys
-
-`src/response_cache.rs` builds the key from the method, the path, and a hash of the query string:
-
-```rust
-use laravel::container::Inject;
-use rupirate::response_cache::ResponseCache;
-
-async fn key(cache: Inject<ResponseCache>) -> String {
-    // "response-cache:GET:https://example.com/pricing"
-    cache.key_for_url("GET", "https://example.com/pricing")
 }
 ```
 
-Two URLs that differ only in their query string are different entries. Your pricing page with `?currency=eur` does not serve the `?currency=usd` copy, and a password-reset link or signed URL never appears literally in the key: only the SHA-256 hex of the canonical query string is stored.
+The provider discovers the `RESPONSE_CACHE_*` configuration, registers the `ResponseCache` service and the console commands, and validates the configuration at boot. A typo, such as a bypass header name without its value, fails startup instead of the first request. There are no migrations. Entries live in your application cache, in the default store unless `RESPONSE_CACHE_DRIVER` names a dedicated one.
 
-Tracking parameters are stripped before the key is built, so a visitor who arrives from a newsletter reads the same entry as a direct visitor:
+**Warning:** Prefer the middleware on public, anonymous route groups. Do not append it to a whole `web` group that serves signed-in pages unless you have checked what those pages return to anonymous visitors. The safety rules refuse credentialed requests and private responses, but a public page that changes per visitor without cookies or headers to vary on will be shared exactly as cached.
 
-```rust
-// These two URLs share one entry: utm_source is ignored.
-"https://example.com/pricing?utm_source=newsletter"
-"https://example.com/pricing"
+## Getting Started
+
+With the middleware on the shop's public pages, the first anonymous request for a product page runs the handler and stores the response. The next one is served from the cache:
+
+```bash
+curl -i https://shop.example.com/products/42
+# X-Cache: MISS
+
+curl -i https://shop.example.com/products/42
+# X-Cache: HIT
+# Age: 3
 ```
 
-The ignored list defaults to `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `gclid`, and `fbclid`. You change it with `RESPONSE_CACHE_IGNORED_QUERY_PARAMETERS` (comma separated). Set it empty to key on every parameter.
+The `X-Cache` header marks misses and hits, and a hit carries an `Age` header with the seconds since the entry was stored. Turn the header off with `RESPONSE_CACHE_HEADER=false` if you do not want visitors to see it.
 
-Keys are normalized before use: the method is uppercased, scheme and host are lowercased, default ports are dropped, dot segments resolve, and query names and values are percent-decoded for comparison. Spelling variants of one page share one entry, and one `forget` reaches it.
+Entries live for `RESPONSE_CACHE_LIFETIME` seconds, one week by default, unless the response's own cache headers cap the lifetime sooner. When a product changes, forget its page:
 
-## What is never cached
+```bash
+cargo run -- response-cache:forget https://shop.example.com/products/42
+```
 
-`src/middleware.rs` and `src/response_cache.rs` refuse a request or a response in these cases. Each rule exists so one visitor's page is never served to another.
+Or clear the whole cache on deploy:
 
-| Rule | What happens |
+```bash
+cargo run -- response-cache:clear
+```
+
+The rest of this guide takes each rule in turn, using the same shop.
+
+## Caching a Response
+
+The middleware in `src/middleware.rs` runs in this order:
+
+1. If the cache is disabled, the route opted out, the method is not GET or HEAD, the request carries credentials, or the request bypasses for another reason below, the request passes straight to the handler. Nothing is read or stored, and no `X-Cache` header is added.
+2. Otherwise the middleware builds the cache key and looks the entry up. A usable entry whose `Vary` values match the request is served as a hit, with replacers applied to a copy. The handler and the inner middleware do not run.
+3. On a miss, the handler runs. The response body is buffered up to `RESPONSE_CACHE_MAX_BODY_BYTES`. A cacheable response is stored, and the response goes out with `X-Cache: MISS`.
+
+```mermaid
+flowchart LR
+    R[Anonymous GET] --> K[Build cache key]
+    K --> L{Entry stored?}
+    L -->|yes, Vary matches| H[Serve hit, X-Cache: HIT]
+    L -->|no| M[Run handler]
+    M --> S{Response cacheable?}
+    S -->|yes| T[Store entry]
+    S -->|no| P[Pass through]
+    T --> P
+```
+
+A stored entry that cannot be rebuilt into a response, because it was stored by hand or by an older version, is treated as a miss instead of failing the request. Entries also carry an expiry stamp, so an entry the store kept past its TTL is never served.
+
+Conditional requests work on hits. When the stored response carries an `ETag` and the request's `If-None-Match` matches it, the middleware answers `304` with the cache headers the `200` would have carried, instead of serving the whole page.
+
+## Cache Keys
+
+A key is the configured prefix, the method, the normalized URL, and, when the query string has anything left after ignored parameters are stripped, a SHA-256 hash of the canonical query string:
+
+```text
+response-cache:GET:https://shop.example.com/products/42
+response-cache:GET:https://shop.example.com/products?page=2   (query hashed)
+```
+
+GET and HEAD are different keys, so the two methods cache separately. `forget_url` forgets both.
+
+Normalization makes spelling variants of one page share one entry, and one `forget`:
+
+- Scheme and host lowercase. Default ports and a trailing root dot on the host drop.
+- Dot segments resolve, backslash separators key like slashes, and percent escapes of unreserved characters decode, so `%7E` and `~` are one page.
+- The fragment never keys. Fragments do not reach a server anyway.
+- Query pairs percent-decode, sort, and hash, so `?b=2&a=1` and `?a=1&b=2` are one entry, and `a=%31` keys with `a=1`. Secrets in the query never appear in the key, only their hash does.
+- Tracking parameters strip before hashing. The defaults are `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `gclid`, and `fbclid`, matched case-insensitively after decoding, so `utm%5Fsource=x` is still a tracking parameter. A request carrying only tracking parameters keys with the bare URL.
+- A path longer than 160 characters hashes, so keys stay bounded.
+
+Read a key yourself through the service, for debugging or for storing an entry by hand:
+
+```rust
+use rupirate::response_cache::ResponseCache;
+
+fn product_key(cache: &ResponseCache) -> String {
+    cache.key_for_url("GET", "https://shop.example.com/products/42?utm_source=newsletter")
+}
+```
+
+The tracking parameter strips, so this is the same key the middleware builds for the bare product URL. `cache.key_for(&request)` builds the key for a live request.
+
+## What Is Never Cached
+
+### Requests that bypass
+
+A bypassing request reads nothing, stores nothing, and gets no `X-Cache` header. The handler always runs. These requests bypass:
+
+| Request | Why |
 |---|---|
-| Method is not GET or HEAD | The request passes through, nothing is stored. |
-| Status is not 200 | The response passes through, nothing is stored. |
-| `Authorization` or `Cookie` header is present | The request bypasses the cache entirely. |
-| `X-Api-Key`, `Api-Key`, `X-Auth-Token`, or `X-Access-Token` is present | The request bypasses the cache entirely. |
-| `Range` header is present | The request bypasses the cache; a slice is not the whole page. |
-| Request is AJAX (`X-Requested-With: XMLHttpRequest`) | The request bypasses the cache entirely. |
-| Request says `Cache-Control: no-cache` or `no-store`, or `Pragma: no-cache` | The request bypasses the cache entirely. |
-| Response sets a cookie | The response is never stored. |
-| Response says `Cache-Control: private` | The response is never stored or served. |
-| Response says `Cache-Control: no-store` or `no-cache` | The response is never stored or served. |
-| Response says `Cache-Control: max-age=0` | The response is never stored. |
-| Response says `Vary: *` | The response is never stored or served. |
-| Body is over `RESPONSE_CACHE_MAX_BODY_BYTES` | The response passes through whole, uncached. |
-| Response is content-encoded without `Vary: Accept-Encoding` | The response is never stored; it would be served to clients that cannot decode it. |
+| Any method but GET and HEAD | Only safe, bodyless reads cache. |
+| Carrying an `Authorization` or `Cookie` header | The key has nothing about the visitor in it. A credentialed request must never read a shared entry or write one. Blank header values do not count. |
+| Carrying an API key header: `X-Api-Key`, `Api-Key`, `X-Auth-Token`, or `X-Access-Token` | The same credential rule, for header-based auth. |
+| AJAX requests | Partial responses are not full pages. |
+| Carrying a `Range` header | A partial response must not become the whole cached page. |
+| `Cache-Control: no-cache`, `no-store`, or `max-age=0`, or `Pragma: no-cache` | The client asked for a fresh response. |
+| Carrying an excluded header, by default `X-Livewire`, `X-Livewire-Navigate`, or `X-Inertia` | Framework partial-navigation requests are not full pages. See the bypass section below. |
+| Carrying the configured bypass header with its value | Your own escape hatch, for health checks and cache warming. |
+| On a route with `do_not_cache_response` before the cache middleware | The route opted out. |
 
-A response's own `s-maxage` or `max-age` caps the configured TTL. Field forms such as `private="Set-Cookie"` count as their directive, and an invalid delta such as `max-age=-1` refuses storage instead of falling back to the default week. Hop-by-hop and framing headers (`Connection`, `Transfer-Encoding`, `Content-Length`, and friends) are stripped before storage and again before serving, hits carry an `Age` header, and a conditional request whose `If-None-Match` matches the stored ETag gets a `304`. A shared cache honours `s-maxage` first. Without `max-age`, an `Expires` header caps the TTL too, and a past or unparseable `Expires` is never stored. Your pricing page with `Cache-Control: max-age=60` is stored for at most 60 seconds even though the configured TTL is a week.
+### Responses that are refused
 
-> [!WARNING]
-> In the `web` group, the cookie middleware runs before this middleware and drops cookie values that fail to decrypt, as if the browser had not sent them. A request that carries only an undecryptable cookie is treated as a guest request. Real browsers send encrypted cookies, which survive and bypass the cache as expected.
+A refused response goes to the visitor as normal. It is simply not stored, and the response carries `X-Cache: MISS`:
 
-The direct `put` and `get` methods enforce the same rules. `put` refuses private, no-store, and oversized responses silently, and `get` never returns one, even when the entry was stored before those checks existed.
+| Response | Why |
+|---|---|
+| Any status but `200` | Redirects, errors, and partial content always run the handler. |
+| Setting a cookie | It belongs to one visitor. The response is judged on its raw headers, before anything is stripped. |
+| `Cache-Control: private` | Marked for one user. Never shared. |
+| `Cache-Control: no-store` or `no-cache` | The response forbids storage, including the field-name form `no-cache="Set-Cookie"`. |
+| `Vary: *` | It varies by everything. No request can prove it matches. |
+| `s-maxage=0` or `max-age=0`, or an invalid value such as `max-age=soon` | Zero means do not store. An invalid value refuses storage instead of falling back to the week-long default. |
+| `Expires` in the past, or unparseable, with no `max-age` to override it | Already stale. |
+| A content-encoded body without `Vary: Accept-Encoding` | It would be served to clients that cannot decode it. |
+| A body over `RESPONSE_CACHE_MAX_BODY_BYTES`, 16 MiB by default | Oversized responses pass through whole and uncached, instead of using unbounded memory. |
+| A body already containing the CSRF placeholder | A token would be injected into it on every hit. See Replacers. |
 
-## Vary
+Stored entries never replay hop-by-hop or framing headers. `Connection` and the headers it names, `Transfer-Encoding`, `Content-Length`, `Keep-Alive`, `Proxy-*`, `TE`, `Trailer`, `Upgrade`, and `Set-Cookie` strip at store time and again at serve time, so an entry stored by hand or by an older version cannot replay them.
 
-`src/response_cache.rs` records the `Vary` names of a stored response and SHA-256 hashes of the request values seen at store time, never the values themselves: a `Vary: X-Api-Key` response must not persist the key. Entries stored before 0.3.0 hold plain values and miss once. On a hit it compares the current request's values with the stored ones:
+## Lifetimes
 
-```rust
-// The pricing page varies by language.
-GET /pricing, Accept-Language: en -> 200, X-Cache: MISS (stores the English copy)
-GET /pricing, Accept-Language: fr -> 200, X-Cache: MISS (a different variant)
-GET /pricing, Accept-Language: en -> 200, X-Cache: HIT (the English copy again)
-```
+The configured lifetime is `RESPONSE_CACHE_LIFETIME` seconds, 604800 (one week) by default. Two things cap it: a per-route lifetime, and the response's own cache headers. The shortest cap wins.
 
-A mismatch is a miss, and the new variant overwrites the stored one. Two variants of one URL therefore share a single key slot: correct, but thrashy when variants alternate on every request. If a page varies by language, currency, or tenant, expect the entry to be re-stored often. `Vary: *` is never stored, because no request can prove it matches.
+### Per-route lifetimes
 
-## Per-route lifetimes
-
-`src/middleware.rs` also ships a struct middleware with its own lifetime, upstream's `CacheResponse::for(...)`. Use it when one group of pages needs a shorter or longer TTL than the configured one:
+`CacheResponse::for_lifetime` is the middleware as a struct with its own lifetime. Use it when one group of pages needs a shorter or longer TTL than the configured one. The shop's product pages change prices during the day, so they cache for ten minutes:
 
 ```rust
 use std::time::Duration;
-use rupirate::response_cache::CacheResponse;
 
-Application::configure()
-    .with_middleware(|middleware, _| {
-        middleware.web(|web| {
-            web.append(CacheResponse::for_lifetime(Duration::from_secs(600)));
+use laravel::Application;
+use rupirate::response_cache::{CacheResponse, ResponseCacheServiceProvider};
+
+fn app() {
+    Application::configure()
+        .with_providers(|providers| {
+            providers.add(ResponseCacheServiceProvider);
+        })
+        .with_middleware(|middleware, _| {
+            middleware.web(|web| {
+                web.append(CacheResponse::for_lifetime(Duration::from_secs(600)));
+            });
         });
-    });
+}
 ```
 
-The given lifetime caps the configured TTL for those routes, and a response's own `s-maxage` or `max-age` can cap it further. Your pricing page keeps the configured week when you use `cache_response`, and 10 minutes when you use the struct above.
+The per-route lifetime caps the configured TTL for the routes the middleware is applied to. A response's own `s-maxage` or `max-age` can cap it further. `middleware.lifetime()` returns the lifetime a `CacheResponse` stores entries for.
 
-## Opting out
+### Response cache headers
 
-`src/middleware.rs` ships `do_not_cache_response`, upstream's `DoNotCacheResponse`. Put it on a route that must never be cached:
+A shared cache honors `s-maxage` over `max-age`. Either one caps the configured lifetime, so a product page that answers `Cache-Control: public, s-maxage=300` stores for five minutes even when the configured lifetime is a week. Whitespace around the `=` is legal and handled: `max-age = 60` caps at a minute.
+
+With neither directive, a future `Expires` caps the lifetime the same way. An `Expires` in the past refuses storage, as the table above says.
+
+Check what a response would store for, through `CachedResponse`:
 
 ```rust
-use rupirate::response_cache::{cache_response, do_not_cache_response};
+use std::time::Duration;
 
-Application::configure()
-    .with_middleware(|middleware, _| {
-        middleware.web(|web| {
-            web.append(do_not_cache_response);
-            web.append(cache_response);
-        });
-    });
+use rupirate::response_cache::CachedResponse;
+
+fn stored_for() -> Option<Duration> {
+    let response = CachedResponse::new(
+        200,
+        vec![("cache-control".to_string(), "public, s-maxage=300".to_string())],
+        b"<html>product 42</html>".to_vec(),
+    );
+    response.effective_ttl(Duration::from_secs(604_800))
+}
 ```
 
-Order decides what it disables. Ordered before `cache_response`, it disables reads and writes: a stored entry is not served and nothing is stored. Nested inside `cache_response` (ordered after it), it vetoes writes only: a stored entry is still served, because a hit skips inner middleware entirely, but a miss is never stored.
+This returns five minutes: the response's `s-maxage` caps the week-long default. It returns `None` when the response must not be stored at all.
 
-## Bypass header and excluded headers
+## Vary
 
-`src/response_cache.rs` checks two more ways to keep a request out of the cache. Both bypass reads and writes.
+When a response carries a `Vary` header, the entry records the varied header names and hashes of the values the storing request carried. A later request hits only when it carries the same values for every varied header. A mismatch is a miss, and the handler runs.
+
+Values are hashed, never stored in plain text. A `Vary: X-Api-Key` response must not persist the key in the cache. Multi-value headers vary on the whole set of values.
+
+One entry exists per URL, so a varying page holds one variant at a time. When a request with different varied values misses and its response stores, it replaces the entry. Pages that vary by a few stable values, such as `Accept-Language` with two languages, still cache. Pages that vary by something unique per visitor thrash the entry and gain nothing. Refuse those with `Cache-Control: private` or the opt-out middleware.
+
+`Vary: *` is refused outright, as the table above says.
+
+## Opting Out
+
+`do_not_cache_response` opts a route out. Ordered before `cache_response`, it disables reads and writes for the route:
+
+```rust
+use laravel::Application;
+use rupirate::response_cache::{
+    cache_response, do_not_cache_response, ResponseCacheServiceProvider,
+};
+
+fn app() {
+    Application::configure()
+        .with_providers(|providers| {
+            providers.add(ResponseCacheServiceProvider);
+        })
+        .with_middleware(|middleware, _| {
+            middleware.web(|web| {
+                web.append(do_not_cache_response);
+                web.append(cache_response);
+            });
+        });
+}
+```
+
+Order matters. Nested inside the cache middleware, ordered after it, the opt-out vetoes writes only, because a hit skips inner middleware entirely. Put it first when the route must never be served from the cache either.
+
+## Bypass Header and Excluded Headers
 
 ### Bypass header
 
-Set both variables, and a request carrying that header with that value bypasses the cache:
+Configure a header name and value, and a request carrying that header with that value bypasses the cache entirely, reads and writes:
 
-```sh
+```bash
 CACHE_BYPASS_HEADER_NAME=X-Cache-Bypass
-CACHE_BYPASS_HEADER_VALUE=yes
+CACHE_BYPASS_HEADER_VALUE=replace-with-a-secret-value
 ```
 
-```sh
-curl -H "X-Cache-Bypass: yes" https://example.com/pricing
+```bash
+curl -H "X-Cache-Bypass: replace-with-a-secret-value" https://shop.example.com/products/42
 ```
 
-The header only works when both the name and the value are set, and the provider rejects a half-configured pair at boot. A different value does not bypass, and the comparison is constant-time. Use it to measure uncached performance or to force a fresh render while debugging.
+Use it for health checks that must reach the handler, and for warming or inspecting the origin. The value compares in constant time. Treat it as a secret: anyone holding it can force origin traffic.
+
+Both settings must be set together. A name without a value, or the reverse, fails the boot, because a half-configured bypass is silently inactive otherwise and reads as "the bypass does not work" in production.
 
 ### Excluded headers
 
-Requests carrying any configured header bypass the cache. The default list keeps Livewire and Inertia requests out of the full-page cache:
+`RESPONSE_CACHE_EXCLUDED_REQUEST_HEADERS` lists request headers whose presence bypasses the cache. The defaults keep Livewire and Inertia partial-navigation requests out of the full-page cache:
 
-```sh
+```bash
 RESPONSE_CACHE_EXCLUDED_REQUEST_HEADERS=X-Livewire,X-Livewire-Navigate,X-Inertia
 ```
 
-Only the header's presence matters, not its value. Set the list empty to disable the check, but only when you know those requests are safe to cache. AJAX requests bypass separately, as upstream's default profile does.
+Only the header's presence matters, not its value. Add your own partial-response headers to the list. Set the list empty to disable the check, but only when you know those requests are safe to cache. AJAX requests bypass separately, whatever this list says.
 
-## Minimum requests
+## Minimum Requests
 
-`src/response_cache.rs` counts cacheable requests per key before the first store. The default of 1 stores on the first request:
+`RESPONSE_CACHE_MINIMUM_REQUESTS` is how many cacheable requests must arrive before the first store. The default, `1`, stores on the first request.
 
-```sh
-RESPONSE_CACHE_MINIMUM_REQUESTS=2
+Raise it when your cache fills with one-off URLs, such as crawler traffic over a long product catalog. With a minimum of 3, a page stores only on its third cacheable request. The first two run the handler and store nothing:
+
+```bash
+RESPONSE_CACHE_MINIMUM_REQUESTS=3
 ```
 
-With a minimum of 2, your pricing page renders from the handler twice and is stored on the second request. The third request is a hit. The counter lives in the same store as the entries, under a hashed key, and expires with the configured TTL. Use a minimum above 1 to keep one-off pages out of the cache.
+The counter lives in the cache store beside the entries, keyed by a hash of the entry key, and expires with the configured lifetime. Forgetting a URL removes its counter too. Admission is checked at store time, after the handler runs, so a page below the threshold still answers normally with `X-Cache: MISS`.
 
-## Debug headers
+## Debug Headers
 
-`src/response_cache.rs` stamps every stored entry with the time it was stored. Turn on debug headers to see it:
+`RESPONSE_CACHE_DEBUG_HEADERS=true` adds three headers to hits:
 
-```sh
-RESPONSE_CACHE_DEBUG_HEADERS=true
-```
+| Header | Value |
+|---|---|
+| `X-Cache-Time` | When the entry was stored, Unix seconds. |
+| `X-Cache-Age` | Seconds since the entry was stored. |
+| `X-Cache-Key` | The cache key that hit. |
 
-```sh
-# A hit carries all three headers; a miss carries none of them.
-GET /pricing -> 200, X-Cache: HIT
-  X-Cache-Time: 1796220000
-  X-Cache-Age: 42
-  X-Cache-Key: response-cache:GET:https://example.com/pricing
-```
-
-`X-Cache-Time` is the unix time the entry was stored. `X-Cache-Age` is the seconds since then, on hits only. `X-Cache-Key` is the key that hit, on hits only, and it is skipped when the URL is not a valid header value. The `X-Cache: HIT|MISS` header is separate and is controlled by `RESPONSE_CACHE_HEADER`.
+A miss carries none of them. The key header is skipped when the key cannot be a header value, rather than turning a hit into a miss. Debug headers expose your key structure and page ages. Turn them on while diagnosing, and off again after.
 
 ## Events
 
-`src/events.rs` dispatches four events you can listen for, upstream's `ResponseCacheHit`, `CacheMissed`, `ClearingResponseCache`, and `ClearedResponseCache`, plus `ClearingResponseCacheFailed` when a clear fails:
+The package dispatches framework events you can listen for, in `src/events.rs`:
+
+| Event | Fields | When |
+|---|---|---|
+| `ResponseCacheHit` | `key`, `url`, `age_secs` | A cached response was served, including a `304` answer. |
+| `CacheMissed` | `key`, `url` | A cacheable request found no usable cached response. |
+| `ClearingResponseCache` | none | The cache is about to be cleared. |
+| `ClearedResponseCache` | none | The cache was cleared. |
+| `ClearingResponseCacheFailed` | `error` | Clearing failed. |
+
+Listen with `with_events`:
 
 ```rust
 use laravel::event::Event;
-use rupirate::response_cache::{CacheMissed, ResponseCacheHit};
+use laravel::Application;
+use rupirate::response_cache::ResponseCacheHit;
 
-async fn on_hit(event: Event<ResponseCacheHit>) {
-    // event.key, event.url, event.age_secs
+async fn count_hit(event: Event<ResponseCacheHit>) {
+    println!("hit {} aged {}s", event.key, event.age_secs);
 }
 
-async fn on_miss(event: Event<CacheMissed>) {
-    // event.key, event.url
-}
-```
-
-Register listeners with `with_events` in `src/app.rs`:
-
-```rust
-Application::configure()
-    .with_events(|events, _| {
-        events.listen(on_hit);
-        events.listen(on_miss);
+fn app() {
+    Application::configure().with_events(|events, _| {
+        events.listen(count_hit);
     });
+}
 ```
 
-The miss event fires for every cacheable request that runs its handler. The hit event fires when a stored response is served. Dispatching never fails a request: a listener failure, or dispatching outside an application scope, is swallowed on purpose.
+Event URLs have credentials and query strings removed before dispatch, so a listener cannot log a secret from a URL. Dispatching never fails a request or a command. A listener failure, or dispatching outside an application scope, is swallowed. Cache observability must never break the request that triggered it.
 
 ## Replacers
 
-`src/replacer.rs` rewrites dynamic parts of a cached response around storage, upstream's `Replacer` interface. A replacer runs twice: `prepare` swaps a per-request value for a placeholder before the response is stored, and `replace` swaps the placeholder for the current request's value when the stored copy is served. The stored entry itself is never mutated on a hit.
+Replacers rewrite dynamic parts of a cached response, in `src/replacer.rs`. A replacer runs twice. `prepare` runs on the response just before it is stored, swapping a per-request value for a placeholder. `replace` runs on a copy of the stored response when it is served, swapping the placeholder for the current request's value. The stored entry itself is never mutated on a hit.
 
-The built-in replacer handles CSRF tokens:
+Replacers read per-request values from the current context, because the middleware has already passed the request on by the time the response comes back.
+
+### The CSRF token replacer
+
+A cached page that carries the session's CSRF token must not serve one visitor's token to another. `CsrfTokenReplacer` swaps the token for a placeholder at store time and swaps the current request's token back in at serve time.
+
+This only fires when a page carries a token without setting a cookie. Responses that set a cookie are never cached, and requests carrying a cookie never read the cache. When the request has no session, the replacer is a no-op. A page already containing the placeholder is refused at store time, so a token is never injected into a page that merely mentions the placeholder text.
+
+Register replacers on a customized `ResponseCache` service and bind it in the application. The provider does not resolve the service at boot, so your binding wins:
 
 ```rust
-use rupirate::response_cache::{CsrfTokenReplacer, ResponseCache, ResponseCacheConfig};
+use laravel::Application;
+use rupirate::response_cache::{
+    CsrfTokenReplacer, ResponseCache, ResponseCacheConfig, ResponseCacheServiceProvider,
+};
 
-let cache = ResponseCache::new(app.config().section::<ResponseCacheConfig>())
-    .with_replacer(CsrfTokenReplacer);
-app.instance(cache);
+fn app() {
+    Application::configure()
+        .with_providers(|providers| {
+            providers.add(ResponseCacheServiceProvider);
+        })
+        .with_services(|app| {
+            let cache = ResponseCache::new(app.config().section::<ResponseCacheConfig>())
+                .with_replacer(CsrfTokenReplacer);
+            app.instance(cache);
+        });
+}
 ```
 
-`CsrfTokenReplacer` swaps the session CSRF token for the placeholder `__RUPIRATE_RESPONSE_CACHE_CSRF_TOKEN__` at store time and back at serve time, so one visitor's token is never served to another. It is a no-op when the request has no session. It rarely fires in practice: responses that set a cookie are never cached, and requests carrying a cookie never read the cache, so a page that carries a token usually never reaches the store.
+### Your own replacer
 
-Write your own replacer by implementing the trait:
+Implement `Replacer` for any per-request value in a cached page, such as a greeting name read from the session. The trait requires `Debug`, `Send`, and `Sync`:
 
 ```rust
 use rupirate::response_cache::{CachedResponse, Replacer};
 
-#[derive(Debug)]
-struct VersionReplacer;
+const NAME_PLACEHOLDER: &str = "__SHOP_VISITOR_NAME__";
 
-impl Replacer for VersionReplacer {
+#[derive(Debug)]
+struct VisitorNameReplacer {
+    current_name: String,
+}
+
+impl Replacer for VisitorNameReplacer {
     fn prepare(&self, response: &mut CachedResponse) {
-        // Swap a per-request value for a placeholder in response.body.
+        let body = String::from_utf8_lossy(&response.body).replace(&self.current_name, NAME_PLACEHOLDER);
+        response.body = body.into_bytes();
     }
 
     fn replace(&self, response: &mut CachedResponse) {
-        // Swap the placeholder back in the served copy.
+        let body = String::from_utf8_lossy(&response.body).replace(NAME_PLACEHOLDER, &self.current_name);
+        response.body = body.into_bytes();
     }
 }
 ```
 
-Replacers read per-request values from the current context, for example `laravel::session::csrf_token()`, because the middleware has already passed the request on by the time the response comes back. Register them with `ResponseCache::with_replacer` and bind the customised service with `app.instance(...)` in `with_services`, as above.
+In a real replacer, read the current value from the request context inside each method, the way `CsrfTokenReplacer` reads the session token, rather than capturing one visitor's value at construction. Make the placeholder long and namespaced so it does not occur in a normal page.
 
-## The ResponseCache service
+## The ResponseCache Service
 
-`src/response_cache.rs` holds the service the middleware uses. Resolve it anywhere to warm, inspect, forget, or flush entries:
+`ResponseCache` in `src/response_cache.rs` is the service behind the middleware. Resolve it from the container, or build it from a `ResponseCacheConfig` value with `ResponseCache::new(&config)`.
+
+Forget one page where its content changes:
 
 ```rust
 use laravel::container::Inject;
 use rupirate::response_cache::ResponseCache;
 
-async fn warm(cache: Inject<ResponseCache>) -> laravel::Result<()> {
-    let key = cache.key_for_url("GET", "https://example.com/pricing");
-    let cached = cache.get(&key).await?;
+async fn product_changed(cache: Inject<ResponseCache>) -> laravel::Result<()> {
+    let forgotten = cache
+        .forget_url("https://shop.example.com/products/42")
+        .await?;
+    println!("forgotten: {forgotten}");
     Ok(())
 }
 ```
 
-| Method | What it does |
-|---|---|
-| `key_for(&request)` | The key for a request: method, full URL, hashed query string. |
-| `key_for_url(method, url)` | The key for a method and URL string. |
-| `get(&key)` | The stored response, or `None`. Never returns a private, no-store, or `Vary: *` entry. |
-| `has(&key)` | `true` when a usable stored response exists. |
-| `put(&key, &response)` | Stores the response for its effective TTL. Refuses private, no-store, and oversized responses. |
-| `put_with_ttl(&key, &response, ttl)` | Stores with `ttl` as the default instead of the configured TTL. |
-| `forget(&key)` | Removes one entry. Returns `true` when something was removed. |
-| `forget_request(&request)` | Removes the entry for a request's URL. |
-| `forget_url(url)` | Removes the GET and HEAD entries for a URL. |
-| `flush()` | Clears every cached response. Dispatches the clearing events. |
-| `clear()` | The same as `flush`, upstream's name. |
-| `is_enabled()` / `enable()` / `disable()` | Reads or flips the runtime switch. Disabling stops serving and storing. |
-| `ttl()` | The configured TTL, before a response's own `max-age` caps it. |
-| `store_name()` | The named store, or `None` for the default store. |
-| `prefix()` | The key prefix. |
-| `minimum_requests()` | The minimum-requests gate. |
-| `adds_cache_header()` / `debug_headers()` | Whether the `X-Cache` and debug headers are added. |
-| `max_body_bytes()` | The body size cap. |
-| `with_replacer(replacer)` | Returns the service with one more replacer registered. |
-| `is_cacheable_method(&request)` | `true` for GET and HEAD only. |
-| `is_cacheable_request(auth, cookie)` | `true` when the request carries no credentials. |
-| `is_cacheable_status(status)` | `true` for 200 only. |
-| `is_bypassed(&request)` | `true` for bypass header, excluded headers, AJAX, or request `no-cache`. |
+`forget_url` forgets both the GET and HEAD entries and returns whether either existed. `forget(key)` forgets one key, and `forget_request(&request)` forgets the entry for a live request.
 
-A stored entry that cannot be rebuilt is treated as a miss: a bad status or a bad header name in a directly stored entry never panics the worker.
+Store and read entries by hand when you render a page outside a request, such as warming the cache after a deploy:
+
+```rust
+use rupirate::response_cache::{CachedResponse, ResponseCache};
+
+async fn warm_product(cache: &ResponseCache, html: Vec<u8>) -> laravel::Result<()> {
+    let key = cache.key_for_url("GET", "https://shop.example.com/products/42");
+    let response = CachedResponse::new(
+        200,
+        vec![("content-type".to_string(), "text/html".to_string())],
+        html,
+    );
+    cache.put(&key, &response).await?;
+    println!("stored: {}", cache.has(&key).await?);
+    Ok(())
+}
+```
+
+`put` stores for the configured lifetime and `put_with_ttl` for a lifetime you pass. Both refuse silently, storing nothing, when the cache is disabled, the response is not cacheable, the body is oversized, or the response's own headers forbid storage. `get(key)` returns the entry only when it is cacheable, unexpired, and within the body cap. A hand-stored entry goes through the same checks as a middleware-stored one.
+
+Turn the cache off and on at runtime with `disable()` and `enable()`. The switch is shared across clones of the service, so disabling takes effect for the middleware immediately. `is_enabled()` reports it. This is the emergency lever when a bad page is cached everywhere and clearing is not fast enough.
+
+Read the settings back with `ttl()`, `prefix()`, `store_name()`, `adds_cache_header()`, `debug_headers()`, `max_body_bytes()`, and `minimum_requests()`.
 
 ## Commands
 
-`src/commands.rs` registers two commands:
-
 | Command | What it does |
 |---|---|
-| `laravel response-cache:clear` | Flushes the response cache. |
-| `laravel response-cache:forget <url>` | Forgets the GET and HEAD entries for one URL. |
+| `cargo run -- response-cache:clear` | Clear the whole response cache. Prints `Response cache cleared.` |
+| `cargo run -- response-cache:forget <url>` | Forget the cached response for one URL, both GET and HEAD entries. |
 
-```sh
-laravel response-cache:clear
-laravel response-cache:forget https://example.com/pricing
+```bash
+cargo run -- response-cache:forget https://shop.example.com/products/42
+cargo run -- response-cache:clear
 ```
 
-The forget command rebuilds the key from the URL you pass, with the same query hashing as the middleware, so forget the URL exactly as visitors request it. A URL with tracking parameters forgets the clean entry, because those parameters are ignored in the key.
+**Warning:** Clearing flushes the whole cache store the package uses, not only response-cache keys. Point `RESPONSE_CACHE_DRIVER` at a dedicated store when `response-cache:clear` must not wipe the rest of your application's cache. The same applies to `cache.flush()` and `cache.clear()` in code.
 
 ## Invalidation
 
-You invalidate in three ways. Forget one page when its content changes, flush everything when you deploy, and scope the flush when you share the store.
+Forgetting is race-safe within one process. A store that started before a forget, because its handler was still running when you forgot the page, is refused instead of overwriting the forget. The same guard covers a flush: entries stamped before the flush do not store after it.
 
-```rust
-// One page changed: forget it, and the next visitor renders it fresh.
-cache.forget_url("https://example.com/pricing").await?;
+The guard is in-process state. In a fleet, a forget on one instance does not stop a slow handler on another instance from storing the page it rendered before the forget. The entry then lives until its lifetime ends or the next forget. Short per-route lifetimes on pages that change often keep that window small.
 
-// A deploy changed every page: clear the whole response cache.
-cache.clear().await?;
-```
-
-`clear` flushes the configured store when one is set. Without a configured store it flushes the whole default cache store, including entries other packages wrote, because the framework has no cache tags and no key listing to scope the flush with. Point `RESPONSE_CACHE_DRIVER` at a dedicated store when the clear must touch response entries only:
-
-```sh
-RESPONSE_CACHE_DRIVER=response-cache
-```
-
-The store must exist in your cache configuration. An unknown store name makes cache operations fail, and the middleware treats those failures as misses.
-
-A slow miss that started before a `forget` or `flush` in the same process cannot store its stale response over the invalidation: entries carry an expiry stamp, and a store whose response predates the invalidation is refused. The same race across processes cannot be closed without a shared generation counter, so a multi-process deployment can still see one stale store land after a forget.
+Expiry is enforced twice: the store TTL, and the expiry stamp on the entry itself. An entry a store kept past its TTL, or one restored from a backup, is never served past its stamp.
 
 ## Configuration
 
-`src/config.rs` holds every setting. Each one reads one environment variable:
+Configuration lives in `src/config.rs`, read from the environment into `ResponseCacheConfig`. The provider validates it at boot: a blank prefix, a zero lifetime, a zero body cap, a zero minimum, an empty store name, an invalid excluded header name, or a half-configured bypass header fails startup with the problem named.
 
-| Setting | Env | Default |
+| Env var | Default | Effect |
 |---|---|---|
-| `enabled` | `RESPONSE_CACHE_ENABLED` | `true` |
-| `ttl_secs` | `RESPONSE_CACHE_LIFETIME` | `604800` (one week) |
-| `prefix` | `RESPONSE_CACHE_PREFIX` | `response-cache` |
-| `add_cache_header` | `RESPONSE_CACHE_HEADER` | `true` |
-| `max_body_bytes` | `RESPONSE_CACHE_MAX_BODY_BYTES` | `16777216` (16 MiB) |
-| `store` | `RESPONSE_CACHE_DRIVER` | unset (the default store) |
-| `debug_headers` | `RESPONSE_CACHE_DEBUG_HEADERS` | `false` |
-| `bypass_header_name` | `CACHE_BYPASS_HEADER_NAME` | unset |
-| `bypass_header_value` | `CACHE_BYPASS_HEADER_VALUE` | unset |
-| `excluded_request_headers` | `RESPONSE_CACHE_EXCLUDED_REQUEST_HEADERS` | `X-Livewire`, `X-Livewire-Navigate`, `X-Inertia` |
-| `ignored_query_parameters` | `RESPONSE_CACHE_IGNORED_QUERY_PARAMETERS` | `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `gclid`, `fbclid` |
-| `minimum_requests` | `RESPONSE_CACHE_MINIMUM_REQUESTS` | `1` |
+| `RESPONSE_CACHE_ENABLED` | `true` | Master switch. When `false`, the middleware passes everything through and stores nothing. |
+| `RESPONSE_CACHE_LIFETIME` | `604800` | How long a cached response lives, in seconds. At least 1. |
+| `RESPONSE_CACHE_PREFIX` | `response-cache` | Prefix for cache keys. Non-empty, without whitespace or control characters. |
+| `RESPONSE_CACHE_HEADER` | `true` | Add an `X-Cache: HIT` or `MISS` header to responses. |
+| `RESPONSE_CACHE_MAX_BODY_BYTES` | `16777216` | Largest response body the middleware buffers and caches, in bytes. Oversized responses pass through uncached. At least 1. |
+| `RESPONSE_CACHE_DRIVER` | _(empty)_ | Named cache store to use. Empty uses the application's default store. |
+| `RESPONSE_CACHE_DEBUG_HEADERS` | `false` | Add `X-Cache-Time`, `X-Cache-Age`, and `X-Cache-Key` headers to hits. |
+| `CACHE_BYPASS_HEADER_NAME` | _(empty)_ | Bypass header name. Only active together with the value. |
+| `CACHE_BYPASS_HEADER_VALUE` | _(empty)_ | Bypass header value. A request carrying the header with this value bypasses the cache entirely. |
+| `RESPONSE_CACHE_EXCLUDED_REQUEST_HEADERS` | `X-Livewire,X-Livewire-Navigate,X-Inertia` | Request headers whose presence bypasses the cache, comma separated. |
+| `RESPONSE_CACHE_IGNORED_QUERY_PARAMETERS` | `utm_source,utm_medium,utm_campaign,utm_term,utm_content,gclid,fbclid` | Query parameters stripped from the cache key, comma separated. |
+| `RESPONSE_CACHE_MINIMUM_REQUESTS` | `1` | How many cacheable requests must arrive before the first store. At least 1. |
 
-The defaults for the TTL, the ignored parameters, and the excluded headers follow upstream. The bypass header only activates when both its name and its value are set.
+A shop tuning example: product pages for an hour, a dedicated store so clearing is safe, and a minimum of 3 requests before a long-tail product page earns an entry:
+
+```bash
+RESPONSE_CACHE_LIFETIME=3600
+RESPONSE_CACHE_DRIVER=response-cache
+RESPONSE_CACHE_MINIMUM_REQUESTS=3
+```
+
+The named store must exist in your application's cache configuration. An unknown store name fails when the cache is first used, and the middleware treats that as a miss rather than failing the request. Check the name when hits never arrive.
+
+## API Reference
+
+### Middleware
+
+| Item | What it is |
+|---|---|
+| `cache_response` | The middleware function. Append it to a route group. |
+| `CacheResponse::for_lifetime(duration)` | The middleware with a per-route lifetime cap. `lifetime()` reads it back. |
+| `do_not_cache_response` | The opt-out middleware. Order it before `cache_response` to disable reads and writes. |
+| `DoNotCache` | The marker the opt-out inserts on the request and response. |
+
+### ResponseCache
+
+`ResponseCache` lives in `src/response_cache.rs`.
+
+| Method | What it does |
+|---|---|
+| `new(&config)` | Build from a `ResponseCacheConfig`. |
+| `with_replacer(replacer)` | Add a replacer. Call more than once for several. |
+| `is_enabled()`, `enable()`, `disable()` | The runtime master switch. |
+| `key_for_url(method, url)` / `key_for(&request)` | Build a cache key. |
+| `is_cacheable_method(&request)` | Whether the method is GET or HEAD. |
+| `is_cacheable_request(authorization, cookie)` | Whether the request carries no credentials. |
+| `is_bypassed(&request)` | Whether the request bypasses for a header or cache-control reason. |
+| `is_cacheable_status(status)` | Whether the status is `200`. |
+| `get(key)` / `has(key)` | Read an entry, when usable. |
+| `put(key, &response)` / `put_with_ttl(key, &response, ttl)` | Store an entry, when cacheable. |
+| `admit(key)` | Count one cacheable request toward the minimum. True when storing is allowed. |
+| `forget(key)` / `forget_url(url)` / `forget_request(&request)` | Forget entries. Returns whether one existed. |
+| `flush()` / `clear()` | Clear the whole store, with events. The same operation under two names. |
+| `ttl()`, `prefix()`, `store_name()`, `adds_cache_header()`, `debug_headers()`, `max_body_bytes()`, `minimum_requests()` | Read the settings back. |
+
+### CachedResponse
+
+`CachedResponse` lives in `src/response_cache.rs`. Fields: `status`, `headers`, `body`, `cached_at`, `vary`, `vary_values`, and `expires_at`. It serializes with serde, which is how entries live in the cache store.
+
+| Method | What it does |
+|---|---|
+| `new(status, headers, body)` | Build an entry, stamped with the current time. |
+| `header(name)` | First value of a header, case-insensitive. |
+| `age_secs()` | Seconds since the entry was stored. |
+| `is_cacheable()` | Whether it may be stored and served: `200`, not no-store, not private, not `Vary: *`. |
+| `is_no_store()` / `is_private()` / `is_vary_star()` | The individual refusals. |
+| `is_expired()` | Whether the entry is past its expiry stamp. |
+| `effective_ttl(default)` | The lifetime it may store for, or `None` when it must not store. |
+| `strip_hop_by_hop()` | Remove framing and hop-by-hop headers, including `Set-Cookie`. |
+| `capture_vary(request_headers, response_headers)` | The `Vary` names and hashed values to store. |
+| `vary_matches(request_headers)` | Whether a request carries the stored variant's values. |
 
 ## Limitations
 
-- Authenticated requests bypass the cache entirely. Upstream gives logged-in users each their own cache through a profile suffix, but this crate cannot resolve your application's user type generically, so the safe default is to bypass.
-- `clear` flushes the configured store, or the whole default store when no store is configured. The framework has no cache tags and no key listing, so a scoped flush without a dedicated store cannot be built.
-- Flexible (stale-while-revalidate) caching is not supported. Upstream serves the stale entry after the lifetime expires while refreshing in the background, but the framework gives the middleware no way to re-run a handler outside a request.
-- Two variants of one URL overwrite each other in the single key slot. A page that varies by language, currency, or tenant stays correct, but the entry is re-stored whenever the variant changes.
-- All `200` responses are cached, not only text-based content as upstream's default profile does. A binary `200` is safe to share under the same key rules, so the crate caches it.
-- Concurrent misses each run the handler. There is no stampede protection around a cold entry.
-- Event URLs carry no query string, so signed-URL tokens never reach listeners or logs through an event.
-- Database proofs are SQLite only. Redis is never tested live.
+- Only `200` responses to GET and HEAD requests are cached. Redirects, errors, and other statuses always run the handler.
+- Requests carrying credentials never read or write the cache, so signed-in visitors always get a fresh page. There is no per-user response caching.
+- One entry per URL. A varying page holds one variant at a time, and a page that varies per visitor gains nothing.
+- Clearing flushes the whole cache store the package uses. Use a dedicated store to keep clearing safe.
+- The forget race guard is in-process. Across a fleet, a slow handler on another instance can store a page rendered before a forget, until its lifetime ends or the next forget.
+- The cache is only as shared as your cache store. A per-process memory store caches per process, not across your fleet, and entries die with the process.
+- Bodies are buffered in memory up to the cap on a miss. A page near the 16 MiB default costs that memory per concurrent miss. Lower `RESPONSE_CACHE_MAX_BODY_BYTES` for large pages.
 
 ## License
 

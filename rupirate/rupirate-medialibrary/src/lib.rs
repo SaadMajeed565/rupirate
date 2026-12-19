@@ -1,8 +1,8 @@
-//! Media Library — attach files and image conversions to any model.
+//! Media Library: attach files and image conversions to any model.
 //!
 //! A `MediaLibrary` service stores files under a disk root, records one
-//! `media` row per file (polymorphic over the owning model, like Spatie
-//! Media Library), and generates image conversions (thumbnails,
+//! `media` row per file, polymorphic over the owning model, and
+//! generates image conversions (thumbnails,
 //! previews) with the `image` crate. Conversions are full
 //! manipulation chains (crop, format, quality, watermark, ...),
 //! collections have rules, and queued conversions run on the

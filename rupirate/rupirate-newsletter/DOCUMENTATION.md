@@ -18,12 +18,16 @@
 - [Errors](#errors)
 - [Testing](#testing)
 - [Configuration](#configuration)
+- [API Reference](#api-reference)
+  - [Newsletter](#newsletter)
+  - [Subscribers and Lists](#subscribers-and-lists)
+  - [Subscribe Options and Drivers](#subscribe-options-and-drivers)
 - [Limitations](#limitations)
 - [License](#license)
 
 ## Introduction
 
-The framework's mail sends to addresses you name. It knows nothing about mailing lists, consent, or unsubscribes. This package is that layer: you subscribe people to a list at a provider, and the provider owns confirmation emails, campaign sending, and suppression.
+`rupirate-newsletter` is the mailing-list layer for Laravel Rust. The framework's mail sends to addresses you name and knows nothing about lists, consent, or unsubscribes. Here you subscribe people to a list at a provider, and the provider owns confirmation emails, campaign sending, and suppression.
 
 Four providers ship as feature-gated drivers of one package, behind one subscription API. You pick the provider in configuration; your code does not change when you switch.
 
@@ -35,13 +39,17 @@ The pieces are:
 - `Mailchimp`, `MailerLite`, `Brevo`, and `Mailcoach` are the provider drivers, for building the service yourself.
 - `NewsletterFake` is the recording transport for tests.
 
-This guide follows one running example: a weekly newsletter with a signup form, where readers confirm by email before they count as subscribers.
+This guide follows one running example: a weekly newsletter with a signup form, where Ada at `reader@example.com` confirms by email before she counts as a subscriber. Every section reuses that reader and list.
+
+Examples use the facade paths (`rupirate::newsletter::`). If you installed the crate directly, swap the prefix for `rupirate_newsletter::` and every example works unchanged.
 
 ## Installation
 
+Recommended, through the rupirate facade (one dependency, enable only what you need):
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["newsletter"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["newsletter"] }
 ```
 
 ```bash
@@ -51,28 +59,26 @@ cargo add rupirate --features newsletter
 
 Examples use the facade paths (`rupirate::newsletter::`). If you installed the crate directly, use `rupirate_newsletter::` instead.
 
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-newsletter = "0.1.0"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-newsletter = { path = "../rupirate-newsletter" }
+rupirate-newsletter = "0.1.1"
 ```
 
-Register the provider in `src/app.rs`:
+Register the provider:
 
 ```rust
+use laravel::Application;
+use rupirate::newsletter::NewsletterServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::newsletter::NewsletterServiceProvider);
-})
+    providers.add(NewsletterServiceProvider);
+});
 ```
 
-By default all four provider drivers are compiled in. Turn the ones you do not use off with crate features (`mailchimp`, `mailerlite`, `brevo`, `mailcoach`) when you install the crate directly.
+
+The provider builds the `Newsletter` service from the environment and registers it for your handlers. No migration is needed, and there is no config file to publish. By default all four provider drivers are compiled in. Turn the ones you do not use off with crate features (`mailchimp`, `mailerlite`, `brevo`, `mailcoach`) when you install the crate directly. The Mailcoach driver is built into this package and talks to your Mailcoach install directly; it needs no separate SDK.
 
 ## Getting Started
 
@@ -152,10 +158,22 @@ let options = SubscribeOptions::new().double_opt_in(true).first_name("Ada");
 let subscriber = newsletter.subscribers().subscribe("reader@example.com", &options).await?;
 ```
 
+```mermaid
+sequenceDiagram
+    participant Reader
+    participant App as Your signup form
+    participant Provider
+    Reader->>App: Submit email
+    App->>Provider: subscribe_pending(email)
+    Provider-->>App: Subscriber, status Pending
+    Provider->>Reader: Confirmation email
+    Reader->>Provider: Click confirm link
+    Provider-->>App: Status Subscribed on next get
+```
+
 The returned status is `SubscriberStatus::Pending`. Never mail a pending subscriber as if they subscribed; check `status.is_subscribed()` before treating anyone as a member.
 
-> [!WARNING]
-> A provider that cannot do double opt-in with your configuration refuses the subscribe instead of silently making it single opt-in. Brevo needs a confirmation template configured first; see [Brevo](#brevo).
+**Warning:** A provider that cannot do double opt-in with your configuration refuses the subscribe instead of silently making it single opt-in. Brevo needs a confirmation template configured first; see [Brevo](#brevo).
 
 ### Names, Merge Fields, and Tags
 
@@ -207,8 +225,7 @@ Delete is the erasure operation, for a GDPR-style removal request. It is separat
 newsletter.subscribers().delete("reader@example.com").await?;
 ```
 
-> [!WARNING]
-> Deleting removes the suppression record with the subscriber. If you later import an old list, a deleted address can be resubscribed; an unsubscribed one cannot. Delete only when erasure is what you mean.
+**Warning:** Deleting removes the suppression record with the subscriber. If you later import an old list, a deleted address can be resubscribed; an unsubscribed one cannot. Delete only when erasure is what you mean.
 
 Both operations have named-list forms: `unsubscribe_from` and `delete_from`.
 
@@ -258,8 +275,7 @@ The list id is a group id. Double opt-in uses the `unconfirmed` status; whether 
 
 MailerLite has groups instead of tags, so tag operations return `NewsletterError::Unsupported`.
 
-> [!WARNING]
-> MailerLite unsubscribe and delete act on the subscriber account-wide, not per group. Unsubscribing someone from one group through this package unsubscribes them everywhere in MailerLite. That is the provider's model; if you run several groups with independent consent, remove group membership through MailerLite's own API instead.
+**Warning:** MailerLite unsubscribe and delete act on the subscriber account-wide, not per group. Unsubscribing someone from one group through this package unsubscribes them everywhere in MailerLite. That is the provider's model; if you run several groups with independent consent, remove group membership through MailerLite's own API instead.
 
 ### Brevo
 
@@ -289,7 +305,7 @@ Mailcoach is self-hostable, so this is the one driver with a configurable endpoi
 
 Tags, merge fields (as `extra_attributes`), and double opt-in are native. The confirmation flag is always sent explicitly, so the account default cannot flip the semantics under your code.
 
-For campaigns, templates, automations, and transactional mail, use `rupirate-mailcoach-sdk` alongside this package. List membership lives here; the rest of Mailcoach lives there, and the two compose rather than duplicate each other.
+Campaigns, templates, automations, and transactional mail stay with Mailcoach itself. This package manages list membership at your install through its own driver.
 
 ## Errors
 
@@ -355,6 +371,58 @@ let newsletter = Newsletter::new(Arc::new(Mailchimp::new(&api_key)?))
     .with_default_list("a1b2c3d4e5")?;
 ```
 
+## API Reference
+
+### Newsletter
+
+| Method | What it does |
+|---|---|
+| `Newsletter::new(driver)` | Build the service around one driver |
+| `with_default_list(list)` | Set the list the short forms act on |
+| `Newsletter::from_config(config)` | Build from configuration, or `None` when disabled |
+| `provider()` | The configured provider name |
+| `default_list()` | The configured default list, when set |
+| `lists()` / `subscribers()` | The concept classes |
+| `subscribe(email)` | Subscribe to the default list |
+| `subscribe_pending(email)` | Double opt-in subscribe to the default list |
+| `unsubscribe(email)` | Unsubscribe from the default list, idempotently |
+
+### Subscribers and Lists
+
+| Method | What it does |
+|---|---|
+| `subscribers().subscribe(email, options)` | Subscribe with options |
+| `subscribers().subscribe_pending(email)` | Double opt-in subscribe |
+| `subscribers().subscribe_to(list, email, options)` | Subscribe to a named list |
+| `subscribers().unsubscribe(email)` / `unsubscribe_from(list, email)` | Unsubscribe, keeping the suppression record |
+| `subscribers().get(email)` / `get_from(list, email)` | Read one subscriber, or `None` when not on the list |
+| `subscribers().has(email)` | Whether the address is on the list in any status |
+| `subscribers().add_tags(email, tags)` / `add_tags_to(list, email, tags)` | Add tags where the provider has them |
+| `subscribers().remove_tags(email, tags)` | Remove tags where the provider has them |
+| `subscribers().delete(email)` / `delete_from(list, email)` | Erase the subscriber record |
+| `lists().all()` | Discover lists, first page only |
+
+### Subscribe Options and Drivers
+
+| Method | What it does |
+|---|---|
+| `SubscribeOptions::new()` | The default subscribe shape |
+| `double_opt_in(true)` | Stay pending until the reader confirms |
+| `update_existing(false)` | Fail instead of updating an existing subscriber |
+| `first_name(name)` / `last_name(name)` | Native name fields |
+| `tags([...])` | Tags to apply, where the provider has them |
+| `merge_field(key, value)` | One custom field |
+| `Mailchimp::new(api_key)` | The Mailchimp driver |
+| `MailerLite::new(api_key)` | The MailerLite driver |
+| `Brevo::new(api_key)` | The Brevo driver |
+| `Mailcoach::new(api_token, base_url)` | The built-in Mailcoach driver for your install |
+| `with_timeout(duration)` | Per-driver request timeout |
+| `with_transport(transport)` | Swap the HTTP transport, for tests |
+| `NewsletterFake::new()` | Recording transport for tests |
+| `queue_json(body)` / `sent()` / `sent_count()` | Queue answers and inspect recorded calls |
+
+A `Subscriber` carries `email`, `list_id`, `status`, `provider_id`, `first_name`, `last_name`, and `tags`. `SubscriberStatus` is `Subscribed`, `Pending`, `Unsubscribed`, `Cleaned`, `Archived`, or `Unknown(word)`, and `is_subscribed()` is true only for `Subscribed`. A `MailingList` carries `id`, `name`, and `member_count` when the provider reports one.
+
 ## Limitations
 
 - Brevo and MailerLite have no tags; tag operations return an unsupported error.
@@ -362,8 +430,9 @@ let newsletter = Newsletter::new(Arc::new(Mailchimp::new(&api_key)?))
 - List discovery returns the first page only.
 - A subscribe that fails with `Unavailable` may or may not have landed; check state before retrying. On Mailchimp, tags are applied in a second call after the subscribe, so a tag failure also leaves the subscribe in place; the error tells you the second call failed, not that nothing happened.
 - Whether an existing blacklisted or cleaned address can be resubscribed, and what a provider reports for it, is the provider's policy. Read the subscriber back with `get` when that distinction matters.
-- No campaign sending. This package manages list membership; sending belongs to the provider, and for Mailcoach to `rupirate-mailcoach-sdk`.
+- No campaign sending. This package manages list membership only; sending, templates, and automations belong to the provider.
+- Provider behaviour is verified against a recording fake transport shaped like the documented provider APIs. No live provider account has confirmed the drivers end to end, so run a subscribe and unsubscribe against a test list before launch.
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-newsletter/LICENSE).

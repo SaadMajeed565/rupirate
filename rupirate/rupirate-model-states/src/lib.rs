@@ -9,10 +9,8 @@
 //! is refused atomically and two racing transitions cannot both
 //! win. Guards veto, before and after hooks run inside the
 //! transaction and roll back with it, and committed hooks run after
-//! the commit for external side effects. In the shape of Spatie's
-//! `laravel-model-states`, rebuilt natively in Rust on Laravel
-//! Rust's model hooks and transactions, with typed states instead of
-//! state class names in configuration.
+//! the commit for external side effects. States are typed Rust
+//! enum variants, never state class names in configuration.
 
 pub mod config;
 pub mod error;

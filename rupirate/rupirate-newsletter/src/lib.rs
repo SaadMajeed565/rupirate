@@ -2,10 +2,10 @@
 //!
 //! The framework's mail is transactional only: it sends to
 //! addresses you name, and knows nothing about lists, consent, or
-//! unsubscribes. This package is that layer, in the shape of
-//! spatie/laravel-newsletter rebuilt natively: Mailchimp,
+//! unsubscribes. This package is that layer: Mailchimp,
 //! MailerLite, Brevo, and Mailcoach as feature-gated drivers of
-//! one package, behind one subscription API.
+//! one package, behind one subscription API. The Mailcoach driver
+//! is built into this package.
 //!
 //! One concept per type: [`Newsletter`] is the configured service;
 //! [`Lists`] and [`Subscribers`] are its concept classes;
@@ -24,9 +24,8 @@
 //! self-hosted base URL is validated), redirects are never
 //! followed, and responses are size-capped.
 //!
-//! For Mailcoach campaigns, templates, and automations, use
-//! `rupirate-mailcoach-sdk` alongside this package: list
-//! membership lives here, the rest of Mailcoach lives there.
+//! This package manages list membership. Campaign sending,
+//! templates, and automations stay with the provider.
 
 pub mod address;
 pub mod config;

@@ -1,8 +1,8 @@
 //! The Mailcoach API client.
 //!
-//! A client for the Mailcoach API, in the shape of Spatie's
-//! `mailcoach-sdk-php` and Spatie's official Rust SDK
-//! (`spatie-laravel-mailcoach-sdk`).
+//! A client for the Mailcoach API. Resource operations live behind
+//! concept accessors; construction, custom-endpoint verbs, and
+//! pagination stay on [`Mailcoach`].
 //!
 //! Create one with the API token and the API base URL:
 //!

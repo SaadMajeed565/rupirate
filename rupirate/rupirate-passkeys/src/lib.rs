@@ -3,8 +3,7 @@
 //!
 //! The framework provides the session guard, password flows, and
 //! social login; it has no WebAuthn. This package is that missing
-//! credential type, in the shape of `laravel/passkeys` rebuilt
-//! natively, one concept per type:
+//! credential type, one concept per type:
 //!
 //! - [`Passkeys`] is the entry point, one accessor per concept.
 //! - [`Registration`] and [`Authentication`] are the two ceremonies:

@@ -1,8 +1,11 @@
 # rupirate-medialibrary
 
-Attach files and image conversions to any model, for Laravel Rust.
+[![crates.io](https://img.shields.io/crates/v/rupirate-medialibrary.svg)](https://crates.io/crates/rupirate-medialibrary)
+[![downloads](https://img.shields.io/crates/d/rupirate-medialibrary.svg)](https://crates.io/crates/rupirate-medialibrary)
+[![license](https://img.shields.io/crates/l/rupirate-medialibrary.svg)](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-medialibrary/LICENSE)
+[![docs.rs](https://docs.rs/rupirate-medialibrary/badge.svg)](https://docs.rs/rupirate-medialibrary)
 
-The library stores one `media` row per attached file, generates image conversions such as thumbnails, and serves them back by model and collection. It is inspired by Spatie `spatie/laravel-medialibrary` for Laravel PHP, rebuilt natively in Rust. It is not affiliated with Spatie or Laravel.
+Attach files and image conversions to any model in your Laravel Rust app. The library stores one `media` row per attached file, generates image conversions such as thumbnails and previews, and serves the files back by model and collection, so uploads, galleries, and downloads all run through one API instead of hand-rolled file handling per model.
 
 ## Features
 
@@ -16,9 +19,11 @@ The library stores one `media` row per attached file, generates image conversion
 
 ## Installation
 
+Recommended, through the rupirate facade (one dependency, enable only what you need):
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["medialibrary"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["medialibrary"] }
 ```
 
 ```bash
@@ -28,28 +33,25 @@ cargo add rupirate --features medialibrary
 
 Examples use the facade paths (`rupirate::medialibrary::`). If you installed the crate directly, use `rupirate_medialibrary::` instead.
 
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-medialibrary = "0.4.0"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-medialibrary = { path = "../rupirate-medialibrary" }
+rupirate-medialibrary = "0.4.1"
 ```
 
 Register the provider:
 
 ```rust
+use laravel::Application;
+use rupirate::medialibrary::MediaLibraryServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::medialibrary::MediaLibraryServiceProvider);
+    providers.add(MediaLibraryServiceProvider);
 });
 ```
 
-Then run the migrations:
+The provider registers the `MediaLibrary` service, the `media:clear` and `media:regenerate` commands, and the migrations. Then run the migrations:
 
 ```sh
 laravel migrate
@@ -57,28 +59,30 @@ laravel migrate
 
 ## Quick Start
 
-The examples below use the rupirate facade, the recommended way to use this package.
+Attach a hero image to post 42, then read its thumbnail back. Image files get the default `thumb` (150x150) and `preview` (800x800) conversions on attach:
 
 ```rust
+use laravel::resolve;
 use rupirate::medialibrary::MediaLibrary;
 
-let library = app.resolve::<MediaLibrary>().await;
+async fn attach_hero(bytes: &[u8]) -> laravel::Result<String> {
+    let library = resolve::<MediaLibrary>().await?;
+    let post_id = 42;
 
-let media = library
-    .adder("post", post_id)
-    .collection("images")
-    .file_name("hero.jpg")
-    .mime_type("image/jpeg")
-    .add_bytes(&bytes)
-    .await?;
+    let media = library
+        .adder("post", post_id)
+        .collection("images")
+        .file_name("hero.jpg")
+        .mime_type("image/jpeg")
+        .add_bytes(bytes)
+        .await?;
 
-let thumb_url = library.urls().conversion(&media, "thumb");
-let original_url = library.urls().original(&media);
+    let thumb_url = library.urls().conversion(&media, "thumb");
+    let images = library.media("post", post_id, "images").all().await?;
+    assert_eq!(images.len(), 1);
 
-let images = library.media("post", post_id, "images").all().await?;
-let first = library.media("post", post_id, "images").first().await?;
-let bytes = library.files().read_conversion(&media, "thumb")?;
-library.editor().delete(media.id).await?;
+    Ok(thumb_url)
+}
 ```
 
 Each concept has its own class, reached from the library: `adder` adds, `media` queries one collection, `urls` builds URLs, `files` reads stored files, `editor` copies, moves, and deletes rows, `conversion_regenerator` rebuilds conversions, and `MediaLibrary::builder` configures a library. The flat `add_media` / `media_for` / `url` methods remain as deprecated shims: existing code compiles with warnings that name the concept-class replacement.
@@ -97,7 +101,7 @@ Each concept has its own class, reached from the library: `adder` adds, `media` 
 
 ## Documentation
 
-See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-medialibrary/DOCUMENTATION.md) for the full guide.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-medialibrary/DOCUMENTATION.md) for the full guide: conversions, queued conversions, responsive images, PDF and video previews, disks, collections, custom properties, events, generators, commands, and the configuration and API references.
 
 ## Limitations
 
@@ -108,4 +112,4 @@ See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupir
 
 ## License
 
-Licensed under the [MIT License](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-medialibrary/LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-medialibrary/LICENSE).

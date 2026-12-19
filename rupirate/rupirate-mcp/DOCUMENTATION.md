@@ -21,25 +21,30 @@
 - [Limits](#limits)
 - [Testing](#testing)
 - [Configuration](#configuration)
+- [API Reference](#api-reference)
+  - [McpServer and the registries](#mcpserver-and-the-registries)
+  - [Definitions, schemas, and results](#definitions-schemas-and-results)
+  - [Authentication, transports, and testing](#authentication-transports-and-testing)
 - [Limitations](#limitations)
 - [License](#license)
 
 ## Introduction
 
-rupirate-mcp gives your Laravel Rust application a Model Context Protocol server, so AI agents can use your application through one standard protocol instead of a custom integration per client. It is the Laravel Rust counterpart of `laravel/mcp`, built on the framework's routing, throttle, body limit, and console rather than beside them.
+`rupirate-mcp` gives your Laravel Rust application a Model Context Protocol server, so AI agents can use your application through one standard protocol instead of a custom integration per client. It is built on the framework's routing, throttle, body limit, and console rather than beside them.
 
 You expose three kinds of item, each with its own registry type. Tools are functions the model can call, resources are read-only context it can fetch by URI, and prompts are parameterized message templates a user can pick. Every item declares the scopes a caller must hold, so each agent sees only what it may use.
 
 The running example in this guide is an orders application with a `search_orders` tool, an `orders://{id}` resource, and a `summarize_order` prompt.
 
-> [!WARNING]
-> Treat every MCP caller as hostile. An agent, or anything that can reach your endpoint, can send malformed, oversized, or rapid-fire messages and can ask tools to do expensive work. This package bounds all of that, but your handlers still decide what a call may touch: check ownership against the principal, never against an identifier the arguments claim.
+**Warning:** Treat every MCP caller as hostile. An agent, or anything that can reach your endpoint, can send malformed, oversized, or rapid-fire messages and can ask tools to do expensive work. This package bounds all of that, but your handlers still decide what a call may touch: check ownership against the principal, never against an identifier the arguments claim.
 
 ## Installation
 
+Recommended: install through the rupirate facade, one dependency with only the features you enable.
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["mcp"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["mcp"] }
 ```
 
 ```bash
@@ -47,27 +52,31 @@ rupirate = { version = "0.4", features = ["mcp"] }
 cargo add rupirate --features mcp
 ```
 
-Examples use the facade paths (`rupirate::mcp::`). If you installed the crate directly, use `rupirate_mcp::` instead.
+Or install the crate directly:
+
+```toml
+[dependencies]
+rupirate-mcp = "0.1.1"
+```
+
+Examples use the facade paths (`rupirate::mcp::...`). If you installed the crate directly, use `rupirate_mcp::...` instead.
 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-mcp = "0.1.0"
+rupirate-mcp = "0.1.1"
 ```
 
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
-```toml
-[dependencies]
-rupirate-mcp = { path = "../rupirate-mcp" }
-```
-
-Register the provider in `src/app.rs`:
+Register the provider in your application:
 
 ```rust
+use laravel::Application;
+use rupirate::mcp::McpServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::mcp::McpServiceProvider);
-})
+    providers.add(McpServiceProvider);
+});
 ```
 
 The provider discovers the `MCP_*` configuration, binds the configured `McpServer` in the container, registers the HTTP endpoint, and adds the `mcp:serve` and `mcp:list` commands.
@@ -120,8 +129,7 @@ fn register(server: &Arc<McpServer>) -> Result<(), rupirate::mcp::McpError> {
 
 Point an HTTP client at `POST /mcp` with the `Authorization: Bearer <token>` header, or a local desktop or editor client at `cargo run -- mcp:serve`. Run `cargo run -- mcp:list` to see what you registered.
 
-> [!NOTE]
-> With no `MCP_TOKEN` and no custom authenticator, the HTTP endpoint fails closed with 503. It never serves tools anonymously by default. Stdio still works, because that caller is the local user who launched the process.
+**Note:** With no `MCP_TOKEN` and no custom authenticator, the HTTP endpoint fails closed with 503. It never serves tools anonymously by default. Stdio still works, because that caller is the local user who launched the process.
 
 ## Tools
 
@@ -204,8 +212,7 @@ server.resources().add_template(
 
 A template variable matches one URI segment and never matches an empty segment, a slash, a backslash, or a traversal value. Treat variables as hostile input anyway: check ownership against the principal, and never splice a variable into a file path or query unchecked. A resource the caller may not read answers exactly like one that does not exist.
 
-> [!WARNING]
-> Resource contents become model context. If a resource contains untrusted text, such as a customer message or a web page, the model may read instructions inside it as its own. Return untrusted text clearly delimited and labelled as data, and never let a resource instruct the model to call a destructive tool.
+**Warning:** Resource contents become model context. If a resource contains untrusted text, such as a customer message or a web page, the model may read instructions inside it as its own. Return untrusted text clearly delimited and labelled as data, and never let a resource instruct the model to call a destructive tool.
 
 ## Prompts
 
@@ -344,6 +351,42 @@ Test with a principal that lacks a scope as well as one that holds it. The refus
 
 Invalid configuration, such as a short token, a malformed path, or an out-of-range limit, fails startup with a clear message instead of serving something unintended.
 
+## API Reference
+
+### McpServer and the registries
+
+| Method | What it does |
+|---|---|
+| `McpServer::new(name, version)` | Build a server yourself. `instructions(..)` and `limits(..)` refine it. |
+| `tools()` / `resources()` / `prompts()` | The three registries. |
+| `Tools::add(definition, handler)` / `add_typed(definition, handler)` / `register(tool)` | Register a tool with raw JSON arguments, typed arguments, or a `Tool` implementation. |
+| `Resources::add(definition, handler)` / `add_template(definition, handler)` | Register a fixed URI or a `{variable}` template. |
+| `Prompts::add(definition, handler)` | Register a prompt. |
+| `set_authenticator(..)` / `set_allow_unauthenticated_http(..)` / `set_allowed_origins(..)` / `set_stateless_http(..)` / `set_stdio_scopes(..)` | Wire authentication and transport policy on a server you built. |
+| `handle_message(..)` | Dispatch one protocol message, as the transports do. |
+
+### Definitions, schemas, and results
+
+| Type | What it is |
+|---|---|
+| `ToolDefinition` / `ResourceDefinition` / `PromptDefinition` | Declare an item: name or URI, description, and required scopes with `requires(scope)`. |
+| `InputSchema` / `Property` | The advertised and enforced argument schema. |
+| `ToolAnnotations` | `read_only()` and `destructive()` hints for clients. |
+| `ToolContext` | What a handler receives: the verified `principal` and the `transport`. |
+| `ToolResult` / `Content` | `text`, `json`, and `error` results. |
+| `ResourceContents` / `PromptResult` / `PromptMessage` / `PromptArgument` | Resource and prompt results and arguments. |
+
+### Authentication, transports, and testing
+
+| Type | What it is |
+|---|---|
+| `Principal` | Who is calling: an id and its scopes. `allows(required)` checks them. |
+| `Authenticator` / `BearerTokens` / `TokenLookup` / `Credentials` | Turn transport credentials into a principal. |
+| `StdioTransport` / `HttpTransport` | The two transports: `serve_stdio()` and `handle(request)`. |
+| `Limits` | Every bound a caller is held to, with `validate()`. |
+| `McpClient` | The in-memory test client: `initialize`, `list_tools`, `call_tool`, `read_resource`, `get_prompt`. |
+| `McpConfig` / `McpError` | The `MCP_*` section, with `server()` building the configured server, and the error type. |
+
 ## Limitations
 
 - No server-initiated SSE stream: `GET /mcp` answers 405, which the protocol permits, and clients use request-response. There are no list-changed notifications, resource subscriptions, sampling, or elicitation.
@@ -354,4 +397,4 @@ Invalid configuration, such as a short token, a malformed path, or an out-of-ran
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-mcp/LICENSE).

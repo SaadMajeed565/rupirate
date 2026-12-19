@@ -2,8 +2,9 @@
 //!
 //! Expose your application to AI agents as tools they can call,
 //! resources they can read, and prompts they can render, over
-//! stdio for local clients and Streamable HTTP for remote ones.
-//! This is the Laravel Rust counterpart of `laravel/mcp`.
+//! stdio for local clients and Streamable HTTP for remote ones,
+//! built on the framework's routing, throttle, body limit, and
+//! console.
 //!
 //! ```ignore
 //! Application::configure().with_providers(|providers| {

@@ -3,11 +3,11 @@ name = "rupirate-passkeys"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
-description = "Passkeys (WebAuthn) for Laravel Rust: registration and passwordless authentication ceremonies, credential management, and clone detection, composing with the framework session guard. A port of laravel/passkeys."
+description = "Passkeys (WebAuthn) for Laravel Rust: registration and passwordless authentication ceremonies, credential management, and clone detection, composing with the framework session guard."
 keywords = ["laravel", "laravel-rust", "passkeys", "webauthn", "auth"]
 
 # What ships in the published crate. `tests/` is not shipped: consumers

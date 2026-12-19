@@ -1,4 +1,4 @@
-# rupirate-markdown Documentation
+# rupirate-markdown
 
 - [Introduction](#introduction)
 - [Installation](#installation)
@@ -15,12 +15,15 @@
 - [Options](#options)
 - [Plain Text](#plain-text)
 - [Configuration](#configuration)
+- [API Reference](#api-reference)
+  - [Markdown](#markdown)
+  - [Options and results](#options-and-results)
 - [Limitations](#limitations)
 - [License](#license)
 
 ## Introduction
 
-The framework has no Markdown renderer; its view engine documentation shows a stub the application must supply. This package supplies it, in the shape of `spatie/laravel-markdown`: a renderer service, a template filter, and a `.md` view engine.
+`rupirate-markdown` renders Markdown to safe HTML for your Laravel Rust app: a renderer service you inject, a template filter, and a `.md` view engine. GitHub-flavored Markdown is on by default, and raw HTML is escaped, so the same renderer serves trusted post bodies and untrusted comments.
 
 The running example in this guide is a blog rendering post bodies written by its authors, with comments rendered from untrusted input. The same renderer serves both, because the default policy is safe for untrusted Markdown.
 
@@ -28,39 +31,43 @@ The package has one type per concept. `MarkdownServiceProvider` wires it into th
 
 ## Installation
 
-Install through the rupirate facade, the recommended way to use this package:
+Recommended: install through the rupirate facade, one dependency with only the features you enable.
 
 ```toml
-rupirate = { version = "0.4", features = ["markdown"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["markdown"] }
 ```
 
-Or with cargo:
-
 ```bash
+# Or with cargo:
 cargo add rupirate --features markdown
 ```
 
-Examples use the facade paths (`rupirate::markdown::`). If you installed the crate directly, use `rupirate_markdown::` instead.
+Or install the crate directly:
+
+```toml
+[dependencies]
+rupirate-markdown = "0.1.1"
+```
+
+Examples use the facade paths (`rupirate::markdown::...`). If you installed the crate directly, use `rupirate_markdown::...` instead.
 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-markdown = "0.1.0"
+rupirate-markdown = "0.1.1"
 ```
 
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
-```toml
-[dependencies]
-rupirate-markdown = { path = "../rupirate-markdown" }
-```
-
-Register the provider in `src/app.rs`:
+Register the provider in your application:
 
 ```rust
+use laravel::Application;
+use rupirate::markdown::MarkdownServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::markdown::MarkdownServiceProvider);
-})
+    providers.add(MarkdownServiceProvider);
+});
 ```
 
 The provider registers one shared `Markdown` renderer built from the environment, the `.md` view engine, and the `markdown` MiniJinja filter. An unknown `MARKDOWN_RAW_HTML` value fails the boot instead of silently changing the sanitization policy.
@@ -84,7 +91,13 @@ Inject the shared renderer and hand the HTML to your view as markup. The source 
 
 ```rust
 use laravel::container::Inject;
+use laravel::view::View;
 use rupirate::markdown::Markdown;
+
+struct Post {
+    title: String,
+    body: String,
+}
 
 async fn show(markdown: Inject<Markdown>, post: Post) -> View {
     let document = markdown.render_document(&post.body).unwrap();
@@ -123,8 +136,7 @@ We build **things**.
 
 renders through the engine in `src/engine.rs` when you return `view("about")`. Front matter is stripped, headings get anchors, and a plain-text render, such as an email text body, gets plain text instead of HTML.
 
-> [!NOTE]
-> The framework tries the most recently registered view extension first. With the Markdown engine registered, an `about.md` beside an `about.html` wins for `view("about")`. Set `MARKDOWN_VIEW_ENGINE=false` if that is not what you want.
+**Note:** The framework tries the most recently registered view extension first. With the Markdown engine registered, an `about.md` beside an `about.html` wins for `view("about")`. Set `MARKDOWN_VIEW_ENGINE=false` if that is not what you want.
 
 Markdown views are static documents; view data is not interpolated into them. For a page that mixes data and Markdown, render in the handler as above, or use the filter.
 
@@ -198,8 +210,7 @@ Allowlisted tags and attributes survive; scripts, frames, forms, event handlers,
 
 No sanitization at all: raw HTML verbatim, URLs unfiltered.
 
-> [!WARNING]
-> `Sanitizer::Unsafe` on user input is an XSS hole by design. It exists for Markdown you fully trust, such as your own documentation files, and for nothing else.
+**Warning:** `Sanitizer::Unsafe` on user input is an XSS hole by design. It exists for Markdown you fully trust, such as your own documentation files, and for nothing else.
 
 External links get `rel="noopener noreferrer"` under every policy, and open in a new tab when `external_links_new_tab` is on.
 
@@ -254,6 +265,32 @@ The environment section is `MarkdownConfig` in `src/config.rs`. It covers the ap
 | `MARKDOWN_EXTERNAL_LINKS_NEW_TAB` | `false` | External links open in a new tab |
 | `MARKDOWN_VIEW_ENGINE` | `true` | Register the `.md` view engine |
 | `MARKDOWN_MAX_INPUT_BYTES` | `4194304` | Largest document, in bytes |
+
+## API Reference
+
+### Markdown
+
+| Method | What it does |
+|---|---|
+| `Markdown::default()` | A renderer with GitHub-flavored defaults, safe for untrusted input. |
+| `Markdown::new(options)` / `options()` | A renderer with your own `MarkdownOptions`, or read them back. |
+| `render(input)` | HTML only. Infallible: failures degrade to escaped text. |
+| `render_html(input)` | The same HTML as a framework `Html` value. |
+| `render_document(input)` | A `Document` with HTML, front matter, and headings, or a `MarkdownError`. |
+| `to_text(input)` | Plain text with block structure kept as line breaks. |
+
+### Options and results
+
+| Type | What it is |
+|---|---|
+| `MarkdownOptions` | Every extension toggle as a builder method. `commonmark()` turns every extension off. |
+| `Sanitizer` | The raw-HTML policy: `EscapeRawHtml` by default, `AllowSanitizedHtml`, or `Unsafe`. `Sanitizer::parse(..)` reads the env spelling. |
+| `Document` | `html()`, `into_html()`, `front_matter()`, and `headings()`. |
+| `Heading` | One heading: level, slug id, and text. |
+| `FrontMatter` | The parsed `---` block: `get`, `get_str`, `get_bool`, `title`, `keys`, `values`, `raw`. |
+| `MarkdownConfig` | The `MARKDOWN_*` section, with `options()` turning it into renderer options. |
+| `MarkdownEngine` | The `.md` view engine. |
+| `MarkdownError` | Size-cap and front-matter failures. |
 
 ## Limitations
 

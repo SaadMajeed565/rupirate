@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 — 2026-12-19
+
+Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.
+
 ## 0.2.0 — 2026-12-15
 
 - Breaking (pre-ship semver pass, hence 0.2.0 not 0.1.6): `PdfToTextError` gained the `LimitExceeded` variant, so exhaustive matches need a new arm.

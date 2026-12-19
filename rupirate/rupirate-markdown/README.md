@@ -1,8 +1,11 @@
 # rupirate-markdown
 
-Markdown to safe HTML for Laravel Rust.
+[![crates.io](https://img.shields.io/crates/v/rupirate-markdown.svg)](https://crates.io/crates/rupirate-markdown)
+[![downloads](https://img.shields.io/crates/d/rupirate-markdown.svg)](https://crates.io/crates/rupirate-markdown)
+[![license](https://img.shields.io/crates/l/rupirate-markdown.svg)](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-markdown/LICENSE)
+[![docs.rs](https://docs.rs/rupirate-markdown/badge.svg)](https://docs.rs/rupirate-markdown)
 
-GitHub-flavored Markdown rendering with heading anchors, front matter, autolinks, and a sanitization policy that is safe for untrusted input by default. It is a port of `spatie/laravel-markdown` for Laravel PHP, rebuilt natively in Rust. It is not affiliated with Spatie or Laravel.
+GitHub-flavored Markdown rendering with heading anchors, front matter, autolinks, and a sanitization policy that is safe for untrusted input by default.
 
 ## Features
 
@@ -16,9 +19,11 @@ GitHub-flavored Markdown rendering with heading anchors, front matter, autolinks
 
 ## Installation
 
+Recommended: install through the rupirate facade, one dependency with only the features you enable.
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["markdown"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["markdown"] }
 ```
 
 ```bash
@@ -26,36 +31,48 @@ rupirate = { version = "0.4", features = ["markdown"] }
 cargo add rupirate --features markdown
 ```
 
-Examples use the facade paths (`rupirate::markdown::`). If you installed the crate directly, use `rupirate_markdown::` instead.
+Or install the crate directly:
+
+```toml
+[dependencies]
+rupirate-markdown = "0.1.1"
+```
+
+Examples use the facade paths (`rupirate::markdown::...`). If you installed the crate directly, use `rupirate_markdown::...` instead.
 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-markdown = "0.1.0"
+rupirate-markdown = "0.1.1"
 ```
 
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
-```toml
-[dependencies]
-rupirate-markdown = { path = "../rupirate-markdown" }
-```
-
-Register the provider:
+Register the provider in your application:
 
 ```rust
+use laravel::Application;
+use rupirate::markdown::MarkdownServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::markdown::MarkdownServiceProvider);
-})
+    providers.add(MarkdownServiceProvider);
+});
 ```
+
+The provider registers one shared `Markdown` renderer built from the `MARKDOWN_*` settings below, the `.md` view engine, and the `markdown` MiniJinja filter. It ships no migrations.
 
 ## Quick Start
 
-Inject the renderer in a handler and pass the HTML to your view:
+This example is a blog rendering a post body written by its authors. Inject the renderer in a handler and pass the HTML to your view:
 
 ```rust
 use laravel::container::Inject;
+use laravel::view::View;
 use rupirate::markdown::Markdown;
+
+struct Post {
+    title: String,
+    body: String,
+}
 
 async fn show(markdown: Inject<Markdown>, post: Post) -> View {
     let document = markdown.render_document(&post.body).unwrap();
@@ -92,4 +109,4 @@ See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupir
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-markdown/LICENSE).

@@ -1,8 +1,7 @@
 //! Markdown — Markdown to safe HTML for Laravel Rust.
 //!
-//! The framework has no Markdown renderer; its view engine docs
-//! show a stub the application must supply. This package supplies
-//! it, in the shape of `spatie/laravel-markdown`: register
+//! Markdown to safe HTML, GitHub-flavored by default and safe for
+//! untrusted input: register
 //! [`MarkdownServiceProvider`], then inject [`Markdown`] in a
 //! handler, use the `markdown` MiniJinja filter, or drop an
 //! `about.md` in your views directory.

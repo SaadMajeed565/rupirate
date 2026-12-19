@@ -1,7 +1,7 @@
-//! Scramble — auto-generated OpenAPI documentation for Laravel Rust.
+//! Scramble: auto-generated OpenAPI documentation for Laravel Rust.
 //!
-//! In the spirit of dedoc/scramble for Laravel PHP: the package reads the
-//! application's route table and turns it into an OpenAPI 3.1 document.
+//! The package reads the application's route table and turns it into an
+//! OpenAPI 3.1 document.
 //! Routes appear automatically, with their path parameters; an app adds
 //! summaries, request/response schemas (via `schemars`-derived types),
 //! tags, and security by registering [`Operation`] metadata for a handler
@@ -21,8 +21,8 @@
 //! docs page), serve it live at `GET /docs/api.json` and `GET /docs/api`
 //! after taking a snapshot with [`Scramble::snapshot`] in `main`, or
 //! build it in code with [`Scramble::document`]. The live routes serve a
-//! snapshot because Laravel Rust 0.2 exposes the route table on
-//! `Application` but not to request handlers.
+//! snapshot because the route table lives on `Application`, not in
+//! request handlers.
 
 pub mod commands;
 pub mod config;

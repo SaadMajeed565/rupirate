@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 — 2026-12-19
+
+Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.
+
 ## 0.2.0
 
 - rupirate-horizon merged into pulse: one performance and queue-operations dashboard, one provider, config (`PULSE_*`), token, and command pair. Queue operations arrive whole behind the new `queues` feature (on by default): job throughput/outcome/runtime metrics in `pulse_job_metrics` (`JobMetrics`, `QueueSummary`, `QueueTotals`), queue depths with oldest-pending age and approximate flag, failed-job inspection with redacted payloads plus deletion and opt-in database retry, supervisor pools, and the `/pulse/api/failed` dashboard endpoints. Recorder families are features — `requests`, `queries`, `queues`, all default — so a queue-only install (`default-features = false, features = ["queues"]`, the horizon replacement) records no routes or queries, and every combination carries the same dependency tree.

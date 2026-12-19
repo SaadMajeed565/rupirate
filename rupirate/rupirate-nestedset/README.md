@@ -1,8 +1,11 @@
 # rupirate-nestedset
 
-Nested-set trees on model columns, for Laravel Rust.
+[![crates.io](https://img.shields.io/crates/v/rupirate-nestedset.svg)](https://crates.io/crates/rupirate-nestedset)
+[![downloads](https://img.shields.io/crates/d/rupirate-nestedset.svg)](https://crates.io/crates/rupirate-nestedset)
+[![license](https://img.shields.io/crates/l/rupirate-nestedset.svg)](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-nestedset/LICENSE)
+[![docs.rs](https://docs.rs/rupirate-nestedset/badge.svg)](https://docs.rs/rupirate-nestedset)
 
-A model declares its parent, left, right, and depth columns and, when each tenant or menu keeps its own tree, its scope. New rows land as roots, moves place whole subtrees inside a transaction that rewrites the numbering densely, and ancestors and descendants are single range queries instead of recursive walks. It is a port of `kalnoy/nestedset` (laravel-nestedset) for Laravel PHP, rebuilt natively in Rust on Laravel Rust's model hooks, query builder, and transactions. It is not affiliated with Laravel.
+Nested-set trees on model columns, for Laravel Rust. A model declares its parent, left, right, and depth columns and, when each tenant or menu keeps its own tree, its scope. New rows land as roots, moves place whole subtrees inside a transaction that rewrites the numbering densely, and ancestors and descendants are single range queries instead of recursive walks.
 
 ## Features
 
@@ -17,9 +20,11 @@ A model declares its parent, left, right, and depth columns and, when each tenan
 
 ## Installation
 
+Recommended, through the rupirate facade (one dependency, enable only what you need):
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["nestedset"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["nestedset"] }
 ```
 
 ```bash
@@ -29,32 +34,30 @@ cargo add rupirate --features nestedset
 
 Examples use the facade paths (`rupirate::nestedset::`). If you installed the crate directly, use `rupirate_nestedset::` instead.
 
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-nestedset = "0.1.0"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-nestedset = { path = "../rupirate-nestedset" }
+rupirate-nestedset = "0.1.1"
 ```
 
 Register the provider:
 
 ```rust
+use laravel::Application;
+use rupirate::nestedset::NestedSetServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::nestedset::NestedSetServiceProvider);
-})
+    providers.add(NestedSetServiceProvider);
+});
 ```
 
-Add `parent_id` (nullable), `lft`, `rgt`, and `depth` columns to the model's table, with unique indexes over the scope columns and `lft`, and over the scope columns and `rgt`. The indexes turn a racing create into an error instead of a duplicated value, and rewrites are built to never collide with them.
+
+The provider registers the `Tree` service for options built at runtime. Models need no registration beyond their own `Hooks`, and no package migration is needed. Add `parent_id` (nullable), `lft`, `rgt`, and `depth` columns to the model's table, with unique indexes over the scope columns and `lft`, and over the scope columns and `rgt`. The indexes turn a racing create into an error instead of a duplicated value, and rewrites are built to never collide with them.
 
 ## Quick Start
 
-The examples below use the rupirate facade, the recommended way to use this package.
+A shop's categories, one tree per tenant:
 
 ```rust
 use laravel::model::{model, Changes, Draft, Hooks};
@@ -99,12 +102,22 @@ impl Hooks for Category {
 Create categories as usual; each one starts as a root in its tenant's tree. Then place them:
 
 ```rust
-let electronics = create!(Category { tenant_id: 1, name: "Electronics".into() }).await?;
-let mut phones = create!(Category { tenant_id: 1, name: "Phones".into() }).await?;
-phones.append_to(&electronics).await?;
+use laravel::model::create;
+use rupirate::nestedset::{NestedSet, NestedSetError, NestedSetResult};
 
-// Everything under Electronics, in tree order:
-let descendants = electronics.descendants().await?;
+async fn build_catalogue() -> NestedSetResult<Vec<Category>> {
+    let electronics = create!(Category { tenant_id: 1, name: "Electronics" })
+        .await
+        .map_err(NestedSetError::Database)?;
+    let mut phones = create!(Category { tenant_id: 1, name: "Phones" })
+        .await
+        .map_err(NestedSetError::Database)?;
+    phones.append_to(&electronics).await?;
+    assert_eq!(phones.tree_depth(), 1);
+
+    // Everything under Electronics, in tree order:
+    electronics.descendants().await
+}
 ```
 
 ## Configuration

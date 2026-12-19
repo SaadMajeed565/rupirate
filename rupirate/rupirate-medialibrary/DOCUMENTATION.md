@@ -1,6 +1,5 @@
 # rupirate-medialibrary
 
-## Contents
 
 - [Introduction](#introduction)
 - [Installation](#installation)
@@ -36,6 +35,10 @@
 - [Image Optimizer Hook](#image-optimizer-hook)
 - [Commands](#commands)
 - [Configuration](#configuration)
+- [API Reference](#api-reference)
+  - [Concept Classes](#concept-classes)
+  - [Media](#media)
+  - [Conversions](#conversions)
 - [Limitations](#limitations)
 - [License](#license)
 
@@ -67,11 +70,15 @@ The flat methods on `MediaLibrary` (`add_media`, `media_for`, `url`, `read`, `de
 
 The running example in this guide is a `Post` model. The post has id `42`, its images live in the `images` collection, and its main image is a file named `hero`. Every section uses the same names, so you can follow one post from attach to delete.
 
+Examples use the facade paths (`rupirate::medialibrary::`). If you installed the crate directly, swap the prefix for `rupirate_medialibrary::` and every example works unchanged.
+
 ## Installation
 
+Recommended, through the rupirate facade (one dependency, enable only what you need):
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["medialibrary"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["medialibrary"] }
 ```
 
 ```bash
@@ -81,26 +88,24 @@ cargo add rupirate --features medialibrary
 
 Examples use the facade paths (`rupirate::medialibrary::`). If you installed the crate directly, use `rupirate_medialibrary::` instead.
 
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-medialibrary = "0.4.0"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-medialibrary = { path = "../rupirate-medialibrary" }
+rupirate-medialibrary = "0.4.1"
 ```
 
-Register the provider, `MediaLibraryServiceProvider` from `src/provider.rs`:
+Register the provider:
 
 ```rust
+use laravel::Application;
+use rupirate::medialibrary::MediaLibraryServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::medialibrary::MediaLibraryServiceProvider);
+    providers.add(MediaLibraryServiceProvider);
 });
 ```
+
 
 The provider registers the `MediaLibrary` singleton, the `media:clear` command, and the migrations. It also discovers the `#[command]` functions in the crate, which registers `media:regenerate`.
 
@@ -119,24 +124,27 @@ The second migration is forward-only and it leaves existing rows untouched. Rows
 
 ## Getting Started
 
-The examples below use the rupirate facade, the recommended way to use this package.
-
 Resolve the library from the container and attach the post's hero image. The code in this section lives in `src/library.rs`.
 
 ```rust
+use laravel::resolve;
 use rupirate::medialibrary::MediaLibrary;
 
-let library = app.resolve::<MediaLibrary>().await;
-let post_id = 42;
-let bytes = std::fs::read("hero.jpg")?;
+async fn attach_hero() -> laravel::Result<String> {
+    let library = resolve::<MediaLibrary>().await?;
+    let post_id = 42;
+    let bytes = std::fs::read("hero.jpg")?;
 
-let media = library
-    .adder("post", post_id)
-    .collection("images")
-    .file_name("hero.jpg")
-    .mime_type("image/jpeg")
-    .add_bytes(&bytes)
-    .await?;
+    let media = library
+        .adder("post", post_id)
+        .collection("images")
+        .file_name("hero.jpg")
+        .mime_type("image/jpeg")
+        .add_bytes(&bytes)
+        .await?;
+
+    Ok(library.urls().conversion(&media, "thumb"))
+}
 ```
 
 The call stores `hero.jpg` under `<disk root>/1/` (the media id is `1` here) and records one `media` row for it. Image files also get the default conversions, `thumb` at 150x150 and `preview` at 800x800, stored under `<disk root>/1/conversions/`.
@@ -175,10 +183,9 @@ The library checks the bytes before it stores anything. It sniffs the content ty
 
 Size and metadata have hard caps. Files larger than `MEDIA_MAX_FILE_BYTES` (20 MiB by default) are rejected before anything is written. The `model_type`, `collection`, and `name` strings are capped at 255 characters, the file name is capped at 255 bytes, and an empty `model_type` or `collection` is rejected. Custom properties are capped at 64 KiB of JSON. A file name is also sanitized to a single path segment, so a `../` in the name cannot escape the media directory.
 
-There is one failure mode to know. When the bytes sniff as an image type but cannot be decoded, the attach fails and nothing is stored. When the bytes sniff as non-image text but were claimed as an image, the attach succeeds with no conversions, which is the historical behaviour for text spoofed as an image. Claimed as HTML or SVG, the same bytes are rejected instead.
+There is one failure mode to know. When the bytes sniff as an image type but cannot be decoded, the attach fails and nothing is stored. When the bytes sniff as non-image text but were claimed as an image, the attach succeeds with no conversions, which is the specified behaviour for text spoofed as an image. Claimed as HTML or SVG, the same bytes are rejected instead.
 
-> [!WARNING]
-> Authorization is your app's job. The library performs no ownership checks, so any holder of a `MediaLibrary` can read or delete any model's media by id. Check the caller owns the model before you expose add, read, or delete, for example by wrapping your upload handlers in the framework's `Authenticated` guard.
+**Warning:** Authorization is your app's job. The library performs no ownership checks, so any holder of a `MediaLibrary` can read or delete any model's media by id. Check the caller owns the model before you expose add, read, or delete, for example by wrapping your upload handlers in the framework's `Authenticated` guard.
 
 ### Listing and Reading
 
@@ -237,12 +244,11 @@ let library = MediaLibrary::builder(&config)
 
 Duplicate conversion names are dropped, with the first one winning, and empty or over-long names are dropped. At most 100 conversions are kept per set, conversion dimensions are clamped to 8192 pixels per side and 16.7 megapixels in total, sharpen and blur sigmas are clamped to 100, and watermark images are capped at 8 MiB, so a conversion definition cannot request unbounded image work. Two conversions with the same name would silently overwrite each other on disk and in the `conversions` JSON, so the library refuses to keep both.
 
-> [!NOTE]
-> `MediaLibraryConfig` is an exhaustive struct literal. When you build one by hand, you must set every field, including `list_limit`.
+**Note:** `MediaLibraryConfig` is an exhaustive struct literal. When you build one by hand, you must set every field, including `list_limit`.
 
 ### Conversion Chains
 
-`Conversion::new(name, width, height)` is the fit shorthand. It scales the image to fit inside the width by height box and preserves the aspect ratio. Chain builder methods to add more steps.
+`Conversion::new(name, width, height)` is the fit shorthand. It scales the image to fit inside the width by height box and preserves the aspect ratio. Chain builder methods to add more steps. The `format` step takes an `ImageFormat` from the `image` crate, so add `image = "0.25"` to your dependencies when you name one:
 
 ```rust
 use image::ImageFormat;
@@ -287,9 +293,9 @@ let conversion = Conversion::new("thumb", 150, 150).format(ImageFormat::WebP);
 let file_name = conversion.file_name_for("hero.jpg", Some("image/jpeg"));
 ```
 
-Here `file_name` is `thumb-hero.webp`. The legacy `file_name` method keeps the original name verbatim, so new code should use `file_name_for`.
+Here `file_name` is `thumb-hero.webp`. The older `file_name` method keeps the original name verbatim, so new code uses `file_name_for`.
 
-This is a behaviour change from 0.1.0. A JPEG original's conversions used to be PNG bytes named `.jpg`. Existing stored files keep their old names until you run `media:regenerate`, which rebuilds them with matching extensions.
+Stored files from before this behaviour keep their old names until you run `media:regenerate`, which rebuilds them with matching extensions.
 
 Quality only affects JPEG output. WebP output is lossless-only in the `image` crate, so `quality()` is ignored for WebP. PNG, GIF, BMP, and TIFF ignore it too. AVIF output cannot be encoded with the current `image` crate, so a conversion with an AVIF format fails instead of producing corrupt bytes. SVG is never converted, since the `image` crate does not rasterize it. Other image types the crate cannot decode (AVIF, ICO, QOI, ...) still attach and store, but produce no conversions; only a corrupt file in a decodable format (PNG, JPEG, WebP, GIF, BMP, TIFF) fails the attach.
 
@@ -398,8 +404,7 @@ A PDF renders its first page with `pdftoppm` at 150 dpi, and a video renders a f
 
 The renderers are runtime dependencies. When `pdftoppm` or `ffmpeg` is missing, or the render fails, the media gets no conversions and the attach still succeeds. Install both binaries on every deployment that serves PDF or video uploads, or those media silently have no thumbnails.
 
-> [!NOTE]
-> A render failure is silent by design. Check the `conversions` list on the returned row when you need to know whether a preview was generated.
+**Note:** A render failure is silent by design. Check the `conversions` list on the returned row when you need to know whether a preview was generated.
 
 ## Disks
 
@@ -535,8 +540,7 @@ The file name comes from the URL path, and an extension is added from the MIME t
 
 Only `http` and `https` URLs are accepted, including when private hosts are allowed. The host must resolve to public addresses only, so loopback, RFC-1918, link-local, CGNAT, documentation, NAT64-embedded, 6to4-embedded, and cloud-metadata addresses are rejected before any connection is attempted, and every redirect hop is re-checked with the same guard. Unresolvable names fail closed. Error messages name the origin only, never credentials or a signed query string from the URL.
 
-> [!WARNING]
-> DNS is resolved twice, once for the guard and once by the HTTP client, so a rebinding between the check and the fetch is theoretically possible. The guard raises the bar the same way the crawler's guard does, but it does not close the TOCTOU window. Only fetch URLs your app trusts, and never let an untrusted caller choose the URL without your own allow-list on top.
+**Warning:** DNS is resolved twice, once for the guard and once by the HTTP client, so a rebinding between the check and the fetch is theoretically possible. The guard raises the bar the same way the crawler's guard does, but it does not close the TOCTOU window. Only fetch URLs your app trusts, and never let an untrusted caller choose the URL without your own allow-list on top.
 
 Allow private hosts explicitly when you need them, for a trusted intranet source or for tests against a local server:
 
@@ -620,7 +624,7 @@ Clearing a collection that is already empty removes nothing and returns 0. To de
 
 ## Copying and Moving
 
-Copy or move a media to another model or collection with the editor in `src/editor.rs`, like upstream's `copyMedia` and `moveMedia`.
+Copy or move a media to another model or collection with the editor in `src/editor.rs`.
 
 ```rust
 let copy = library.editor().copy_to(media.id, "page", 9, "images").await?;
@@ -639,7 +643,7 @@ Three traits in `src/generators.rs` control how files are named, laid out, and s
 | `PathGenerator` | `path_generator` | `<root>/<id>/` for the original, `<root>/<id>/conversions/` for conversions |
 | `FileNameGenerator` | `file_name_generator` | The stored file name for the original, `{conversion}-{stem}.{ext}` for conversions |
 
-The crate ships a `Default*` implementation of each trait, and the defaults reproduce the historical layout exactly. A custom implementation must be `Send + Sync`, and the builder takes ownership of it.
+The crate ships a `Default*` implementation of each trait, and the defaults produce the layout described above. A custom implementation must be `Send + Sync`, and the builder takes ownership of it.
 
 ### URL Generator
 
@@ -750,10 +754,10 @@ Pass a hook with `image_optimizer` on the builder to optimize every generated co
 let library = MediaLibrary::builder(&config).image_optimizer(|bytes| bytes.to_vec()).build();
 ```
 
-The hook is a plain closure, and the crate takes no dependency on any optimizer package. Wire the workspace's `rupirate-image-optimizer` crate into it from your application. That crate's `OptimizerChain::optimize` works on a file path, not on bytes, so the closure must round-trip through a temp file. It also picks its tool by file extension, while the hook receives bytes only, so the closure must detect the format itself first:
+The hook is a plain closure, and the crate takes no dependency on any optimizer package. Wire `rupirate-image` into it from your application, with the facade `image_optimize` feature enabled. Its `OptimizerChain::optimize` works on a file path, not on bytes, so the closure must round-trip through a temp file. It also picks its tool by file extension, while the hook receives bytes only, so the closure must detect the format itself first:
 
 ```rust
-use rupirate::image_optimizer::OptimizerChain;
+use rupirate::image::optimize::OptimizerChain;
 
 fn extension_for(bytes: &[u8]) -> &'static str {
     if bytes.starts_with(&[0xFF, 0xD8]) {
@@ -786,7 +790,7 @@ let library = MediaLibrary::builder(&config).image_optimizer(move |bytes| {
 }).build();
 ```
 
-`OptimizerChain::new` resolves the optimizer binaries (`jpegoptim`, `pngquant`, `gifsicle`, `svgo`) from `PATH`. A tool that is not installed is skipped and the bytes pass through unchanged, so the hook never fails an attach for a missing binary. Return the original bytes whenever optimization fails, and use a unique temp file per call when conversions run concurrently.
+`OptimizerChain::new` resolves the optimizer binaries (`jpegoptim`, `pngquant`, `optipng`, `svgo`, `gifsicle`, `cwebp`, `avifenc`) from `PATH`. A tool that is not installed is skipped and the bytes pass through unchanged, so the hook never fails an attach for a missing binary. Return the original bytes whenever optimization fails, and use a unique temp file per call when conversions run concurrently.
 
 ## Commands
 
@@ -797,7 +801,7 @@ Two commands ship with the crate, defined in `src/commands.rs`.
 | `media:regenerate` | Re-generates conversions for every stored image from its original |
 | `media:clear --force` | Deletes every media row and its files |
 
-Run regeneration after you change the conversion set, or after the format behaviour change in 0.2.0, to rebuild stored conversions with matching extensions:
+Run regeneration after you change the conversion set, to rebuild stored conversions with matching extensions:
 
 ```sh
 laravel media:regenerate
@@ -829,6 +833,49 @@ A relative `MEDIA_DISK_ROOT` resolves against the application base path when the
 
 Behaviour beyond the env vars is configured on `MediaLibraryBuilder`, `Conversion`, or `Collection`, not through env vars.
 
+## API Reference
+
+### Concept Classes
+
+| Entry point | Methods |
+|---|---|
+| `MediaLibrary::builder(&config)` | `conversions`, `conversions_for`, `collections`, `collection`, `collection_disk`, `conversions_disk`, `responsive_widths`, `url_generator`, `path_generator`, `file_name_generator`, `image_optimizer`, `allow_private_url_hosts`, `build` |
+| `library.adder(model_type, model_id)` | `collection`, `name`, `file_name`, `mime_type`, `custom_properties`, `property`, then `add_bytes`, `add_string`, `add_from_url`, `add_from_base64`, or `add_from_disk` |
+| `library.media(model_type, model_id, collection)` | `all`, `limited`, `paged`, `first`, `count`, `has_any`, `url_or_fallback`, `reorder`, `clear` |
+| `library.urls()` | `original`, `conversion`, `url`, `fallback`, `first_or_fallback`, `responsive`, `responsive_srcset` |
+| `library.files()` | `read_original`, `read_conversion`, `read`, `original_path`, `conversion_path`, `exists` |
+| `library.editor()` | `find`, `find_by_uuid`, `copy_to`, `move_to`, `set_order`, `set_custom_properties`, `update_custom_property`, `delete`, `clear_all` |
+| `library.conversion_regenerator()` | `all`, `report`, `for_media`, `with` |
+
+The flat methods on `MediaLibrary` remain as deprecated shims that name their concept-class replacement in the warning.
+
+### Media
+
+A `Media` row carries `id`, `uuid`, `model_type`, `model_id`, `collection_name`, `name`, `file_name`, `mime_type`, `disk`, `size`, `conversions`, `custom_properties`, `responsive_images`, and `order_column`. Helpers:
+
+| Method | What it does |
+|---|---|
+| `custom_property(key)` | One custom property value, or `None` |
+| `responsive_widths()` | Generated responsive widths, ascending |
+| `responsive_file(width)` | The stored file name for one width, or `None` |
+
+### Conversions
+
+| Method | What it does |
+|---|---|
+| `Conversion::new(name, width, height)` | Fit inside the box, aspect ratio preserved |
+| `crop()` / `exact()` | Fill then center-crop, or stretch to the box |
+| `format(format)` / `quality(quality)` | Output format and JPEG quality |
+| `sharpen(amount)` / `blur(sigma)` / `grayscale()` | Effect steps |
+| `watermark(watermark)` | Blend a `Watermark` over the conversion |
+| `queued()` | Generate on the queue instead of synchronously |
+| `perform_on_collections([...])` | Run only for the listed collections |
+| `file_name_for(original, mime)` | The stored conversion file name, extension matching the bytes |
+| `Watermark::new(bytes)` | Bottom-right at 50 percent opacity; set `position` and `opacity` |
+| `Collection::new(name)` | Collection rules: `single_file()`, `accepts_mime_types([...])`, `fallback_url(url)` |
+
+Events are `MediaAdded`, `MediaDeleted`, and `MediaConversionsRegenerated`. The queued job is `GenerateMediaConversions`, carrying `QueuedConversion` definitions. Commands are `media:regenerate` and `media:clear --force`.
+
 ## Limitations
 
 - PDF and video previews need `pdftoppm` and `ffmpeg` installed at runtime. Without them those media silently get no conversions.
@@ -843,4 +890,4 @@ Behaviour beyond the env vars is configured on `MediaLibraryBuilder`, `Conversio
 
 ## License
 
-Licensed under the [MIT License](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-medialibrary/LICENSE).
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-medialibrary/LICENSE).

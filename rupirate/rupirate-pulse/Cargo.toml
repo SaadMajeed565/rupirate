@@ -3,11 +3,11 @@ name = "rupirate-pulse"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
-description = "Application performance and queue-operations dashboard for Laravel Rust: slow routes, queries, and jobs, exceptions, usage, queue throughput and depths, failed-job inspection, supervisor pools, and server snapshot, aggregated in bounded storage behind one token gate. A port of laravel/pulse and laravel/horizon as one package."
+description = "Application performance and queue-operations dashboard for Laravel Rust: slow routes, queries, and jobs, exceptions, usage, queue throughput and depths, failed-job inspection, supervisor pools, and server snapshot, aggregated in bounded storage behind one token gate."
 keywords = ["laravel", "laravel-rust", "pulse", "horizon", "metrics"]
 
 # What ships in the published crate. `build.rs` is real (it tells

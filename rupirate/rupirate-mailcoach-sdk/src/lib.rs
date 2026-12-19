@@ -3,8 +3,7 @@
 //!
 //! Manage email lists, subscribers, campaigns, templates, automation
 //! mails, and transactional mail through Mailcoach's REST API (both
-//! Mailcoach Cloud and self-hosted Mailcoach v6+), in the shape of
-//! Spatie's `mailcoach-sdk-php` and Spatie's official Rust SDK.
+//! Mailcoach Cloud and self-hosted Mailcoach v6+).
 //! Resource operations live behind concept accessors
 //! (`mailcoach.lists_api()`, `mailcoach.campaigns_api()`, ...): one
 //! name for every operation.

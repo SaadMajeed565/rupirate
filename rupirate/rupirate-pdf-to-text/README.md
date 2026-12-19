@@ -1,8 +1,11 @@
 # rupirate-pdf-to-text
 
-Extract plain text from PDF files, in pure Rust with no external binary.
+[![crates.io](https://img.shields.io/crates/v/rupirate-pdf-to-text.svg)](https://crates.io/crates/rupirate-pdf-to-text)
+[![downloads](https://img.shields.io/crates/d/rupirate-pdf-to-text.svg)](https://crates.io/crates/rupirate-pdf-to-text)
+[![license](https://img.shields.io/crates/l/rupirate-pdf-to-text.svg)](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-pdf-to-text/LICENSE)
+[![docs.rs](https://docs.rs/rupirate-pdf-to-text/badge.svg)](https://docs.rs/rupirate-pdf-to-text)
 
-You point it at a PDF and get the text back: whole documents, single pages, page ranges, or layout-preserved tables. It is inspired by Spatie `spatie/pdf-to-text` for Laravel PHP, rebuilt natively in Rust on lopdf. It is not affiliated with Spatie or Laravel. You use it to index documents, pull text out of invoices, or feed PDF content into your own processing.
+Pdf-to-text extracts the text layer of a PDF: whole documents, single pages, page ranges, layout-preserved tables, word positions, and metadata. It parses the PDF in-process in pure Rust, so there is no external binary to install, no shell, and no way for a file name to become a command injection. Use it to index documents, pull text out of invoices, or feed PDF content into your own processing.
 
 ## Features
 
@@ -11,84 +14,109 @@ You point it at a PDF and get the text back: whole documents, single pages, page
 - Word positions: every word with an approximate bounding box, for search indexing and highlighting.
 - One-call helpers: `extract_text` reads a file and returns its text in a single call.
 - Password-protected PDFs: open them with a password, with a clear error when the password is missing or wrong.
-- Size limits for untrusted input, so a huge file never reaches the parser.
+- Read limits for untrusted input: input bytes, pages, extracted text, and words, checked before or during extraction.
 - Document metadata (title, author, page count, version) without loading the whole file.
-- No shelling out: the PDF is parsed in-process, so a file name can never become a command injection.
+- No shelling out and no system packages. The PDF is parsed in-process.
 
 ## Installation
 
+Recommended: install through the rupirate facade, one dependency with only the features you enable.
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["pdf_to_text"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["pdf_to_text"] }
 ```
 
 ```bash
-# Or with cargo:
 cargo add rupirate --features pdf_to_text
+```
+
+Or install the crate directly:
+
+```toml
+[dependencies]
+rupirate-pdf-to-text = "0.2.1"
 ```
 
 Examples use the facade paths (`rupirate::pdf_to_text::`). If you installed the crate directly, use `rupirate_pdf_to_text::` instead.
 
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-pdf-to-text = "0.2.0"
-```
+There is no provider to register, no migration, and no config file.
 
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
-
-```toml
-[dependencies]
-rupirate-pdf-to-text = { path = "../rupirate-pdf-to-text" }
-```
+**Note:** This package reads PDFs that already exist. Generating PDFs from HTML is `rupirate-pdf`.
 
 ## Quick Start
-The examples below use the rupirate facade, the recommended way to use this package.
+
+Load an invoice PDF and read its text, its layout, and its words:
 
 ```rust
-use rupirate::pdf_to_text::Pdf;
+use rupirate::pdf_to_text::{Pdf, PdfToTextError};
 
-let pdf = Pdf::from_path("invoice.pdf").unwrap();
-println!("{} pages", pdf.page_count());
-println!("{}", pdf.text().unwrap());
+fn main() -> Result<(), PdfToTextError> {
+    let pdf = Pdf::from_path("invoice.pdf")?;
+    println!("{} pages", pdf.page_count());
+    println!("{}", pdf.text()?);
 
-// A table that must keep its columns: re-assemble lines from positions.
-let table = pdf.text_layout().unwrap();
-println!("{table}");
+    // A table that must keep its columns: re-assemble lines from positions.
+    let table = pdf.text_layout()?;
+    println!("{table}");
 
-// One word and where it sits on the page, for highlighting a hit.
-let words = pdf.words().unwrap();
-println!("{:?}", words.first().unwrap());
-
-// A password-protected PDF opens with its password.
-let locked = Pdf::from_path_with_password("invoice.pdf", "secret").unwrap();
-println!("{}", locked.text().unwrap());
-
-// Metadata without loading the whole document.
-let meta = Pdf::metadata_from_path("invoice.pdf").unwrap();
-println!("{:?} ({} pages)", meta.title, meta.page_count);
-
-// Untrusted uploads: refuse anything over 10 MB before parsing.
-let upload = std::fs::read("upload.pdf").unwrap();
-let pdf = Pdf::from_bytes_limited(&upload, 10_000_000).unwrap();
-println!("{} pages", pdf.page_count());
+    // Words and where they sit on the page, for highlighting a hit.
+    for word in pdf.words()? {
+        if word.text == "Total" {
+            println!(
+                "Total is on page {} at ({}, {}) to ({}, {})",
+                word.page, word.x0, word.y0, word.x1, word.y1
+            );
+        }
+    }
+    Ok(())
+}
 ```
 
-## Configuration
+A password-protected PDF opens with its password, and metadata reads without loading the whole document:
 
-This crate has no environment variables, no config file, and no service provider. You configure everything through the `Pdf` methods. Passwords and size limits are passed per call, not stored anywhere. There is no size limit by default: call `from_path_limited` or `from_bytes_limited` when the input is untrusted. See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-pdf-to-text/DOCUMENTATION.md) for the defaults.
+```rust
+use rupirate::pdf_to_text::{Pdf, PdfToTextError};
+
+fn main() -> Result<(), PdfToTextError> {
+    let locked = Pdf::from_path_with_password("invoice.pdf", "secret")?;
+    println!("{}", locked.text()?);
+
+    let meta = Pdf::metadata_from_path("invoice.pdf")?;
+    println!("{:?} ({} pages)", meta.title, meta.page_count);
+    Ok(())
+}
+```
+
+For untrusted uploads, bound the input before it reaches the parser:
+
+```rust
+use rupirate::pdf_to_text::{Pdf, PdfToTextError, ReadLimits};
+
+fn main() -> Result<(), PdfToTextError> {
+    let pdf = Pdf::from_path_with_limits(
+        "upload.pdf",
+        ReadLimits::untrusted(),
+        None,
+    )?;
+    println!("{} pages", pdf.page_count());
+    Ok(())
+}
+```
+
+`ReadLimits::untrusted()` allows 32 MiB of input, 1,000 pages, 16 MiB of extracted text, and 1,000,000 words. Tune it with the `with_*` methods.
 
 ## Documentation
 
-See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-pdf-to-text/DOCUMENTATION.md) for the full guide.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-pdf-to-text/DOCUMENTATION.md) for the full guide: extraction forms, layout, words, passwords, limits, metadata, errors, and the API reference.
 
 ## Limitations
 
-- Scanned PDFs (pages that are images) have no text layer: those pages contribute no text, and this crate does no OCR.
-- Text inside form XObjects is not extracted; only page content streams are walked.
-- Layout positions are approximate: glyph widths are estimated, so column spacing may differ from `pdftotext -layout`.
-- Encrypted PDFs need the password; there is no way to open one without it.
+- Scanned PDFs have no text layer. Those pages contribute no text, and this crate does no OCR.
+- Text inside form XObjects is not extracted. Only page content streams are walked.
+- Layout positions and word boxes are approximate. Glyph widths are estimated, so column spacing may differ from other extractors, and rotated text is placed by its start point only.
+- Encrypted PDFs need the password. There is no way to open one without it, and a missing password is an error, never an empty string.
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-pdf-to-text/LICENSE).

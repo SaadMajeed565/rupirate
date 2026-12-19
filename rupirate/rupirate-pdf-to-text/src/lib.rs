@@ -1,11 +1,9 @@
 //! Extract plain text from PDF files.
 //!
-//! This crate is a pure-Rust port of the idea behind Spatie
-//! `spatie/pdf-to-text` for Laravel PHP: one small job, extract the text
-//! layer of a PDF, done well. Where the PHP package shells out to the
-//! `pdftotext` binary, this crate parses the PDF itself with lopdf, so
-//! there is no external binary to install, no shell, and no way for a file
-//! name or an option to become a command injection.
+//! One small job, done well: extract the text layer of a PDF. The
+//! crate parses the PDF itself with lopdf, so there is no external
+//! binary to install, no shell, and no way for a file name or an
+//! option to become a command injection.
 //!
 //! [`Pdf::from_path`] loads a PDF and [`Pdf::text`] returns the text of
 //! every page, in page order, using lopdf's content-stream text

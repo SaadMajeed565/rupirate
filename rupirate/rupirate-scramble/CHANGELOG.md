@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 — 2026-12-19
+
+Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.
+
 ## 0.3.0 — 2026-12-15
 
 - Quality sweep. Fixed: `$defs` hoisting now collects definitions nested inside other definitions and rewrites `#/$defs/...` references inside hoisted schemas too (previously left broken); operation ids can no longer collide with an existing suffixed id; `TRACE` operations are documented instead of dropped.

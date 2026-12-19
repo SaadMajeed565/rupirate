@@ -1,13 +1,12 @@
-//! Money — currency-safe amounts for Laravel Rust.
+//! Money: currency-safe amounts for Laravel Rust.
 //!
 //! The framework ships an exact `Decimal` primitive and nothing
 //! above it: no currency type, no ISO subunit table, no
-//! formatting, no allocation. This package is that layer, in the
-//! shape of `akaunting/laravel-money` and `brick/money` rebuilt
-//! natively, without upstream's float-based amounts.
+//! formatting, no allocation. This package is that layer, with no
+//! float-based amounts anywhere.
 //!
 //! One concept per type: [`Money`] is the amount, integer minor
-//! units in one [`Currency`]; [`Currencies`] is the ISO table;
+//! units in one [`Currency`]; [`Currencies`] is the built-in table of 64 ISO 4217 currencies;
 //! [`ExchangeRates`] converts between currencies at exact
 //! rational rates you supply; [`MoneyFormatter`] is display;
 //! [`MoneyRule`] is the validation rule; [`MoneyCast`] is the

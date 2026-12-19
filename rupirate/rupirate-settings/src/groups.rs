@@ -1,4 +1,4 @@
-//! Typed settings groups: the spatie/laravel-settings classes, in Rust.
+//! Typed settings groups: one struct per area of your app.
 //!
 //! A group is a struct whose fields are the settings of one area of
 //! your app, stored under keys `group.field`:

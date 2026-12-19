@@ -6,7 +6,7 @@
 //! by configuration: the `chrome` feature renders through headless
 //! Chrome, so the PDF matches Chrome exactly and gains URL sources
 //! and header/footer HTML, at the cost of needing a Chrome binary;
-//! the `printpdf` feature (the former `rupirate-dompdf`) renders
+//! the `printpdf` feature renders
 //! in-process with no browser, so it runs anywhere, but its CSS
 //! support is approximate. `rupirate-pdf-to-text` does the opposite
 //! job: it **extracts** text, layout, word positions, and metadata
@@ -17,8 +17,8 @@
 //! and PDFs you drive yourself. Use browsershot for screenshots;
 //! use pdf for documents.
 //!
-//! A plain install is the framework-free core only — builder,
-//! types, and a plain [`PdfConfig`] — with no engine and no Laravel
+//! A plain install is the framework-free core only: the builder,
+//! the types, and a plain [`PdfConfig`], with no engine and no Laravel
 //! Rust compiled in. Enable `chrome` and/or `printpdf` to render,
 //! and `laravel` for the service provider, view sources, storage
 //! disks, download/inline responses, and the `pdf:make` command.

@@ -1,8 +1,11 @@
 # rupirate-mcp
 
-Model Context Protocol servers for Laravel Rust.
+[![crates.io](https://img.shields.io/crates/v/rupirate-mcp.svg)](https://crates.io/crates/rupirate-mcp)
+[![downloads](https://img.shields.io/crates/d/rupirate-mcp.svg)](https://crates.io/crates/rupirate-mcp)
+[![license](https://img.shields.io/crates/l/rupirate-mcp.svg)](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-mcp/LICENSE)
+[![docs.rs](https://docs.rs/rupirate-mcp/badge.svg)](https://docs.rs/rupirate-mcp)
 
-Expose your application to AI agents as tools they can call, resources they can read, and prompts they can render, over stdio for local clients and Streamable HTTP for remote ones. It is the Laravel Rust counterpart of `laravel/mcp`, built on the framework's routing, throttle, body limit, and console. It is not affiliated with Laravel or Anthropic.
+Expose your application to AI agents as tools they can call, resources they can read, and prompts they can render, over stdio for local clients and Streamable HTTP for remote ones. It is built on the framework's routing, throttle, body limit, and console.
 
 ## Features
 
@@ -16,9 +19,11 @@ Expose your application to AI agents as tools they can call, resources they can 
 
 ## Installation
 
+Recommended: install through the rupirate facade, one dependency with only the features you enable.
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["mcp"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["mcp"] }
 ```
 
 ```bash
@@ -26,32 +31,38 @@ rupirate = { version = "0.4", features = ["mcp"] }
 cargo add rupirate --features mcp
 ```
 
-Examples use the facade paths (`rupirate::mcp::`). If you installed the crate directly, use `rupirate_mcp::` instead.
+Or install the crate directly:
+
+```toml
+[dependencies]
+rupirate-mcp = "0.1.1"
+```
+
+Examples use the facade paths (`rupirate::mcp::...`). If you installed the crate directly, use `rupirate_mcp::...` instead.
 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-mcp = "0.1.0"
+rupirate-mcp = "0.1.1"
 ```
 
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
-```toml
-[dependencies]
-rupirate-mcp = { path = "../rupirate-mcp" }
-```
-
-Register the provider:
+Register the provider in your application:
 
 ```rust
+use laravel::Application;
+use rupirate::mcp::McpServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::mcp::McpServiceProvider);
-})
+    providers.add(McpServiceProvider);
+});
 ```
+
+The provider binds the configured `McpServer`, registers the HTTP endpoint, and adds the `mcp:serve` and `mcp:list` commands. It ships no migrations.
 
 ## Quick Start
 
-Set a bearer token for HTTP callers, then register a tool on the injected server from your own provider's `boot`:
+This example is an orders application with a `search_orders` tool. Set a bearer token for HTTP callers, then register the tool on the injected server from your own provider's `boot`:
 
 ```text
 MCP_TOKEN=<a long random token, at least 16 characters>
@@ -115,4 +126,4 @@ See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupir
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-mcp/LICENSE).

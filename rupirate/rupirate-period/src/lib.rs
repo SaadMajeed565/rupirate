@@ -5,7 +5,7 @@
 //! [`Boundaries`] style (which endpoints are included). [`Period::new`]
 //! builds the usual half-open interval `[start, end)` at second
 //! precision; [`Period::make`] builds any precision and boundary style,
-//! rounding endpoints down first, as in Spatie's `spatie/period`.
+//! rounding endpoints down first.
 //!
 //! [`PeriodCollection`] groups periods and offers set operations over
 //! the whole group: overlap all, subtract, gaps, union, outer
@@ -26,8 +26,7 @@
 //! assert!(jan.contains_period(&mid_jan));
 //! assert!(jan.overlaps(&mid_jan));
 //!
-//! // Day precision with both endpoints included, as in
-//! // Spatie's `Period::make('2026-01-01', '2026-01-31')`.
+//! // Day precision with both endpoints included.
 //! let month = Period::from_date_strs("2026-01-01", "2026-01-31").unwrap();
 //! assert_eq!(month.length(), 31);
 //! assert_eq!(month.iter().count(), 31);

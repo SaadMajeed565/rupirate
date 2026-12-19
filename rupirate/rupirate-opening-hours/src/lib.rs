@@ -7,9 +7,9 @@
 //! or sets an IANA timezone and uses the `*_tz` methods with
 //! `DateTime<Tz>` values. Ranges may cross midnight (e.g. `22:00-02:00`);
 //! whether the after-midnight part counts for `is_open_at` is controlled
-//! by the `overflow` flag (off by default, matching upstream).
+//! by the `overflow` flag (off by default).
 //!
-//! The crate also covers the rest of the upstream feature set: exceptions
+//! The crate also covers exceptions
 //! for single dates, recurring month/day dates, and date ranges; filters
 //! (closures that decide a date's hours); previous open/close searches;
 //! open/closed time differences; `24:00` as an end-of-day time; a JSON

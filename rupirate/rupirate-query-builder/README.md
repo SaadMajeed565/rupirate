@@ -1,24 +1,30 @@
 # rupirate-query-builder
 
-Allow-listed filter, sort, include, fields, and append query parameters turned into model queries, for Laravel Rust.
+[![crates.io](https://img.shields.io/crates/v/rupirate-query-builder.svg)](https://crates.io/crates/rupirate-query-builder)
+[![downloads](https://img.shields.io/crates/d/rupirate-query-builder.svg)](https://crates.io/crates/rupirate-query-builder)
+[![license](https://img.shields.io/crates/l/rupirate-query-builder.svg)](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-query-builder/LICENSE)
+[![docs.rs](https://docs.rs/rupirate-query-builder/badge.svg)](https://docs.rs/rupirate-query-builder)
 
-An endpoint declares what clients may ask for, with typed columns and relation methods instead of strings. The request's `?filter[]=&sort=&include=&fields[]=&append=` parameters are validated against that allow-list - an unlisted name is a typed `400` naming what is allowed, and never reaches SQL - then applied on top of the framework's own query builder. It is a port of `spatie/laravel-query-builder` for Laravel PHP, rebuilt natively in Rust. It is not affiliated with Spatie or Laravel.
+Allow-listed API query parameters for Laravel Rust. An endpoint declares what clients may ask for, with typed model columns and relation methods instead of strings. The request's `filter`, `sort`, `include`, `fields`, and `append` parameters are validated against that allow-list, then applied on top of the framework's own query builder. An unlisted name is a typed `400` naming what is allowed, and it never reaches SQL.
 
 ## Features
 
-- Exact, partial, begins-with, and ends-with filters, with comma-separated values as `IN` / `OR` lists and strict typed value parsing.
-- Fixed and dynamic operator filters (`filter[votes]=>=100`), where operators outside the allowed set are refused.
-- Callback filters and relation filters (`filter[author_name]=Taylor` as an `EXISTS` subquery), plus default and ignored filter values.
-- Field, relation-count, and callback sorts with `-` for descending, a default sort, and an optional key tiebreak for stable pagination.
-- Relation, count, exists, and callback includes, with nested paths (`include=author.posts`) allow-listed level by level.
-- Sparse fields and appends validated against the allow-list and reported back resolved, so your serializer shapes exactly what was asked for and computes no attribute that was not.
-- Every client list is bounded: filter values, filters, sorts, includes, and the query string itself all have configurable limits.
+- One concept class per parameter kind: `AllowedFilter`, `AllowedSort`, `AllowedInclude`, `AllowedField`, and `AllowedAppend`.
+- Filters: exact, partial, begins-with, ends-with, fixed and dynamic operators, callbacks, and relation filters, with values parsed as the column's type.
+- Sorts by column, by relation count, or by callback, with default sorts and a stable pagination tiebreak.
+- Includes for relations, relation counts and existence, nested include paths, and callbacks, allow-listed level by level.
+- Sparse fieldsets and appends, validated against the allow-list and handed back for your serializer to shape the response.
+- Strict validation by default: the whole parameter set is checked before any clause is applied, so refusal is atomic.
+- Request limits on filters, values, sorts, includes, fields, appends, and query-string size, so one request cannot become an unbounded query.
+- Parameter names, strictness, and limits configurable per endpoint or once for the whole application.
 
 ## Installation
 
+Recommended: install through the rupirate facade, one dependency with only the features you enable.
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["query_builder"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["query_builder"] }
 ```
 
 ```bash
@@ -26,87 +32,98 @@ rupirate = { version = "0.4", features = ["query_builder"] }
 cargo add rupirate --features query_builder
 ```
 
-Examples use the facade paths (`rupirate::query_builder::`). If you installed the crate directly, use `rupirate_query_builder::` instead.
-
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-query-builder = "0.1.0"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-query-builder = { path = "../rupirate-query-builder" }
+rupirate-query-builder = "0.1.1"
 ```
 
-Register the provider to set parameter names, strictness, and limits once for the application:
+Examples use the facade paths (`rupirate::query_builder::...`). If you installed the crate directly, use `rupirate_query_builder::...` instead.
+
+Endpoints that build a `QueryBuilder` directly need no registration. Register the provider to set parameter names, strictness, and limits once for the whole application through the injected `QueryBuilders` factory:
 
 ```rust
+use laravel::Application;
+use rupirate::query_builder::QueryBuilderServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::query_builder::QueryBuilderServiceProvider);
-})
+    providers.add(QueryBuilderServiceProvider);
+});
 ```
 
-Endpoints that build a `QueryBuilder` directly work without the provider; inject the `QueryBuilders` factory when you want the configured defaults.
+There are no migrations. The package builds on the framework model layer and its query builder.
 
 ## Quick Start
 
-The examples below use the rupirate facade, the recommended way to use this package.
+Declare what the endpoint allows, then hand the builder the request's query string. This blog endpoint lists published posts. `Post` is your model, with typed columns such as `Post::title` and relations such as `Post::author`:
 
 ```rust
+use laravel::http::Request;
+use laravel::model::Model;
 use rupirate::query_builder::{
-    AllowedFilter, AllowedInclude, AllowedSort, QueryBuilder,
+    AllowedFilter, AllowedInclude, AllowedSort, Operator, QueryBuilder,
 };
 
-let posts = QueryBuilder::<Post>::for_model()
-    .allowed_filters([
-        AllowedFilter::partial("title", Post::title),
-        AllowedFilter::exact("author_id", Post::author_id),
-    ])
-    .allowed_sorts([
-        AllowedSort::field("title", Post::title),
-        AllowedSort::field("created_at", Post::created_at),
-    ])
-    .allowed_includes([AllowedInclude::relation("author", Post::author)])
-    .default_sort("-created_at")
-    .apply_to(Post::query().filter(Post::published.eq(true)), query_string)?
-    .paginate(25)
-    .await?;
+async fn index(request: Request) -> laravel::Result<Vec<Post>> {
+    let query_string = request.uri().query().unwrap_or("");
+    let posts = QueryBuilder::<Post>::for_model()
+        .allowed_filters([
+            AllowedFilter::partial("title", Post::title),
+            AllowedFilter::exact("author_id", Post::author_id),
+            AllowedFilter::dynamic_operator(
+                "votes",
+                Post::votes,
+                [Operator::GreaterThanOrEqual, Operator::LessThanOrEqual],
+            ),
+        ])
+        .allowed_sorts([
+            AllowedSort::field("title", Post::title),
+            AllowedSort::field("created_at", Post::created_at),
+        ])
+        .allowed_includes([AllowedInclude::relation("author", Post::author)])
+        .default_sort("-created_at")
+        .tiebreak_by_key()
+        .apply_to(Post::query().filter(Post::published.eq(true)), query_string)?
+        .get()
+        .await?;
+    Ok(posts)
+}
 ```
 
-`GET /posts?filter[title]=hello&sort=title&include=author` returns published posts whose title contains `hello`, ordered by title, with authors loaded. `filter[password]=x` is a `400` naming the allowed filters.
+Now `GET /posts?filter[title]=hello&sort=title&include=author` returns published posts whose title contains `hello`, ordered by title, with authors loaded. `GET /posts?filter[votes]=>=50` returns published posts with at least 50 votes. `GET /posts?filter[password]=x` is a `400`: ``filter `password` is not allowed; allowed filters: title, author_id, votes``.
+
+Your own clauses stay in place. `apply_to` builds on the query you already scoped, so clients filter within your scope and never outside it.
 
 ## Configuration
 
-| Environment variable | Default | What it does |
-| --- | --- | --- |
-| `QUERY_BUILDER_FILTER_PARAMETER` | `filter` | Parameter carrying filters. |
-| `QUERY_BUILDER_SORT_PARAMETER` | `sort` | Parameter carrying sorts. |
-| `QUERY_BUILDER_INCLUDE_PARAMETER` | `include` | Parameter carrying includes. |
-| `QUERY_BUILDER_FIELDS_PARAMETER` | `fields` | Parameter carrying sparse fields. |
-| `QUERY_BUILDER_APPEND_PARAMETER` | `append` | Parameter carrying appends. |
-| `QUERY_BUILDER_STRICT` | `true` | Refuse unlisted parameters instead of ignoring them. |
-| `QUERY_BUILDER_MAX_FILTER_VALUES` | `100` | Most values one filter may carry. |
-| `QUERY_BUILDER_MAX_FILTERS` | `50` | Most filters one request may carry. |
-| `QUERY_BUILDER_MAX_SORTS` | `10` | Most sorts one request may carry. |
-| `QUERY_BUILDER_MAX_INCLUDES` | `20` | Most include paths one request may carry. |
-| `QUERY_BUILDER_MAX_APPENDS` | `20` | Most appends one request may carry. |
-| `QUERY_BUILDER_MAX_FIELDS` | `100` | Most sparse fields one request may carry. |
+These settings build the injected `QueryBuilders` factory. A `QueryBuilder` built directly with `QueryBuilder::for_model()` uses the same defaults compiled in, and every setting can be overridden per endpoint on the builder.
 
-These build the injected `QueryBuilders` factory. Every setting can also be overridden per endpoint on the builder.
+| Env var | Default | Description |
+|---|---|---|
+| `QUERY_BUILDER_FILTER_PARAMETER` | `filter` | The query parameter that carries filters: `filter[name]=value`. |
+| `QUERY_BUILDER_SORT_PARAMETER` | `sort` | The query parameter that carries sorts: `sort=-created_at`. |
+| `QUERY_BUILDER_INCLUDE_PARAMETER` | `include` | The query parameter that carries includes: `include=author`. |
+| `QUERY_BUILDER_FIELDS_PARAMETER` | `fields` | The query parameter that carries sparse fields: `fields[posts]=id,title`. |
+| `QUERY_BUILDER_APPEND_PARAMETER` | `append` | The query parameter that carries appends: `append=excerpt`. |
+| `QUERY_BUILDER_STRICT` | `true` | Whether an unlisted filter, sort, include, field, or append is an error. When `false`, unlisted parameters are ignored. |
+| `QUERY_BUILDER_MAX_FILTER_VALUES` | `100` | The most comma-separated values one filter may carry. |
+| `QUERY_BUILDER_MAX_FILTERS` | `50` | The most filters one request may carry. |
+| `QUERY_BUILDER_MAX_SORTS` | `10` | The most sorts one request may carry. |
+| `QUERY_BUILDER_MAX_INCLUDES` | `20` | The most include paths one request may carry. |
+| `QUERY_BUILDER_MAX_APPENDS` | `20` | The most appends one request may carry. |
+| `QUERY_BUILDER_MAX_FIELDS` | `100` | The most sparse fields one request may carry, across every fieldset. |
 
 ## Documentation
 
-See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-query-builder/DOCUMENTATION.md) for the full guide: every filter kind, sorts, nested includes, sparse fields, appends, errors, and limits.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-query-builder/DOCUMENTATION.md) for the full guide: every filter, sort, and include kind, sparse fields, appends, errors, limits, and the API reference.
 
 ## Limitations
 
-- A model query always reads every column, because a model needs them all to hydrate. Sparse fields are validated and reported back for response shaping; they do not narrow the `SELECT`.
-- There is no trashed filter: the framework has no soft-delete scope for it to toggle. Filter on your own deleted-at column with a callback filter.
-- Filter values are not trimmed: a space is part of the value. Sort, include, and field tokens are trimmed.
-- Database proofs are SQLite only. Partial matching follows each database's `LIKE` case rules.
+- Sparse fields do not narrow the `SELECT`. A model query reads every column, because a model needs them all to hydrate. Fields are validated and the resolved list is handed back for your serializer to shape the response.
+- Appends work the same way. There is no accessor registry to toggle, so the resolved append list is handed back for your serializer to compute.
+- Filter values are parsed for the column types the package knows: strings, integers, floats, booleans, and the framework date and time types. A column of another type needs a callback filter.
+- The package test suite runs on SQLite. The generated clauses go through the framework query builder, but Postgres and MySQL have not been run live.
 
 ## License
 
