@@ -2,8 +2,8 @@ use laravel::config::Section;
 
 /// Configuration for the suspicious-login package.
 ///
-/// Scores, thresholds, and windows match the upstream Rust port's
-/// documented defaults. Every field has an env default, so an
+/// Scores, thresholds, and windows carry the defaults the
+/// checks use. Every field has an env default, so an
 /// application only sets what it wants to change.
 #[derive(Clone, Section)]
 pub struct SuspiciousLoginConfig {

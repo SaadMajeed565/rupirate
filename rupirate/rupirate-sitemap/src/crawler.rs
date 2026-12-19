@@ -48,7 +48,7 @@ pub struct CrawledPage {
 }
 
 /// Options for a crawl. Built with the builder methods; every field
-/// has a default matching Spatie's defaults where one exists.
+/// has a sensible default.
 #[derive(Clone)]
 pub struct CrawlOptions {
     /// Maximum pages fetched (`200`).
@@ -56,16 +56,15 @@ pub struct CrawlOptions {
     /// How deep links are followed (`0` = no limit). The seed page
     /// is depth 0.
     pub max_depth: usize,
-    /// Concurrent requests (`10`, Spatie's default).
+    /// Concurrent requests (`10` by default).
     pub concurrency: usize,
-    /// Per-request timeout (`10` seconds, like Spatie's Guzzle
-    /// defaults).
+    /// Per-request timeout (`10` seconds by default).
     pub timeout: Duration,
-    /// Whether `robots.txt` is honoured (`true`, Spatie's default).
+    /// Whether `robots.txt` is honoured (`true` by default).
     pub respect_robots: bool,
     /// User-Agent sent with every request.
     pub user_agent: String,
-    /// Largest response body whose links are followed (`10 MiB`).
+    /// Largest response body whose links are followed (10,000,000 bytes).
     /// Larger pages are still listed; their links are not followed.
     pub max_body_bytes: usize,
     /// Extra filter run for every candidate URL, after the crawl
@@ -76,9 +75,8 @@ pub struct CrawlOptions {
     /// are still followed), or a modified tag to store that instead.
     pub has_crawled: Option<HasCrawledFn>,
     /// Extra crawl profile. With no profile, only same-host URLs are
-    /// crawled (Spatie's default profile). A profile replaces the
-    /// same-host rule entirely, so it can allow subdomains or other
-    /// hosts, like a custom `CrawlProfile` in PHP.
+    /// crawled. A profile replaces the same-host rule entirely, so it
+    /// can allow subdomains or other hosts.
     pub profile: Option<Arc<dyn CrawlProfile + Send + Sync>>,
 }
 
@@ -198,8 +196,7 @@ impl CrawlOptions {
     }
 }
 
-/// Decides which URLs a crawl may fetch, mirroring Spatie's
-/// `CrawlProfile` interface. With no profile, the crawler only
+/// Decides which URLs a crawl may fetch. With no profile, the crawler only
 /// fetches same-host URLs.
 pub trait CrawlProfile {
     /// Whether `url` may be crawled.
@@ -734,7 +731,7 @@ pub fn extract_links(html: &str) -> Vec<String> {
     links
 }
 
-/// A crawl-first builder in Spatie's `SitemapGenerator` style.
+/// A crawl-first sitemap builder.
 ///
 /// ```ignore
 /// let report = SitemapGenerator::create("https://example.com")

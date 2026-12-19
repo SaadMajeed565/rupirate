@@ -1,8 +1,11 @@
 # rupirate-tags
 
-Typed, ordered tags for any model, for Laravel Rust.
+[![crates.io](https://img.shields.io/crates/v/rupirate-tags.svg)](https://crates.io/crates/rupirate-tags)
+[![downloads](https://img.shields.io/crates/d/rupirate-tags.svg)](https://crates.io/crates/rupirate-tags)
+[![license](https://img.shields.io/crates/l/rupirate-tags.svg)](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-tags/LICENSE)
+[![docs.rs](https://docs.rs/rupirate-tags/badge.svg)](https://docs.rs/rupirate-tags)
 
-Attach tags to any model by name, in type namespaces (`category`, `skill`) that never leak into each other, and query subjects by tag. A tag's identity is its slug within its type, so `Rust Lang` and `rust-lang` are one tag. It is a port of `spatie/laravel-tags` for Laravel PHP, rebuilt natively in Rust on Laravel Rust's database primitives. It is not affiliated with Spatie or Laravel.
+Typed, ordered tags for any model in Laravel Rust. Attach tags to any model by name, in type namespaces (`category`, `skill`) that never leak into each other, and query subjects by tag. A tag's identity is its slug within its type, so `Rust Lang` and `rust-lang` are one tag.
 
 ## Features
 
@@ -15,9 +18,11 @@ Attach tags to any model by name, in type namespaces (`category`, `skill`) that 
 
 ## Installation
 
+Recommended, through the rupirate facade (one dependency, enable only what you need):
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["tags"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["tags"] }
 ```
 
 ```bash
@@ -27,25 +32,23 @@ cargo add rupirate --features tags
 
 Examples use the facade paths (`rupirate::tags::`). If you installed the crate directly, use `rupirate_tags::` instead.
 
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-tags = "0.1.0"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-tags = { path = "../rupirate-tags" }
+rupirate-tags = "0.1.1"
 ```
+
 
 Register the provider, then run the migrations:
 
 ```rust
+use laravel::Application;
+use rupirate::tags::TagsServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::tags::TagsServiceProvider);
-})
+    providers.add(TagsServiceProvider);
+});
 ```
 
 ```bash
@@ -54,21 +57,26 @@ laravel migrate
 
 ## Quick Start
 
-The examples below use the rupirate facade, the recommended way to use this package.
+Attach tags to a post by name, read them back in position order, and find every post carrying a tag:
 
 ```rust
-use rupirate::tags::{Subject, Tags, TaggedQuery};
+use rupirate::tags::{Subject, Tags, TaggedQuery, TagsResult};
 
-let tags = Tags::new();
-let post = Subject::new("post", post_id)?;
+async fn tag_post(post_id: i64) -> TagsResult<Vec<i64>> {
+    let tags = Tags::new();
+    let post = Subject::new("post", post_id)?;
 
-tags.attach(&post, &["Rust", "Laravel Rust"], None).await?;
-tags.sync(&post, &["Rust"], Some("category")).await?;
+    tags.attach(&post, &["Rust", "Laravel Rust"], None).await?;
+    tags.sync(&post, &["Rust"], Some("category")).await?;
 
-let held = tags.tags_for(&post, None).await?; // [Rust, Laravel Rust]
-let rusty = TaggedQuery::new("post")?
-    .ids_with_any(&["rust"], None)
-    .await?;
+    let held = tags.tags_for(&post, None).await?; // [Rust, Laravel Rust]
+    assert_eq!(held.len(), 2);
+
+    let rusty = TaggedQuery::new("post")?
+        .ids_with_any(&["rust"], None)
+        .await?;
+    Ok(rusty)
+}
 ```
 
 A model can implement `Taggable` (one method naming its subject) and call `post.attach_tags(&["rust"], None).await?` instead.

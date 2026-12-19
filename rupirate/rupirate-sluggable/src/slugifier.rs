@@ -2,8 +2,7 @@
 
 use laravel::str::Str;
 
-/// The default maximum slug length, matching upstream
-/// `spatie/laravel-sluggable`.
+/// The default maximum slug length.
 pub const DEFAULT_MAX_LENGTH: usize = 250;
 
 /// Turns text into a URL slug.
@@ -18,7 +17,7 @@ pub const DEFAULT_MAX_LENGTH: usize = 250;
 /// slug here reads the same as a slug anywhere else in Laravel Rust.
 /// Transliteration uses the framework's `Str::ascii` first, because
 /// the framework slug keeps accents (`café` stays `café`) while
-/// upstream `Str::slug` in PHP transliterates (`cafe`).
+/// a slug is expected to transliterate (`cafe`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Slugifier {
     separator: String,

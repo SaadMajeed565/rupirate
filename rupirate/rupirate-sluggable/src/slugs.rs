@@ -161,7 +161,7 @@ pub(crate) fn validate_model_column<M: Model>(column: &str) -> laravel::Result<(
 /// Candidates are `base`, then `base{separator}2`, `3`, ... Reserved
 /// words count as taken. The base is shortened when a suffix would
 /// push the candidate past the maximum length, so a finished slug
-/// never exceeds the cap (upstream lets the suffix overflow it).
+/// never exceeds the cap.
 ///
 /// This is a check-then-write: two creates racing with the same
 /// title can both see the slug as free. Put a unique index on the

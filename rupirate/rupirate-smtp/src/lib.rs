@@ -1,8 +1,8 @@
-//! SMTP — an SMTP mail transport for Laravel Rust.
+//! SMTP: an SMTP mail transport for Laravel Rust.
 //!
 //! The framework sends mail through Resend, Amazon SES, the log, or
-//! a transport of your own. This package is that transport for SMTP,
-//! the driver Laravel PHP ships in core: register
+//! a transport of your own. This package is that transport for SMTP:
+//! register
 //! [`SmtpServiceProvider`], set `MAIL_MAILER=smtp` and the `MAIL_*`
 //! variables, and every `mail::to(..).send(..)` goes through your
 //! SMTP server.

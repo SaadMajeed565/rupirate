@@ -725,7 +725,7 @@ impl Settings {
     /// `group.field`.
     ///
     /// Locked fields are skipped, keeping their stored value (the
-    /// spatie `save()` behavior for locked properties); the rest are
+    /// locked-field behavior); the rest are
     /// saved.
     pub async fn save_group<G: SettingsGroup>(&self, group: &G) -> laravel::Result<()> {
         crate::migrator::validate_group(G::group())?;

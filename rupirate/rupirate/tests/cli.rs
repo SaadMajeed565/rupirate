@@ -285,7 +285,7 @@ fn outdated_and_update_offline_use_registry() {
     let (code, out, _) = p.run(&["--offline", "outdated"]);
     assert_eq!(code, 0);
     assert!(
-        out.contains("rupirate (facade)") && out.contains("0.5.0"),
+        out.contains("rupirate (facade)") && out.contains("0.5.1"),
         "{out}"
     );
     assert!(out.contains("built-in registry"), "{out}");

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 — 2026-12-19
+
+Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.
+
 ## 0.3.0 — 2026-12-15
 
 - Quality sweep, with honest positioning against the framework: Laravel Rust ships full model search (`laravel::search`), so this crate is for what that does not cover — crawling rendered pages and searching non-model content. Docs and crate docs now say so.

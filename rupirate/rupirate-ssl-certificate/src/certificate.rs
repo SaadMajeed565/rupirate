@@ -538,7 +538,7 @@ impl Certificate {
     }
 
     /// `true` when issuer and subject are the same distinguished name.
-    /// This is a heuristic, the same one the upstream PHP package uses;
+    /// This is a heuristic;
     /// it is not a cryptographic self-signature check.
     pub fn is_self_signed(&self) -> bool {
         self.issuer == self.subject

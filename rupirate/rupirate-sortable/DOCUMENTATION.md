@@ -1,13 +1,22 @@
-# Sortable
+# rupirate-sortable
 
 - [Introduction](#introduction)
 - [Installation](#installation)
 - [Getting Started](#getting-started)
 - [Scopes](#scopes)
+  - [Fixed scope values](#fixed-scope-values)
 - [Creating Rows](#creating-rows)
+  - [Keeping an explicit value](#keeping-an-explicit-value)
+  - [Not sorting on create](#not-sorting-on-create)
+  - [Starting value](#starting-value)
 - [Moving Rows](#moving-rows)
+  - [Up and down](#up-and-down)
+  - [To start and to end](#to-start-and-to-end)
+  - [To a position](#to-a-position)
+  - [Swap](#swap)
 - [Reordering a Scope](#reordering-a-scope)
 - [Setting a New Order](#setting-a-new-order)
+  - [By a custom column](#by-a-custom-column)
 - [Reading in Order](#reading-in-order)
 - [Positions and Neighbours](#positions-and-neighbours)
 - [Renumbering](#renumbering)
@@ -15,6 +24,9 @@
 - [Concurrency](#concurrency)
 - [The Ordering Service](#the-ordering-service)
 - [Configuration](#configuration)
+- [API Reference](#api-reference)
+  - [Sortable](#sortable)
+  - [Options and Scope](#options-and-scope)
 - [Limitations](#limitations)
 - [License](#license)
 
@@ -22,15 +34,19 @@
 
 Sortable keeps an explicit order for a model's rows: tasks in a project, menu items, gallery images. You declare an order column and, when each parent keeps its own sequence, a scope. New rows land at the end of their scope, and every move rewrites the scope densely inside a transaction.
 
-The package is a port of `spatie/eloquent-sortable` for Laravel PHP, rebuilt natively in Rust. It is not affiliated with Spatie or Laravel.
+The core pieces are the `Sortable` trait your model implements, `SortableOptions` (the order column, scope, and starting value), `OrderScope` (the part of the table one sequence lives in), and the `Ordering` service for options built at runtime.
 
 The running example is a `Task` ordered within its project. Every section uses it.
 
+Examples use the facade paths (`rupirate::sortable::`). If you installed the crate directly, swap the prefix for `rupirate_sortable::` and every example works unchanged.
+
 ## Installation
 
+Recommended, through the rupirate facade (one dependency, enable only what you need):
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["sortable"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["sortable"] }
 ```
 
 ```bash
@@ -40,25 +56,23 @@ cargo add rupirate --features sortable
 
 Examples use the facade paths (`rupirate::sortable::`). If you installed the crate directly, use `rupirate_sortable::` instead.
 
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-sortable = "0.1.0"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-sortable = { path = "../rupirate-sortable" }
+rupirate-sortable = "0.1.1"
 ```
+
 
 Register the provider in your application:
 
 ```rust
+use laravel::Application;
+use rupirate::sortable::SortableServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::sortable::SortableServiceProvider);
-})
+    providers.add(SortableServiceProvider);
+});
 ```
 
 Add the order column in a migration, with a unique index over the scope columns and the order column:
@@ -103,6 +117,8 @@ impl Hooks for Task {
 Create tasks as usual. Each task lands at the end of its project, starting at `1`:
 
 ```rust
+use laravel::model::create;
+
 let alpha = create!(Task { project_id: 1, title: "Alpha".into() }).await?;
 let beta = create!(Task { project_id: 1, title: "Beta".into() }).await?;
 assert_eq!((alpha.order_column, beta.order_column), (1, 2));
@@ -121,7 +137,7 @@ let tasks = Task::ordered()
 
 ## Scopes
 
-`src/scope.rs` holds `OrderScope`, the part of the table one sequence lives in. Without a scope, the whole table is one sequence. With `OrderScope::by`, each value of the column keeps its own sequence, the way upstream's `buildSortQuery` group scoping does:
+`src/scope.rs` holds `OrderScope`, the part of the table one sequence lives in. Without a scope, the whole table is one sequence. With `OrderScope::by`, each value of the column keeps its own sequence:
 
 ```rust
 SortableOptions::create(Task::order_column)
@@ -147,12 +163,11 @@ OrderScope::by(Task::project_id).and_by(Task::column_id)
 
 Scope values are bound as query parameters, never spliced into SQL, so a tenant name or category from user input cannot inject anything. Column names come from typed model columns and are checked against the model's columns before any query runs.
 
-> [!NOTE]
-> On create, a `by` scope column must be set on the create. A missing scope column fails the create rather than silently ordering the row against the whole table.
+**Note:** On create, a `by` scope column must be set on the create. A missing scope column fails the create rather than silently ordering the row against the whole table.
 
 ## Creating Rows
 
-New rows are placed at the end of their scope: the current maximum order value plus one, or the starting value when the scope is empty. This is upstream's `determineOrderColumnValue`.
+New rows are placed at the end of their scope: the current maximum order value plus one, or the starting value when the scope is empty.
 
 ### Keeping an explicit value
 
@@ -168,7 +183,7 @@ let placed = create!(Task {
 
 ### Not sorting on create
 
-`do_not_sort_when_creating` leaves new rows with whatever the create set, or the column default, until a move or reorder places them. This is upstream's `sort_when_creating = false`:
+`do_not_sort_when_creating` leaves new rows with whatever the create set, or the column default, until a move or reorder places them:
 
 ```rust
 SortableOptions::create(Task::order_column).do_not_sort_when_creating()
@@ -236,7 +251,7 @@ Call it on any model in the scope; the scope is read from that model. It returns
 
 ## Setting a New Order
 
-`set_new_order` assigns order values to the named rows in the given sequence, starting at the model's starting value. This is upstream's `setNewOrder`:
+`set_new_order` assigns order values to the named rows in the given sequence, starting at the model's starting value:
 
 ```rust
 Item::set_new_order(vec![3, 1, 2]).await?;
@@ -252,7 +267,7 @@ A model whose scope reads values from a row cannot use `set_new_order`, because 
 
 ### By a custom column
 
-`set_new_order_by` keys the reorder by a unique column instead of the model key, upstream's `setNewOrderByCustomColumn`:
+`set_new_order_by` keys the reorder by a unique column instead of the model key:
 
 ```rust
 Item::set_new_order_by(Item::slug, vec!["two".into(), "one".into()]).await?;
@@ -271,7 +286,7 @@ let tasks = Task::ordered()
     .await?;
 ```
 
-`ordered_desc` reverses it, upstream's `ordered('desc')`.
+`ordered_desc` reverses it.
 
 ## Positions and Neighbours
 
@@ -343,6 +358,43 @@ The provider registers it from the package configuration. Models do not use it: 
 | `SORTABLE_SORT_WHEN_CREATING` | `true` | Whether options built by the injected `Ordering` service sort on create. |
 
 A model's own `SortableOptions` carry their own settings and do not read this configuration. Applications override the section in `src/config/` like any other section.
+
+## API Reference
+
+### Sortable
+
+The trait your model implements (`src/sortable.rs`). One method is required; the rest have defaults.
+
+| Method | What it does |
+|---|---|
+| `sortable_options()` | Required. The model's order column, scope, and starting value. |
+| `sort_creating(draft)` | Places a new row at the end of its scope. Call it from the `creating` hook. |
+| `ordered()` / `ordered_desc()` | The model query ordered by the order column, key as tiebreak. |
+| `order_value()` | The loaded order value, no query. |
+| `move_order_up()` / `move_order_down()` | Swap with the neighbour. Returns whether the row moved. |
+| `move_to_start()` / `move_to_end()` | Move to either end of the scope. |
+| `move_to_position(n)` | Move to a 1-based position. Out of range is an error. |
+| `swap_order(other)` | Exchange positions with another row in the same scope. |
+| `reorder_scope(ids)` | Rewrite the scope to the given id sequence. The list must be a permutation. |
+| `renumber_scope()` | Repair gaps, keeping the current sequence. |
+| `order_position()` | Fresh 1-based position, or `None` when the row left its scope. |
+| `is_first_in_order()` / `is_last_in_order()` | Fresh end checks. |
+| `next_in_order()` / `previous_in_order()` | The neighbouring model, when one exists. |
+| `set_new_order(ids)` / `set_new_order_starting_at(ids, start)` | Assign order values to the named rows in sequence. |
+| `set_new_order_by(column, values)` | The same, keyed by a unique column instead of the model key. |
+
+### Options and Scope
+
+| Type | What it does |
+|---|---|
+| `SortableOptions::create(column)` | Options for an order column. Chain `within(scope)`, `starting_at(n)`, and `do_not_sort_when_creating()`. |
+| `OrderScope::whole_table()` | The whole table is one sequence. |
+| `OrderScope::by(column)` | One sequence per value of the column, read from the row. |
+| `OrderScope::where_eq(column, value)` | Only rows matching a fixed value take part. |
+| `and_by(column)` / `and_where_eq(column, value)` | Combine scope rules. |
+| `Ordering` | The injectable defaults service. `options(column)` builds options from configuration. |
+| `MAX_REORDER_IDS` | The most ids one reorder call names: 10,000. |
+| `SortableError` / `SortableResult<T>` | The typed error and result every operation returns. |
 
 ## Limitations
 

@@ -7,8 +7,7 @@ use crate::settings::{AuthMechanism, SmtpSettings, TlsMode};
 
 /// Configuration for the SMTP package, read from the environment.
 ///
-/// The variable names follow Laravel PHP's mail configuration, so an
-/// existing `.env` carries over: set `MAIL_MAILER=smtp`, `MAIL_HOST`,
+/// Set `MAIL_MAILER=smtp`, `MAIL_HOST`,
 /// `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, and
 /// `MAIL_ENCRYPTION` (`tls` for STARTTLS, `ssl` for implicit TLS,
 /// `none` for a local development server). The `MAIL_SMTP_*`

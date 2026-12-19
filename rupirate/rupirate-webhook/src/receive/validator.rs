@@ -143,8 +143,8 @@ impl SignatureValidator for HmacValidator {
 }
 
 /// Verifies a payload-only HMAC: header `signature` carrying the
-/// hex HMAC-SHA256 of the raw payload, the spatie
-/// laravel-webhook-server default shape.
+/// hex HMAC-SHA256 of the raw payload, for senders that sign the
+/// payload alone with no timestamp.
 ///
 /// There is no timestamp, so a captured delivery can be replayed
 /// forever; deduplication on the signature still drops exact

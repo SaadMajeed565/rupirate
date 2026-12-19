@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 — 2026-12-19
+
+Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.
+
 ## 0.3.0 — 2026-12-15
 
 - Phase A quality sweep. HMAC-signed device cookies (`issue_signed`/`recognize_signed`, `with_device_cookie_key`), `forget_identifier` for full erasure, `Policy::try_from_preset` plus policy builders, config validation at boot, and `normalize_identifier`/`is_valid_email`/`sanitize_text` helpers. `DOCUMENTATION.md` now ships in the crate.

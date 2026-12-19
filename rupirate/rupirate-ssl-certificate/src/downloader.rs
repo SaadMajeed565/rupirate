@@ -15,8 +15,7 @@ use crate::Error;
 /// A verifier that accepts any certificate. Used only when a
 /// [`Downloader`] is built with `verify(false)`. This is insecure by
 /// design: it exists so callers can inspect expired or self-signed
-/// certificates, exactly like the upstream `$verifyCertificate = false`
-/// option. Never use it to decide whether a connection is trustworthy.
+/// certificates. Never use it to decide whether a connection is trustworthy.
 #[derive(Debug)]
 struct AcceptAllVerifier {
     schemes: Vec<rustls::SignatureScheme>,

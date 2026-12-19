@@ -90,9 +90,9 @@ pub struct TenancyConfig {
     pub fail_closed: bool,
 
     /// Prefix for database names derived from a tenant id (see
-    /// [`crate::TenantDatabases::derived_name`]). Upstream stancl
-    /// derives the database name as prefix + id + suffix; empty by
-    /// default, so derivation is opt-in.
+    /// [`crate::TenantDatabases::derived_name`]). The derived name
+    /// is prefix + id + suffix; empty by default, so derivation is
+    /// opt-in.
     #[env("TENANCY_DATABASE_NAME_PREFIX", default = "")]
     pub database_name_prefix: String,
 

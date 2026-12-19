@@ -1,7 +1,6 @@
-//! Sitemap — XML sitemaps for Laravel Rust.
+//! Sitemap: XML sitemaps for Laravel Rust.
 //!
-//! Spatie `spatie/laravel-sitemap` style: build a sitemap by hand, or
-//! crawl the site and generate one.
+//! Build a sitemap by hand, or crawl the site and generate one.
 //!
 //! ```rust
 //! use rupirate_sitemap::{Changefreq, Sitemap, Url};

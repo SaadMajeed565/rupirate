@@ -1,12 +1,9 @@
 //! Tags attached to a sitemap URL: alternate language versions, Google
 //! image / video / news extensions, and custom tags.
 //!
-//! The shapes mirror Spatie `spatie/laravel-sitemap`'s `Tags\Alternate`,
-//! `Tags\Image`, `Tags\Video`, and `Tags\News` classes, including the
-//! option-name constants. Rendering lives in [`crate::sitemap`].
 
 /// Is `name` a safe XML element name for a video/news option or a custom
-/// tag? Spatie renders option keys verbatim as `<video:{key}>` /
+/// tag? Option keys render verbatim as `<video:{key}>` /
 /// `<news:{key}>`, so an unsafe key would produce unparseable XML. A
 /// safe name starts with an ASCII letter or `_`, continues with ASCII
 /// letters, digits, `_`, `-`, or `.`, and does not start with `xml` in
@@ -58,7 +55,7 @@ impl Alternate {
 /// Google image extension metadata (`<image:image>`).
 ///
 /// Only `loc` is required; every other field is omitted when empty,
-/// matching Spatie's Blade template.
+/// omitted when empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Image {
     /// URL of the image (required).
@@ -109,10 +106,9 @@ impl Image {
 
 /// Google video extension metadata (`<video:video>`).
 ///
-/// Spatie requires either a content location or a player location;
+/// A video needs either a content location or a player location;
 /// rendering fails with [`crate::SitemapError::InvalidVideo`] when
-/// neither is set. Tags are capped at 32, like Spatie's
-/// `array_slice($tags, 0, 32)`.
+/// neither is set. Tags are capped at 32.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Video {
     /// URL of the video thumbnail image (required).

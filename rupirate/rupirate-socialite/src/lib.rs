@@ -1,16 +1,16 @@
-//! Socialite, OAuth login for Laravel Rust, in the Socialite style.
+//! Socialite: OAuth login for Laravel Rust.
 //!
-//! The laravel/socialite idea, in Rust: send users to a provider to log
-//! in, and get their verified profile back. Built on the framework's own
-//! social login (`laravel::auth::social`), which already ships Google,
-//! GitHub, and Microsoft drivers, this package adds the Socialite-style
-//! API, ready-made routes, and one driver per extra provider, each
+//! Send users to a provider to log in, and get their verified profile
+//! back. Built on the framework's own social login
+//! (`laravel::auth::social`), which already ships Google, GitHub, and
+//! Microsoft drivers, this package adds the `Socialite` service,
+//! ready-made routes, and one driver per extra provider, each
 //! behind its own Cargo feature: Facebook, Discord, GitLab, LinkedIn,
 //! Spotify, Twitch, and Bitbucket. The framework owns the login itself
 //! (state, PKCE, session check, code exchange); a driver here only says
 //! where to send the user, where the code is exchanged, which scopes to
 //! ask for, and how the provider's profile maps to the framework
-//! profile. It is not affiliated with Laravel or SocialiteProviders.
+//! profile.
 //!
 //! The default features are `routes` and `facebook`, the plain-install
 //! behaviour. Every other provider is opt-in: name the providers you

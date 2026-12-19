@@ -1,7 +1,5 @@
 # rupirate
 
-## Contents
-
 - [Introduction](#introduction)
 - [Installation](#installation)
 - [Getting Started](#getting-started)
@@ -9,6 +7,7 @@
   - [One Feature per Package](#one-feature-per-package)
   - [Nothing Enabled by Default](#nothing-enabled-by-default)
   - [No All Feature](#no-all-feature)
+  - [Forwarding Features](#forwarding-features)
 - [The Modules](#the-modules)
 - [Using a Module](#using-a-module)
 - [The Command Line](#the-command-line)
@@ -39,14 +38,7 @@ Install the crate from crates.io, with the features you need:
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5", features = ["sanctum", "medialibrary"] }
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
-
-```toml
-[dependencies]
-rupirate = { path = "../rupirate", features = ["sanctum", "medialibrary"] }
+rupirate = { version = "0.5.1", features = ["sanctum", "medialibrary"] }
 ```
 
 ## Getting Started
@@ -68,7 +60,7 @@ Each feature enables exactly one module. The table in [The Modules](#the-modules
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5", features = ["sanctum"] }
+rupirate = { version = "0.5.1", features = ["sanctum"] }
 ```
 
 ```rust
@@ -83,7 +75,7 @@ The default feature set is empty. A bare dependency enables no package at all:
 
 ```toml
 [dependencies]
-rupirate = "0.5"
+rupirate = "0.5.1"
 ```
 
 This compiles, and the crate contains no modules. Any `use rupirate::sanctum` in your code then fails to compile, which tells you the feature is missing. You add the feature and the module appears.
@@ -94,69 +86,90 @@ There is deliberately no `all` feature. You cannot pull in the whole ecosystem w
 
 Feature unification still applies the way Cargo always applies it. If one crate in your dependency tree enables `sanctum` and another enables `passport`, your build gets both. Unification only combines features somebody already requested. It never switches on a feature nobody asked for.
 
+### Forwarding Features
+
+Some packages carry opt-in drivers, engines, or strategies behind their own Cargo features. A forwarding feature enables the package plus one of those, so you never name the inner crate:
+
+| Forwarding feature | Enables |
+|---|---|
+| `cashier_paddle` | `cashier` plus the Paddle driver |
+| `settings_redis` | `settings` plus its Redis store |
+| `tenancy_redis` | `tenancy` plus `TenantRedis` commands |
+| `socialite_facebook`, `socialite_discord`, `socialite_gitlab`, `socialite_linkedin`, `socialite_spotify`, `socialite_twitch`, `socialite_bitbucket` | `socialite` plus that OAuth driver |
+| `pdf_chrome` | `pdf` (the Chrome engine is in the base `pdf` feature) |
+| `pdf_printpdf` | `pdf` plus the printpdf engine |
+| `captcha_honeypot` | `captcha` plus the self-hosted honeypot strategy |
+| `localization_translatable` | `localization` plus per-locale model attributes |
+| `pulse_queues` | `pulse` plus queue operations |
+| `mailcoach_sdk_mailer` | `mailcoach_sdk` plus its mail transport |
+| `image_text` / `image_og` | `image` plus text drawing / Open Graph rendering |
+| `image_optimize` | Only the optimizer half of `rupirate-image`, without manipulation or Laravel Rust, so it stays light |
+
+The hyphenated spellings (`cashier-paddle`, `settings-redis`, `tenancy-redis`) predate the underscore convention and stay for compatibility. Use the underscore spellings in new code. Three package features also switch on the package's Laravel Rust integration for you: `excel`, `image`, and `pdf` enable their `laravel` feature, and `webhook` enables both directions plus `laravel`.
+
 ## The Modules
 
 Every module, its feature, its crate, and its current version:
 
 | Feature | Module | Crate | Version | What it does |
 |---|---|---|---|---|
-| `activitylog` | `activitylog` | `rupirate-activitylog` | 0.3.0 | Audit log of model changes with diffs |
-| `analytics` | `analytics` | `rupirate-analytics` | 0.3.0 | Google Analytics 4 reporting |
-| `backup` | `backup` | `rupirate-backup` | 0.3.0 | App and database backups to local disk |
-| `browsershot` | `browsershot` | `rupirate-browsershot` | 0.1.6 | Headless-Chrome screenshots and PDFs via the Chrome CLI |
-| `captcha` | `captcha` | `rupirate-captcha` | 0.2.0 | reCAPTCHA, Turnstile and hCaptcha bot checks plus a self-hosted honeypot strategy, with validation rules and middleware |
-| `cashier` | `cashier` | `rupirate-cashier` | 0.5.0 | Subscriptions and billing over Stripe and Paddle, plus verified webhooks |
-| `codes` | `codes` | `rupirate-codes` | 0.1.0 | QR codes and 1D barcodes as SVG and PNG, with signed image URLs |
-| `comments` | `comments` | `rupirate-comments` | 0.1.0 | Polymorphic comments: threaded replies, moderation, reactions, spam hooks |
-| `crawler` | `crawler` | `rupirate-crawler` | 0.2.0 | A small web crawler: fetch pages, follow links, observe responses |
-| `csp` | `csp` | `rupirate-csp` | 0.1.0 | Content-Security-Policy headers with nonces, report-only mode and violation reporting |
-| `db_dumper` | `db_dumper` | `rupirate-db-dumper` | 0.2.0 | Dump MySQL, PostgreSQL, SQLite and MongoDB via their CLI tools |
-| `excel` | `excel` | `rupirate-excel` | 0.5.0 | Spreadsheet import/export: one typed API, XLSX/XLS/ODS/CSV/TSV read, XLSX/ODS/CSV/TSV write, fluent builders |
-| `feed` | `feed` | `rupirate-feed` | 0.3.0 | RSS, Atom and JSON feeds |
-| `ffmpeg` | `ffmpeg` | `rupirate-ffmpeg` | 0.1.0 | Video and audio transcoding through FFmpeg and FFprobe |
-| `fortify` | `fortify` | `rupirate-fortify` | 0.1.0 | Headless auth flows: registration, login, password reset, 2FA |
-| `geoip` | `geoip` | `rupirate-geoip` | 0.1.0 | IP geolocation over MaxMind, IP-API, IPinfo and ipapi.co drivers |
-| `health` | `health` | `rupirate-health` | 0.1.0 | Health checks with timeouts, stored results, alerting and a status endpoint |
-| `holidays` | `holidays` | `rupirate-holidays` | 0.2.0 | Holiday calendars: country and year to dates, regions, business days |
-| `image` | `image` | `rupirate-image` | 0.5.0 | One image package: manipulate, optimize, draw text, and render Open Graph images |
-| `impersonate` | `impersonate` | `rupirate-impersonate` | 0.1.0 | Admin impersonation with session safety and audit events |
-| `localization` | `localization` | `rupirate-localization` | 0.2.0 | Message catalogs, pluralization, locale negotiation, localized URLs, per-locale model attributes |
-| `mailbox` | `mailbox` | `rupirate-mailbox` | 0.1.0 | Inbound email via Mailgun, Postmark, SendGrid, SES and Resend webhooks |
-| `mailcoach_sdk` | `mailcoach_sdk` | `rupirate-mailcoach-sdk` | 0.4.0 | Mailcoach API client and mail transport |
-| `markdown` | `markdown` | `rupirate-markdown` | 0.1.0 | Markdown to safe HTML with anchors, front matter and a .md view engine |
-| `mcp` | `mcp` | `rupirate-mcp` | 0.1.0 | Model Context Protocol servers over stdio and Streamable HTTP |
-| `medialibrary` | `medialibrary` | `rupirate-medialibrary` | 0.4.0 | Attach files and image conversions to models |
-| `model_states` | `model_states` | `rupirate-model-states` | 0.1.0 | Typed state machines: allowed transitions, guards, hooks |
-| `money` | `money` | `rupirate-money` | 0.1.0 | Currency-safe money: minor units, checked arithmetic, exchange rates |
-| `nestedset` | `nestedset` | `rupirate-nestedset` | 0.1.0 | Nested-set trees: range queries, transactional moves, repair |
-| `newsletter` | `newsletter` | `rupirate-newsletter` | 0.1.0 | Mailing lists over Mailchimp, MailerLite, Brevo and Mailcoach |
-| `opening_hours` | `opening_hours` | `rupirate-opening-hours` | 0.2.0 | Business opening-hours logic: open now, opens next |
-| `passkeys` | `passkeys` | `rupirate-passkeys` | 0.1.0 | Passkeys (WebAuthn) registration and passwordless authentication |
-| `passport` | `passport` | `rupirate-passport` | 0.4.0 | A full OAuth2 server: codes + PKCE, client credentials, refresh, PATs |
-| `pdf` | `pdf` | `rupirate-pdf` | 0.4.0 | PDF generation from HTML, a view, a file, or a URL: Chrome or printpdf engine |
-| `pdf_to_text` | `pdf_to_text` | `rupirate-pdf-to-text` | 0.2.0 | Extract plain text from PDF files |
-| `period` | `period` | `rupirate-period` | 0.2.0 | Date periods and intervals: overlap, contains, boundaries |
-| `permission` | `permission` | `rupirate-permission` | 0.5.0 | Database-backed roles and permissions with middleware |
-| `phone` | `phone` | `rupirate-phone` | 0.1.0 | Phone parsing, validation and formatting (E.164, national, international) |
-| `pulse` | `pulse` | `rupirate-pulse` | 0.2.0 | Performance and queue-operations dashboard: slow routes, queries and jobs, exceptions, usage, failed jobs |
-| `push_notifications` | `push_notifications` | `rupirate-push-notifications` | 0.1.0 | Push notifications over FCM, APNs and Web Push (VAPID) |
-| `query_builder` | `query_builder` | `rupirate-query-builder` | 0.1.0 | Allow-listed filter, sort, include and fields query parameters |
-| `response_cache` | `response_cache` | `rupirate-response-cache` | 0.3.0 | Full-page response caching for GET/HEAD responses |
-| `robots_txt` | `robots_txt` | `rupirate-robots-txt` | 0.2.0 | Parse robots.txt, robots meta tags and X-Robots-Tag headers |
-| `sanctum` | `sanctum` | `rupirate-sanctum` | 0.5.0 | API-token authentication: personal access tokens with abilities and expiry |
-| `scramble` | `scramble` | `rupirate-scramble` | 0.3.0 | Auto-generated OpenAPI documentation from the route table |
-| `settings` | `settings` | `rupirate-settings` | 0.3.0 | Typed, cached key-value settings backed by the database |
-| `site_search` | `site_search` | `rupirate-site-search` | 0.3.0 | Site search over an in-memory inverted index |
-| `sitemap` | `sitemap` | `rupirate-sitemap` | 0.3.0 | XML sitemaps: urlsets and sitemap indexes by hand or by crawling |
-| `sluggable` | `sluggable` | `rupirate-sluggable` | 0.1.0 | Unique URL slugs generated from model fields on save |
-| `smtp` | `smtp` | `rupirate-smtp` | 0.1.0 | SMTP mail transport with STARTTLS, implicit TLS and AUTH mechanisms |
-| `socialite` | `socialite` | `rupirate-socialite` | 0.4.0 | OAuth login in the Socialite style: Google, GitHub, Microsoft built in, Facebook and extra drivers feature-gated, redirect and callback routes |
-| `sortable` | `sortable` | `rupirate-sortable` | 0.1.0 | Ordered models: order column, move up/down/to position, reorder API |
-| `ssl_certificate` | `ssl_certificate` | `rupirate-ssl-certificate` | 0.2.0 | Fetch and validate SSL certificates for a host |
-| `suspicious_login` | `suspicious_login` | `rupirate-suspicious-login` | 0.3.0 | Detect logins from new devices or locations |
-| `tags` | `tags` | `rupirate-tags` | 0.1.0 | Typed, ordered tags for any model: attach, detach, sync, query |
-| `tenancy` | `tenancy` | `rupirate-tenancy` | 0.6.0 | Multi-tenancy: identification, per-tenant databases, scoping |
-| `webhook` | `webhook` | `rupirate-webhook` | 0.1.0 | Send and receive signed webhooks: one HMAC-SHA256 scheme, retries, SSRF policy, dedup |
+| `activitylog` | `activitylog` | `rupirate-activitylog` | 0.3.1 | Audit log of model changes with diffs |
+| `analytics` | `analytics` | `rupirate-analytics` | 0.3.1 | Google Analytics 4 reporting |
+| `backup` | `backup` | `rupirate-backup` | 0.3.1 | App and database backups to local disk |
+| `browsershot` | `browsershot` | `rupirate-browsershot` | 0.1.7 | Headless-Chrome screenshots and PDFs via the Chrome CLI |
+| `captcha` | `captcha` | `rupirate-captcha` | 0.2.1 | reCAPTCHA, Turnstile and hCaptcha bot checks plus a self-hosted honeypot strategy, with validation rules and middleware |
+| `cashier` | `cashier` | `rupirate-cashier` | 0.5.1 | Subscriptions and billing over Stripe and Paddle, plus verified webhooks |
+| `codes` | `codes` | `rupirate-codes` | 0.1.1 | QR codes and 1D barcodes as SVG and PNG, with signed image URLs |
+| `comments` | `comments` | `rupirate-comments` | 0.1.1 | Polymorphic comments: threaded replies, moderation, reactions, spam hooks |
+| `crawler` | `crawler` | `rupirate-crawler` | 0.2.1 | A small web crawler: fetch pages, follow links, observe responses |
+| `csp` | `csp` | `rupirate-csp` | 0.1.1 | Content-Security-Policy headers with nonces, report-only mode and violation reporting |
+| `db_dumper` | `db_dumper` | `rupirate-db-dumper` | 0.2.1 | Dump MySQL, PostgreSQL, SQLite and MongoDB via their CLI tools |
+| `excel` | `excel` | `rupirate-excel` | 0.5.1 | Spreadsheet import/export: one typed API, XLSX/XLS/ODS/CSV/TSV read, XLSX/ODS/CSV/TSV write, fluent builders |
+| `feed` | `feed` | `rupirate-feed` | 0.3.1 | RSS, Atom and JSON feeds |
+| `ffmpeg` | `ffmpeg` | `rupirate-ffmpeg` | 0.1.1 | Video and audio transcoding through FFmpeg and FFprobe |
+| `fortify` | `fortify` | `rupirate-fortify` | 0.1.1 | Headless auth flows: registration, login, password reset, 2FA |
+| `geoip` | `geoip` | `rupirate-geoip` | 0.1.1 | IP geolocation over MaxMind, IP-API, IPinfo and ipapi.co drivers |
+| `health` | `health` | `rupirate-health` | 0.1.1 | Health checks with timeouts, stored results, alerting and a status endpoint |
+| `holidays` | `holidays` | `rupirate-holidays` | 0.2.1 | Holiday calendars: country and year to dates, regions, business days |
+| `image` | `image` | `rupirate-image` | 0.5.1 | One image package: manipulate, optimize, draw text, and render Open Graph images |
+| `impersonate` | `impersonate` | `rupirate-impersonate` | 0.1.1 | Admin impersonation with session safety and audit events |
+| `localization` | `localization` | `rupirate-localization` | 0.2.1 | Message catalogs, pluralization, locale negotiation, localized URLs, per-locale model attributes |
+| `mailbox` | `mailbox` | `rupirate-mailbox` | 0.1.1 | Inbound email via Mailgun, Postmark, SendGrid, SES and Resend webhooks |
+| `mailcoach_sdk` | `mailcoach_sdk` | `rupirate-mailcoach-sdk` | 0.4.1 | Mailcoach API client and mail transport |
+| `markdown` | `markdown` | `rupirate-markdown` | 0.1.1 | Markdown to safe HTML with anchors, front matter and a .md view engine |
+| `mcp` | `mcp` | `rupirate-mcp` | 0.1.1 | Model Context Protocol servers over stdio and Streamable HTTP |
+| `medialibrary` | `medialibrary` | `rupirate-medialibrary` | 0.4.1 | Attach files and image conversions to models |
+| `model_states` | `model_states` | `rupirate-model-states` | 0.1.1 | Typed state machines: allowed transitions, guards, hooks |
+| `money` | `money` | `rupirate-money` | 0.1.1 | Currency-safe money: minor units, checked arithmetic, exchange rates |
+| `nestedset` | `nestedset` | `rupirate-nestedset` | 0.1.1 | Nested-set trees: range queries, transactional moves, repair |
+| `newsletter` | `newsletter` | `rupirate-newsletter` | 0.1.1 | Mailing lists over Mailchimp, MailerLite, Brevo and Mailcoach |
+| `opening_hours` | `opening_hours` | `rupirate-opening-hours` | 0.2.1 | Business opening-hours logic: open now, opens next |
+| `passkeys` | `passkeys` | `rupirate-passkeys` | 0.1.1 | Passkeys (WebAuthn) registration and passwordless authentication |
+| `passport` | `passport` | `rupirate-passport` | 0.4.1 | A full OAuth2 server: codes + PKCE, client credentials, refresh, PATs |
+| `pdf` | `pdf` | `rupirate-pdf` | 0.4.1 | PDF generation from HTML, a view, a file, or a URL: Chrome or printpdf engine |
+| `pdf_to_text` | `pdf_to_text` | `rupirate-pdf-to-text` | 0.2.1 | Extract plain text from PDF files |
+| `period` | `period` | `rupirate-period` | 0.2.1 | Date periods and intervals: overlap, contains, boundaries |
+| `permission` | `permission` | `rupirate-permission` | 0.5.1 | Database-backed roles and permissions with middleware |
+| `phone` | `phone` | `rupirate-phone` | 0.1.1 | Phone parsing, validation and formatting (E.164, national, international) |
+| `pulse` | `pulse` | `rupirate-pulse` | 0.2.1 | Performance and queue-operations dashboard: slow routes, queries and jobs, exceptions, usage, failed jobs |
+| `push_notifications` | `push_notifications` | `rupirate-push-notifications` | 0.1.1 | Push notifications over FCM, APNs and Web Push (VAPID) |
+| `query_builder` | `query_builder` | `rupirate-query-builder` | 0.1.1 | Allow-listed filter, sort, include and fields query parameters |
+| `response_cache` | `response_cache` | `rupirate-response-cache` | 0.3.1 | Full-page response caching for GET/HEAD responses |
+| `robots_txt` | `robots_txt` | `rupirate-robots-txt` | 0.2.1 | Parse robots.txt, robots meta tags and X-Robots-Tag headers |
+| `sanctum` | `sanctum` | `rupirate-sanctum` | 0.5.1 | API-token authentication: personal access tokens with abilities and expiry |
+| `scramble` | `scramble` | `rupirate-scramble` | 0.3.1 | Auto-generated OpenAPI documentation from the route table |
+| `settings` | `settings` | `rupirate-settings` | 0.3.1 | Typed, cached key-value settings backed by the database |
+| `site_search` | `site_search` | `rupirate-site-search` | 0.3.1 | Site search over an in-memory inverted index |
+| `sitemap` | `sitemap` | `rupirate-sitemap` | 0.3.1 | XML sitemaps: urlsets and sitemap indexes by hand or by crawling |
+| `sluggable` | `sluggable` | `rupirate-sluggable` | 0.1.1 | Unique URL slugs generated from model fields on save |
+| `smtp` | `smtp` | `rupirate-smtp` | 0.1.1 | SMTP mail transport with STARTTLS, implicit TLS and AUTH mechanisms |
+| `socialite` | `socialite` | `rupirate-socialite` | 0.4.1 | OAuth login: Google, GitHub, Microsoft built in, Facebook and extra drivers feature-gated, redirect and callback routes |
+| `sortable` | `sortable` | `rupirate-sortable` | 0.1.1 | Ordered models: order column, move up/down/to position, reorder API |
+| `ssl_certificate` | `ssl_certificate` | `rupirate-ssl-certificate` | 0.2.1 | Fetch and validate SSL certificates for a host |
+| `suspicious_login` | `suspicious_login` | `rupirate-suspicious-login` | 0.3.1 | Detect logins from new devices or locations |
+| `tags` | `tags` | `rupirate-tags` | 0.1.1 | Typed, ordered tags for any model: attach, detach, sync, query |
+| `tenancy` | `tenancy` | `rupirate-tenancy` | 0.6.1 | Multi-tenancy: identification, per-tenant databases, scoping |
+| `webhook` | `webhook` | `rupirate-webhook` | 0.1.1 | Send and receive signed webhooks: one HMAC-SHA256 scheme, retries, SSRF policy, dedup |
 
 ## Using a Module
 
@@ -236,12 +249,10 @@ Exit codes are stable: `0` success, `1` a problem you can fix (unknown package, 
 0.5.0 is one breaking wave: one package for one purpose. Eleven
 crates that duplicated a survivor were merged into it and removed,
 so their facade features and modules are gone. Each removed crate
-got one final deprecation release pointing at its survivor; after a
-~90-day grace window its versions are yanked. Crates.io names
-cannot be deleted, so the yanked tombstone is the floor. Naming a
-removed package to `cargo rupirate add`/`update`/`info` answers
-with its survivor, and `doctor` flags removed features and direct
-dependencies with the same pointer.
+got one final deprecation release pointing at its survivor. Naming
+a removed package to `cargo rupirate add`, `update`, or `info`
+answers with its survivor, and `doctor` flags removed features and
+direct dependencies with the same pointer.
 
 | Removed in 0.5.0 | Use instead |
 |---|---|
@@ -270,7 +281,7 @@ You do not have to use the facade. Every package is still its own crate on crate
 
 ```toml
 [dependencies]
-rupirate-sanctum = "0.5"
+rupirate-sanctum = "0.5.1"
 ```
 
 ```rust
@@ -287,11 +298,17 @@ The facade depends on each package with a version range, not a pin. A patch rele
 
 ## Configuration
 
-This crate has no configuration of its own. The command reads one env var, `RUPIRATE_OFFLINE`: set it to skip crates.io lookups, the same as `--offline`. Each package keeps its own env vars, listed in that package's documentation, and they apply when you enable its feature. There is nothing to configure on the facade itself: it has no config struct, no provider, and no migrations.
+This crate has no configuration of its own: no config struct, no provider, and no migrations. The command reads one env var:
+
+| Env var | Default | Description |
+|---|---|---|
+| `RUPIRATE_OFFLINE` | _(unset)_ | Set to skip crates.io lookups, the same as `--offline` |
+
+Each package keeps its own env vars, listed in that package's documentation, and they apply when you enable its feature.
 
 ## Limitations
 
-- No feature is enabled by default. A bare `rupirate = "0.5"` dependency gives you no package at all, and any `use rupirate::sanctum` fails to compile until you add the feature.
+- No feature is enabled by default. A bare `rupirate = "0.5.1"` dependency gives you no package at all, and any `use rupirate::sanctum` fails to compile until you add the feature.
 - Forwarding features (`<package>_<subfeature>`, such as `socialite_discord`, `pdf_printpdf`, `captcha_honeypot`, `image_og`) enable a package plus one of its own opt-in features. `image_optimize` is the exception: it enables only the optimizer half of `rupirate-image`, without manipulation or Laravel Rust, so it stays light. The `pdf` feature enables the Chrome engine and Laravel Rust integration, and `webhook` enables both directions plus Laravel Rust; the printpdf engine is `pdf_printpdf`.
 - There is no `all` feature. You enable each package by name.
 - The facade adds no API of its own. Anything you cannot do through a package's own API, you cannot do through the facade either.

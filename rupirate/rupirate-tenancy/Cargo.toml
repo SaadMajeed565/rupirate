@@ -3,11 +3,11 @@ name = "rupirate-tenancy"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.6.0"
+version = "0.6.1"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
-description = "Multi-tenancy for Laravel Rust, in the spirit of stancl/tenancy: tenant identification, per-tenant database connections, and cache/storage/queue scoping."
+description = "Multi-tenancy for Laravel Rust: tenant identification, per-tenant database connections, and cache, storage, session, Redis, and queue scoping."
 keywords = ["laravel", "laravel-rust", "tenancy", "multi-tenant"]
 # What ships in the published crate. `build.rs` is real (it tells
 # cargo to re-run when the migrations change); `database/` holds

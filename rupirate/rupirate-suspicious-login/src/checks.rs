@@ -2,7 +2,7 @@
 //! score. A check reads the attempt, the user's history, and the
 //! store; it never writes anything and never sends mail.
 //!
-//! Scores match the upstream Rust port's documented defaults. Extra
+//! Each check carries a default score. Extra
 //! rules (multiple countries, unusual time, country lists, IP
 //! reputation) are opt-in: build one and push it onto a policy.
 
@@ -214,7 +214,7 @@ impl Check for NewDeviceCheck {
 
 /// An exact IP address the user has never logged in from. (The
 /// network check lives in the lightweight sync service; the scored
-/// path compares exact IPs, as upstream does.)
+/// path compares exact IPs.)
 #[derive(Clone, Debug)]
 pub struct NewIpCheck {
     pub score: u32,
@@ -859,7 +859,7 @@ impl Check for UnusualTimeCheck {
             }
             let tolerance = tolerance.max(0);
             // Hours are 0-23 in the configured offset; cap the sample
-            // at the most recent 100, as upstream does.
+            // at the most recent 100.
             let hours: Vec<i64> = known
                 .iter()
                 .rev()

@@ -1,4 +1,4 @@
-//! Events the monitor dispatches, in upstream's order:
+//! Events the monitor dispatches, in order:
 //!
 //! 1. `LoginAttemptRecorded`, after persistence, for successes and
 //!    failures.

@@ -1,6 +1,6 @@
-//! Suspicious Login — detect logins from new devices or locations.
+//! Suspicious Login: detect logins from new devices or locations.
 //!
-//! Spatie `spatie/laravel-suspicious-login` v1 style: record every
+//! Record every
 //! login attempt, score successes with the default policy (new device
 //! 25, new IP 10, new country 30, impossible travel 60, failed
 //! attempts 30, credential stuffing 40, suspicious user agent 20;

@@ -1,4 +1,4 @@
-//! Sluggable — unique URL slugs generated from model fields on save.
+//! Sluggable: unique URL slugs generated from model fields on save.
 //!
 //! A model implements [`Sluggable`] with its [`SlugOptions`] (source
 //! columns, destination column, separator, reserved words, scope)
@@ -6,8 +6,7 @@
 //! unique slug (`hello-world`, `hello-world-2`, ...) and updates
 //! keep the URL stable unless regeneration is switched on. The
 //! [`Slugs`] service slugifies and uniquifies outside a model save.
-//! In the shape of Spatie's `laravel-sluggable`, rebuilt on Laravel
-//! Rust's model hooks and `Str::slug`.
+//! Generation runs on Laravel Rust's model hooks and `Str::slug`.
 
 pub mod config;
 pub mod options;

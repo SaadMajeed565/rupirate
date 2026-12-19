@@ -1,8 +1,11 @@
 # rupirate-smtp
 
-SMTP mail transport for Laravel Rust.
+[![crates.io](https://img.shields.io/crates/v/rupirate-smtp.svg)](https://crates.io/crates/rupirate-smtp)
+[![downloads](https://img.shields.io/crates/d/rupirate-smtp.svg)](https://crates.io/crates/rupirate-smtp)
+[![license](https://img.shields.io/crates/l/rupirate-smtp.svg)](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-smtp/LICENSE)
+[![docs.rs](https://docs.rs/rupirate-smtp/badge.svg)](https://docs.rs/rupirate-smtp)
 
-The framework sends mail through Resend, Amazon SES, or the log. This package adds the SMTP driver Laravel PHP ships in core, through the framework's own mail driver extension point, so `mail::to(..).send(..)` goes through your SMTP server. It is not affiliated with Laravel.
+SMTP adds an SMTP mail transport to your Laravel Rust application. The framework sends mail through Resend, Amazon SES, the log, or a transport of your own; this package is that transport for SMTP, registered through the framework's mail driver extension point. Set `MAIL_MAILER=smtp` and the `MAIL_*` variables, and every `mail::to(..).send(..)` goes through your SMTP server: a provider's submission service, your own Postfix, or a local Mailpit while you develop. Nothing SMTP-specific appears in your sending code.
 
 ## Features
 
@@ -16,42 +19,41 @@ The framework sends mail through Resend, Amazon SES, or the log. This package ad
 
 ## Installation
 
+Recommended: install through the rupirate facade, one dependency with only the features you enable.
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["smtp"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["smtp"] }
 ```
 
 ```bash
-# Or with cargo:
 cargo add rupirate --features smtp
+```
+
+Or install the crate directly:
+
+```toml
+[dependencies]
+rupirate-smtp = "0.1.1"
 ```
 
 Examples use the facade paths (`rupirate::smtp::`). If you installed the crate directly, use `rupirate_smtp::` instead.
 
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-smtp = "0.1.0"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
-
-```toml
-[dependencies]
-rupirate-smtp = { path = "../rupirate-smtp" }
-```
-
 Register the provider:
 
 ```rust
+use laravel::Application;
+
 Application::configure().with_providers(|providers| {
     providers.add(rupirate::smtp::SmtpServiceProvider);
-})
+});
 ```
+
+The provider discovers the `MAIL_*` environment section, adds a mailer named `smtp`, and registers the driver. No migration is needed, and there is no config file to write.
 
 ## Quick Start
 
-Set the mailer and server in `.env`, using the same variable names as Laravel PHP:
+Set the mailer and server in `.env`:
 
 ```text
 MAIL_MAILER=smtp
@@ -63,36 +65,43 @@ MAIL_ENCRYPTION=tls
 MAIL_FROM_ADDRESS=orders@example.com
 ```
 
-Then send mail the usual way. Nothing SMTP-specific appears in your code:
+Then send mail the usual way:
 
 ```rust
 use laravel::mail::{self, Message};
 
-mail::to("customer@example.com")
-    .bcc("blind@example.com")
-    .send(Message::new().subject("Your order shipped").text("Hi!"))
-    .await?;
+pub async fn send_order() -> laravel::Result<()> {
+    mail::to("customer@example.com")
+        .bcc("blind@example.com")
+        .send(Message::new().subject("Your order shipped").text("Hi!"))
+        .await?;
+    Ok(())
+}
 ```
+
+`MAIL_ENCRYPTION=tls` means STARTTLS, `ssl` means implicit TLS on connect, and `none` means plaintext. When the default mailer sends through SMTP, the provider validates these settings at boot, so an unknown encryption value or a username without a password fails startup instead of the first email.
 
 For a local development server such as Mailpit, use `MAIL_HOST=127.0.0.1`, `MAIL_PORT=1025`, and `MAIL_ENCRYPTION=none`, with no username or password.
 
 ## Configuration
 
-| Env | Default | Meaning |
+| Env var | Default | Description |
 |---|---|---|
-| `MAIL_MAILER` | `log` | Set to `smtp` to make SMTP the default mailer |
-| `MAIL_HOST` | `127.0.0.1` | SMTP server hostname or IP address |
-| `MAIL_PORT` | `0` | Server port; `0` means 587 for `tls`, 465 for `ssl`, 25 for `none` |
-| `MAIL_USERNAME` | _(empty)_ | AUTH username; empty means no authentication |
-| `MAIL_PASSWORD` | _(empty)_ | AUTH password, or the OAuth access token for XOAUTH2 |
-| `MAIL_ENCRYPTION` | `tls` | `tls` (STARTTLS), `ssl` (implicit TLS), or `none` |
-| `MAIL_AUTH` | `auto` | `auto`, `plain`, `login`, `cram-md5`, or `xoauth2` |
-| `MAIL_EHLO_DOMAIN` | _(empty)_ | Domain sent in `EHLO`; set your public hostname in production |
-| `MAIL_SMTP_TIMEOUT` | `30` | Connect and per-reply timeout, in seconds |
-| `MAIL_SMTP_REUSE` | `true` | Keep and reuse one connection across sends |
-| `MAIL_SMTP_VERIFY_TLS` | `true` | Verify the server certificate; off only for local self-signed servers |
-| `MAIL_SMTP_ALLOW_INSECURE_AUTH` | `false` | Allow credentials over plaintext to a non-loopback host |
-| `MAIL_SMTP_MAX_MESSAGE_BYTES` | `33554432` | Largest message, MIME included, in bytes |
+| `MAIL_MAILER` | `log` | Framework variable. Set to `smtp` to make SMTP the default mailer. |
+| `MAIL_HOST` | `127.0.0.1` | SMTP server hostname or IP address. |
+| `MAIL_PORT` | `0` | Server port. `0` means 587 for `tls`, 465 for `ssl`, 25 for `none`. |
+| `MAIL_USERNAME` | empty | AUTH username. Empty means no authentication. |
+| `MAIL_PASSWORD` | empty | AUTH password, or the OAuth access token for XOAUTH2. |
+| `MAIL_ENCRYPTION` | `tls` | `tls` (STARTTLS), `ssl` (implicit TLS), or `none`. |
+| `MAIL_AUTH` | `auto` | `auto`, `plain`, `login`, `cram-md5`, or `xoauth2`. |
+| `MAIL_EHLO_DOMAIN` | empty | Domain sent in `EHLO`. Empty sends `localhost`; set your public hostname in production. |
+| `MAIL_SMTP_TIMEOUT` | `30` | Connect and per-reply timeout, in seconds. |
+| `MAIL_SMTP_REUSE` | `true` | Keep and reuse one connection across sends. |
+| `MAIL_SMTP_VERIFY_TLS` | `true` | Verify the server certificate. Off only for local self-signed servers. |
+| `MAIL_SMTP_ALLOW_INSECURE_AUTH` | `false` | Allow credentials over plaintext to a non-loopback host. |
+| `MAIL_SMTP_MAX_MESSAGE_BYTES` | `33554432` | Largest message, MIME included, in bytes. |
+
+`MAIL_FROM_ADDRESS` and `MAIL_FROM_NAME` are framework variables for the default sender.
 
 ## Documentation
 
@@ -107,4 +116,4 @@ See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupir
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-smtp/LICENSE).

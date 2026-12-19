@@ -178,7 +178,7 @@ impl Action {
                     return Ok(false);
                 }
                 let Some(email) = ctx.attempt.email.clone() else {
-                    // Users without an address are skipped, as upstream.
+                    // Users without an address are skipped.
                     return Ok(false);
                 };
                 if !crate::attempt::is_valid_email(&email) {

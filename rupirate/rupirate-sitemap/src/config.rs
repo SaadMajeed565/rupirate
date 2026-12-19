@@ -33,15 +33,14 @@ pub struct SitemapConfig {
     /// Per-request timeout in seconds for the crawler.
     #[env("SITEMAP_CRAWL_TIMEOUT_SECS", default = 10)]
     pub crawl_timeout_secs: u64,
-    /// Concurrent requests the crawler makes (Spatie defaults to 10).
+    /// Concurrent requests the crawler makes.
     #[env("SITEMAP_CRAWL_CONCURRENCY", default = 10)]
     pub crawl_concurrency: usize,
     /// How deep the crawler follows links (`0` = no limit). The seed
     /// page is depth 0.
     #[env("SITEMAP_CRAWL_MAX_DEPTH", default = 0)]
     pub crawl_max_depth: usize,
-    /// Whether the crawler honours `robots.txt` (Spatie respects it by
-    /// default).
+    /// Whether the crawler honours `robots.txt`.
     #[env("SITEMAP_RESPECT_ROBOTS", default = true)]
     pub respect_robots: bool,
     /// User-Agent sent by the crawler.

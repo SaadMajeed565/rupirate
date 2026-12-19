@@ -1,4 +1,4 @@
-# Webhook
+# rupirate-webhook
 
 - [Introduction](#introduction)
 - [Installation](#installation)
@@ -22,6 +22,10 @@
   - [Custom Validators and Signers](#custom-validators-and-signers)
 - [Testing](#testing)
 - [Configuration](#configuration)
+- [API Reference](#api-reference)
+  - [Shared](#shared)
+  - [Send](#send)
+  - [Receive](#receive)
 - [Migrating from webhook-client / webhook-server](#migrating-from-webhook-client--webhook-server)
 - [Limitations](#limitations)
 - [License](#license)
@@ -38,13 +42,25 @@ The running example in this guide is an orders application that tells a customer
 - `receive::WebhookReceiver` is the receive entry point. The order of its checks is fixed: payload cap, signature, JSON, store, process.
 - `receive::StoredWebhook` is one verified delivery, kept before it is processed; `receive::Processors` maps event names to the code that handles them; `receive::WebhookStore` is where deliveries and deduplication live.
 
+```mermaid
+flowchart LR
+    A[Your app] -->|send: sign, retry, log| B[Receiver endpoint]
+    B -->|verify, store, deduplicate| C[Your processor]
+    D[Partner system] -->|POST /webhooks| E[WebhookReceiver]
+    E -->|verify, store, deduplicate| C
+```
+
 Stripe and Paddle deliveries are not this package's job. `rupirate-cashier` verifies those provider schemes itself; this package is the generic pair.
+
+Examples use the facade paths (`rupirate::webhook::`). If you installed the crate directly, swap the prefix for `rupirate_webhook::` and every example works unchanged.
 
 ## Installation
 
+Recommended, through the rupirate facade (one dependency, enable only what you need). The `webhook` feature enables both directions plus the Laravel Rust integration:
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.5", features = ["webhook"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["webhook"] }
 ```
 
 ```bash
@@ -54,25 +70,22 @@ cargo add rupirate --features webhook
 
 Examples use the facade paths (`rupirate::webhook::`). If you installed the crate directly, use `rupirate_webhook::` instead, with `send::` / `receive::` for direction types and shared types (`SigningSecret`, `SigningSecrets`, `WebhookError`, the header and cap constants) at the root.
 
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-webhook = "0.1.0"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly. Both directions compile by default, with no framework:
 
 ```toml
 [dependencies]
-rupirate-webhook = { path = "../rupirate-webhook", features = ["laravel"] }
+rupirate-webhook = "0.1.1"
 ```
 
 Register the provider in `src/app.rs`:
 
 ```rust
+use laravel::Application;
+use rupirate::webhook::WebhookServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::webhook::WebhookServiceProvider);
-})
+    providers.add(WebhookServiceProvider);
+});
 ```
 
 The provider discovers the `WEBHOOK_*` configuration and registers whichever directions are enabled: one `Webhooks` service and one `WebhookReceiver` for injection, plus the endpoint at `POST /webhooks` (or your `WEBHOOK_RECEIVE_PATH`). The route has no middleware group, so no CSRF token or session is involved, and it is throttled at 120 requests a minute per client IP. A set-but-invalid secret or policy fails the boot with a clear message. No migration is needed.
@@ -89,9 +102,9 @@ Framework integration is never a default feature. Without `laravel` the core sti
 
 ```toml
 # Receive only, framework-free:
-rupirate-webhook = { version = "0.1.0", default-features = false, features = ["receive"] }
+rupirate-webhook = { version = "0.1.1", default-features = false, features = ["receive"] }
 # Both directions in Laravel Rust (what the facade's `webhook` feature enables):
-rupirate-webhook = { version = "0.1.0", features = ["laravel"] }
+rupirate-webhook = { version = "0.1.1", features = ["laravel"] }
 ```
 
 ## Getting Started
@@ -107,6 +120,7 @@ Use at least 16 bytes of random secret, the same secret on both sides. Shorter s
 Inject `Webhooks` where you send, and send the first call:
 
 ```rust
+use laravel::container::Inject;
 use rupirate::webhook::send::{WebhookCall, Webhooks};
 use serde_json::json;
 
@@ -123,8 +137,7 @@ pub async fn order_paid(webhooks: Inject<Webhooks>) -> laravel::Result<()> {
 
 The receiver gets a JSON POST with `x-webhook-signature`, `x-webhook-id`, and `x-webhook-event` headers. The report carries the delivery id, the attempt count, and the status that delivered.
 
-> [!WARNING]
-> `send` waits between attempts. With the default backoff that can be minutes, so send from a queued job, not a request handler.
+**Warning:** `send` waits between attempts. With the default backoff that can be minutes, so send from a queued job, not a request handler.
 
 Register a processor on the injected receiver during application boot:
 
@@ -232,8 +245,7 @@ let call = WebhookCall::new("http://127.0.0.1:9000/hook", &payload)?
     .destination_policy(DestinationPolicy::new().allow_http().allow_private());
 ```
 
-> [!WARNING]
-> Never enable `allow_private` for user-supplied URLs. It exists for destinations your own code chooses.
+**Warning:** Never enable `allow_private` for user-supplied URLs. It exists for destinations your own code chooses.
 
 One limit is honest: a public hostname that resolves to a private address (DNS rebinding) is not caught, because the framework HTTP client resolves names itself and offers no way to pin the checked address. Run egress controls if that threat is in scope.
 
@@ -269,8 +281,7 @@ Return `Err` from a processor to mark the delivery failed. The endpoint answers 
 
 For a processor with its own state, implement `WebhookProcessor` and register it with `on_processor`.
 
-> [!WARNING]
-> Processors must be idempotent. Deduplication drops known retries, but a crash between processing and recording can still deliver twice, as with any webhook receiver.
+**Warning:** Processors must be idempotent. Deduplication drops known retries, but a crash between processing and recording can still deliver twice, as with any webhook receiver.
 
 Inline processing is bounded by `WEBHOOK_RECEIVE_PROCESS_TIMEOUT_SECONDS` (25 by default, 120 at most). A processor that runs past it is aborted, marked failed, and the sender is told to retry, so a slow processor never blocks the response unboundedly and never applies its side effects after being declared failed.
 
@@ -365,7 +376,7 @@ For durable storage, implement `WebhookStore` over your database and pass it to 
 
 For a sender with its own scheme, implement `SignatureValidator` and pass it to `WebhookReceiver::validator`. The trait names the header and verifies the delivery, returning a deduplication key on success. Unless your scheme signs the id and event headers and you return `true` from `trusts_delivery_headers`, those headers are ignored and the id and event come from the signed payload, so a captured delivery cannot be rerouted by swapping headers.
 
-One alternative ships in the box. `PayloadOnlyValidator` verifies a hex HMAC-SHA256 of the raw payload in a `signature` header, the spatie laravel-webhook-server default shape:
+One alternative ships in the box. `PayloadOnlyValidator` verifies a hex HMAC-SHA256 of the raw payload in a `signature` header, for senders that sign the payload alone with no timestamp:
 
 ```rust
 use std::sync::Arc;
@@ -375,8 +386,7 @@ let receiver = WebhookReceiver::new(secrets.clone())
     .validator(Arc::new(PayloadOnlyValidator::new(secrets)));
 ```
 
-> [!WARNING]
-> A payload-only signature has no timestamp, so a captured delivery can be replayed until deduplication forgets it. Prefer the default validator for senders you control.
+**Warning:** A payload-only signature has no timestamp, so a captured delivery can be replayed until deduplication forgets it. Prefer the default validator for senders you control.
 
 For a receiver that expects a different signing scheme, implement the `Signer` trait and pass it to `Webhooks::signer`. The trait decides the header name and value; everything else about delivery stays the same.
 
@@ -429,14 +439,52 @@ With nothing queued, every attempt delivers with 200. Deliveries through the def
 
 Every default can also be set in code: on `Webhooks` (`secret`, `secrets`, `retry`, `timeout`, `max_payload_bytes`, `destination_policy`, `signer`, `sender`, `delivery_log`, `log_capacity`) and on `WebhookReceiver` (`validator`, `store`, `store_capacity`, `max_payload_bytes`, `require_json`, `mode`, `process_timeout`).
 
+## API Reference
+
+### Shared
+
+| Type | What it does |
+|---|---|
+| `SigningSecret::new(secret)` | One signing secret, at least 16 bytes. Redacted in `Debug` output. |
+| `SigningSecrets` | A rotation set: `single(secret)`, `with(previous)`, `current()`. |
+| `WebhookError` | One error type for both directions: `http_status()`, `public_message()`, `is_retryable()`. |
+| `SIGNATURE_HEADER` / `ID_HEADER` / `EVENT_HEADER` | `x-webhook-signature`, `x-webhook-id`, `x-webhook-event`. |
+| `DEFAULT_MAX_PAYLOAD_BYTES` / `HARD_MAX_PAYLOAD_BYTES` | 256 KiB by default, a unified 1 MiB hard cap. |
+| `WebhookServiceProvider` / `WebhookConfig` | The provider and the `WEBHOOK_*` configuration section (`laravel` feature). |
+
+### Send
+
+| Type | What it does |
+|---|---|
+| `send::Webhooks` | The send entry point. Builders: `secret`, `secrets`, `retry`, `timeout`, `max_payload_bytes`, `destination_policy`, `signer`, `sender`, `delivery_log`, `log_capacity`. `send(call)` delivers and returns a `DeliveryReport`; `log()` reads the delivery log. |
+| `send::WebhookCall` | One delivery: `new(url, payload)`, `raw(url, bytes)`, `event`, `header`, `secret`, `retry`, `timeout`, `destination_policy`, `id`. |
+| `send::RetryPolicy` | `max_attempts`, `base_delay`, `max_delay`. `none()` disables retries. |
+| `send::DestinationPolicy` | `allow_http()`, `allow_private()`. HTTPS and public destinations only by default. |
+| `send::Signer` / `send::HmacSigner` | The signing scheme. Implement `Signer` for a receiver that expects another scheme. |
+| `send::Sender` / `send::FrameworkSender` / `send::WebhookFake` | Delivery transport, the framework HTTP sender, and the test fake. |
+| `send::DeliveryLog` / `send::InMemoryDeliveryLog` | Attempt records without payloads or secrets. |
+
+### Receive
+
+| Type | What it does |
+|---|---|
+| `receive::WebhookReceiver` | The receive entry point: `receive(delivery)`, `receive_request(request)`, `process_pending(limit)`, `processors()`. Builders: `validator`, `store`, `store_capacity`, `max_payload_bytes`, `require_json`, `mode`, `process_timeout`. |
+| `receive::RawDelivery` | One delivery as bytes: `payload`, `signature`, `id`, `event`. `from_request` builds it from a framework request. |
+| `receive::Processors` | Event routing: `on(event, handler)`, `on_any(handler)`, `on_processor(processor)`. |
+| `receive::StoredWebhook` | One verified delivery: `json()` parses the payload. |
+| `receive::WebhookStore` / `receive::InMemoryWebhookStore` | Delivery storage and deduplication. |
+| `receive::SignatureValidator` / `receive::HmacValidator` / `receive::PayloadOnlyValidator` | Verification schemes. The HMAC validator is the default, with rotation and timestamp tolerance. |
+| `receive::ProcessMode` | `Inline` processes before answering; `Deferred` stores and answers at once. |
+| `receive::Receipt` | What `receive` returns: the delivery `id` and `event`, whether it was a `duplicate`, and whether processing ran and succeeded (`processed`). |
+
 ## Migrating from webhook-client / webhook-server
 
 `rupirate-webhook` 0.1.0 replaces `rupirate-webhook-client` 0.1.0 (which received) and `rupirate-webhook-server` 0.1.0 (which sent). The names were inverted against intuition and the two crates duplicated the scheme, secret, error, header, and cap vocabulary; one package with direction features replaces both. The wire protocol is unchanged, so migration is mechanical and mixed-version fleets interoperate.
 
 | Before | After |
 |---|---|
-| `rupirate-webhook-client = "0.1.0"` | `rupirate-webhook = { version = "0.1.0", features = ["laravel"] }` (add `default-features = false, features = ["receive", "laravel"]` for receive-only) |
-| `rupirate-webhook-server = "0.1.0"` | `rupirate-webhook = { version = "0.1.0", features = ["laravel"] }` (or `default-features = false, features = ["send", "laravel"]` for send-only) |
+| `rupirate-webhook-client = "0.1.0"` | `rupirate-webhook = { version = "0.1.1", features = ["laravel"] }` (add `default-features = false, features = ["receive", "laravel"]` for receive-only) |
+| `rupirate-webhook-server = "0.1.0"` | `rupirate-webhook = { version = "0.1.1", features = ["laravel"] }` (or `default-features = false, features = ["send", "laravel"]` for send-only) |
 | facade `webhook_client` / `webhook_server` features and modules | facade `webhook` feature and `rupirate::webhook::` module |
 | `rupirate_webhook_client::X` | `rupirate_webhook::receive::X` (shared types at `rupirate_webhook::`) |
 | `rupirate_webhook_server::X` | `rupirate_webhook::send::X` (shared types at `rupirate_webhook::`) |
@@ -473,4 +521,4 @@ Behavior notes:
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-webhook/LICENSE).

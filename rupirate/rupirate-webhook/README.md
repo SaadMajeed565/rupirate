@@ -1,8 +1,11 @@
 # rupirate-webhook
 
-Send and receive signed webhooks with one scheme, one secret type, and one error type.
+[![crates.io](https://img.shields.io/crates/v/rupirate-webhook.svg)](https://crates.io/crates/rupirate-webhook)
+[![downloads](https://img.shields.io/crates/d/rupirate-webhook.svg)](https://crates.io/crates/rupirate-webhook)
+[![license](https://img.shields.io/crates/l/rupirate-webhook.svg)](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-webhook/LICENSE)
+[![docs.rs](https://docs.rs/rupirate-webhook/badge.svg)](https://docs.rs/rupirate-webhook)
 
-Sending and receiving are two directions of one protocol pair. This package is that pair: the receiver verifies exactly the scheme the sender signs, the same `SigningSecret` object configures both sides, and an application that does both (the normal SaaS shape) registers one provider and sets one secret. It unifies the old `rupirate-webhook-server` (which sent, despite the name) and `rupirate-webhook-client` (which received); the wire format is unchanged, so 0.1.0 senders and receivers still interoperate with it. Provider-specific schemes such as Stripe and Paddle stay in rupirate-cashier. It is not affiliated with Spatie or Laravel.
+Send and receive signed webhooks with one scheme, one secret type, and one error type. Sending and receiving are two directions of one protocol pair, and this package is that pair: the receiver verifies exactly the scheme the sender signs, the same `SigningSecret` object configures both sides, and an application that does both (the normal SaaS shape) registers one provider and sets one secret. Provider-specific schemes such as Stripe and Paddle stay in rupirate-cashier, which verifies those itself.
 
 ## Features
 
@@ -14,9 +17,11 @@ Both directions share one payload-cap vocabulary: 256 KiB by default, a unified 
 
 ## Installation
 
+Recommended, through the rupirate facade (one dependency, enable only what you need). The `webhook` feature enables both directions plus the Laravel Rust integration:
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.5", features = ["webhook"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["webhook"] }
 ```
 
 ```bash
@@ -26,29 +31,26 @@ cargo add rupirate --features webhook
 
 Examples use the facade paths (`rupirate::webhook::`). If you installed the crate directly, use `rupirate_webhook::` instead, with `send::` / `receive::` for direction types and shared types at the root.
 
-```toml
-# Or install the crate directly (both directions, no framework):
-[dependencies]
-rupirate-webhook = "0.1.0"
-
-# Laravel Rust integration, or one direction only:
-# rupirate-webhook = { version = "0.1.0", features = ["laravel"] }
-# rupirate-webhook = { version = "0.1.0", default-features = false, features = ["receive"] }
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly. Both directions compile by default, with no framework:
 
 ```toml
 [dependencies]
-rupirate-webhook = { path = "../rupirate-webhook", features = ["laravel"] }
+rupirate-webhook = "0.1.1"
+# Laravel Rust integration:
+# rupirate-webhook = { version = "0.1.1", features = ["laravel"] }
+# One direction only, framework-free:
+# rupirate-webhook = { version = "0.1.1", default-features = false, features = ["receive"] }
 ```
 
 Register the provider:
 
 ```rust
+use laravel::Application;
+use rupirate::webhook::WebhookServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::webhook::WebhookServiceProvider);
-})
+    providers.add(WebhookServiceProvider);
+});
 ```
 
 ## Quick Start
@@ -62,25 +64,34 @@ WEBHOOK_SECRET=replace-with-at-least-16-random-bytes
 Send by injecting `Webhooks` (from a queued job when the default backoff is in play, because `send` waits between attempts):
 
 ```rust
-use rupirate::webhook::send::{WebhookCall, Webhooks};
+use laravel::container::Inject;
+use rupirate::webhook::send::{DeliveryReport, WebhookCall, Webhooks};
 use serde_json::json;
 
-let report = webhooks
-    .send(
-        WebhookCall::new("https://hooks.example.com/orders", &json!({ "id": 42 }))?
-            .event("order.paid"),
-    )
-    .await?;
+async fn order_paid(webhooks: Inject<Webhooks>) -> laravel::Result<DeliveryReport> {
+    let report = webhooks
+        .send(
+            WebhookCall::new("https://hooks.example.com/orders", &json!({ "id": 42 }))?
+                .event("order.paid"),
+        )
+        .await?;
+    Ok(report)
+}
 ```
 
 Receive by registering a processor on the injected receiver during application boot, and point senders at `POST /webhooks`:
 
 ```rust
-receiver.processors().on("order.paid", |webhook| async move {
-    let payload = webhook.json().unwrap_or_default();
-    // Mark the order paid, idempotently.
-    Ok(())
-});
+use rupirate::webhook::receive::WebhookReceiver;
+
+fn register_processors(receiver: &WebhookReceiver) {
+    receiver.processors().on("order.paid", |webhook| async move {
+        let payload = webhook.json().unwrap_or_default();
+        // Mark the order paid, idempotently.
+        let _ = payload;
+        Ok(())
+    });
+}
 ```
 
 Verified deliveries are stored, then processed. A duplicate answers 200 without processing again. A forged or stale signature answers 400 and stores nothing. A call with no secret anywhere is refused, never sent unsigned, and with no secret configured the endpoint fails closed with a 500.
@@ -117,9 +128,8 @@ See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupir
 - The default store and delivery log are in memory and per-process: a restart forgets deduplication, and two servers do not share them. Implement `WebhookStore` / `DeliveryLog` over your database when either matters.
 - Processors must be idempotent. Deduplication is best-effort across crashes, as with any webhook receiver.
 - A public hostname that resolves to a private address (DNS rebinding) is not caught, because the framework client resolves names itself. Use egress controls if that threat is in scope.
-- Payloads are JSON, and raw bytes must still be valid JSON. They are sent as `application/json`.
-- Stripe and Paddle deliveries belong to rupirate-cashier, which verifies those provider schemes itself.
+- Payloads are JSON, and raw bytes must still be valid JSON. They are sent as `application/json`. Stripe and Paddle deliveries belong to rupirate-cashier, which verifies those provider schemes itself.
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-webhook/LICENSE).

@@ -27,7 +27,7 @@ pub enum TlsMode {
 }
 
 impl TlsMode {
-    /// Parse the `MAIL_ENCRYPTION` spelling Laravel PHP uses, plus the
+    /// Parse the `MAIL_ENCRYPTION` spelling, plus the
     /// explicit names: `tls`/`starttls`, `ssl`/`implicit`, and
     /// `none`/empty for plaintext. Anything else is an error, so a
     /// typo cannot silently downgrade the connection.

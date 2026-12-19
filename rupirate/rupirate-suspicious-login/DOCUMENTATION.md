@@ -1,8 +1,5 @@
 # rupirate-suspicious-login
 
-Detect logins from new devices or locations for Laravel Rust, Spatie
-`spatie/laravel-suspicious-login` v1 style.
-
 - [Introduction](#introduction)
 - [Installation](#installation)
 - [Getting Started](#getting-started)
@@ -36,8 +33,10 @@ Detect logins from new devices or locations for Laravel Rust, Spatie
 - [Commands](#commands)
 - [The Lightweight Sync Service](#the-lightweight-sync-service)
 - [Configuration](#configuration)
+- [API Reference](#api-reference)
+  - [SuspiciousLoginMonitor](#suspiciousloginmonitor)
+  - [Policy, Checks, and Actions](#policy-checks-and-actions)
 - [Limitations](#limitations)
-- [Unsure Behaviors](#unsure-behaviors)
 - [License](#license)
 
 ## Introduction
@@ -59,11 +58,15 @@ lightweight `SuspiciousLogin` service only compares the device and
 the network against what it remembers, with no scoring. Use the
 monitor unless you have a reason not to.
 
+Examples use the facade paths (`rupirate::suspicious_login::`). If you installed the crate directly, swap the prefix for `rupirate_suspicious_login::` and every example works unchanged.
+
 ## Installation
 
+Recommended, through the rupirate facade (one dependency, enable only what you need):
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["suspicious_login"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["suspicious_login"] }
 ```
 
 ```bash
@@ -73,20 +76,22 @@ cargo add rupirate --features suspicious_login
 
 Examples use the facade paths (`rupirate::suspicious_login::`). If you installed the crate directly, use `rupirate_suspicious_login::` instead.
 
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-suspicious-login = "0.3.0"
-```
+Or install the crate directly:
 
-The snippet installs version 0.3.0.
+```toml
+[dependencies]
+rupirate-suspicious-login = "0.3.1"
+```
 
 Register the provider in your application setup:
 
 ```rust
+use laravel::Application;
+use rupirate::suspicious_login::SuspiciousLoginServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::suspicious_login::SuspiciousLoginServiceProvider);
-})
+    providers.add(SuspiciousLoginServiceProvider);
+});
 ```
 
 The provider registers both services as singletons and registers the
@@ -100,7 +105,6 @@ The migration creates the table and its indexes. The monitor needs
 the table; without it, recording a login fails.
 
 ## Getting Started
-The examples below use the rupirate facade, the recommended way to use this package.
 
 You call the monitor from your login handler after the credentials
 check out. `src/monitor.rs` holds the monitor.
@@ -189,6 +193,7 @@ the history, the store, and the reputation, and returns a reason
 when it flags.
 
 ```rust
+use rupirate::suspicious_login::checks::CheckExt;
 use rupirate::suspicious_login::{Check, Reason};
 
 let check = <dyn Check>::from_fn("vpn_exit", 15, |ctx| {
@@ -306,6 +311,20 @@ then network matches. Use it for tests and for applications with a
 small static mapping of their own networks.
 
 ```rust
+use rupirate::suspicious_login::{Location, StaticLocator};
+
+let antwerp = Location {
+    country_code: Some("BE".into()),
+    city: Some("Antwerp".into()),
+    latitude: Some(51.2194),
+    longitude: Some(4.4025),
+};
+let new_york = Location {
+    country_code: Some("US".into()),
+    city: Some("New York".into()),
+    latitude: Some(40.7128),
+    longitude: Some(-74.0060),
+};
 let locator = StaticLocator::new()
     .with_ip("8.8.8.8".parse().unwrap(), antwerp)
     .with_network("1.1.1.0/24", new_york);
@@ -340,10 +359,9 @@ can send these headers directly, so behind any other proxy they are
 untrusted input. `LoginContext::from_request` never reads them on
 its own.
 
-> [!WARNING]
-> Never trust Cloudflare location headers from a request that did
-> not come through Cloudflare. An attacker can send them directly
-> and place a login anywhere on the map.
+**Warning:** Never trust Cloudflare location headers from a request that did
+not come through Cloudflare. An attacker can send them directly
+and place a login anywhere on the map.
 
 ### Which IPs Reach a Backend
 
@@ -402,7 +420,7 @@ successful, unblocked history.
 `UnusualTimeCheck` flags a login at an hour far from the user's
 usual hours. It scores 20 by default. The usual hours come from
 prior successful, unblocked logins (at least 10 of them by
-default), capped at the most recent 100, as upstream does. Hours
+default), capped at the most recent 100. Hours
 compare in a configured UTC offset, so the distance wraps correctly
 across midnight.
 
@@ -482,10 +500,9 @@ another user, or a malformed one, counts as no cookie. A stolen
 cookie bypasses new-device detection; the mitigation is the
 framework's encryption plus HttpOnly and SameSite on the cookie.
 
-> [!WARNING]
-> Never exempt this cookie from encryption, and never trust it on a
-> route outside the web group. Outside the group it travels in the
-> clear and anyone can forge it.
+**Warning:** Never exempt this cookie from encryption, and never trust it on a
+route outside the web group. Outside the group it travels in the
+clear and anyone can forge it.
 
 ## Actions and Notifications
 
@@ -582,10 +599,8 @@ passwordless, and so on). Never pass an unverified form identity
 to it. The user is logged in through the guard, then assessed like
 any other login. A blocked login is logged out with a 403.
 
-> [!NOTE]
-> A blocked login returns 403, not the 422 validation error
-> upstream PHP returns. The message says the login looked
-> suspicious and asks the user to contact support.
+**Note:** A blocked login returns 403. The message says the login
+looked suspicious and asks the user to contact support.
 
 Callers of `record_success` do this step themselves: they check
 `assessment.blocked` and end the session.
@@ -671,6 +686,39 @@ is built from it. The unusual-time offset is read by
 `UnusualTimeCheck::from_config`, not by the policy, because that
 check is opt-in.
 
+## API Reference
+
+### SuspiciousLoginMonitor
+
+The full service (`src/monitor.rs`).
+
+| Method | What it does |
+|---|---|
+| `record_success(user_id, context, options)` | Record, score, fire events, and run actions. Returns the `Assessment`. |
+| `record_failed(identifier, context, options)` | Record a failure. No scoring, no actions. |
+| `assess(attempt)` | Score without persisting, firing events, or running actions. |
+| `attempt(auth, request, identifier, password, remember)` | Check credentials, record, and log a blocked login out with a 403. |
+| `login(auth, request, user, remember)` | Record a login for an already-verified identity. |
+| `attempts_for(user_id, limit)` | Recent attempts, oldest first within the window. |
+| `forget_user(user_id)` / `forget_identifier(identifier)` | Erase known history. Pair both for a full erasure. |
+| `prune()` | Delete attempts older than the configured retention. |
+| `with_store` / `with_locator` / `with_reputation` / `with_policy` / `with_device_cookie_key` | Wire custom backends and policy. `with_in_memory_store(&config)` builds a database-free monitor. |
+
+### Policy, Checks, and Actions
+
+| Type | What it does |
+|---|---|
+| `Policy` | Checks, thresholds, and actions per level. Build with `try_from_preset`, `with_check`, `on_medium`, `on_high`, `thresholds`, `monitor_only`, `none`, and `validate`. |
+| `Assessment` | `score`, `level`, `reasons`, `blocked`, `assessed`, `attempt_id`. |
+| `RiskLevel` | `Low`, `Medium`, or `High`. |
+| Checks | `NewDeviceCheck`, `NewIpCheck`, `NewCountryCheck`, `ImpossibleTravelCheck`, `FailedAttemptsCheck`, `CredentialStuffingCheck`, `SuspiciousUserAgentCheck`, `MultipleCountriesCheck`, `UnusualTimeCheck`, `CountryCheck`, `IpReputationCheck`, and `FnCheck` for closures. |
+| `Action` | `Notify`, `Block`, or a custom action from `Action::from_fn` / `from_sync_fn` / a `LoginAction` implementation. |
+| `Locator` / `ReputationLookup` | Geolocation and reputation backends. `NullLocator` and `NullReputationLookup` are the defaults; `StaticLocator` and `StaticReputationLookup` answer from a table. |
+| `AttemptStore` | Attempt persistence. `DatabaseAttemptStore` is the default; `InMemoryAttemptStore` needs no database. |
+| `DeviceCookie` | `cookie_for`, `issue` / `recognize`, and the signed `issue_signed` / `recognize_signed` forms. |
+| `SuspiciousLogin` | The lightweight sync service: `check`, `record_login`, `check_and_record`, `known_logins`, `forget_user`, returning a `Verdict`. |
+| Events | `LoginAttemptRecorded`, `SuspiciousLoginDetected`, `SuspiciousLoginBlocked`, and the `SuspiciousLoginMail` warning mail. |
+
 ## Limitations
 
 - No geolocation or reputation backend ships in the crate. With the
@@ -684,8 +732,9 @@ check is opt-in.
   case. If that is too much personal data for your retention
   policy, shorten `prune_after_days` and forget identifiers on
   account deletion.
-- A blocked login through the helpers returns 403, not the 422
-  validation error upstream PHP returns.
+- A blocked login through the helpers returns 403 with a plain
+  message, so your login form handles it as a refusal, not a
+  validation error.
 - The lightweight sync service keeps known logins in memory, so a
   restart resets its baseline. The monitor's database history does
   not have this problem.
@@ -697,18 +746,7 @@ check is opt-in.
 - The unusual-time check uses a fixed UTC offset, not an IANA
   timezone, so it does not follow daylight saving time.
 
-## Unsure Behaviors
-
-- Whether upstream's Rust port treats the device cookie as a
-  browser identity (excusing any user-agent change) or requires the
-  stored device to match. This crate treats it as a browser
-  identity, matching its own documented purpose.
-- Whether upstream caps history at 200 rows. This crate caps it at
-  200 because checks only need the recent past.
-- Whether upstream's `assess` resolves reputation through the
-  backend. This crate does, because a standalone assessment with no
-  reputation would silently under-score.
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-suspicious-login/LICENSE).

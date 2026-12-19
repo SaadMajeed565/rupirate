@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1 — 2026-12-19
+
+Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.
+
 ## 0.5.0
 
 Breaking, one wave: one package for one purpose. The facade now wires 57 packages (was 67). Eleven crates that duplicated a survivor were merged into it and removed; their facade features, modules and registry rows are gone, and each removed crate got one final deprecation release pointing at its survivor (yank after a ~90-day grace window, on the maintainer's word; crates.io names cannot be deleted).

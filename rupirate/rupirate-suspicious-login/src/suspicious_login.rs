@@ -350,8 +350,8 @@ impl SuspiciousLogin {
     pub fn check(&self, user_id: &str, context: &LoginContext) -> Verdict {
         let known = self.store.known_logins(user_id);
         if known.is_empty() {
-            // First login ever: nothing to compare against. Spatie treats
-            // the first login as the baseline, not as suspicious.
+            // First login ever: nothing to compare against. The first
+            // login is the baseline, not suspicious.
             return Verdict::Known;
         }
         let device = context.device();

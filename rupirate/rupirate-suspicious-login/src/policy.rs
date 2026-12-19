@@ -1,8 +1,8 @@
 //! The policy: which checks run, how their scores map to a risk
-//! level, and which actions run at each level. Upstream calls this a
-//! preset; the shape is the same.
+//! level, and which actions run at each level. A named policy is a
+//! preset.
 //!
-//! The default policy matches upstream's `DefaultPreset` exactly: new
+//! The default policy: new
 //! device 25, new IP 10, new country 30, impossible travel 60, failed
 //! attempts 30, credential stuffing 40, suspicious user agent 20;
 //! medium from 40, high from 70; scores cap at 100. Medium and high
@@ -264,7 +264,7 @@ impl Policy {
 }
 
 impl Default for Policy {
-    /// The default policy: upstream's `DefaultPreset`. Notifies on
+    /// The default policy. Notifies on
     /// medium and high risk, never blocks.
     fn default() -> Self {
         Self {
@@ -309,7 +309,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn default_policy_scores_the_upstream_example() {
+    async fn default_policy_scores_the_documented_example() {
         // Anna always logs in from Antwerp on her MacBook. Someone
         // signs in from a new device in New York: 25 + 10 + 30 = 65,
         // medium risk.

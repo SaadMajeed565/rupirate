@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 — 2026-12-19
+
+Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.
+
 ## 0.2.0 — 2026-12-15
 
 - Phase A quality sweep. Split into `certificate.rs`, `downloader.rs`, and `host.rs`. New `Validity`, `CertificateChain`, `FetchReport` (TLS version, cipher, ALPN, peer address), key/extended-key usage, path length, key identifiers, OCSP/CA-issuer/CRL URLs, colon fingerprints, validity-at/expires-within checks, `add_ca_pem`, `with_ca_file`, `server_name`, and `dangerously_accept_any_certificate`. `Error` is the canonical error name; `SslCertificateError` is deprecated.

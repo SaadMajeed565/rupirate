@@ -1,8 +1,8 @@
-//! Site Search — crawl a site's pages and search them.
+//! Site Search: crawl a site's pages and search them.
 //!
-//! Spatie `spatie/laravel-site-search` style: crawl a site (or index
-//! non-model documents by hand) into an in-memory inverted index and
-//! search it, with highlighted snippets and section deep links.
+//! Crawl a site, or index non-model documents by hand, into an
+//! in-memory inverted index and search it, with highlighted snippets
+//! and section deep links.
 //!
 //! Where this fits next to the framework: Laravel Rust ships full
 //! model search (`laravel::search` — `#[model(searchable)]`, database

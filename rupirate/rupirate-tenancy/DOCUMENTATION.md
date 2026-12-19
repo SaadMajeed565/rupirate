@@ -33,10 +33,11 @@
 - [Queues](#queues)
 - [Commands](#commands)
   - [tenants:seed](#tenantsseed)
-  - [Rollback is blocked](#rollback-is-blocked)
+  - [Rollback](#rollback)
 - [Lifecycle Events](#lifecycle-events)
 - [Audit Logging](#audit-logging)
 - [Configuration](#configuration)
+- [API Reference](#api-reference)
 - [Limitations](#limitations)
 - [License](#license)
 
@@ -56,13 +57,17 @@ Each concern has its own class, reached through an accessor on the `Tenancy` ser
 
 This guide uses one example throughout: tenant `acme`, with domain `acme.example.com` and a SQLite database file at `storage/app/tenants/acme.db`. Swap in your own ids, domains, and database URLs. The flow stays the same.
 
+Examples use the facade paths (`rupirate::tenancy::`). If you installed the crate directly, swap the prefix for `rupirate_tenancy::` and every example works unchanged.
+
 ## Installation
 
 The provider lives in `src/provider.rs`.
 
+Recommended, through the rupirate facade (one dependency, enable only what you need):
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["tenancy"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["tenancy"] }
 ```
 
 ```bash
@@ -72,18 +77,13 @@ cargo add rupirate --features tenancy
 
 Examples use the facade paths (`rupirate::tenancy::`). If you installed the crate directly, use `rupirate_tenancy::` instead.
 
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-tenancy = "0.6.0"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-tenancy = { path = "../rupirate-tenancy" }
+rupirate-tenancy = "0.6.1"
 ```
+
 
 Register the provider in your application:
 
@@ -107,10 +107,13 @@ The package ships 2 migration files:
 | `2026_12_02_000000_create_tenants_table.rs` | Creates the `tenants` table, with `id` as the string primary key, `domain` unique, `database` as a string, and timestamps. |
 | `2026_12_05_000003_create_tenant_domains_table.rs` | Creates the `tenant_domains` table, with an auto-incrementing `id`, `tenant_id` indexed, `domain` unique, and timestamps. |
 
-Run `migrate` once. The migrations run on the central database.
+Run the migrations once. They run on the central database:
+
+```bash
+laravel migrate
+```
 
 ## Getting Started
-The examples below use the rupirate facade, the recommended way to use this package.
 
 The entry point lives in `src/tenancy.rs`; each concern has its own class (`src/tenants.rs`, `src/domains.rs`, `src/databases.rs`, `src/context.rs`, `src/dispatch.rs`, `src/redis.rs`, `src/cache.rs`, `src/storage.rs`, `src/store.rs`, `src/session.rs`), reached through an accessor on `Tenancy`. Resolve the service from the container, create the tenant through the registry, and attach the middleware to the routes that serve tenants:
 
@@ -156,7 +159,7 @@ The validation lives in `src/tenancy.rs` (`validate_tenant_id`). An id must be a
 ```rust
 use rupirate::tenancy::validate_tenant_id;
 
-validate_tenant_id("acme-1_x")?;
+validate_tenant_id("acme-1_x").map_err(laravel::Error::msg)?;
 ```
 
 The call returns an error for an empty id, `.`, `..`, `/`, `\`, `:`, whitespace, uppercase, or an id longer than 64 characters. The rule exists because the id is used as a database connection name, a cache-key segment, and a storage-path segment.
@@ -183,7 +186,7 @@ Pass `allow_outside_directory: true` to permit a SQLite file outside the directo
 
 ### Derived database names
 
-The derivation lives in `src/databases.rs` (`TenantDatabases::derived_name`, `TenantDatabases::derived_url`). The derived database name is `{prefix}{id}{suffix}`, from `TENANCY_DATABASE_NAME_PREFIX` and `TENANCY_DATABASE_NAME_SUFFIX`. Both are empty by default, so derivation is opt-in and the derived name is the id itself until you configure a prefix or suffix. This is the builder's default: derived names stay off unless you turn them on.
+The derivation lives in `src/databases.rs` (`TenantDatabases::derived_name`, `TenantDatabases::derived_url`). The derived database name is `{prefix}{id}{suffix}`, from `TENANCY_DATABASE_NAME_PREFIX` and `TENANCY_DATABASE_NAME_SUFFIX`. Both are empty by default, so derivation is opt-in and the derived name is the id itself until you configure a prefix or suffix. Derived names stay off unless you turn them on.
 
 ```rust
 // TENANCY_DATABASE_NAME_PREFIX=tenant_
@@ -248,7 +251,7 @@ The domain strategy is the default. The request host must match a tenant's store
 let tenant = tenancy.domains().find_tenant("ACME.EXAMPLE.COM").await?;
 ```
 
-A miss logs a warning and the request runs on as central. That fail-open behaviour is by design for now, so central routes keep working through the same middleware.
+A miss logs a warning and the request runs on as central. That fail-open behaviour is by design, so central routes keep working through the same middleware.
 
 ### Subdomain
 
@@ -271,8 +274,7 @@ The header strategy reads the tenant id from the configured header (default `X-T
 // TENANCY_HEADER=X-Tenant
 ```
 
-> [!WARNING]
-> Header identification is unauthenticated. Anyone who can set the header can claim any tenant, so use it only behind an authenticating proxy that sets the header itself, never exposed directly to clients.
+**Warning:** Header identification is unauthenticated. Anyone who can set the header can claim any tenant, so use it only behind an authenticating proxy that sets the header itself, never exposed directly to clients.
 
 ### Path
 
@@ -312,7 +314,7 @@ That is what makes exempt domains distinct from central domains: central domains
 
 ### Fail-closed identification
 
-The flag lives in `src/config.rs` (`fail_closed`). `TENANCY_FAIL_CLOSED` is `false` by default, and turning it on makes a domain, subdomain, or path request that identifies no tenant abort with a 404 instead of running as central. Fail-closed is opt-in by the builder's choice: the default stays fail-open, so central routes served through the same middleware keep working.
+The flag lives in `src/config.rs` (`fail_closed`). `TENANCY_FAIL_CLOSED` is `false` by default, and turning it on makes a domain, subdomain, or path request that identifies no tenant abort with a 404 instead of running as central. Fail-closed is opt-in: the default stays fail-open, so central routes served through the same middleware keep working.
 
 ```rust
 // TENANCY_FAIL_CLOSED=true
@@ -379,8 +381,7 @@ tenancy.context().forget(&tenant).await?;
 
 `forget` removes the tenant's runtime connection and, when that tenant is the current one, clears the context value. Forgetting a tenant that is not current never clears another tenant's context. The tenant's database file is untouched. Deleting a tenant (`tenancy.tenants().delete(&tenant)`) is central-registry writing like creating one: it is refused while any tenant is current, and it removes the tenant's secondary domains with the row instead of orphaning them.
 
-> [!NOTE]
-> Raw `tokio::spawn` does not inherit the connection override, because the context is task-local. Spawned work must use `laravel::task::spawn`, which does inherit it.
+**Note:** Raw `tokio::spawn` does not inherit the connection override, because the context is task-local. Spawned work must use `laravel::task::spawn`, which does inherit it.
 
 ### Queued jobs
 
@@ -405,7 +406,7 @@ The class lives in `src/dispatch.rs` (`TenantQueue::dispatch`). It sends a job t
 let job_id = tenancy.queue().dispatch(job).await?;
 ```
 
-While tenant `acme` is current, the job goes to `tenant-acme` (the configured queue prefix plus the tenant id). When no tenant is current, the job goes to the app's default queue. That is the builder's default: dispatch uses the tenant queue when a tenant is current, and the framework default otherwise. An explicit `.on_queue(...)` on the dispatch still wins over this helper, so use that when a job belongs on a named queue rather than the tenant's. A job dispatched this way still only carries the tenant id in its context: dispatch never switches a database, so a job that needs the tenant's database must call `run_as_current` itself.
+While tenant `acme` is current, the job goes to `tenant-acme` (the configured queue prefix plus the tenant id). When no tenant is current, the job goes to the app's default queue. Dispatch uses the tenant queue when a tenant is current, and the framework default otherwise. An explicit `.on_queue(...)` on the dispatch still wins over this helper, so use that when a job belongs on a named queue rather than the tenant's. A job dispatched this way still only carries the tenant id in its context: dispatch never switches a database, so a job that needs the tenant's database must call `run_as_current` itself.
 
 ## Central Lookups
 
@@ -475,7 +476,7 @@ store.put_json("settings", &settings).await?;
 let settings: Option<Settings> = store.get_json("settings").await?;
 ```
 
-Unlike cache and storage, which fall back to central when no tenant is current, the store errors when no tenant is current: a key-value store with no tenant has no database to live in. That is the builder's default: no central fallback for the store. The tenant's runtime connection must be registered before the store is used: `initialize` (or `run_as`, which calls it) registers it, and using the store for a tenant that was never initialized fails with the framework's unknown-connection error. The upsert speaks each driver's dialect: `ON CONFLICT` on SQLite and Postgres, and `ON DUPLICATE KEY UPDATE` on MySQL and MariaDB, where the table is created with a `VARCHAR(191)` key instead of `TEXT`, so store keys there are at most 191 characters.
+Unlike cache and storage, which fall back to central when no tenant is current, the store errors when no tenant is current: a key-value store with no tenant has no database to live in. There is no central fallback for the store. The tenant's runtime connection must be registered before the store is used: `initialize` (or `run_as`, which calls it) registers it, and using the store for a tenant that was never initialized fails with the framework's unknown-connection error. The upsert speaks each driver's dialect: `ON CONFLICT` on SQLite and Postgres, and `ON DUPLICATE KEY UPDATE` on MySQL and MariaDB, where the table is created with a `VARCHAR(191)` key instead of `TEXT`, so store keys there are at most 191 characters.
 
 ## Session Scoping
 
@@ -508,9 +509,9 @@ With this crate's `redis` feature enabled, `TenantRedis` also runs commands, pre
 
 ```toml
 # Direct install:
-rupirate-tenancy = { version = "0.6.0", features = ["redis"] }
+rupirate-tenancy = { version = "0.6.1", features = ["redis"] }
 # Or through the facade:
-rupirate = { version = "0.4", features = ["tenancy_redis"] }
+rupirate = { version = "0.5.1", features = ["tenancy_redis"] }
 ```
 
 ```rust
@@ -527,8 +528,7 @@ The wrapped commands are `get`, `set`, `set_ex`, `set_nx`, `del`, `exists`, `exp
 
 The feature forwards the framework's own `redis` feature, because `laravel::redis` is compiled only under it. It is off by default, so apps that never touch Redis directly pay nothing. Enabling it also enables the framework's cache, HTTP, and queue Redis integrations in your app (Cargo feature unification).
 
-> [!NOTE]
-> The command methods are verified against a live Redis server (2026-12-15: set, incr, get, exists, set_nx, publish, del, plus tenant isolation), in addition to compilation and the key-string tests.
+**Note:** The command methods are verified against a live Redis server (set, incr, get, exists, set_nx, publish, del, plus tenant isolation), in addition to compilation and the key-string tests.
 
 ## Queues
 
@@ -574,9 +574,9 @@ laravel tenants:seed --tenant=acme --seeder=TenantSeeder --force
 
 Each tenant's seeders run in a fresh process of the app binary (`db:seed [seeder] --database=tenant_acme [--force]`), because the framework runs seeders on one named connection at a time. The provider pre-registers every tenant's connection at boot, so the subprocess finds it. Without `--force`, the `db:seed` subprocess asks for confirmation, so non-interactive runs need `--force`. `--dry-run` prints the commands instead of running them. Seed failures are counted across tenants and reported at the end, instead of stopping at the first one.
 
-### Rollback is blocked
+### Rollback
 
-There is no `tenants:rollback`, and that is deliberate, not forgotten. The framework's migrator only runs forward: in laravel-rust-database 0.4.0 (`src/db/migrations.rs`), `Migrator` exposes only `migrate()` (line 253), `ran()` (267), `has_run()` (235), and `load_schema()` (241); a `Migration` (line 155) holds only a name and a single `Step` (line 174) wrapping the migration file's `migrate` function, with no `down` step; and the only migration commands are `migrate`, `migrate:fresh`, and `migrate:status` (`laravel-rust-0.4.0/src/db/commands.rs:136,160,277`). Re-verified against the installed 0.4.0 source on 2026-12-17: still blocked. The framework docs say migrations only run forward, so to undo a change, add a new migration. There is nothing for a rollback to run, and `migrate:fresh` (drop every table, then migrate) is not a rollback, so it is not shipped under that name. A rollback needs a framework `down` step first.
+There is no `tenants:rollback`. Laravel Rust migrations run forward only: a migration carries one `migrate` step and no down step, and the framework exposes no migration rollback API, so there is nothing for a rollback to run. `migrate:fresh` drops every table and migrates again; that is not a rollback, and it is not shipped under that name. To undo a change, add a new migration.
 
 ## Lifecycle Events
 
@@ -636,16 +636,43 @@ The config lives in `src/config.rs`. Every setting is read from the environment 
 | `TENANCY_DATABASE_NAME_PREFIX` | _(empty)_ | Prefix for database names derived from a tenant id. |
 | `TENANCY_DATABASE_NAME_SUFFIX` | _(empty)_ | Suffix for database names derived from a tenant id. |
 
+## API Reference
+
+`Tenancy` is the entry point (`src/tenancy.rs`). Each concern has its own class, reached through an accessor. The pre-0.6.0 methods on `Tenancy` itself remain as deprecated aliases that name their replacement.
+
+| Accessor | Class | What it does |
+|---|---|---|
+| `tenancy.tenants()` | `Tenants` | The registry: `find`, `all`, `create`, `create_with_options`, `create_with_derived_database`, `delete`, `generate_id`. |
+| `tenancy.domains()` | `TenantDomains` | Secondary domains: `find_tenant`, `add`, `remove`, `list`. |
+| `tenancy.databases()` | `TenantDatabases` | Connections and URLs: `connection_name`, `url`, `derived_name`, `derived_url`, `register`, `register_all`, `unregister`. |
+| `tenancy.context()` | `TenantContext` | The current tenant: `current_id`, `current`, `initialize`, `run_as`, `run_as_current`, `forget`. |
+| `tenancy.queue()` | `TenantQueue` | Queue names and dispatch: `name`, `dispatch`. |
+| `tenancy.cache()` | `TenantCache` | Tenant-scoped cache: `key`, `get`, `put`, `has`, `forget`, `flush`. |
+| `tenancy.storage()` | `TenantStorage` | Tenant-scoped files: `path`, `put`, `get`, `exists`, `delete`, `delete_tenant_directory`. |
+| `tenancy.store()` | `TenantStore` | Per-tenant key-value store: `get`, `put`, `forget`, `has`, `put_json`, `get_json`. |
+| `tenancy.session(session)` | `TenantSession` | Tenant-scoped session keys: `key`, `get`, `put`, `forget`, `has`, `inner`. |
+| `tenancy.redis()` | `TenantRedis` | Redis key and channel prefixing (`key`, `channel`); commands (`get`, `set`, `set_ex`, `set_nx`, `del`, `exists`, `expire`, `incr`, `decr`, `publish`) with the `redis` feature. |
+
+| Type | What it does |
+|---|---|
+| `IdentifyTenant` | Middleware that identifies the request's tenant by the configured strategy. |
+| `RequireTenant` / `tenant_group(route, group)` | Fail-closed routes: 404 when no tenant is identified. |
+| `Tenant` / `TenantDomain` | The central registry models. |
+| `CreateOptions` | Create flags, such as `allow_outside_directory`. |
+| `validate_tenant_id(id)` | The tenant id slug rule, exposed for your own validation. |
+| `TenantCreated` / `TenantDeleted` / `TenantMigrated` | Lifecycle events. |
+| `TENANT_CONTEXT_KEY` | The request-context key the current tenant id travels under: `tenant`. |
+
 ## Limitations
 
 - Domain, subdomain, and path misses fail open to central by design, unless `TENANCY_FAIL_CLOSED` is on or the route uses `RequireTenant`. Only the header strategy returns a 404 for an unknown tenant on its own.
 - There is no `tenants:rollback`. The framework has no migration rollback API and migrations have no down step.
-- `TenantRedis` command methods need the `redis` feature; key prefixing works without the feature. The commands are verified against a live Redis server (2026-12-15).
+- `TenantRedis` command methods need the `redis` feature; key prefixing works without the feature. The commands are verified against a live Redis server.
 - The key-value store's MySQL/MariaDB dialect (`ON DUPLICATE KEY UPDATE`, `VARCHAR(191)` key) is standard SQL but not proven against a live server; SQLite and Postgres are verified live.
 - Cache flush is best-effort under concurrent writes: a racing put can lose its index entry, so `flush` may leave that key behind.
 - `tenants:migrate`, `tenants:seed`, and `tenants:create --migrate` re-invoke the app binary instead of running migrations or seeders in-process, because the framework does not expose its migrator to packages. They need a real app binary.
 - Database URL confinement applies to SQLite files only. Postgres and MySQL URLs pass through unconfined.
-- The migrations are verified live on SQLite and Postgres (2026-12-15, including per-tenant store isolation on Postgres). MySQL runs the same schema-builder calls, but the tables have not been created live against it.
+- The migrations are verified live on SQLite and Postgres, including per-tenant store isolation on Postgres. MySQL runs the same schema-builder calls, but the tables have not been created live against it.
 - The service has no authorization of its own. Any code that can resolve `Tenancy` can create tenants, delete tenants, or call `run_as` for any tenant, so the app must restrict which handlers and commands call it.
 
 ## License

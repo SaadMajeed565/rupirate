@@ -13,7 +13,7 @@ use laravel::config::Section;
 #[derive(Clone, Section)]
 pub struct SortableConfig {
     /// The order value the first row of a scope gets, and the value a
-    /// dense rewrite starts from. `1` matches upstream; set `0` for
+    /// dense rewrite starts from. Set `0` for
     /// zero-based positions.
     #[env("SORTABLE_STARTING_AT", default = 1)]
     pub starting_at: i64,

@@ -10,10 +10,10 @@
 //!
 //! A tag's identity is its slug within its type, so `Rust Lang`
 //! and `rust-lang` are one tag in a type, while a `category`
-//! named `rust` and a `skill` named `rust` are two. In the shape
-//! of Spatie's `laravel-tags`, rebuilt on Laravel Rust's database
-//! primitives. Tag names are plain text in this port; per-locale
-//! tag names belong to a translatable field on your own model.
+//! named `rust` and a `skill` named `rust` are two. Built on
+//! Laravel Rust's database primitives. Tag names are plain text;
+//! per-locale tag names belong to a translatable field on your
+//! own model.
 
 pub mod config;
 pub mod error;

@@ -9,9 +9,8 @@
 //! the same scope therefore serialize on the row locks (or retry on
 //! a deadlock), and each validates against the state the other left
 //! behind. Gaps and duplicates left by deletes or manual edits are
-//! repaired by the next move instead of being carried forever, which
-//! is where this deliberately differs from upstream's shift-by-one
-//! arithmetic.
+//! repaired by the next move instead of being carried forever,
+//! rather than shifted by one and left dense only by luck.
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -545,7 +544,7 @@ pub(crate) async fn set_new_order<M: Model>(
 }
 
 /// [`set_new_order`] keyed by a custom column instead of the model
-/// key, upstream's `setNewOrderByCustomColumn`.
+/// key.
 pub(crate) async fn set_new_order_by<M, T>(
     options: SortableOptions<M>,
     column: Column<M, T>,

@@ -87,8 +87,7 @@ pub struct Url {
     pub news: Vec<News>,
     /// Free-form extension tags, rendered as `<{name}>{value}</{name}>`.
     /// Names must be valid XML element names; anything else fails
-    /// rendering. This is an escape hatch beyond upstream Spatie, which
-    /// has no free-form custom-tag API.
+    /// rendering. An escape hatch for extensions the package does not model.
     pub custom_tags: Vec<(String, String)>,
 }
 
@@ -211,8 +210,7 @@ pub enum SitemapTag {
     Many(Vec<SitemapTag>),
 }
 
-/// A model that can add itself to a sitemap, mirroring Spatie's
-/// `Sitemapable` interface (`toSitemapTag()`).
+/// A model that can add itself to a sitemap.
 pub trait Sitemapable {
     /// The tag (or tags) this model contributes to a sitemap.
     fn to_sitemap_tag(&self) -> SitemapTag;
@@ -455,7 +453,7 @@ impl Sitemap {
     }
 
     /// Sort the URLs alphabetically by `loc` (case-sensitive, so
-    /// uppercase sorts before lowercase, like Spatie's `sort()`).
+    /// uppercase sorts before lowercase).
     /// Returns `self` for chaining.
     pub fn sort(self) -> Self {
         self.sort_mut();
@@ -545,7 +543,7 @@ impl Sitemap {
     /// `laravel::storage`), e.g. `write_to_disk("public",
     /// "sitemap.xml")`. Splitting and gzip (`.gz` suffix) behave like
     /// [`Self::save`]. Visibility comes from the disk's own
-    /// configuration; unlike PHP there is no `$public` argument.
+    /// configuration.
     pub async fn write_to_disk(&self, disk: &str, path: &str) -> Result<PathBuf, SitemapError> {
         let disk =
             laravel::storage::disk(disk).map_err(|e| SitemapError::Storage(e.to_string()))?;

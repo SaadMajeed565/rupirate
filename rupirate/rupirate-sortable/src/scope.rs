@@ -73,8 +73,7 @@ impl<T: ScopeColumnValue> ScopeColumnValue for Option<T> {
 /// The part of a table inside which rows are ordered.
 ///
 /// By default a model is ordered across its whole table. Scope it
-/// when each parent or category keeps its own sequence, the way
-/// upstream's `buildSortQuery` group scoping does:
+/// when each parent or category keeps its own sequence:
 ///
 /// ```ignore
 /// SortableOptions::create(Task::order_column)

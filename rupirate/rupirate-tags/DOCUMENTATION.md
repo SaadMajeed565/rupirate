@@ -1,4 +1,4 @@
-# Tags
+# rupirate-tags
 
 - [Introduction](#introduction)
 - [Installation](#installation)
@@ -9,6 +9,9 @@
 - [Querying by Tag](#querying-by-tag)
 - [Managing Tags and Types](#managing-tags-and-types)
 - [Configuration](#configuration)
+- [API Reference](#api-reference)
+  - [Tags](#tags)
+  - [Query, Types, and Helpers](#query-types-and-helpers)
 - [Limitations](#limitations)
 - [License](#license)
 
@@ -16,15 +19,19 @@
 
 Tags gives any model typed, ordered tags: a post tagged `rust` and `laravel-rust` under no type, and `tutorial` under the `category` type. Tags attach polymorphically, so posts, videos, and users share one pair of tables.
 
-The package is a port of `spatie/laravel-tags` for Laravel PHP, rebuilt natively in Rust. It is not affiliated with Spatie or Laravel.
+The core pieces are `Tags` (attach, detach, sync, and read), `Subject` (what a tag attaches to), `TaggedQuery` (subject lookup by tag), and `TagTypes` (namespace administration). The `Taggable` trait puts the same operations on your model.
 
 The running example is a blog post. Every section uses it.
 
+Examples use the facade paths (`rupirate::tags::`). If you installed the crate directly, swap the prefix for `rupirate_tags::` and every example works unchanged.
+
 ## Installation
 
+Recommended, through the rupirate facade (one dependency, enable only what you need):
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["tags"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["tags"] }
 ```
 
 ```bash
@@ -34,25 +41,23 @@ cargo add rupirate --features tags
 
 Examples use the facade paths (`rupirate::tags::`). If you installed the crate directly, use `rupirate_tags::` instead.
 
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-tags = "0.1.0"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-tags = { path = "../rupirate-tags" }
+rupirate-tags = "0.1.1"
 ```
+
 
 Register the provider in your application, then run the migrations:
 
 ```rust
+use laravel::Application;
+use rupirate::tags::TagsServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::tags::TagsServiceProvider);
-})
+    providers.add(TagsServiceProvider);
+});
 ```
 
 ```bash
@@ -121,8 +126,7 @@ tags.attach(&post, &["cafe"], None).await?;      // also the same tag
 
 The first display name written wins, so the post above shows `Rust Lang` and `café`. A name that slugifies to nothing (punctuation or emoji only), carries control characters, or passes the name cap is refused with a typed error, and a batch with one bad name attaches nothing.
 
-> [!NOTE]
-> Slug identity means names that differ only in punctuation merge: `C++` and `C` are one tag. That is the upstream behavior too, and it is why renaming into a taken slug is refused rather than merged silently.
+**Note:** Slug identity means names that differ only in punctuation merge: `C++` and `C` are one tag. That is why renaming into a taken slug is refused rather than merged silently.
 
 ## Tag Types
 
@@ -183,8 +187,7 @@ let tagged = query.ids_tagged(Some("category")).await?;
 
 Ids come back ascending, at most 10,000 per call, ready to feed into your own model query. Names naming no tag match nothing and are never created by a lookup. An empty name list is refused, because it would match nothing and almost certainly means a caller bug.
 
-> [!WARNING]
-> Lookup cannot enumerate untagged rows. This package does not know your model table, so an untagged queue is your listing minus `ids_tagged`.
+**Warning:** Lookup cannot enumerate untagged rows. This package does not know your model table, so an untagged queue is your listing minus `ids_tagged`.
 
 ## Managing Tags and Types
 
@@ -217,9 +220,46 @@ Renaming a type is refused when a slug exists in both types, because the rename 
 
 The caps bound what one request can store. A batch larger than the per-subject cap is refused before anything is created, and a refused attach leaves no orphan tags behind.
 
+## API Reference
+
+### Tags
+
+The main service (`src/tags.rs`). Every method takes an optional type: `None` means the configured default type, `Some("")` the untyped namespace, `Some("category")` a named namespace.
+
+| Method | What it does |
+|---|---|
+| `attach(subject, names, type)` | Attach tags by name, creating them on first use. Re-attaching is a no-op. |
+| `detach(subject, names, type)` | Remove the named tags. Missing names are ignored. |
+| `detach_all(subject, type)` | Remove every tag of the type from the subject. |
+| `sync(subject, names, type)` | Make the subject hold exactly this set, in this order. |
+| `toggle(subject, name, type)` | Attach when absent, detach when held. |
+| `tags_for(subject, type)` | The subject's tags of the type, in position order. |
+| `all_tags_for(subject)` | Every type at once, ordered by type, then position. |
+| `has(subject, name, type)` / `count_for(subject, type)` | Membership and count checks. |
+| `find(name, type)` / `find_or_create(name, type)` | Look a tag up by name, creating it when asked. |
+| `all(type, limit, offset)` | Tags of a type in display order, paged. |
+| `rename(id, new_name)` | Rename a tag. The slug follows; subjects keep the tag. |
+| `set_order(id, order)` | Set a tag's display order within its type. |
+| `delete(id)` | Delete a tag and its pivots. |
+
+Builders: `new()`, `from_config(&config)`, `max_name_chars(n)`, `max_tags_per_subject(n)`, `default_type(name)`.
+
+### Query, Types, and Helpers
+
+| Type | What it does |
+|---|---|
+| `TaggedQuery::new(subject_type)` | Subject lookup by tag: `ids_with_any`, `ids_with_all`, `ids_tagged`, `count_with_any`. |
+| `TagTypes` | Namespace administration: `list`, `count`, `tags`, `rename_type`, `delete_type`. |
+| `Subject::new(kind, id)` | What a tag attaches to. Build it from server-side data. |
+| `Taggable` | Model trait. Implement `tag_subject()`, then call `attach_tags`, `sync_tags`, `detach_tags`, and `tags` on the model. |
+| `parse_tag_list(input, max_names, max_chars)` | Parse a comma-separated field value into attachable names. |
+| `slugify(name)` / `normalize_name(name)` / `normalize_type(type)` | The normalization rules, exposed for your own validation. |
+| `TagsError` / `TagsResult<T>` | The typed error and result every operation returns. |
+| `MAX_TAGGED_IDS` | The most subject ids one lookup returns: 10,000. |
+
 ## Limitations
 
-- Tag names are plain text. Per-locale tag names are a translatable field on your own model, not this package; upstream's translated tag names do not carry over.
+- Tag names are plain text. Per-locale tag names are a translatable field on your own model, not this package.
 - Subject ids are integers. A model with UUID keys needs an integer surrogate in its `Subject`.
 - Lookup returns subject ids, not models, and cannot enumerate untagged rows.
 - The per-subject cap is checked before writing. Two attaches racing at the cap can both land on databases without serializable isolation; the unique pivot index still prevents duplicate attachments, and a racing attach of the same tag may fail once and succeed on retry as a no-op.

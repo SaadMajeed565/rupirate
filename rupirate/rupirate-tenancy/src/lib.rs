@@ -1,4 +1,6 @@
-//! Multi-tenancy for Laravel Rust, in the spirit of stancl/tenancy.
+//! Multi-tenancy for Laravel Rust: tenant identification,
+//! per-tenant database connections, and scoped cache, storage,
+//! session, Redis, and queue names.
 //!
 //! Tenants live in the central database's `tenants` table. Each tenant
 //! gets a runtime database connection (`tenant_<id>`), identified by
@@ -10,16 +12,16 @@
 //! (configuration plus accessors); the work lives on one class per
 //! concern:
 //!
-//! - [`Tenants`] — the registry: find, list, create, delete, ids
+//! - [`Tenants`] - the registry: find, list, create, delete, ids
 //!   (`tenancy.tenants()`)
-//! - [`TenantDomains`] — secondary domains (`tenancy.domains()`)
-//! - [`TenantDatabases`] — connection names, URLs, registration
+//! - [`TenantDomains`] - secondary domains (`tenancy.domains()`)
+//! - [`TenantDatabases`] - connection names, URLs, registration
 //!   (`tenancy.databases()`)
-//! - [`TenantContext`] — current tenant, `run_as` (`tenancy.context()`)
-//! - [`TenantQueue`] — queue names and dispatch (`tenancy.queue()`)
-//! - [`TenantRedis`] — Redis keys and commands (`tenancy.redis()`)
+//! - [`TenantContext`] - current tenant, `run_as` (`tenancy.context()`)
+//! - [`TenantQueue`] - queue names and dispatch (`tenancy.queue()`)
+//! - [`TenantRedis`] - Redis keys and commands (`tenancy.redis()`)
 //! - [`TenantCache`], [`TenantStorage`], [`TenantStore`],
-//!   [`TenantSession`] — scoped data plane (`tenancy.cache()`, ...)
+//!   [`TenantSession`] - scoped data plane (`tenancy.cache()`, ...)
 //!
 //! Install the provider, then identify tenants on the routes that
 //! serve them:

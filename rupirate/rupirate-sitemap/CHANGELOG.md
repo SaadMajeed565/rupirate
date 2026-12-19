@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 — 2026-12-19
+
+Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.
+
 ## 0.3.0 — 2026-12-15
 
 - Breaking (pre-ship semver pass, hence 0.3.0 not 0.2.2): the `laravel-rust` requirement moves from the 0.3 line to 0.4, so framework 0.3 applications cannot take this release.

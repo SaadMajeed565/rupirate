@@ -2,14 +2,15 @@
 
 - [Introduction](#introduction)
 - [Installation](#installation)
+  - [Choosing providers](#choosing-providers)
 - [Getting Started](#getting-started)
-- [Redirect and callback](#redirect-and-callback)
+- [Redirect and Callback](#redirect-and-callback)
   - [The redirect](#the-redirect)
   - [The callback](#the-callback)
-- [The profile](#the-profile)
+- [The Profile](#the-profile)
   - [Email verification](#email-verification)
+  - [Storing the token](#storing-the-token)
 - [Providers](#providers)
-  - [Choosing providers](#choosing-providers)
   - [Facebook](#facebook)
   - [Discord](#discord)
   - [GitLab](#gitlab)
@@ -18,9 +19,8 @@
   - [Twitch](#twitch)
   - [Bitbucket](#bitbucket)
   - [Providers that cannot be drivers](#providers-that-cannot-be-drivers)
-- [Extra scopes and parameters](#extra-scopes-and-parameters)
-- [Storing the token](#storing-the-token)
-- [Custom drivers](#custom-drivers)
+- [Extra Scopes and Parameters](#extra-scopes-and-parameters)
+- [Custom Drivers](#custom-drivers)
 - [Security](#security)
   - [The login nonce](#the-login-nonce)
   - [Throttling](#throttling)
@@ -28,55 +28,67 @@
   - [Provider errors](#provider-errors)
 - [Testing](#testing)
 - [Configuration](#configuration)
+- [API Reference](#api-reference)
+  - [Socialite methods](#socialite-methods)
+  - [Driver types](#driver-types)
 - [Migrating from rupirate-socialite-providers](#migrating-from-rupirate-socialite-providers)
+- [Troubleshooting](#troubleshooting)
 - [Limitations](#limitations)
 - [License](#license)
 
 ## Introduction
 
-`rupirate-socialite` lets users log in with a provider account instead of a password. You send the user to the provider, the provider checks them, and your app gets their verified profile back.
+Socialite lets users log in with a provider account instead of a password. You send the user to the provider, the provider checks them, and your app gets their verified profile back.
 
-A **provider** is where the user logs in: Google, GitHub, Microsoft, Facebook, Discord, GitLab, LinkedIn, Spotify, Twitch, or Bitbucket. Your app never sees the password. A **login** has two halves: the redirect sends the user to the provider, and the callback receives them back with their **profile**. The **`Socialite` service** runs the flow with three calls: `redirect`, `user`, and `driver`. The **package routes** are a demo, not a login: they return the profile as JSON and never log anyone in.
+A **provider** is where the user logs in: Google, GitHub, Microsoft, Facebook, Discord, GitLab, LinkedIn, Spotify, Twitch, or Bitbucket. Your app never sees the password. A **login** has two halves: the redirect sends the user to the provider, and the callback receives them back with their **profile**. The **`Socialite` service** (`src/socialite.rs`) runs the flow with three calls: `redirect`, `user`, and `driver`. The **package routes** (`src/http.rs`) are a demo, not a login: they return the profile as JSON and never log anyone in.
 
-The framework owns the login itself: the random state, the PKCE challenge, the session check, and the code exchange, plus the Google, GitHub, and Microsoft drivers. This package adds the Socialite-shaped API, the ready-made routes, the per-login nonce, and one driver per extra provider, each behind its own Cargo feature: Facebook, Discord, GitLab, LinkedIn, Spotify, Twitch, and Bitbucket. One package, one service provider, one config section: the separate `rupirate-socialite-providers` crate merged into this one in 0.4.0.
+The framework owns the login itself: the random state, the PKCE challenge, the session check, and the code exchange, plus the Google, GitHub, and Microsoft drivers. This package adds the `Socialite` service, the ready-made routes, the per-login nonce, and one driver per extra provider, each behind its own Cargo feature: Facebook, Discord, GitLab, LinkedIn, Spotify, Twitch, and Bitbucket. One package, one service provider, one config section.
 
 This guide uses one example throughout: a web app where Taylor clicks "Sign in with Google". She is sent to Google, logs in there, and comes back to the app, which gets her profile and gives her an account. Swap in your own provider and user. The flow stays the same.
 
+```mermaid
+sequenceDiagram
+    participant Taylor
+    participant App
+    participant Google
+    Taylor->>App: GET /auth/google
+    App->>Taylor: redirect with state and PKCE challenge
+    Taylor->>Google: log in and approve
+    Google->>Taylor: redirect to /auth/google/callback?code&state
+    Taylor->>App: GET callback
+    App->>Google: exchange code, read profile
+    Google-->>App: verified profile
+    App->>Taylor: account session, redirect to /dashboard
+```
+
 ## Installation
 
-Install through the rupirate facade, one dependency with each package behind its own feature:
+Recommended: install through the rupirate facade, one dependency with only the features you enable. The `socialite` feature brings the routes and the Facebook driver; each extra provider has its own forwarding feature:
 
 ```toml
-rupirate = { version = "0.4", features = ["socialite"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["socialite", "socialite_discord", "socialite_gitlab"] }
 ```
 
 ```bash
-# Or with cargo:
-cargo add rupirate --features socialite
+cargo add rupirate --features socialite,socialite_discord
 ```
 
-Examples use the facade paths (`rupirate::socialite::`). If you installed the crate directly, use `rupirate_socialite::` instead.
+Or install the crate directly. The default features are the routes and the Facebook driver; name any extra providers you offer:
 
 ```toml
-# Or install the crate directly. The default features are the routes
-# and the Facebook driver; name any extra providers you offer:
 [dependencies]
-rupirate-socialite = { version = "0.4.0", features = ["discord", "gitlab"] }
+rupirate-socialite = { version = "0.4.1", features = ["discord", "gitlab"] }
 ```
 
 A driver-only install compiles no package routes:
 
 ```toml
 [dependencies]
-rupirate-socialite = { version = "0.4.0", default-features = false, features = ["discord"] }
+rupirate-socialite = { version = "0.4.1", default-features = false, features = ["discord"] }
 ```
 
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
-
-```toml
-[dependencies]
-rupirate-socialite = { path = "../rupirate-socialite", features = ["discord", "gitlab"] }
-```
+Examples use the facade paths (`rupirate::socialite::`). If you installed the crate directly, use `rupirate_socialite::` instead.
 
 Register the provider in your application. The provider lives in `src/provider.rs`:
 
@@ -89,15 +101,38 @@ Application::configure().with_providers(|providers| {
 });
 ```
 
-The provider registers the `Socialite` service as a singleton, registers every enabled driver, and registers the package routes. With neither the `routes` feature nor any driver feature enabled it refuses to boot rather than register nothing. The package ships no migrations, so there is nothing to migrate.
+The provider registers the `Socialite` service as a singleton, registers every enabled driver, and registers the package routes. It validates the config section at boot, so a bad Graph version, GitLab URL, or route prefix fails startup instead of the first login. With neither the `routes` feature nor any driver feature enabled it refuses to boot rather than register nothing. The package ships no migrations, so there is nothing to migrate, and there is no config file to publish: every setting comes from an environment variable and has a default. See [Configuration](#configuration).
+
+### Choosing providers
+
+You choose providers at compile time, one Cargo feature per driver: `facebook`, `discord`, `gitlab`, `linkedin`, `spotify`, `twitch`, and `bitbucket`, plus `routes` for the ready-made routes. The default features are `routes` and `facebook`. There is no default among the extra six, so name the providers you offer and the rest are not compiled at all.
+
+Through the facade, the forwarding features are `socialite_facebook`, `socialite_discord`, `socialite_gitlab`, `socialite_linkedin`, `socialite_spotify`, `socialite_twitch`, and `socialite_bitbucket`, each of which also enables `socialite`. A driver-only install turns the defaults off (`default-features = false, features = ["discord"]`) and compiles no routes. With neither routes nor any driver enabled, the service provider refuses to boot and names the features to choose from, instead of registering nothing and answering `404` to every login.
+
+`Socialite::drivers()` returns the framework built-ins plus every driver this build enabled, in registration order, which keeps your "log in with" links in step with the compiled drivers:
+
+```rust
+use rupirate::socialite::Socialite;
+
+pub fn login_links() -> Vec<String> {
+    Socialite::drivers()
+        .iter()
+        .map(|name| format!("/auth/{name}"))
+        .collect()
+}
+```
+
+A driver an app registers itself works in the flow but is not listed there. The framework keeps its driver registry private, so the list cannot read it. List custom drivers in the app's own code.
+
+Each driver type is re-exported at the crate root when its feature is on (`rupirate::socialite::DiscordDriver`), carries a `NAME` constant with its provider name, and offers `new()`, `Default`, and `with_scopes(..)`. You configure each provider's OAuth client with variables named after the provider, such as `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET`. A provider whose client ID or secret is not set answers `404`, the same as an unknown provider name, so visitors cannot learn how the application is configured. The log names the variables to set.
 
 ## Getting Started
 
 Set Google's credentials in the environment:
 
-```env
-GOOGLE_CLIENT_ID=...
-GOOGLE_CLIENT_SECRET=...
+```text
+GOOGLE_CLIENT_ID=your-client-id
+GOOGLE_CLIENT_SECRET=your-client-secret
 GOOGLE_REDIRECT_URI=https://example.com/auth/google/callback
 ```
 
@@ -131,7 +166,7 @@ pub async fn callback(
 
 Turn the package routes off first, with `SOCIALITE_ROUTES=false`, so your routes own the URLs. Link by provider plus id, not by email. The id never changes for that user at that provider.
 
-## Redirect and callback
+## Redirect and Callback
 
 The two handlers live in `src/http.rs`, compiled only with the `routes` feature. They run on the `web` group, so the login has a session. A login outside the `web` group fails: the state and the PKCE verifier live in the session.
 
@@ -167,20 +202,13 @@ The redirect stores a 40-character random state and a 64-character PKCE verifier
 
 A login with an unknown provider, or one whose credentials are not set, fails with a 404. The 404 says only "Not Found", so visitors do not find out how the app is configured. A warning in the log names the variables to set.
 
-> [!NOTE]
-> An Inertia visit to the redirect gets a 409 with an `X-Inertia-Location` header instead of a redirect, so the browser goes to the provider with a full page load.
+**Note:** An Inertia visit to the redirect gets a 409 with an `X-Inertia-Location` header instead of a redirect, so the browser goes to the provider with a full page load.
 
 ### The callback
 
 Google sends Taylor back to `/auth/google/callback` with a code and the state. The package callback checks the login nonce, exchanges the code, and returns her profile as JSON. The nonce check runs before the profile is fetched.
 
-Write your own callback when you want a real login. It calls `socialite.user(provider)`, which returns the full profile including the access token. Here `socialite` is the injected `Socialite` service, as in the Getting Started callback:
-
-```rust
-let profile = socialite.user(provider).await?;
-```
-
-Each login's callback works once. A callback that does not match a login this session started fails, and the state is already consumed, so a retry starts a new login from the redirect.
+Write your own callback when you want a real login. It calls `socialite.user(provider)`, which returns the full profile including the access token, as in [Getting Started](#getting-started). Each login's callback works once. A callback that does not match a login this session started fails, and the state is already consumed, so a retry starts a new login from the redirect.
 
 | Failure | Response |
 |---|---|
@@ -190,9 +218,9 @@ Each login's callback works once. A callback that does not match a login this se
 | The provider reports an error, or its response cannot be trusted | 502 |
 | The profile has no id | 502 |
 
-## The profile
+## The Profile
 
-The profile is the `social::User` the framework returns. `ProfileResponse` is the JSON shape the package callback returns, and it lives in `src/socialite.rs`, compiled only with the `routes` feature. It leaves the token out: the callback answers the browser, and the token belongs in server-side code.
+The profile is the `social::User` the framework returns, re-exported here as `SocialUser`. `ProfileResponse` is the JSON shape the package callback returns, and it lives in `src/socialite.rs`, compiled only with the `routes` feature. It leaves the token out: the callback answers the browser, and the token belongs in server-side code.
 
 | Field | Type | What it is |
 |---|---|---|
@@ -208,9 +236,14 @@ The profile is the `social::User` the framework returns. `ProfileResponse` is th
 The JSON callback turns the profile into `ProfileResponse`, so `email` there is a plain string or `null`, and `token` and `raw` are absent. Use `verified_email()` to read the email: it returns the address only when the provider verified it.
 
 ```rust
-let email = profile.verified_email();
-// Some("taylor@example.com") for Taylor's Google login.
+use laravel::auth::social::User;
+
+pub fn linking_email(profile: &User) -> Option<&str> {
+    profile.verified_email()
+}
 ```
+
+For Taylor's Google login this returns `Some("taylor@example.com")`.
 
 ### Email verification
 
@@ -219,6 +252,26 @@ The profile email is only filled when the provider verified the address. `verifi
 Facebook does not attest in its `/me` response: there is no `email_verified` field. The Facebook driver marks the email unverified, so the profile email comes back empty for a Facebook login. A Facebook login never links an account by email on its own. Ask the user to confirm the address another way, or link by the Facebook id instead. Spotify likewise does not state verification, so its emails arrive unverified. Discord's `verified` flag, the OpenID Connect `email_verified` claim (GitLab, LinkedIn, Twitch), and Bitbucket's `is_confirmed` do attest, and those addresses carry the verified flag. Only the boolean `true` counts, never a truthy string.
 
 Avatar URLs are kept only when they are `https` URLs. A provider response is untrusted input that ends up in an image tag, so a `javascript:` or `data:` value is dropped during mapping. A profile without an ID fails the login; a driver never returns a half-built profile you might match an account by.
+
+### Storing the token
+
+The callback in your own handler returns the full profile, including the token. If you keep the token, encrypt it before you store it. `Token` derives `Serialize`, so the framework encryption works on it directly:
+
+```rust
+use laravel::auth::social::{Token, User};
+
+pub fn encrypt_token(profile: &User) -> laravel::Result<String> {
+    laravel::crypt::encrypt(&profile.token)
+}
+
+pub fn decrypt_token(encrypted: &str) -> laravel::Result<Token> {
+    laravel::crypt::decrypt(encrypted)
+}
+```
+
+Never put a token in a response body, a log line, or a URL. Debug output redacts the access and refresh tokens, but serialized output does not: serializing a `User` writes the tokens in plain text.
+
+**Note:** `Token` also implements `Encryptable` for model attribute encryption, but only when the framework `database` feature is on. Without that feature, use `laravel::crypt::encrypt` as above.
 
 ## Providers
 
@@ -237,22 +290,6 @@ The drivers live in `src/drivers/`, one file per provider, each behind its own C
 | `twitch` | `TwitchDriver` (OpenID Connect) | `openid`, `user:read:email` |
 | `bitbucket` | `BitbucketDriver` | `account`, `email` |
 
-### Choosing providers
-
-You choose providers at compile time, one Cargo feature per driver: `facebook`, `discord`, `gitlab`, `linkedin`, `spotify`, `twitch`, and `bitbucket`, plus `routes` for the ready-made routes. The default features are `routes` and `facebook`, so a plain install behaves as it always has; there is no default among the extra six, so name the providers you offer and the rest are not compiled at all. A driver-only install turns the defaults off (`default-features = false, features = ["discord"]`) and compiles no routes. With neither routes nor any driver enabled, the service provider refuses to boot and names the features to choose from, instead of registering nothing and answering `404` to every login.
-
-`Socialite::drivers()` returns the framework built-ins plus every driver this build enabled, in registration order, which keeps your "log in with" links in step with the compiled drivers:
-
-```rust
-for name in Socialite::drivers() {
-    // Render a link to /auth/{name}.
-}
-```
-
-A driver an app registers itself works in the flow but is not listed there. The framework keeps its driver registry private, so the list cannot read it. List custom drivers in the app's own code.
-
-Each driver type is re-exported at the crate root when its feature is on (`rupirate_socialite::DiscordDriver`), carries a `NAME` constant with its provider name, and offers `new()`, `Default`, and `with_scopes(..)`. You configure each provider's OAuth client with the framework's variables, named after the provider, such as `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET`. A provider whose client ID or secret is not set answers `404`, the same as an unknown provider name, so visitors cannot learn how the application is configured. The log names the variables to set.
-
 ### Facebook
 
 The Facebook driver lives in `src/drivers/facebook.rs`. The Graph API version it calls is configurable: set `FACEBOOK_GRAPH_VERSION` in the environment, and the service provider registers the driver on that version. The default is `v27.0`, named in one public constant, and all three URLs (authorize, token exchange, and the profile read) are built from the configured version:
@@ -260,14 +297,16 @@ The Facebook driver lives in `src/drivers/facebook.rs`. The Graph API version it
 ```rust
 use rupirate::socialite::drivers::facebook::DEFAULT_GRAPH_API_VERSION;
 
-assert_eq!(DEFAULT_GRAPH_API_VERSION, "v27.0");
+pub fn graph_version() -> &'static str {
+    DEFAULT_GRAPH_API_VERSION
+}
 ```
 
-The value must look like `v26.0`, a `v`, a major, a dot, and a minor. Anything else fails startup when the `facebook` feature is enabled, even when the package routes are off, because the driver is registered either way and the version is interpolated into its URLs. In code, `FacebookDriver::new().with_version("v25.0")` pins a version for a driver you register yourself, `with_scopes` replaces the default scopes, and `FacebookDriver::from_config` is what the service provider registers. The pre-0.4.0 name `Facebook` remains as a deprecated alias for one minor release.
+This returns `"v27.0"`. The value must look like `v26.0`: a `v`, a major, a dot, and a minor. Anything else fails startup when the `facebook` feature is enabled, even when the package routes are off, because the driver is registered either way and the version is interpolated into its URLs. In code, `FacebookDriver::new().with_version("v25.0")` pins a version for a driver you register yourself and returns a `Result`, `with_scopes` replaces the default scopes, and `FacebookDriver::from_config` is what the service provider registers. The pre-0.4.0 name `Facebook` remains as a deprecated alias for one minor release.
 
 Meta retires old versions on a public clock: v19.0 was removed in May 2026. When the default's sunset is announced, move first by setting `FACEBOOK_GRAPH_VERSION`; the test suite asserts the default constant, so a stale default breaks a test, not a login.
 
-The driver reads `/me` directly, with the fields `id,name,email,picture.type(large)`. `/me` is not an OpenID Connect userinfo endpoint, so it is read directly instead of through `Tokens::user_info`. The avatar comes from `picture.data.url`, and the nickname is always `None`.
+The driver reads `/me` directly, with the fields `id,name,email,picture.type(large)`. `/me` is not an OpenID Connect userinfo endpoint, so it is read directly instead of through `Tokens::user_info`. The avatar comes from `picture.data.url`, and the nickname is always `None`. Facebook emails arrive unverified; see [Email verification](#email-verification).
 
 ### Discord
 
@@ -281,11 +320,11 @@ The name is the global display name, falling back to the username, which is also
 
 For a self-hosted server you also set `GITLAB_URL`:
 
-```bash
+```text
 GITLAB_URL=https://git.example.com
 ```
 
-The URL must be `https`, except for a loopback address in local development, and it must not carry credentials, a query, or a fragment. Access tokens are sent to this host, so an invalid URL fails startup when the `gitlab` feature is enabled, instead of pointing tokens somewhere unexpected. You can also build the driver for one server in code with `GitLabDriver::at("https://git.example.com")`, which applies the same validation.
+The URL must be `https`, except for a loopback address in local development, and it must not carry credentials, a query, or a fragment. Access tokens are sent to this host, so an invalid URL fails startup when the `gitlab` feature is enabled, instead of pointing tokens somewhere unexpected. You can also build the driver for one server in code with `GitLabDriver::at("https://git.example.com")`, which applies the same validation and returns a `Result`.
 
 ### LinkedIn
 
@@ -325,53 +364,36 @@ Some popular providers cannot work through the framework contract, and this pack
 
 Each of these needs a framework change first, such as a driver hook for token-request authentication. Until then, an application that needs one runs that provider's flow itself, outside social login.
 
-## Extra scopes and parameters
+## Extra Scopes and Parameters
 
 The defaults are enough for a login. When you need more, use `driver()` instead of `redirect()`:
 
 ```rust
-socialite
-    .driver(Provider::GITHUB)
-    .scopes(["repo"])
-    .with([("allow_signup", "false")])
-    .redirect()?;
+use laravel::auth::social::Provider;
+use laravel::container::Inject;
+use laravel::http::Redirect;
+use rupirate::socialite::Socialite;
+
+pub async fn github_login(socialite: Inject<Socialite>) -> laravel::Result<Redirect> {
+    socialite
+        .driver(Provider::GITHUB)
+        .scopes(["repo"])
+        .with([("allow_signup", "false")])
+        .redirect()
+}
 ```
 
 `scopes` adds scopes on top of the provider defaults, and a scope already in the defaults is not repeated. `with` adds extra authorization parameters, such as `prompt` or `login_hint`. The login then runs exactly as before.
 
-You replace a driver's default scopes by registering the driver yourself with its `with_scopes` method, as [Custom drivers](#custom-drivers) shows. A scope list must not be empty, and a scope is a single token: one containing whitespace panics, because it would smuggle a second scope into the authorization request. For the OpenID Connect drivers (GitLab, LinkedIn, Twitch), keep `openid` in the list or the profile endpoint returns no standard claims.
+You replace a driver's default scopes by registering the driver yourself with its `with_scopes` method, as [Custom Drivers](#custom-drivers) shows. A scope list must not be empty, and a scope is a single token: one containing whitespace panics, because it would smuggle a second scope into the authorization request. For the OpenID Connect drivers (GitLab, LinkedIn, Twitch), keep `openid` in the list or the profile endpoint returns no standard claims.
 
-> [!WARNING]
-> Asking for more scopes than your provider app is approved for makes the provider refuse the login. LinkedIn in particular gates scopes behind product enablement.
+**Warning:** Asking for more scopes than your provider app is approved for makes the provider refuse the login. LinkedIn in particular gates scopes behind product enablement.
 
-> [!WARNING]
-> `with` panics when you pass a parameter social login sets itself: `client_id`, `redirect_uri`, `response_type`, `scope`, `state`, `code_challenge`, or `code_challenge_method`.
+**Warning:** `with` panics when you pass a parameter social login sets itself: `client_id`, `redirect_uri`, `response_type`, `scope`, `state`, `code_challenge`, or `code_challenge_method`.
 
-## Storing the token
+## Custom Drivers
 
-The callback in your own handler returns the full profile, including the token. If you keep the token, encrypt it before you store it. `Token` derives `Serialize`, so the framework encryption works on it directly:
-
-```rust
-use laravel::auth::social::Token;
-
-let encrypted = laravel::crypt::encrypt(&profile.token)?;
-let token: Token = laravel::crypt::decrypt(&encrypted)?;
-```
-
-Never put a token in a response body, a log line, or a URL. Debug output redacts the access and refresh tokens, but serialized output does not: serializing a `User` writes the tokens in plain text.
-
-> [!NOTE]
-> `Token` also implements `Encryptable` for model attribute encryption, but only when the framework `database` feature is on. Without that feature, use `laravel::crypt::encrypt` as above.
-
-## Custom drivers
-
-Implement `laravel::auth::social::Driver` and register it with `app.social().extend`. The framework's social login runs the rest of the flow for every driver. The Facebook registration in `src/provider.rs` shows the shape:
-
-```rust
-app.social().extend("facebook", FacebookDriver::from_config);
-```
-
-A driver has four methods. All four are required:
+Implement `laravel::auth::social::Driver` and register it with `app.social().extend`. The framework's social login runs the rest of the flow for every driver. A driver has four methods, and all four are required:
 
 | Method | What it does |
 |---|---|
@@ -380,12 +402,10 @@ A driver has four methods. All four are required:
 | `scopes()` | The scopes every login asks for. |
 | `user(tokens)` | Reads the profile, from the ID token or the provider API. |
 
-For an OpenID Connect provider, `user` reads the claims with `tokens.id_token()` or the profile with `tokens.user_info(url)`. The framework sends the client ID and secret in the token exchange, and checks the callback state and the PKCE verifier, for every driver. A later registration under the same name replaces an earlier one, including a built-in provider.
-
 ```rust
 use laravel::auth::social::{self, Driver, Profile, Tokens};
 
-struct Acme;
+pub struct Acme;
 
 impl Driver for Acme {
     fn authorize_url(&self) -> String {
@@ -406,17 +426,22 @@ impl Driver for Acme {
 }
 ```
 
-Register it in `src/app.rs`, inside `with_services`, and set its credentials as `{PROVIDER}_CLIENT_ID`, `{PROVIDER}_CLIENT_SECRET`, and `{PROVIDER}_REDIRECT_URI`:
+For an OpenID Connect provider, `user` reads the claims with `tokens.id_token()` or the profile with `tokens.user_info(url)`. The framework sends the client ID and secret in the token exchange, and checks the callback state and the PKCE verifier, for every driver.
+
+Register it in your application setup, inside `with_services`, and set its credentials as `{PROVIDER}_CLIENT_ID`, `{PROVIDER}_CLIENT_SECRET`, and `{PROVIDER}_REDIRECT_URI`:
 
 ```rust
+use laravel::Application;
+
 Application::configure().with_services(|app| {
     app.social().extend("acme", |_config| Acme);
 });
 ```
 
-The service provider registers every enabled driver. You register one yourself when you want different default scopes, a self-hosted GitLab without the environment variable, or only some of the enabled drivers. A later registration under the same name replaces an earlier one, including one from this package:
+The service provider registers every enabled driver. You register one yourself when you want different default scopes, a self-hosted GitLab without the environment variable, or only some of the enabled drivers. A later registration under the same name replaces an earlier one, including a built-in provider or one from this package:
 
 ```rust
+use laravel::Application;
 use rupirate::socialite::DiscordDriver;
 
 Application::configure().with_services(|app| {
@@ -426,7 +451,7 @@ Application::configure().with_services(|app| {
 });
 ```
 
-The factory receives the final configuration, which is how `FacebookDriver::from_config` and `GitLabDriver::from_config` read this package's config section.
+The factory receives the final configuration, which is how `FacebookDriver::from_config` and `GitLabDriver::from_config` read this package's config section. The Discord example needs the `discord` feature enabled.
 
 ## Security
 
@@ -464,44 +489,83 @@ Every driver in this package reads its profile through one shared fetch: the acc
 
 ## Testing
 
-The framework social fake replaces the providers in tests, so no credentials or network are needed. The crate tests live in `tests/package.rs`, the extra-provider registration tests in `tests/providers.rs`, and the attack tests in `tests/redteam.rs`:
+The framework social fake replaces the providers in tests, so no credentials or network are needed. The crate tests live in `tests/package.rs`, the extra-provider registration tests in `tests/providers.rs`, and the attack tests in `tests/redteam.rs`.
 
 ```rust
 use laravel::auth::social::{self, Provider, User};
 
-let social = social::fake()
-    .with(Provider::GITHUB, User::fake("1234").name("Taylor").verified_email("taylor@example.com"))
-    .denied(Provider::GOOGLE);
-
-app.get("/auth/github").await.assert_redirect_to("https://social.fake/github/authorize");
-social.assert_redirected(Provider::GITHUB);
+pub fn fake_logins() -> social::SocialFake {
+    social::fake()
+        .with(
+            Provider::GITHUB,
+            User::fake("1234").name("Taylor").verified_email("taylor@example.com"),
+        )
+        .denied(Provider::GOOGLE)
+}
 ```
 
-The fake stays active while you hold the handle. Dropping it restores real logins, so bind it to a name. The fake replaces only registered providers: a name no provider is registered under still gets a 404. Driver profile mapping is tested against recorded profile shapes, including hostile ones, not against live provider accounts.
+Hold the handle for the length of the test, then drive the routes: `app.get("/auth/github").await.assert_redirect_to("https://social.fake/github/authorize")` and `social.assert_redirected(Provider::GITHUB)`. The fake stays active while you hold the handle. Dropping it restores real logins, so bind it to a name. The fake replaces only registered providers: a name no provider is registered under still gets a 404. Driver profile mapping is tested against recorded profile shapes, including hostile ones, not against live provider accounts.
 
 The crate tests also cover the real flow, with dummy credentials and the framework HTTP fake standing in for the provider token and user-info endpoints. State, PKCE, the token exchange, and the nonce are exercised, not only the social fake. The red-team suite covers forged callbacks, state reuse, wrong-provider callbacks, missing and wrong nonces, provider-error reflection, and the throttle.
+
+**Note:** No live provider round-trip has been tested. The tests run against the framework fakes, dummy credentials, and the HTTP fake.
 
 ## Configuration
 
 The config struct lives in `src/config.rs`. Every setting is an env var. Provider credentials live in the framework `social` section, not here.
 
-| Env var | Default | Description |
-|---|---|---|
-| `SOCIALITE_ROUTES` | `true` | Register the package redirect and callback routes (needs the `routes` feature). Turn off when the app defines its own handlers. |
-| `SOCIALITE_PREFIX` | `/auth` | URL prefix of the package routes. Change it only together with the providers' `{PROVIDER}_REDIRECT_URI` values. |
-| `FACEBOOK_GRAPH_VERSION` | `v27.0` | Graph API version the Facebook driver calls. Must look like `v26.0`; validated at boot when the `facebook` feature is enabled, even with the package routes off. |
-| `GITLAB_URL` | `https://gitlab.com` | Self-hosted GitLab address for the `gitlab` driver. Must be `https` (loopback `http` aside) without credentials, a query, or a fragment; validated at boot when the `gitlab` feature is enabled. |
-| `{PROVIDER}_CLIENT_ID` | _(unset)_ | The provider client ID, such as `GOOGLE_CLIENT_ID`. |
-| `{PROVIDER}_CLIENT_SECRET` | _(unset)_ | The provider client secret. |
-| `{PROVIDER}_REDIRECT_URI` | `/auth/{provider}/callback` | The callback URL registered with the provider. |
+| Setting | Env var | Default | What it does |
+|---|---|---|---|
+| `routes` | `SOCIALITE_ROUTES` | `true` | Register the package redirect and callback routes (needs the `routes` feature). Turn off when the app defines its own handlers. |
+| `prefix` | `SOCIALITE_PREFIX` | `/auth` | URL prefix of the package routes. Change it only together with the providers' `{PROVIDER}_REDIRECT_URI` values. |
+| `facebook_graph_version` | `FACEBOOK_GRAPH_VERSION` | `v27.0` | Graph API version the Facebook driver calls. Must look like `v26.0`; validated at boot when the `facebook` feature is enabled, even with the package routes off. |
+| `gitlab_url` | `GITLAB_URL` | `https://gitlab.com` | Self-hosted GitLab address for the `gitlab` driver. Must be `https` (loopback `http` aside) without credentials, a query, or a fragment; validated at boot when the `gitlab` feature is enabled. |
+| framework | `{PROVIDER}_CLIENT_ID` | unset | The provider client ID, such as `GOOGLE_CLIENT_ID`. |
+| framework | `{PROVIDER}_CLIENT_SECRET` | unset | The provider client secret. |
+| framework | `{PROVIDER}_REDIRECT_URI` | `/auth/{provider}/callback` | The callback URL registered with the provider. |
 
-A provider is configured only when both its client ID and secret are set. You can also read the config in code:
+A provider is configured only when both its client ID and secret are set. You can also read the resolved routing state in code:
 
 ```rust
-let socialite = app.resolve::<Socialite>().await;
-assert!(socialite.routes_enabled());
-assert_eq!(socialite.prefix(), "/auth");
+use laravel::container::Inject;
+use rupirate::socialite::Socialite;
+
+pub async fn routing_state(socialite: Inject<Socialite>) -> (bool, String) {
+    (socialite.routes_enabled(), socialite.prefix().to_owned())
+}
 ```
+
+With the defaults this returns `(true, "/auth")`. `routes_enabled()` is true only when the `routes` feature is compiled in and `SOCIALITE_ROUTES` is not turned off. `prefix()` is normalized: one leading slash, no trailing slash, empty for the root prefix.
+
+## API Reference
+
+### Socialite methods
+
+| Method | What it does |
+|---|---|
+| `Socialite::drivers()` | Provider names this build can log in with: framework built-ins plus enabled drivers. |
+| `redirect(provider)` | Send the user to the provider with its default scopes. |
+| `driver(provider)` | Start a login with extra scopes or authorization parameters, then `redirect()`. |
+| `user(provider)` | The profile on the callback route, token included. Each login's callback works once. |
+| `routes_enabled()` | Whether the package registered its routes. |
+| `prefix()` | The normalized route prefix. |
+| `Socialite::new(config)` | Build the service from a config section yourself. |
+
+The crate re-exports the framework types for convenience: `Driver`, `Provider`, `Token`, `SocialUser`, and `SocialError`. `ProfileResponse` is the token-free JSON shape, compiled only with the `routes` feature.
+
+### Driver types
+
+| Type | Feature | Notes |
+|---|---|---|
+| `FacebookDriver` | `facebook` (default) | Graph API version from `FACEBOOK_GRAPH_VERSION`, `v27.0` by default. `with_version` pins one and returns a `Result`. |
+| `DiscordDriver` | `discord` | Profile from `GET /users/@me`. |
+| `GitLabDriver` | `gitlab` | OpenID Connect. `GITLAB_URL` or `GitLabDriver::at(url)` for self-hosted. |
+| `LinkedInDriver` | `linkedin` | OpenID Connect. Needs the LinkedIn sign-in product enabled. |
+| `SpotifyDriver` | `spotify` | Emails arrive unverified. |
+| `TwitchDriver` | `twitch` | OpenID Connect. Keep `user:read:email` for the address. |
+| `BitbucketDriver` | `bitbucket` | Profile ID is the account UUID without braces. |
+
+Every driver carries a `NAME` constant, `new()`, `Default`, and `with_scopes(&[...])` to replace its default scopes.
 
 ## Migrating from rupirate-socialite-providers
 
@@ -511,22 +575,34 @@ The six extra drivers moved into this crate in 0.4.0, and `rupirate-socialite-pr
 # before
 rupirate-socialite-providers = { version = "0.1", features = ["discord"] }
 # after (driver-only, no package routes)
-rupirate-socialite = { version = "0.4", default-features = false, features = ["discord"] }
+rupirate-socialite = { version = "0.4.1", default-features = false, features = ["discord"] }
 # or keep the defaults and gain the routes covering discord too:
-rupirate-socialite = { version = "0.4", features = ["discord"] }
+rupirate-socialite = { version = "0.4.1", features = ["discord"] }
 ```
 
 `DiscordDriver`, `GitLabDriver`, `LinkedInDriver`, `SpotifyDriver`, `TwitchDriver`, and `BitbucketDriver` keep their names, now at `rupirate_socialite::DiscordDriver` and so on. `SocialiteProvidersServiceProvider` becomes `SocialiteServiceProvider`, `SocialiteProvidersConfig` becomes `SocialiteConfig` (its `gitlab_url` field and `gitlab_base_url()` method move with it), and `Providers::names()` becomes `Socialite::drivers()`, which also lists the framework built-ins and Facebook. `Providers::register` is gone: the one service provider registers every enabled driver, and manual registration stays possible per driver with `app.social().extend(name, ...)`. `GITLAB_URL` and the `{PROVIDER}_CLIENT_ID` variables are unchanged. If you had both crates, delete one dependency and one provider registration, and the package routes cover the extra drivers for free.
 
+## Troubleshooting
+
+**Every login answers 404.** The provider is unknown to this build, or its client ID or secret is not set. Check the driver feature is enabled and both `{PROVIDER}_CLIENT_ID` and `{PROVIDER}_CLIENT_SECRET` are set. The log names the variables to set; the 404 itself deliberately says nothing.
+
+**Boot refuses to start.** Either no routes or driver feature is enabled, or a validated value is bad: `FACEBOOK_GRAPH_VERSION` must look like `v26.0`, `GITLAB_URL` must be a clean `https` URL, and `SOCIALITE_PREFIX` must be a usable path prefix. The error names the problem.
+
+**The callback answers 403.** Taylor cancelled, the state does not match the session, the login already finished, or the nonce cookie is missing or wrong. A second login with the same provider overwrites the first, so a callback for the overwritten login fails. Start a new login from the redirect.
+
+**The profile email is empty.** The provider did not verify the address. Facebook and Spotify never attest, so their emails always arrive unverified and `verified_email()` returns `None`. Link by provider id, or ask the user to confirm the address another way.
+
+**LinkedIn refuses the login.** Your LinkedIn app needs the "Sign In with LinkedIn using OpenID Connect" product enabled, and scopes beyond the defaults need product approval.
+
 ## Limitations
 
-- No Apple Sign In. Apple is not included in this version: its client secret is a signed ES256 JWT, not a static secret, and its callback is a form POST, so it needs a POST route and possibly framework changes. X, Reddit, Slack, and Steam likewise cannot be drivers through the current framework contract, for the reasons in [Providers that cannot be drivers](#providers-that-cannot-be-drivers).
+- No Apple Sign In. Its client secret is a signed ES256 JWT, not a static secret, and its callback is a form POST, so it needs a POST route and possibly framework changes. X, Reddit, Slack, and Steam likewise cannot be drivers through the current framework contract, for the reasons in [Providers that cannot be drivers](#providers-that-cannot-be-drivers).
 - There is no token refresh or provider API client. The profile carries the access and refresh tokens the provider issued; calling the provider's API afterwards, and refreshing, is your application's job.
-- Spotify emails arrive unverified, because Spotify does not state verification in the profile.
+- Facebook and Spotify emails arrive unverified, because neither provider states verification in the profile.
 - ID token `exp`, `iat`, and `nonce` are unchecked. The framework checks the ID token audience (`aud`) and, for Google and Microsoft, the issuer (`iss`), but it does not check the token expiry, its issued-at time, or the login nonce. That gap lives in the framework, not in this crate, and closing it needs a framework change.
 - No stateless login. The flow needs a session: the state and the PKCE verifier live there, and the framework login errors without one. Mobile and API clients cannot log in through these routes without a session. A stateless mode needs a framework change, not a crate fix.
 - One pending login per provider per session. Starting a second login with the same provider overwrites the first.
-- No live provider round-trip has been tested. The tests run against the framework fakes, dummy credentials, and the HTTP fake. The crate has never run in a real app.
+- No live provider round-trip has been tested. The tests run against the framework fakes, dummy credentials, and the HTTP fake.
 
 ## License
 

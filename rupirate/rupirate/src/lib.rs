@@ -1,12 +1,13 @@
 //! rupirate: the front door to the rupirate Laravel Rust packages.
 //!
-//! rupirate is a collection of native Rust packages for the Laravel Rust
-//! framework, porting the Laravel PHP ecosystem to Rust. This crate
-//! re-exports every package as a module, so one dependency covers the
-//! whole ecosystem:
+//! rupirate is a collection of 57 native Rust packages for the
+//! Laravel Rust framework: auth, billing, permissions, media,
+//! tenancy, PDFs, spreadsheets, and more. This crate re-exports
+//! every package as a module, so one dependency covers the whole
+//! ecosystem:
 //!
 //! ```toml
-//! rupirate = { version = "0.5", features = ["sanctum", "passport"] }
+//! rupirate = { version = "0.5.0", features = ["sanctum", "passport"] }
 //! ```
 //!
 //! ```ignore
@@ -16,7 +17,7 @@
 //! Nothing is enabled by default. Each package sits behind its own
 //! feature, named after the package with `-` turned into `_`, so you
 //! only download and compile what you ask for. A bare
-//! `rupirate = "0.5"` dependency enables no package at all. There is
+//! `rupirate = "0.5.0"` dependency enables no package at all. There is
 //! deliberately no `all` feature.
 //!
 //! Every package still works on its own as its own crate
@@ -178,7 +179,7 @@ pub use rupirate_response_cache as response_cache;
 #[cfg(feature = "robots_txt")]
 pub use rupirate_robots_txt as robots_txt;
 
-/// API-token authentication, in the spirit of laravel/sanctum.
+/// API-token authentication: personal access tokens with abilities and expiry.
 /// Personal access tokens with abilities and expiry, on the
 /// framework's RequestGuard.
 ///

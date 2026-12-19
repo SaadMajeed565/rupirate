@@ -1,8 +1,11 @@
 # rupirate-sortable
 
-Ordered models with an order column, for Laravel Rust.
+[![crates.io](https://img.shields.io/crates/v/rupirate-sortable.svg)](https://crates.io/crates/rupirate-sortable)
+[![downloads](https://img.shields.io/crates/d/rupirate-sortable.svg)](https://crates.io/crates/rupirate-sortable)
+[![license](https://img.shields.io/crates/l/rupirate-sortable.svg)](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-sortable/LICENSE)
+[![docs.rs](https://docs.rs/rupirate-sortable/badge.svg)](https://docs.rs/rupirate-sortable)
 
-A model declares its order column and, when each parent or category keeps its own sequence, its scope. New rows land at the end of their scope, and moves rewrite the scope densely inside a transaction, so the sequence never accumulates gaps or duplicates. It is a port of `spatie/eloquent-sortable` for Laravel PHP, rebuilt natively in Rust on Laravel Rust's model hooks. It is not affiliated with Spatie or Laravel.
+Ordered models for Laravel Rust. A model declares its order column and, when each parent or category keeps its own sequence, its scope. New rows land at the end of their scope, and moves rewrite the scope densely inside a transaction, so the sequence never accumulates gaps or duplicates.
 
 ## Features
 
@@ -16,9 +19,11 @@ A model declares its order column and, when each parent or category keeps its ow
 
 ## Installation
 
+Recommended, through the rupirate facade (one dependency, enable only what you need):
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["sortable"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["sortable"] }
 ```
 
 ```bash
@@ -28,32 +33,30 @@ cargo add rupirate --features sortable
 
 Examples use the facade paths (`rupirate::sortable::`). If you installed the crate directly, use `rupirate_sortable::` instead.
 
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-sortable = "0.1.0"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-sortable = { path = "../rupirate-sortable" }
+rupirate-sortable = "0.1.1"
 ```
+
 
 Register the provider:
 
 ```rust
+use laravel::Application;
+use rupirate::sortable::SortableServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::sortable::SortableServiceProvider);
-})
+    providers.add(SortableServiceProvider);
+});
 ```
 
 Add an `order_column` to the model's table, with a unique index over the scope columns and the order column. The index turns a racing create into an error instead of a duplicated position, and rewrites are built to never collide with it.
 
 ## Quick Start
 
-The examples below use the rupirate facade, the recommended way to use this package.
+Declare the order column and the scope on the model, and place new rows from its `creating` hook:
 
 ```rust
 use laravel::model::{model, Draft, Hooks};
@@ -81,20 +84,23 @@ impl Hooks for Task {
 }
 ```
 
-Create tasks as usual; each one lands at the end of its project. Then move them:
+Create tasks as usual; each one lands at the end of its project, starting at `1`. Then move them:
 
 ```rust
-task.move_order_up().await?;
-task.move_to_position(1).await?;
+async fn reorder(mut task: Task, project_id: i64) -> laravel::Result<Vec<Task>> {
+    task.move_order_up().await?;
+    task.move_to_position(1).await?;
 
-// A drag-and-drop endpoint submits the whole scope:
-task.reorder_scope(vec![3, 1, 2]).await?;
+    // A drag-and-drop endpoint submits the whole scope:
+    task.reorder_scope(vec![3, 1, 2]).await?;
 
-// Read a project in order:
-let tasks = Task::ordered()
-    .filter(Task::project_id.eq(project_id))
-    .get()
-    .await?;
+    // Read a project in order:
+    let tasks = Task::ordered()
+        .filter(Task::project_id.eq(project_id))
+        .get()
+        .await?;
+    Ok(tasks)
+}
 ```
 
 ## Configuration

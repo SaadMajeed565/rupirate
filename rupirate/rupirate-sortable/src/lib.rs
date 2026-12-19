@@ -8,8 +8,7 @@
 //! transaction, validate against the scope as it is when read, and
 //! rewrite the scope densely, so gaps and duplicates never
 //! accumulate and two racing reorders cannot corrupt the sequence.
-//! In the shape of Spatie's `eloquent-sortable`, rebuilt on Laravel
-//! Rust's model hooks and query builder.
+//! Built on Laravel Rust's model hooks and query builder.
 
 pub mod config;
 pub mod error;

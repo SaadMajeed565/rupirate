@@ -30,7 +30,7 @@ pub trait SlugDestination<M: Model>: Copy + Send + Sync + 'static {
     /// Whether the model already carries a slug worth protecting
     /// from overwrite. An empty `String` slug counts as missing; an
     /// `Option<String>` slug counts as present whenever it is
-    /// `Some`, even `Some("")`, matching upstream.
+    /// `Some`, even `Some("")`.
     fn is_present(&self, model: &M) -> bool;
     /// Whether a create's draft already carries a slug worth
     /// protecting from overwrite.

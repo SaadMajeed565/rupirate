@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1 — 2026-12-19
+
+Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.
+
 ## 0.6.0 — 2026-12-15
 
 - API split by concept (DX): `Tenancy` is now the entry point

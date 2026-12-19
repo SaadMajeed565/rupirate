@@ -20,6 +20,9 @@
 - [Exporting a Certificate](#exporting-a-certificate)
 - [Errors](#errors)
 - [Configuration](#configuration)
+- [API Reference](#api-reference)
+  - [SslCertificate and Downloader](#sslcertificate-and-downloader)
+  - [Certificate](#certificate)
 - [Limitations](#limitations)
 - [License](#license)
 
@@ -31,6 +34,8 @@ The crate has three pieces. `SslCertificate` is the simple entry point for one c
 
 The running example in this guide checks `example.com`. You fetch its certificate, read the expiry, and confirm it covers the domain.
 
+Examples use the facade paths (`rupirate::ssl_certificate::`). If you installed the crate directly, swap the prefix for `rupirate_ssl_certificate::` and every example works unchanged.
+
 ```rust
 use rupirate::ssl_certificate::SslCertificate;
 
@@ -41,9 +46,11 @@ assert!(cert.matches_domain("example.com"));
 
 ## Installation
 
+Recommended, through the rupirate facade (one dependency, enable only what you need):
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["ssl_certificate"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["ssl_certificate"] }
 ```
 
 ```bash
@@ -53,23 +60,17 @@ cargo add rupirate --features ssl_certificate
 
 Examples use the facade paths (`rupirate::ssl_certificate::`). If you installed the crate directly, use `rupirate_ssl_certificate::` instead.
 
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-ssl-certificate = "0.2.0"
-```
-
-Or depend on a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-ssl-certificate = { path = "../rupirate-ssl-certificate" }
+rupirate-ssl-certificate = "0.2.1"
 ```
+
 
 The crate is framework agnostic plain Rust. It has no Laravel Rust dependency, no service provider, and nothing to migrate. It works in any Rust program, including a binary that only checks certificates.
 
 ## Getting Started
-The examples below use the rupirate facade, the recommended way to use this package.
 
 The one call most programs need is `SslCertificate::for_host`. It connects to port 443, verifies the chain and the host name against the Mozilla roots, and returns the leaf certificate.
 
@@ -119,7 +120,7 @@ let cert = SslCertificate::for_url("https://example.com:8443/some/path").unwrap(
 
 ## The Downloader Builder
 
-`Downloader` in `src/lib.rs` is the builder behind `SslCertificate`. You start one with `SslCertificate::download()` or `Downloader::new()`, tune it, and fetch.
+`Downloader` in `src/downloader.rs` is the builder behind `SslCertificate`. You start one with `SslCertificate::download()` or `Downloader::new()`, tune it, and fetch.
 
 ```rust
 use rupirate::ssl_certificate::SslCertificate;
@@ -159,10 +160,9 @@ let cert = SslCertificate::download()
     .unwrap();
 ```
 
-With verification off, the handshake accepts any certificate, including expired and self-signed ones, so you can still read what the server sent. This matches the upstream `$verifyCertificate = false` option.
+With verification off, the handshake accepts any certificate, including expired and self-signed ones, so you can still read what the server sent.
 
-> [!WARNING]
-> Turning verification off does not make the connection trustworthy. It only lets you inspect the certificate. Never use an unverified fetch to decide that a host is safe.
+**Warning:** Turning verification off does not make the connection trustworthy. It only lets you inspect the certificate. Never use an unverified fetch to decide that a host is safe.
 
 `is_valid` still reports the dates honestly for an unverified certificate, so an expired certificate fetched this way reports `is_expired() == true`.
 
@@ -231,8 +231,7 @@ let all = Certificate::all_from_pem(&pem).unwrap();
 
 `from_pem` skips other PEM blocks, such as a private key, and parses the first certificate. `from_der` rejects trailing data after the certificate, so `valid DER plus garbage` is an error rather than a silent success.
 
-> [!NOTE]
-> A certificate loaded from a file or string was never chain verified. `is_valid` checks its dates only (`is_valid_for` adds domain coverage); it says nothing about trust. See [Limitations](#limitations).
+**Note:** A certificate loaded from a file or string was never chain verified. `is_valid` checks its dates only (`is_valid_for` adds domain coverage); it says nothing about trust. See [Limitations](#limitations).
 
 ## Validity Checks
 
@@ -323,8 +322,7 @@ The fields on `Certificate` are:
 
 The helper methods are `is_self_signed()`, which compares issuer and subject distinguished names, and `uses_sha1()`, which checks the signature algorithm OID against the SHA-1 algorithms.
 
-> [!NOTE]
-> `is_self_signed` is a heuristic, the same one the upstream PHP package uses. It compares names; it does not verify the self signature cryptographically.
+**Note:** `is_self_signed` is a heuristic. It compares names; it does not verify the self signature cryptographically.
 
 `sha256_fingerprint_colon` and `sha1_fingerprint_colon` give the colon-separated uppercase form OpenSSL prints. The fingerprints are digests of the DER bytes, for display and change detection. They are not for authentication: a fingerprint tells you a certificate changed, not that it is trustworthy.
 
@@ -383,10 +381,48 @@ The crate has no environment variables, no config file, and no service provider.
 | `allow_private_addresses` | `false` | Permit private, loopback, and link-local targets. |
 | `server_name` | the host | SNI and verification name override. |
 
+## API Reference
+
+### SslCertificate and Downloader
+
+Fetching lives in `src/downloader.rs`.
+
+| Call | What it does |
+|---|---|
+| `SslCertificate::for_host(host)` | Fetch and verify the leaf certificate on port 443. |
+| `SslCertificate::for_host_port(host, port)` | The same on an explicit port. |
+| `SslCertificate::for_url(url)` | Fetch from an `https` URL, a bare host, or `host:port`. |
+| `SslCertificate::download_chain(host)` / `download_chain_port(host, port)` | Every presented certificate, leaf first. |
+| `SslCertificate::download()` | Start a `Downloader` builder. |
+| `Downloader::timeout(duration)` | Overall DNS, connect, and handshake budget. Default 10 seconds. |
+| `Downloader::verify(bool)` | Chain and host name verification. Default on. |
+| `Downloader::with_ca_pem(pem)` / `add_ca_pem(pem)` / `with_ca_file(path)` | Trust a private CA bundle instead of, or in addition to, the Mozilla roots. |
+| `Downloader::allow_private_addresses(bool)` | Permit private, loopback, and link-local targets. Default off. |
+| `Downloader::server_name(name)` | SNI and verification name override. |
+| `Downloader::with_alpn_protocols(names)` | ALPN names to offer. None by default. |
+| `Downloader::chain(host)` | The presented chain as a `CertificateChain`. |
+| `Downloader::report(host)` | A `FetchReport`: TLS version, cipher suite, ALPN, peer address. |
+
+### Certificate
+
+Parsing and checks live in `src/certificate.rs`.
+
+| Call | What it does |
+|---|---|
+| `Certificate::from_file(path)` | Load a PEM or DER file. |
+| `Certificate::from_pem(bytes)` / `from_pem_str(text)` / `all_from_pem(bytes)` | Load from PEM. `all_from_pem` returns every certificate in a bundle. |
+| `Certificate::from_der(bytes)` | Load raw DER bytes. Trailing data is an error. |
+| `is_valid()` / `is_expired()` / `is_valid_for(domain)` | Date and domain checks. |
+| `days_until_expiry()` / `lifespan_in_days()` / `expires_within(window)` | Expiry arithmetic. |
+| `matches_domain(domain)` / `applies_to_url(url)` | Domain coverage, with wildcard and IP SAN support. |
+| `domain()` / `domain_names()` / `additional_domains()` | Covered domains. |
+| `to_pem()` / `to_json()` / `der()` | Export the certificate. |
+| `Error` | The one error type every call returns. `MAX_CERTIFICATE_BYTES` caps input at 1 MiB. |
+
 ## Limitations
 
 - `is_valid` checks dates only; `is_valid_for` adds domain coverage. It does not establish trust for a certificate loaded from a file or string, which was never chain verified.
-- Revocation is not checked. There is no CRL or OCSP support, although the responder and CRL URLs are exposed on the certificate. Upstream PHP does not check revocation either.
+- Revocation is not checked. There is no CRL or OCSP support, although the responder and CRL URLs are exposed on the certificate.
 - Internationalized domain names are not converted to punycode. Pass the `xn--` form to `matches_domain` and `for_host`.
 - Verification of a private CA needs `with_ca_pem`. The Mozilla roots cannot verify certificates your own CA signed.
 - The API is blocking. There is no async download. Run it on a worker thread if you call it from async code.
@@ -394,4 +430,4 @@ The crate has no environment variables, no config file, and no service provider.
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-ssl-certificate/LICENSE).

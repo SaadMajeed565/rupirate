@@ -324,7 +324,7 @@ pub trait Sortable: Model {
     }
 
     /// [`set_new_order`](Sortable::set_new_order) starting at an
-    /// explicit value, upstream's `setNewOrder($ids, $start)`. A
+    /// explicit value. A
     /// start past the current maximum places a partial list after
     /// everything else without conflicts.
     ///
@@ -339,8 +339,7 @@ pub trait Sortable: Model {
     }
 
     /// [`set_new_order`](Sortable::set_new_order) keyed by a custom
-    /// column instead of the model key, upstream's
-    /// `setNewOrderByCustomColumn`: reorder by slug, uuid, or any
+    /// column instead of the model key: reorder by slug, uuid, or any
     /// unique column.
     ///
     /// # Errors

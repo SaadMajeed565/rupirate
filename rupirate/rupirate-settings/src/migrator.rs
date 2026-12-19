@@ -1,5 +1,5 @@
 //! Settings migrations: bring stored settings in step with the code
-//! that reads them, the way spatie/laravel-settings migrations do.
+//! that reads them.
 //!
 //! A migrator runs against a [`Settings`] service, so it works on
 //! whichever store the service uses:
