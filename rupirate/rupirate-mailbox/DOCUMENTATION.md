@@ -18,6 +18,9 @@
 - [Deduplication and Retries](#deduplication-and-retries)
 - [Errors](#errors)
 - [Configuration](#configuration)
+- [API Reference](#api-reference)
+  - [Mailbox](#mailbox)
+  - [Drivers, message, and errors](#drivers-message-and-errors)
 - [Limitations](#limitations)
 - [License](#license)
 
@@ -38,9 +41,11 @@ This guide follows one running example: a support inbox at `support@example.com`
 
 ## Installation
 
+Recommended: install through the rupirate facade, one dependency with only the features you enable.
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["mailbox"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["mailbox"] }
 ```
 
 ```bash
@@ -48,30 +53,36 @@ rupirate = { version = "0.4", features = ["mailbox"] }
 cargo add rupirate --features mailbox
 ```
 
-Examples use the facade paths (`rupirate::mailbox::`). If you installed the crate directly, use `rupirate_mailbox::` instead.
+Or install the crate directly:
+
+```toml
+[dependencies]
+rupirate-mailbox = "0.1.1"
+```
+
+All five provider drivers are compiled in by default. On a direct install, turn the ones you do not use off with the crate features `mailgun`, `postmark`, `sendgrid`, `ses`, and `resend` (for example `default-features = false, features = ["postmark"]`).
+
+Examples use the facade paths (`rupirate::mailbox::...`). If you installed the crate directly, use `rupirate_mailbox::...` instead.
 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-mailbox = "0.1.0"
+rupirate-mailbox = "0.1.1"
 ```
 
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
-```toml
-[dependencies]
-rupirate-mailbox = { path = "../rupirate-mailbox" }
-```
-
-Register the provider in `src/app.rs`:
+Register the provider in your application:
 
 ```rust
+use laravel::Application;
+use rupirate::mailbox::MailboxServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::mailbox::MailboxServiceProvider);
-})
+    providers.add(MailboxServiceProvider);
+});
 ```
 
-By default all five provider drivers are compiled in. Turn the ones you do not use off with crate features (`mailgun`, `postmark`, `sendgrid`, `ses`, `resend`) when you install the crate directly.
+The provider registers the `Mailbox`, the configured driver, and the built-in endpoint route. It ships no migrations.
 
 ## Getting Started
 
@@ -92,6 +103,9 @@ Register routes on the injected `Mailbox` where your application boots its provi
 ```rust
 use rupirate::mailbox::{InboundEmail, Mailbox};
 
+// In your app this is the injected Mailbox; built here so the
+// example stands alone.
+let mailbox = Mailbox::new();
 mailbox.to("support@example.com", |email: &InboundEmail| {
     let subject = email.subject.clone();
     let body = email.text_body.clone().unwrap_or_default();
@@ -133,8 +147,7 @@ mailbox.fallback(|_email: &InboundEmail| async move { Ok(()) });
 
 Mail no route matches, with no fallback, is accepted and dropped, and the log notes it. The provider gets a success answer either way, so it does not retry mail you chose not to handle.
 
-> [!WARNING]
-> The sender address and the subject are claims anyone can forge. Route on them for convenience; authorize on `email.authentication`, never on the address alone. See [Trust: Who Sent This?](#trust-who-sent-this).
+**Warning:** The sender address and the subject are claims anyone can forge. Route on them for convenience; authorize on `email.authentication`, never on the address alone. See [Trust: Who Sent This?](#trust-who-sent-this).
 
 ## The Inbound Email
 
@@ -154,8 +167,7 @@ Mail no route matches, with no fallback, is accepted and dropped, and the log no
 | `authentication` | SPF, DKIM, and DMARC verdicts, when reported |
 | `spam_score` | The provider's spam score, when reported |
 
-> [!WARNING]
-> `html_body` is untrusted markup from a stranger. Rendering it in a browser without a sanitizer is stored XSS. Prefer `text_body` for display, sanitize with a real HTML sanitizer and serve from a separate origin if you must render it, or use `email.escaped_html_body()` to show the markup as inert text.
+**Warning:** `html_body` is untrusted markup from a stranger. Rendering it in a browser without a sanitizer is stored XSS. Prefer `text_body` for display, sanitize with a real HTML sanitizer and serve from a separate origin if you must render it, or use `email.escaped_html_body()` to show the markup as inert text.
 
 ### Attachments
 
@@ -324,6 +336,35 @@ A delivery with no provider identifier is never deduplicated. Guessing a key fro
 
 Size limits are clamped to sane ranges, with a hard payload ceiling of 25 MiB whatever the configuration says. To build the mailbox yourself instead of through the provider, construct a driver and a `Mailbox`, register routes, and call `mailbox.receive_request(&driver, &mut request)` from your own handler (multipart providers go through `mailbox.receive` with a `WebhookRequest::form`; see [Your Own Endpoint](#your-own-endpoint)).
 
+## API Reference
+
+### Mailbox
+
+| Method | What it does |
+|---|---|
+| `Mailbox::new()` | An empty mailbox with the default in-memory deduplication store. |
+| `with_dedup(store)` / `with_limits(limits)` / `limits()` | Swap the deduplication store or the size limits. |
+| `to(pattern, handler)` / `from(pattern, handler)` / `subject_contains(needle, handler)` / `fallback(handler)` | Register a route. First match wins. |
+| `receive(&driver, request)` | Verify, parse, deduplicate, and route a `WebhookRequest` you hold. |
+| `receive_request(&driver, &mut request)` | The same, reading the exact raw body and headers from a framework request. |
+| `dispatch(email)` | Route an already-parsed `InboundEmail`. |
+
+### Drivers, message, and errors
+
+| Type | What it is |
+|---|---|
+| `Mailgun::new(signing_key)` | Mailgun driver. `with_tolerance_seconds(..)` sets the freshness window. |
+| `Postmark::new(username, password)` | Postmark driver, basic-auth credentials. |
+| `SendGrid::new(username, password)` | SendGrid driver. `with_signed_webhooks(public_key)` adds ECDSA verification. |
+| `Ses::new()` | SES driver. `with_topic_arn(..)`, `with_auto_confirm_subscription(..)`, and `with_cert_fetcher(..)` configure it. |
+| `Resend::new(signing_secret)` | Resend driver, Svix signature. |
+| `MailboxDriver` | The driver trait: verification and parsing per provider. |
+| `InboundEmail` / `Attachment` / `MailAddress` | The message, its attachments, and an address. |
+| `AuthenticationResults` / `AuthVerdict` | SPF, DKIM, and DMARC verdicts, with `all_passed()`. |
+| `WebhookRequest::raw(headers, body)` / `form(headers, fields, files)` / `from_request(&mut request)` | A delivery you hold, in byte, form, or framework-request shape. |
+| `Limits` / `DedupStore` / `InMemoryDedup` | Size caps and the seen-delivery store. |
+| `MailboxConfig` / `MailboxError` / `Receipt` / `HandlerResult` | The `MAILBOX_*` section, the error type with `http_status()` and `public_message()`, and the routing result. |
+
 ## Limitations
 
 - The built-in endpoint accepts JSON and form-encoded deliveries. Mailgun and SendGrid multipart deliveries go through your own handler into `Mailbox::receive`.
@@ -334,4 +375,4 @@ Size limits are clamped to sane ranges, with a hard payload ceiling of 25 MiB wh
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-mailbox/LICENSE).

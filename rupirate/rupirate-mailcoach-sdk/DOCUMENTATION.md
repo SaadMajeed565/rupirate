@@ -33,13 +33,16 @@
   - [Decode errors](#decode-errors)
 - [Configuration](#configuration)
 - [Migrating from 0.3.0](#migrating-from-030)
+- [API Reference](#api-reference)
+  - [Mailcoach](#mailcoach)
+  - [Concept accessors](#concept-accessors)
+  - [Supporting types](#supporting-types)
 - [Limitations](#limitations)
 - [License](#license)
-- [Behaviors to verify](#behaviors-to-verify)
 
 ## Introduction
 
-You use this crate to talk to the Mailcoach API from a Laravel Rust app. It covers email lists, subscribers, campaigns, templates, automation mails, and transactional mail, on Mailcoach Cloud or self-hosted Mailcoach v6+. With the `mailer` feature it also sends your application's mail through Mailcoach's transactional mail API as a `mailcoach` mail transport — the former `rupirate-mailcoach-mailer` crate, merged into this one in 0.4.0 so one Mailcoach account has one package, one configuration, and one provider.
+`rupirate-mailcoach-sdk` talks to the Mailcoach API from your Laravel Rust app. It covers email lists, subscribers, campaigns, templates, automation mails, and transactional mail, on Mailcoach Cloud or self-hosted Mailcoach v6+. With the `mailer` feature it also sends your application's mail through Mailcoach's transactional mail API as a `mailcoach` mail transport, so one Mailcoach account has one package, one configuration, and one provider. Resource operations live behind concept accessors only: `mailcoach.lists_api()`, `mailcoach.campaigns_api()`, and so on, one name for every operation.
 
 The moving parts are small: a `Mailcoach` client (`src/client.rs`) whose resource operations live behind concept accessors (`src/concepts.rs`), resources such as `EmailList`, `Subscriber`, and `Campaign` (`src/resources.rs`), list options (`src/options.rs`), typed request bodies (`src/requests.rs`), and typed errors (`src/error.rs`). Configuration lives in `src/config.rs`, the provider in `src/provider.rs`, and the mail transport in `src/mailer/` (the `mailer` feature).
 
@@ -47,9 +50,11 @@ Your running example through this guide is a newsletter. You have a list called 
 
 ## Installation
 
+Recommended: install through the rupirate facade, one dependency with only the features you enable.
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["mailcoach_sdk"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["mailcoach_sdk"] }
 ```
 
 ```bash
@@ -57,28 +62,36 @@ rupirate = { version = "0.4", features = ["mailcoach_sdk"] }
 cargo add rupirate --features mailcoach_sdk
 ```
 
-Examples use the direct crate paths (`rupirate_mailcoach_sdk::`). If you installed through the facade, use `rupirate::mailcoach_sdk::` instead.
+For the `mailcoach` mail transport as well as the API client, enable `features = ["mailcoach_sdk_mailer"]` on the facade.
+
+Or install the crate directly:
+
+```toml
+[dependencies]
+rupirate-mailcoach-sdk = "0.4.1"
+```
+
+With the mail transport, the direct install is `rupirate-mailcoach-sdk = { version = "0.4.1", features = ["mailer"] }`. A plain install is the API client only and compiles no mail-transport code.
+
+Examples use the facade paths (`rupirate::mailcoach_sdk::...`). If you installed the crate directly, use `rupirate::mailcoach_sdk::...` instead.
 
 ```toml
 # Or install the crate directly. The `mailer` feature adds the
 # `mailcoach` mail transport; omit it for the API client only.
 [dependencies]
-rupirate-mailcoach-sdk = { version = "0.4.0", features = ["mailer"] }
+rupirate-mailcoach-sdk = { version = "0.4.1", features = ["mailer"] }
 ```
 
-Or use a local checkout:
 
-```toml
-[dependencies]
-rupirate-mailcoach-sdk = { path = "../rupirate-mailcoach-sdk", features = ["mailer"] }
-```
-
-Register the provider:
+Register the provider in your application:
 
 ```rust
+use laravel::Application;
+use rupirate::mailcoach_sdk::MailcoachServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate_mailcoach_sdk::MailcoachServiceProvider);
-})
+    providers.add(MailcoachServiceProvider);
+});
 ```
 
 Then inject `Mailcoach` wherever you need it. The provider builds the client from `MAILCOACH_API_TOKEN`, `MAILCOACH_TIMEOUT_SECONDS`, and the endpoint (`MAILCOACH_API_BASE_URL` over `MAILCOACH_URL` over the legacy bare `MAILCOACH_DOMAIN`; see [Configuration](#configuration)). A bad token, endpoint, or timeout fails when the client is first resolved. With the `mailer` feature, the same provider also registers the `mailcoach` mailer and the `mailcoach-mailer:send-test` command, reading the same configuration section.
@@ -88,7 +101,7 @@ Then inject `Mailcoach` wherever you need it. The provider builds the client fro
 Build a client directly when you are outside an app, for example in a test or a script:
 
 ```rust
-use rupirate_mailcoach_sdk::Mailcoach;
+use rupirate::mailcoach_sdk::Mailcoach;
 
 let mailcoach = Mailcoach::new("api-token", "https://my-app.mailcoach.app/api");
 ```
@@ -98,7 +111,7 @@ The base URL may omit the `/api` suffix; the client appends it when missing. You
 List your email lists:
 
 ```rust
-use rupirate_mailcoach_sdk::ListOptions;
+use rupirate::mailcoach_sdk::ListOptions;
 
 let lists = mailcoach.lists_api().all(&ListOptions::default()).await?;
 for list in &lists.data {
@@ -161,7 +174,7 @@ A `Tag` carries its UUID, name, list UUID, and timestamps.
 The methods in this section live in `src/concepts.rs`; the resource lives in `src/resources.rs`.
 
 ```rust
-use rupirate_mailcoach_sdk::CreateSubscriber;
+use rupirate::mailcoach_sdk::CreateSubscriber;
 
 let subscribers = mailcoach
     .subscribers_api().all("list-uuid", &ListOptions::default())
@@ -208,15 +221,14 @@ mailcoach.subscribers_api().remove_tags("subscriber-uuid", &["vip"]).await?;
 
 Adding tags keeps the tags the subscriber already has. Removing tags touches only the tags you pass. Both calls return `()` and accept an empty success body.
 
-> [!WARNING]
-> Do not resubscribe a subscriber on a guess. Resubscription is a consent decision, and the caller decides when it is appropriate.
+**Warning:** Do not resubscribe a subscriber on a guess. Resubscription is a consent decision, and the caller decides when it is appropriate.
 
 ## Campaigns
 
 The methods in this section live in `src/concepts.rs`; the resource lives in `src/resources.rs`.
 
 ```rust
-use rupirate_mailcoach_sdk::CreateCampaign;
+use rupirate::mailcoach_sdk::CreateCampaign;
 
 let campaigns = mailcoach.campaigns_api().all(&ListOptions::default()).await?;
 let campaign = mailcoach.campaigns_api().get("campaign-uuid").await?;
@@ -379,7 +391,7 @@ Cc and Bcc stay in their own fields and are never copied into To. Reply-to addre
 
 ```rust
 use laravel::mail::{Mailable, Message};
-use rupirate_mailcoach_sdk::MailcoachOptions;
+use rupirate::mailcoach_sdk::MailcoachOptions;
 
 impl Mailable for OrderShipped {
     fn build(&self) -> laravel::Result<Message> {
@@ -437,7 +449,7 @@ All of one mail's attachments together may hold 25 MiB (`MAX_ATTACHMENTS_BYTES`)
 
 ### The send-test command
 
-`src/mailer/commands.rs` registers `mailcoach-mailer:send-test` (the name is unchanged from the former mailer crate). You check your configuration by sending a short HTML and text mail through the ordinary mail API.
+`src/mailer/commands.rs` registers `mailcoach-mailer:send-test`. You check your configuration by sending a short HTML and text mail through the ordinary mail API.
 
 ```sh
 laravel mailcoach-mailer:send-test --to=jane@example.com
@@ -481,10 +493,10 @@ Custom headers and tags deserve a note: Mailcoach's transactional endpoint has n
 
 A 200 answer with a body that is not JSON also fails the send. Mailcoach promises JSON, so a different body means a proxy or a broken server answered, and the transport does not guess that the mail was accepted. Response bodies over 1 MiB are not parsed for a UUID, and implausible UUIDs are ignored, so `sent.id()` is `None` for those accepted sends.
 
-You can build the transport directly when you need a custom timeout. Construction keeps the former mailer crate's shape — bare domain, token, base URL — and configuration is validated when a mail is sent, not at construction:
+You can build the transport directly when you need a custom timeout. Construction takes a bare domain, a token, and a base URL, and configuration is validated when a mail is sent, not at construction:
 
 ```rust
-use rupirate_mailcoach_sdk::MailcoachTransport;
+use rupirate::mailcoach_sdk::MailcoachTransport;
 use std::time::Duration;
 
 let transport = MailcoachTransport::new("my-app.mailcoach.app", "token", "")
@@ -496,7 +508,7 @@ let transport = MailcoachTransport::new("my-app.mailcoach.app", "token", "")
 
 ## Concept accessors
 
-Resource operations live behind concept accessors — the one method vocabulary since 0.4.0. A call site reads `mailcoach.campaigns_api().send(uuid)`, and each resource's whole surface is one small borrowed type:
+Resource operations live behind concept accessors, the one method vocabulary since 0.4.0. A call site reads `mailcoach.campaigns_api().send(uuid)`, and each resource's whole surface is one small borrowed type:
 
 ```rust
 let lists = mailcoach.lists_api().all(&ListOptions::default()).await?;
@@ -514,7 +526,7 @@ The options type lives in `src/options.rs`; pagination lives in `src/client.rs` 
 ### List options
 
 ```rust
-use rupirate_mailcoach_sdk::ListOptions;
+use rupirate::mailcoach_sdk::ListOptions;
 
 let options = ListOptions::default()
     .page(2)
@@ -550,12 +562,11 @@ loop {
 
 `next_page` follows `links.next` and returns `None` when there is no next page. `previous_page` follows `links.prev` the same way. `Paginated` also exposes `next_url()`, `prev_url()`, `current_page()`, and `total()`.
 
-> [!WARNING]
-> A pagination link comes from the server, so the client checks it before sending credentials. A link outside the configured API origin or API path fails with `InvalidApiUrl`. If your self-hosted install returns links on a different origin, fix its public URL configuration.
+**Warning:** A pagination link comes from the server, so the client checks it before sending credentials. A link outside the configured API origin or API path fails with `InvalidApiUrl`. If your self-hosted install returns links on a different origin, fix its public URL configuration.
 
 ## Custom endpoints
 
-The methods in this section live in `src/concepts.rs`.
+The custom-endpoint verbs live on `Mailcoach` itself, in `src/client.rs`.
 
 ```rust
 let value = mailcoach.get("templates?filter[name]=receipt").await?;
@@ -576,7 +587,7 @@ URIs are relative to the API base, or absolute URLs inside the API origin and pa
 The error types live in `src/error.rs`. Every fallible client method returns `Result<T, Error>`. `Error` converts into `laravel::Error` with `?`, so handlers keep working unchanged.
 
 ```rust
-use rupirate_mailcoach_sdk::{ApiErrorKind, Error};
+use rupirate::mailcoach_sdk::{ApiErrorKind, Error};
 
 match mailcoach.campaigns_api().get("campaign-uuid").await {
     Ok(campaign) => println!("{}", campaign.name),
@@ -633,7 +644,7 @@ The section lives in `src/config.rs` (`MailcoachConfig`). One section serves the
 | `MAILCOACH_DOMAIN` | _(empty)_ | Deprecated legacy form: bare Mailcoach domain, e.g. `my-app.mailcoach.app`, without a scheme. |
 | `MAILCOACH_API_BASE_URL` | _(empty)_ | Deprecated legacy form: full base URL of a self-hosted Mailcoach, e.g. `http://mailcoach-service:8080`. A path prefix is kept. |
 
-Endpoint precedence is `MAILCOACH_API_BASE_URL` over `MAILCOACH_URL` over `MAILCOACH_DOMAIN`, so a deployment configured for either former crate keeps working unchanged. A domain with a scheme prefix, such as `https://my-app.mailcoach.app`, still works: the scheme and any path are stripped and the host is served over HTTPS, punycoded when needed, with its port kept. A base URL must be an absolute http(s) URL with a host and no credentials, query, or fragment; `/api` is appended only when missing, so a base URL already ending in `/api` is no longer doubled. A misconfigured endpoint value is never echoed back in an error, so it cannot leak credentials into logs. The legacy `MAILCOACH_DOMAIN` and `MAILCOACH_API_BASE_URL` forms are deprecated and will be removed in 0.5.0, leaving `MAILCOACH_URL` as the one endpoint setting.
+Endpoint precedence is `MAILCOACH_API_BASE_URL` over `MAILCOACH_URL` over `MAILCOACH_DOMAIN`, so an existing deployment keeps working unchanged. A domain with a scheme prefix, such as `https://my-app.mailcoach.app`, still works: the scheme and any path are stripped and the host is served over HTTPS, punycoded when needed, with its port kept. A base URL must be an absolute http(s) URL with a host and no credentials, query, or fragment; `/api` is appended only when missing, so a base URL already ending in `/api` is no longer doubled. A misconfigured endpoint value is never echoed back in an error, so it cannot leak credentials into logs. The legacy `MAILCOACH_DOMAIN` and `MAILCOACH_API_BASE_URL` forms are deprecated and will be removed in 0.5.0, leaving `MAILCOACH_URL` as the one endpoint setting.
 
 You can also build a client with a custom timeout in code:
 
@@ -645,8 +656,7 @@ let mailcoach = Mailcoach::with_timeout("api-token", "https://my-app.mailcoach.a
 
 Requests and sends have a 30-second total timeout by default (`DEFAULT_TIMEOUT`; timeouts clamp to `MAX_TIMEOUT`, 600 seconds), follow no redirects, and never retry. The client sends `Authorization: Bearer <token>` and `Accept: application/json` on every request. Cloning a client is cheap.
 
-> [!WARNING]
-> A self-hosted base URL may be plain http on a private network. The API token and the email itself then travel unencrypted. Use https unless the hop never leaves a network you control.
+**Warning:** A self-hosted base URL may be plain http on a private network. The API token and the email itself then travel unencrypted. Use https unless the hop never leaves a network you control.
 
 ## Migrating from 0.3.0
 
@@ -674,7 +684,45 @@ Construction, `endpoint`, `timeout`, the custom-endpoint verbs, and pagination s
 
 **Config and provider are renamed.** `MailcoachSdkConfig` is now `MailcoachConfig` and `MailcoachSdkServiceProvider` is now `MailcoachServiceProvider`. The old names remain as deprecated aliases for this release and are removed in 0.5.0. Environment variables are unchanged, and the legacy mailer forms (`MAILCOACH_DOMAIN`, `MAILCOACH_API_BASE_URL`) are now read by the same section.
 
-**From `rupirate-mailcoach-mailer`:** replace the dependency with this crate plus `features = ["mailer"]`, register `MailcoachServiceProvider` instead of `MailcoachMailerServiceProvider`, and import `MailcoachOptions`, `MailcoachTransport`, `PayloadParts`, `build_payload_from`, and `format_address` from `rupirate_mailcoach_sdk` (or `rupirate_mailcoach_sdk::mailer`). `MailcoachMailerConfig` is gone; the unified `MailcoachConfig` reads the same environment variables, so no deployment change is needed. The `mailcoach` mailer name, the `mailcoach-mailer:send-test` command name, `MailcoachTransport::new(domain, token, api_base_url)`, and all send semantics are unchanged. Two deliberate differences: the deprecated nine-argument `build_payload` is not carried over (use `build_payload_from` with `PayloadParts`), and an `api_base_url` already ending in `/api` is no longer doubled to `/api/api`.
+**From `rupirate-mailcoach-mailer`:** replace the dependency with this crate plus `features = ["mailer"]`, register `MailcoachServiceProvider` instead of `MailcoachMailerServiceProvider`, and import `MailcoachOptions`, `MailcoachTransport`, `PayloadParts`, `build_payload_from`, and `format_address` from `rupirate_mailcoach_sdk` (or `rupirate::mailcoach_sdk::mailer`). `MailcoachMailerConfig` is gone; the unified `MailcoachConfig` reads the same environment variables, so no deployment change is needed. The `mailcoach` mailer name, the `mailcoach-mailer:send-test` command name, `MailcoachTransport::new(domain, token, api_base_url)`, and all send semantics are unchanged. Two deliberate differences: the deprecated nine-argument `build_payload` is not carried over (use `build_payload_from` with `PayloadParts`), and an `api_base_url` already ending in `/api` is no longer doubled to `/api/api`.
+
+## API Reference
+
+### Mailcoach
+
+| Method | What it does |
+|---|---|
+| `Mailcoach::new(token, base_url)` | Build a client. Configuration errors surface on the first request. |
+| `Mailcoach::try_new(token, base_url)` / `with_timeout(token, base_url, timeout)` | Build a client, failing eagerly on bad configuration. |
+| `endpoint()` / `timeout()` | Read the resolved endpoint and timeout back. |
+| `lists_api()` / `subscribers_api()` / `campaigns_api()` / `templates_api()` / `automation_mails_api()` / `automations_api()` / `transactional_api()` | The concept accessors. Every resource operation lives behind one of these. |
+| `get(uri)` / `post(uri, payload)` / `put(uri, payload)` / `patch(uri, payload)` / `delete(uri, payload)` / `request(method, uri, payload)` | Custom endpoints without a typed method. |
+| `next_page(&page)` / `previous_page(&page)` | Follow pagination links, checked against the API origin and path. |
+
+### Concept accessors
+
+| Accessor | Methods |
+|---|---|
+| `Lists` | `all`, `get`, `create`, `update`, `delete`, `unsubscribe_email`, `tags`, `tag`, `add_tag`, `update_tag`, `delete_tag` |
+| `Subscribers` | `all`, `get`, `find_by_email`, `create`, `update`, `confirm`, `unsubscribe`, `resubscribe`, `resend_confirmation`, `delete`, `add_tags`, `remove_tags` |
+| `Campaigns` | `all`, `get`, `create`, `update`, `delete`, `send_test`, `send`, `opens`, `clicks`, `unsubscribes`, `bounces` |
+| `Templates` | `all`, `get`, `create`, `update`, `delete` |
+| `AutomationMails` | `all`, `get`, `create`, `update`, `delete` |
+| `Automations` | `trigger` |
+| `Transactional` | `all`, `get`, `templates`, `template`, `send` |
+
+### Supporting types
+
+| Type | What it is |
+|---|---|
+| `ListOptions` | Page, page size, sort, and `filter[name]` filters for list calls. |
+| `CreateSubscriber` / `CreateCampaign` | Typed request bodies with builder methods and `validate()`. |
+| `EmailList` / `Subscriber` / `Campaign` / `Template` / `AutomationMail` / `TransactionalMail` / `TransactionalMailTemplate` / `Tag` | The resources. Unknown API fields stay in each resource's `extra` map. |
+| `Paginated<T>` / `Single<T>` / `Links` / `Meta` | List and single-resource response shapes. |
+| `Error` / `ApiError` / `ApiErrorKind` / `ConfigError` / `DecodeError` / `RetryAfter` | The typed errors. |
+| `MailcoachConfig` | The `MAILCOACH_*` section serving the client and the transport. |
+| `MailcoachOptions` / `MailcoachTransport` | The mailer feature: saved-template options and the `mailcoach` transport. |
+| `build_payload_from(parts)` / `PayloadParts` / `format_address(..)` | Build a transactional send payload by hand. |
 
 ## Limitations
 
@@ -685,21 +733,19 @@ Construction, `endpoint`, `timeout`, the custom-endpoint verbs, and pagination s
 - The crate has never run against a real Mailcoach install. Its proofs are the framework HTTP fake and a local mock server.
 - The mail transport rejects custom headers and tags instead of dropping them silently; Mailcoach's transactional endpoint has no fields for them.
 - `Rejection` and `Refused`, the framework's permanent-failure markers, are not publicly exported by `laravel-rust` 0.4, so a third-party transport cannot construct them. API failures still get permanent treatment through the HTTP error in the error chain; validation failures surface as plain errors instead.
-- Mailcoach API field names follow the upstream SDKs. A field the API adds later still arrives in the resource's `extra` map.
+
+- Whether the real API wraps created resources in `{"data": ...}` or returns them bare. The client accepts both shapes, and the local mock returns them bare.
+- Whether confirm, unsubscribe, resubscribe, and tag changes return an empty body or the updated subscriber. The client ignores the body either way.
+- Whether `campaigns_api().send_test` with several addresses joined by commas is accepted by every Mailcoach version. Several addresses are sent joined by commas.
+- Whether the `filter[name]` names an endpoint accepts vary by Mailcoach version. The server decides; unknown filters fail on the server side.
+- Whether the real API uses `default_reply_to_mail` for the list reply-to address. The client maps that name.
+- Whether Mailcoach prefers an explicit body over a saved template when both are sent. The API docs say the template supplies content when the fields are empty, and an explicit subject or body is sent and overrides it; this was not proven against a live server.
+- Whether a 200 send answer always carries the send UUID at the top level. The API docs show it, and a 200 without one yields a `SentMessage` with no id.
+- Whether a 200 send answer with a non-JSON body ever occurs on a real installation. It is treated as an error here rather than assumed accepted.
+- How the queue treats a 429 send failure in practice, including backoff and the `Retry-After` value. The error keeps the HTTP error as its source, so the queue sees it as retryable, but no queued retry was exercised.
+- Whether `store: false` always answers 204. The API docs say so, and only the 204 shape was tested, against the fake.
 
 ## License
 
 MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-mailcoach-sdk/LICENSE).
 
-## Behaviors to verify
-
-- Whether the real API wraps created resources in `{"data": ...}` or returns them bare. The client accepts both shapes, and the local mock returns them bare.
-- Whether confirm, unsubscribe, resubscribe, and tag changes return an empty body or the updated subscriber. The client ignores the body either way.
-- Whether `campaigns_api().send_test` with several addresses joined by commas is accepted by every Mailcoach version. The upstream PHP SDK sends them that way.
-- Whether the `filter[name]` names an endpoint accepts vary by Mailcoach version. The server decides; unknown filters fail on the server side.
-- Whether the real API uses `default_reply_to_mail` for the list reply-to address. The client maps that name, following the upstream PHP SDK's resource.
-- Whether Mailcoach prefers an explicit body over a saved template when both are sent. The API docs say the template supplies content when the fields are empty, and the official Rust mailer docs say an explicit subject or body overrides it; this was not proven against a live server.
-- Whether a 200 send answer always carries the send UUID at the top level. The API docs show it, and a 200 without one yields a `SentMessage` with no id.
-- Whether a 200 send answer with a non-JSON body ever occurs on a real installation. It is treated as an error here rather than assumed accepted.
-- How the queue treats a 429 send failure in practice, including backoff and the `Retry-After` value. The error keeps the HTTP error as its source, so the queue sees it as retryable, but no queued retry was exercised.
-- Whether `store: false` always answers 204. The API docs say so, and only the 204 shape was tested, against the fake.

@@ -1,8 +1,11 @@
 # rupirate-crawler
 
-A small web crawler: fetch pages, follow links, observe responses.
+[![crates.io](https://img.shields.io/crates/v/rupirate-crawler.svg)](https://crates.io/crates/rupirate-crawler)
+[![downloads](https://img.shields.io/crates/d/rupirate-crawler.svg)](https://crates.io/crates/rupirate-crawler)
+[![license](https://img.shields.io/crates/l/rupirate-crawler.svg)](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-crawler/LICENSE)
+[![docs.rs](https://docs.rs/rupirate-crawler/badge.svg)](https://docs.rs/rupirate-crawler)
 
-Crawl a website from one start URL: fetch pages, extract links, and handle each response through an observer. It is inspired by Spatie `spatie/crawler` for Laravel PHP, rebuilt natively in Rust. It is not affiliated with Spatie or Laravel. You use it to collect every page on a site, check a site for broken links, or feed pages into your own processing.
+A small web crawler for Rust. You give it one start URL, it fetches pages breadth-first, extracts links, and calls your observer for every response. You use it to collect every page on a site, check a site for broken links, or feed pages into your own processing. It is a plain Rust library: no service provider, no migrations, and no config file.
 
 ## Features
 
@@ -13,14 +16,16 @@ Crawl a website from one start URL: fetch pages, extract links, and handle each 
 - Custom URL parsers: links, images, scripts, stylesheets, Open Graph images, and sitemaps.
 - Fake mode for tests, custom queues for resuming crawls, and a JavaScript rendering hook.
 - Response handling: status codes, headers, MIME filtering, and a body size cap.
-- SSRF protection: non-public hosts are blocked at the pre-flight check and again at connect time (DNS rebinding), unless you opt in.
+- SSRF protection: non-public hosts are blocked at the pre-flight check and again at connect time, unless you opt in.
 - Bounded by default: redirect limit, discovered-URL cap, body cap, and credentials scoped to the start origin.
 
 ## Installation
 
+Recommended: install through the rupirate facade, one dependency with only the features you enable.
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["crawler"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["crawler"] }
 ```
 
 ```bash
@@ -28,28 +33,23 @@ rupirate = { version = "0.4", features = ["crawler"] }
 cargo add rupirate --features crawler
 ```
 
-Examples use the facade paths (`rupirate::crawler::`). If you installed the crate directly, use `rupirate_crawler::` instead.
-
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-crawler = "0.2"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-crawler = { path = "../rupirate-crawler" }
+rupirate-crawler = "0.2.1"
 ```
+
+Examples use the facade paths (`rupirate::crawler::...`). If you installed the crate directly, use `rupirate_crawler::...` instead.
 
 ## Quick Start
 
-The examples below use the rupirate facade, the recommended way to use this package.
+This example crawls a two-page docs site in fake mode, so it runs with no network. For a real crawl, drop the `.fake(...)` call and pass a public start URL:
 
 ```rust
-use rupirate::crawler::{Crawler, FakeResponse, Observer, Page};
 use std::collections::HashMap;
+
+use rupirate::crawler::{Crawler, CrawlerError, FakeResponse, Observer, Page};
 
 struct Collector(Vec<String>);
 
@@ -59,39 +59,57 @@ impl Observer for Collector {
     }
 }
 
-let mut pages = HashMap::new();
-pages.insert("https://example.com/".into(), FakeResponse::html("<a href=\"/about\">About</a>"));
-pages.insert("https://example.com/about".into(), FakeResponse::html("<p>About us</p>"));
+fn main() -> Result<(), CrawlerError> {
+    let mut pages = HashMap::new();
+    pages.insert(
+        "https://example.com/docs".into(),
+        FakeResponse::html("<a href=\"/docs/guide\">Guide</a>"),
+    );
+    pages.insert(
+        "https://example.com/docs/guide".into(),
+        FakeResponse::html("<p>Guide</p>"),
+    );
 
-let mut seen = Collector(vec![]);
-let report = Crawler::new()
-    .fake(pages)
-    .crawl("https://example.com/", &mut seen)
-    .unwrap();
-assert_eq!(report.pages_crawled, 2);
-assert_eq!(seen.0.len(), 2);
+    let mut seen = Collector(vec![]);
+    let report = Crawler::new()
+        .fake(pages)
+        .crawl("https://example.com/docs", &mut seen)?;
+
+    assert_eq!(report.pages_crawled, 2);
+    assert_eq!(seen.0.len(), 2);
+    Ok(())
+}
 ```
 
-For a real crawl, drop the `.fake(...)` call and pass a public start URL.
-Local test servers need `.allow_private_hosts(true)`.
+The defaults stop at depth 3 and 100 pages, follow only same-host links, respect `robots.txt`, and block non-public hosts. A local test server needs `.allow_private_hosts(true)`.
 
 ## Configuration
 
-This crate has no environment variables, no config file, and no service provider. You configure everything on the `Crawler` builder. The builder methods chain, and `Crawler` is `Clone`.
-See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-crawler/DOCUMENTATION.md) for the defaults.
+This crate reads no environment variables. You configure everything on the `Crawler` builder, and the builder methods chain. `Crawler` is `Clone`. The defaults that matter most:
+
+| Setting | Method | Default |
+|---|---|---|
+| Depth | `max_depth` | `3` |
+| Page limit | `max_pages` | `100` |
+| Delay between requests | `delay` | `100ms` |
+| Per-request timeout | `timeout` | `10s` |
+| Concurrency | `concurrency` | `1` |
+| Respect `robots.txt` | `respect_robots` | `true` |
+| Private hosts | `allow_private_hosts` | `false` |
+| Body cap | `max_body_bytes` | `10 MiB` |
 
 ## Documentation
 
-See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-crawler/DOCUMENTATION.md) for the full guide.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-crawler/DOCUMENTATION.md) for the full guide: limits, profiles, robots handling, pacing, parsers, resuming, errors, and the full configuration reference.
 
 ## Limitations
 
-- The crawler is blocking and single-process: one HTTP client per crawl, no async API.
+- The crawler is blocking and single-process. It has no async API.
 - Link parsing is regex based, not a full HTML parser: a `>` inside an attribute value is not handled.
-- With a proxy, the proxy resolves hostnames, so the connect-time DNS filter cannot run; the pre-flight SSRF check still does, and the proxy is trusted.
-- Custom headers are scoped to the start origin, but a cross-host redirect from the start origin still carries non-sensitive custom headers (the HTTP client strips `Authorization` and `Cookie` itself).
-- JavaScript rendering needs a renderer you provide; no browser is bundled.
+- With a proxy, the proxy resolves hostnames, so the connect-time DNS filter cannot run. The pre-flight SSRF check still does, and the proxy is trusted.
+- JavaScript rendering needs a renderer you provide. No browser is bundled.
+- No retry logic and no cookie store: a failed request is reported once through `on_error`, and cookies do not carry between pages.
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-crawler/LICENSE).

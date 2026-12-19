@@ -3,11 +3,11 @@ name = "rupirate-impersonate"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
-description = "Admin impersonation (log in as user) with leave-impersonation, permission hooks, session safety, and audit events, for Laravel Rust. A port of lab404/laravel-impersonate."
+description = "Admin impersonation (log in as user) with leave-impersonation, permission hooks, session safety, and audit events, for Laravel Rust, fail-closed with audit events on every take, leave, and refusal."
 keywords = ["laravel", "laravel-rust", "impersonate", "auth", "admin"]
 
 # What ships in the published crate. `tests/` is not shipped: consumers

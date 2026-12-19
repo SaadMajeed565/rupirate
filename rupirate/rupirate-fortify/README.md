@@ -1,8 +1,11 @@
 # rupirate-fortify
 
-Headless authentication flows for Laravel Rust: registration, throttled login, password reset, email verification, password confirmation, profile update, and TOTP two-factor authentication.
+[![crates.io](https://img.shields.io/crates/v/rupirate-fortify.svg)](https://crates.io/crates/rupirate-fortify)
+[![downloads](https://img.shields.io/crates/d/rupirate-fortify.svg)](https://crates.io/crates/rupirate-fortify)
+[![license](https://img.shields.io/crates/l/rupirate-fortify.svg)](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-fortify/LICENSE)
+[![docs.rs](https://docs.rs/rupirate-fortify/badge.svg)](https://docs.rs/rupirate-fortify)
 
-The framework gives you the session guard, bcrypt hashing, reset tokens, and verification links. This package is the flows on top that every application otherwise hand-wires, in the shape of laravel/fortify rebuilt natively in Rust. It is not affiliated with Laravel.
+Headless authentication flows for Laravel Rust: registration, throttled login, password reset, email verification, password confirmation, profile update, and TOTP two-factor authentication. The framework gives you the session guard, bcrypt hashing, reset tokens, and verification links. This package is the flows on top that every application otherwise hand-wires, one concept class per flow, on the framework primitives and never around them.
 
 ## Features
 
@@ -13,12 +16,15 @@ The framework gives you the session guard, bcrypt hashing, reset tokens, and ver
 - Password confirmation with route middleware for sensitive actions.
 - Profile and password update, where an email change requires confirmation and a password change ends other sessions.
 - Audit events for registration, login success and failure, two-factor changes, and password changes. No event carries a credential.
+- Headless by design: no routes, views, migrations, or user table. Your handlers own URLs and your closures own storage.
 
 ## Installation
 
+Recommended, through the rupirate facade (one dependency, enable only what you need):
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["fortify"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["fortify"] }
 ```
 
 ```bash
@@ -28,63 +34,65 @@ cargo add rupirate --features fortify
 
 Examples use the facade paths (`rupirate::fortify::`). If you installed the crate directly, use `rupirate_fortify::` instead.
 
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-fortify = "0.1.0"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-fortify = { path = "../rupirate-fortify" }
+rupirate-fortify = "0.1.1"
 ```
 
-Register the provider, and register your session guard with the framework as usual. Fortify ships no migrations and no routes: your application owns its user table and its URLs.
+Register the provider, and register your session guard with the framework as usual. `Users` here is your application's user provider type:
 
 ```rust
-Application::configure()
-    .with_providers(|providers| {
-        providers.add(rupirate::fortify::FortifyServiceProvider);
-    })
-    .with_auth(|auth, _| {
-        auth.session::<Users>();
-    })
+use laravel::Application;
+use rupirate::fortify::FortifyServiceProvider;
+
+fn register() {
+    Application::configure()
+        .with_providers(|providers| {
+            providers.add(FortifyServiceProvider);
+        })
+        .with_auth(|auth, _| {
+            // Users is your application's user provider type.
+            auth.session::<Users>();
+        });
+}
 ```
+
+The provider discovers the `FORTIFY_*` configuration and registers one `Fortify` service for handlers to inject. A bad setting fails the boot with a clear message. There is nothing to migrate.
 
 ## Quick Start
 
-Each handler is a few lines over one concept class. Registration validates and hashes; your closure stores:
+Each handler is a few lines over one concept class. Registration validates, normalizes, and hashes. Your closure stores the prepared registration and returns the new user, and then the framework guard logs her in:
 
 ```rust
-use laravel::auth::Auth;
+use laravel::auth::{Auth, Authenticatable};
 use laravel::container::Inject;
-use rupirate::fortify::{CreateUserError, Fortify, RegistrationInput};
+use rupirate::fortify::{CreateUserError, Fortify, PreparedRegistration, RegistrationInput};
+use std::future::Future;
 
-async fn register(
+async fn register<U, F, Fut>(
     fortify: Inject<Fortify>,
-    auth: Auth<User>,
+    auth: Auth<U>,
     form: RegistrationInput,
-) -> laravel::Result<()> {
-    let user = fortify
-        .registration()
-        .register(&form, |prepared| async move {
-            User::create(prepared)
-                .await
-                .map_err(|_| CreateUserError::Duplicate)
-        })
-        .await?;
+    create_user: F,
+) -> laravel::Result<()>
+where
+    U: Authenticatable,
+    F: FnOnce(PreparedRegistration) -> Fut,
+    Fut: Future<Output = Result<U, CreateUserError>>,
+{
+    let user = fortify.registration().register(&form, create_user).await?;
     auth.login(&user).await?;
     Ok(())
 }
 ```
 
-Login adds the throttle and the two-factor challenge in front of the framework guard. See the full guide for the login, reset, verification, and two-factor handlers.
+In your application the closure inserts the user row from `prepared.name`, `prepared.email`, and `prepared.password_hash`, returning `CreateUserError::Duplicate` when the email is taken. Login adds the throttle and the two-factor challenge in front of the framework guard. See the full guide for the login, reset, verification, and two-factor handlers.
 
 ## Configuration
 
-| Env | Default | Meaning |
+| Env var | Default | Description |
 |---|---|---|
 | `FORTIFY_REGISTRATION_ENABLED` | `true` | Allow new accounts to register |
 | `FORTIFY_TWO_FACTOR_ENABLED` | `true` | Allow two-factor enrollment and challenge |
@@ -95,15 +103,15 @@ Login adds the throttle and the two-factor challenge in front of the framework g
 | `FORTIFY_PASSWORD_REQUIRE_MIXED_CASE` | `false` | Require upper- and lower-case letters |
 | `FORTIFY_PASSWORD_REQUIRE_NUMBERS` | `false` | Require a digit |
 | `FORTIFY_PASSWORD_REQUIRE_SYMBOLS` | `false` | Require a symbol |
-| `FORTIFY_CONFIRMATION_TIMEOUT_SECONDS` | `10800` | How long a password confirmation stays valid |
+| `FORTIFY_CONFIRMATION_TIMEOUT_SECONDS` | `10800` | How long a password confirmation stays valid, in seconds |
 | `FORTIFY_TWO_FACTOR_WINDOW` | `1` | TOTP steps of clock drift allowed either side |
 | `FORTIFY_RECOVERY_CODE_COUNT` | `8` | Recovery codes issued per enrollment |
 | `FORTIFY_TWO_FACTOR_MAX_ATTEMPTS` | `5` | Challenge attempts before the pending login is destroyed |
-| `FORTIFY_TWO_FACTOR_CHALLENGE_SECONDS` | `300` | How long a pending two-factor login stays valid |
+| `FORTIFY_TWO_FACTOR_CHALLENGE_SECONDS` | `300` | How long a pending two-factor login stays valid, in seconds |
 
 ## Documentation
 
-See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-fortify/DOCUMENTATION.md) for the full guide: every flow with its handler, two-factor storage, events, and security behavior.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-fortify/DOCUMENTATION.md) for the full guide: every flow with its handler, two-factor storage, events, and the configuration and API references.
 
 ## Limitations
 
@@ -114,4 +122,4 @@ See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupir
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-fortify/LICENSE).

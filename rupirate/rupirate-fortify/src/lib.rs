@@ -1,4 +1,4 @@
-//! Fortify — headless authentication flows for Laravel Rust.
+//! Fortify: headless authentication flows for Laravel Rust.
 //!
 //! The framework provides the primitives: the session guard with
 //! timing-equalized credential checks and session regeneration,
@@ -8,25 +8,24 @@
 //! provide is the flows every application hand-wires on top:
 //! registration, throttled login, password confirmation, profile
 //! and password update, and two-factor authentication. This package
-//! is those flows, in the shape of `laravel/fortify` rebuilt
-//! natively, one concept per type:
+//! is those flows, one concept per type:
 //!
-//! - [`Fortify`] — the entry point, one accessor per concept.
-//! - [`RegisteredUsers`] — validate, hash, and store a new account
+//! - [`Fortify`]: the entry point, one accessor per concept.
+//! - [`RegisteredUsers`]: validate, hash, and store a new account
 //!   through your closure; fortify owns no user table.
-//! - [`Authentication`] and [`LoginAttempts`] — throttled login with
+//! - [`Authentication`] and [`LoginAttempts`]: throttled login with
 //!   a generic refusal, and the two-factor challenge in front of
 //!   the session login.
-//! - [`PasswordReset`] and [`Verification`] — the framework token
+//! - [`PasswordReset`] and [`Verification`]: the framework token
 //!   and link flows with request throttling, the password policy,
 //!   and enumeration-safe responses.
 //! - [`TwoFactor`], [`TotpSecret`], [`RecoveryCodes`],
-//!   [`StoredTwoFactor`] — TOTP enrollment and challenge, encrypted
+//!   [`StoredTwoFactor`]: TOTP enrollment and challenge, encrypted
 //!   secrets, hashed single-use recovery codes, replay refusal.
-//! - [`PasswordConfirmation`] — confirm the password before a
+//! - [`PasswordConfirmation`]: confirm the password before a
 //!   sensitive action, with route middleware.
-//! - [`Profile`] — profile changes and password update.
-//! - [`PasswordPolicy`] — the rules every new password satisfies.
+//! - [`Profile`]: profile changes and password update.
+//! - [`PasswordPolicy`]: the rules every new password satisfies.
 //! - [`FortifyConfig`], [`FortifyError`], and the audit events in
 //!   [`event`].
 //!

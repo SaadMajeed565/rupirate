@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 — 2026-12-19
+
+Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.
+
 ## 0.2.0
 
 - The honeypot strategy joins the package: the former `rupirate-honeypot` crate is now the opt-in `honeypot` feature (`rupirate_captcha::honeypot`), so form bot protection is one package with two strategies — external provider drivers and the self-hosted trap field + signed timestamp — that compose on the same form. `CaptchaServiceProvider` registers the honeypot alongside the provider service when the feature is on. Default features and the provider API are unchanged, and provider-only installs gain no dependencies; honeypot-only installs use `default-features = false, features = ["honeypot"]`.

@@ -1,8 +1,9 @@
-//! Feed — RSS, Atom, and JSON feeds.
+//! Feed: RSS, Atom, and JSON feeds.
 //!
 //! Build a `Feed` from items and render it as RSS 2.0, Atom 1.0, or
-//! JSON Feed 1.1, in the shape of Spatie Feed. Named feeds registered
-//! on the `FeedRegistry` are served at `GET /feed/{name}`.
+//! JSON Feed 1.1. Named feeds registered on the `FeedRegistry` are
+//! served at `GET /feed/{name}`, and items can load asynchronously
+//! on each request.
 
 pub mod config;
 pub mod error;

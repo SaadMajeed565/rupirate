@@ -1,8 +1,7 @@
-//! Captcha — form bot protection for Laravel Rust.
+//! Captcha: form bot protection for Laravel Rust.
 //!
-//! The framework has no captcha or honeypot support at all. This
-//! package is that layer, with one purpose — prove a form submission
-//! is human — and two strategies that compose on the same form:
+//! One purpose: prove a form submission is human. Two strategies
+//! compose on the same form:
 //!
 //! - External providers: reCAPTCHA, Cloudflare Turnstile, and
 //!   hCaptcha as feature-gated drivers (`recaptcha`, `turnstile`,

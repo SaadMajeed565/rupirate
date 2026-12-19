@@ -1,8 +1,7 @@
 //! Mailbox: inbound email for Laravel Rust.
 //!
 //! The framework's mail is send-only. This package is the
-//! receiving half, in the shape of beyondcode/laravel-mailbox
-//! rebuilt natively: Mailgun, Postmark, SendGrid, Amazon SES,
+//! receiving half: Mailgun, Postmark, SendGrid, Amazon SES,
 //! and Resend as feature-gated drivers of one package. Each
 //! driver verifies the provider's webhook (signature or
 //! credentials, fail-closed, empty secrets refused), parses the

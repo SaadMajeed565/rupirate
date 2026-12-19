@@ -12,11 +12,9 @@
 //!
 //! Bodies are stored raw and escaped on render
 //! ([`Comment::body_html`]): escaping at write time would corrupt
-//! every non-HTML use and double-escape in HTML. In the shape of
-//! Spatie's `laravel-comments`, rebuilt headless on Laravel Rust's
-//! database primitives. There is no Livewire-style component and
-//! no bundled route: the application owns its endpoints and its
-//! authorization.
+//! every non-HTML use and double-escape in HTML. The package is
+//! headless: there is no bundled component and no bundled route,
+//! so the application owns its endpoints and its authorization.
 
 pub mod comment;
 pub mod comments;

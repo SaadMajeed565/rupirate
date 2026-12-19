@@ -1,24 +1,30 @@
 # rupirate-analytics
 
-Google Analytics 4 reporting, for Laravel Rust.
+[![crates.io](https://img.shields.io/crates/v/rupirate-analytics.svg)](https://crates.io/crates/rupirate-analytics)
+[![downloads](https://img.shields.io/crates/d/rupirate-analytics.svg)](https://crates.io/crates/rupirate-analytics)
+[![license](https://img.shields.io/crates/l/rupirate-analytics.svg)](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-analytics/LICENSE)
+[![docs.rs](https://docs.rs/rupirate-analytics/badge.svg)](https://docs.rs/rupirate-analytics)
 
-You fetch visitors, page views, top pages, referrers, browsers, countries, operating systems, and user types from the GA4 Data API, plus any custom query you build. It is inspired by Spatie `spatie/laravel-analytics` for Laravel PHP, rebuilt natively in Rust. It is not affiliated with Spatie, Google, or Laravel.
+Google Analytics 4 reporting for Laravel Rust. You fetch visitors, page views, top pages, referrers, browsers, countries, operating systems, and user types from the GA4 Data API as typed rows, plus any custom query you build, and realtime reports for the last 29 minutes.
 
 ## Features
 
 - Named reports: visitors and page views per day, per day and title, period totals, most visited pages, top referrers, browsers, countries, operating systems, and user types.
-- Custom `get()` queries with metrics, dimensions, limit, offset, ordering, filters, and `keep_empty_rows`, in the shape of upstream's `Analytics::get()`.
+- Custom `get()` queries with metrics, dimensions, limit, offset, ordering, dimension and metric filters, and `keep_empty_rows`.
 - Realtime reports with `get_realtime()` for the last 0 to 29 minutes.
-- Service-account authentication: a signed JWT is exchanged for a short-lived token, cached until shortly before expiry; a static access token works too.
-- Response caching with a 24-hour default TTL and a 256-entry cap; TTL zero disables it.
+- Service-account authentication: a signed JWT is exchanged for a short-lived token, cached until shortly before expiry. A static access token works too.
+- Response caching with a 24-hour default TTL and a 256-entry cap. A TTL of zero disables it.
 - `AnalyticsPeriod` helpers: `days`, `months`, `years`, `week`, `month`, and validated `create`.
 - `Analytics::builder()` with validated https endpoints, typed `fetch_totals`, and `set_property_id` for switching properties.
+- Secrets stay out of logs and errors: the config `Debug` output redacts the token and the service-account JSON.
 
 ## Installation
 
+Recommended: install through the rupirate facade, one dependency with only the features you enable.
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["analytics"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["analytics"] }
 ```
 
 ```bash
@@ -26,72 +32,85 @@ rupirate = { version = "0.4", features = ["analytics"] }
 cargo add rupirate --features analytics
 ```
 
-Examples use the facade paths (`rupirate::analytics::`). If you installed the crate directly, use `rupirate_analytics::` instead.
-
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-analytics = "0.3.0"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-analytics = { path = "../rupirate-analytics" }
+rupirate-analytics = "0.3.1"
 ```
 
-Register the provider:
+Examples use the facade paths (`rupirate::analytics::...`). If you installed the crate directly, use `rupirate_analytics::...` instead.
+
+Register the provider in your application:
 
 ```rust
-Application::configure().with_providers(|providers| {
-    providers.add(rupirate::analytics::AnalyticsServiceProvider);
-})
+use laravel::Application;
+use rupirate::analytics::AnalyticsServiceProvider;
+
+fn register_provider() {
+    Application::configure().with_providers(|providers| {
+        providers.add(AnalyticsServiceProvider);
+    });
+}
+```
+
+The provider registers `Analytics` as a singleton built from the package config. Set at least your property id and one credential before you call anything:
+
+```bash
+ANALYTICS_PROPERTY_ID=123456789
+ANALYTICS_SERVICE_ACCOUNT_CREDENTIALS_JSON=storage/app/analytics/service-account-credentials.json
 ```
 
 ## Quick Start
 
-The examples below use the rupirate facade, the recommended way to use this package.
+This example is a weekly traffic dashboard for a blog, on GA4 property `123456789`:
 
 ```rust
+use laravel::container::Inject;
 use rupirate::analytics::{Analytics, AnalyticsPeriod};
 
-let analytics = app.resolve::<Analytics>().await;
-let period = AnalyticsPeriod::days(7);
+async fn dashboard(analytics: Inject<Analytics>) -> laravel::Result<()> {
+    let period = AnalyticsPeriod::days(7);
 
-let daily = analytics
-    .fetch_visitors_and_page_views(&period)
-    .await?;
-// [DailyVisitors { date: "2026-12-01", visitors: 120, page_views: 340 }]
+    let daily = analytics.fetch_visitors_and_page_views(&period).await?;
+    // One DailyVisitors per day, oldest first:
+    // DailyVisitors { date: "2026-12-01", visitors: 120, page_views: 340 }
 
-let pages = analytics
-    .fetch_most_visited_pages(&period, 10)
-    .await?;
-// [PageVisit { path: "/pricing", title: "Pricing", views: 512 }]
+    let pages = analytics.fetch_most_visited_pages(&period, 10).await?;
+    // PageVisit { path: "/pricing", title: "Pricing", views: 512 }
+
+    let totals = analytics.fetch_totals(&period).await?;
+    // PeriodTotals { visitors: 118, page_views: 550 }
+
+    let _ = (daily, pages, totals);
+    Ok(())
+}
 ```
+
+Every report method returns `laravel::Result`, so a missing credential or a Google error is an `Err`, never an empty list.
 
 ## Configuration
 
-| Env | Default | Meaning |
+| Env var | Default | Description |
 |---|---|---|
-| `ANALYTICS_PROPERTY_ID` | _(empty)_ | GA4 property id, e.g. `123456789` |
-| `ANALYTICS_ACCESS_TOKEN` | _(empty)_ | Static OAuth access token (used only when no service account is set) |
-| `ANALYTICS_BASE_URL` | `https://analyticsdata.googleapis.com/v1beta` | Data API base URL (override to point at a test double) |
-| `ANALYTICS_SERVICE_ACCOUNT_CREDENTIALS_JSON` | _(empty)_ | Service-account JSON: a file path, or the JSON itself |
-| `ANALYTICS_TOKEN_URL` | _(empty)_ | OAuth token endpoint (Google's default, or `token_uri` from the JSON) |
-| `ANALYTICS_CACHE_TTL_SECONDS` | `86400` | Report cache lifetime in seconds; `0` disables caching |
-| `ANALYTICS_TIMEOUT_SECONDS` | `30` | HTTP deadline for GA4 and token requests, in seconds |
+| `ANALYTICS_PROPERTY_ID` | empty | GA4 property id, for example `123456789`. |
+| `ANALYTICS_SERVICE_ACCOUNT_CREDENTIALS_JSON` | empty | Service-account JSON: a file path, or the JSON itself. Wins over a static token. |
+| `ANALYTICS_ACCESS_TOKEN` | empty | Static OAuth access token, used only when no service account is set. |
+| `ANALYTICS_BASE_URL` | `https://analyticsdata.googleapis.com/v1beta` | Data API base URL. Override it to point at a test double. |
+| `ANALYTICS_TOKEN_URL` | empty | OAuth token endpoint. Empty means Google's default, or `token_uri` from the JSON. |
+| `ANALYTICS_CACHE_TTL_SECONDS` | `86400` | Report cache lifetime in seconds. `0` disables caching. |
+| `ANALYTICS_TIMEOUT_SECONDS` | `30` | HTTP deadline for GA4 and token requests, in seconds. |
 
 ## Documentation
 
-Full guide: [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-analytics/DOCUMENTATION.md).
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-analytics/DOCUMENTATION.md) for the full guide: periods, every named report, custom and realtime queries, caching, authentication, and the API reference.
 
 ## Limitations
 
-- The package has never run against the live Google API; tests use the framework HTTP fake and a local mock server, so the service-account token exchange is untested against Google.
-- Most visited pages use the `pagePath` dimension (path only); upstream uses `fullPageUrl` (host plus query string).
-- The report cache is in-process memory only; it is not shared between workers or restarts.
-- Realtime reports are never cached.
+- The package has not been run against the live Google API. Tests use the framework HTTP fake and a local mock server, so the service-account token exchange is untested against Google.
+- Most visited pages use the `pagePath` dimension (path only), so `/pricing` and `/pricing?ref=x` count as one page.
+- The report cache is in-process memory only. It is not shared between workers or restarts, and realtime reports are never cached.
+- The package reads GA4 only. It cannot write data, manage properties, or administer users.
 
 ## License
 

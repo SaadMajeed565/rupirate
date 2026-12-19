@@ -1,8 +1,11 @@
 # rupirate-mailbox
 
-Inbound email for Laravel Rust.
+[![crates.io](https://img.shields.io/crates/v/rupirate-mailbox.svg)](https://crates.io/crates/rupirate-mailbox)
+[![downloads](https://img.shields.io/crates/d/rupirate-mailbox.svg)](https://crates.io/crates/rupirate-mailbox)
+[![license](https://img.shields.io/crates/l/rupirate-mailbox.svg)](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-mailbox/LICENSE)
+[![docs.rs](https://docs.rs/rupirate-mailbox/badge.svg)](https://docs.rs/rupirate-mailbox)
 
-The framework's mail is send-only. This package is the receiving half, in the shape of beyondcode/laravel-mailbox rebuilt natively: Mailgun, Postmark, SendGrid, Amazon SES, and Resend as feature-gated drivers of one package. Each driver verifies the provider's webhook fail-closed, parses the delivery under shared size limits, and the `Mailbox` routes it by recipient, sender, or subject to your handlers, deduplicated against provider retries. It is not affiliated with Laravel or any provider.
+The framework's mail is send-only. This package is the receiving half: Mailgun, Postmark, SendGrid, Amazon SES, and Resend as feature-gated drivers of one package. Each driver verifies the provider's webhook fail-closed, parses the delivery under shared size limits, and the `Mailbox` routes it by recipient, sender, or subject to your handlers, deduplicated against provider retries.
 
 ## Features
 
@@ -15,9 +18,11 @@ The framework's mail is send-only. This package is the receiving half, in the sh
 
 ## Installation
 
+Recommended: install through the rupirate facade, one dependency with only the features you enable.
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["mailbox"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["mailbox"] }
 ```
 
 ```bash
@@ -25,32 +30,40 @@ rupirate = { version = "0.4", features = ["mailbox"] }
 cargo add rupirate --features mailbox
 ```
 
-Examples use the facade paths (`rupirate::mailbox::`). If you installed the crate directly, use `rupirate_mailbox::` instead.
+Or install the crate directly:
+
+```toml
+[dependencies]
+rupirate-mailbox = "0.1.1"
+```
+
+All five provider drivers are compiled in by default. On a direct install, turn the ones you do not use off with the crate features `mailgun`, `postmark`, `sendgrid`, `ses`, and `resend` (for example `default-features = false, features = ["postmark"]`).
+
+Examples use the facade paths (`rupirate::mailbox::...`). If you installed the crate directly, use `rupirate_mailbox::...` instead.
 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-mailbox = "0.1.0"
+rupirate-mailbox = "0.1.1"
 ```
 
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
-```toml
-[dependencies]
-rupirate-mailbox = { path = "../rupirate-mailbox" }
-```
-
-Register the provider:
+Register the provider in your application:
 
 ```rust
+use laravel::Application;
+use rupirate::mailbox::MailboxServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::mailbox::MailboxServiceProvider);
-})
+    providers.add(MailboxServiceProvider);
+});
 ```
+
+The provider registers the `Mailbox`, the configured driver, and the built-in endpoint route. It ships no migrations.
 
 ## Quick Start
 
-Set the provider and its credentials in `.env`. This example uses Postmark, whose inbound webhook authenticates with basic-auth credentials in the webhook URL:
+This example is a support inbox at `support@example.com` that opens a ticket per email. Set the provider and its credentials in `.env`. It uses Postmark, whose inbound webhook authenticates with basic-auth credentials in the webhook URL:
 
 ```text
 MAILBOX_PROVIDER=postmark
@@ -63,6 +76,9 @@ Register routes on the injected `Mailbox` where your application boots, and poin
 ```rust
 use rupirate::mailbox::{InboundEmail, Mailbox};
 
+// In your app this is the injected Mailbox; built here so the
+// example stands alone.
+let mailbox = Mailbox::new();
 mailbox
     .to("support@example.com", |email: &InboundEmail| {
         let subject = email.subject.clone();
@@ -105,4 +121,4 @@ See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupir
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-mailbox/LICENSE).

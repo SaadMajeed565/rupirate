@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 — 2026-12-19
+
+Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.
+
 ## [0.2.0] - 2026-12-15
 
 - Fixed: observed/substitute days that fall in the neighbouring calendar year now belong to the year they fall in. US New Year's Day 2022 (a Saturday, observed Friday 31 December 2021) is in the 2021 list and `is_holiday(2021-12-31)` agrees; previously it appeared in the 2022 list with a 2021 date. Every holiday returned for a year now falls inside that year.

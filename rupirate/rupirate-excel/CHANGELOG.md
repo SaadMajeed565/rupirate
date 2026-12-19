@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1 — 2026-12-19
+
+Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.
+
 ## 0.5.0 (unreleased)
 
 - Merged: one package, one vocabulary. The `simple` module and the `rupirate-spreadsheet-ods` crate are folded into this crate on the typed model. `SpreadsheetReader` / `SpreadsheetWriter` / `CsvRows` carry the builders' capabilities (header trim/snake_case/custom headers/header-on-row, sheet selection by name or index, skip/take, custom CSV delimiter and enclosure, lazy CSV/TSV rows, map rows, BOM control, streaming writer sink) with the same builder method names; rows of strings are `Sheet::from_string_rows` / `Sheet::string_rows` / `Sheet::rows_as_maps`. The ODS codec is internal: ODS read and write are always on (no feature; its dependencies were already in the tree), with `Spreadsheet::to_ods_bytes`, `Excel::write_ods` / `save_ods` / `download_ods` (laravel), and reader/writer dispatch for `.ods` and `.tsv`. The hand-rolled XLSX zip writer is deleted; XLSX writes go through rust_xlsxwriter, including its streaming sink.

@@ -17,9 +17,8 @@
 //! fields directly, with no re-parsing. Locales are validated
 //! strictly because they become JSON keys and JSON path segments;
 //! attributes are an allowlist because a request naming `password`
-//! must never reach a column. In the shape of Spatie's
-//! `laravel-translatable`, rebuilt on Laravel Rust's model and JSON
-//! column primitives.
+//! must never reach a column. It is built on Laravel Rust's model
+//! and JSON column primitives.
 
 pub mod options;
 pub mod query;
@@ -37,14 +36,12 @@ use query::TranslatedQuery;
 use translations::{get_with_fallback, lookup, map_of, validate_model, Translations};
 
 /// A model with per-locale attributes: a post whose title and body
-/// exist in several languages, stored as one JSON object per field,
-/// the shape upstream `spatie/laravel-translatable` uses.
+/// exist in several languages, stored as one JSON object per field.
 ///
 /// Declare the fields as `Json<TranslationMap>` columns, implement
 /// `translatable_options`, and read and write through the explicit
-/// accessor. There is no magic attribute access: upstream's
-/// `$post->title` returning the current locale's text is exactly the
-/// ambiguity this port removes, so every read names its locale.
+/// accessor. There is no magic attribute access, so every read
+/// names its locale and which language answered is never a guess.
 ///
 /// ```ignore
 /// #[model]

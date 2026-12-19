@@ -1,8 +1,11 @@
 # rupirate-health
 
-Health checks for Laravel Rust: pluggable database, cache, queue, disk, environment, HTTP, and heartbeat checks with stored results, alerting, and a redacted-by-default endpoint.
+[![crates.io](https://img.shields.io/crates/v/rupirate-health.svg)](https://crates.io/crates/rupirate-health)
+[![downloads](https://img.shields.io/crates/d/rupirate-health.svg)](https://crates.io/crates/rupirate-health)
+[![license](https://img.shields.io/crates/l/rupirate-health.svg)](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-health/LICENSE)
+[![docs.rs](https://docs.rs/rupirate-health/badge.svg)](https://docs.rs/rupirate-health)
 
-The framework liveness route (`/up`) proves the application boots and deliberately checks nothing else. This package is the dependency layer on top, in the shape of spatie/laravel-health rebuilt natively in Rust. It is not affiliated with Spatie or Laravel.
+Health checks for Laravel Rust: pluggable database, cache, queue, disk, environment, HTTP, and heartbeat checks with stored results, alerting, and a redacted-by-default endpoint. The framework liveness route (`/up`) proves the application boots and deliberately checks nothing else. This package is the dependency layer on top, so a dead database or cache no longer looks up.
 
 ## Features
 
@@ -17,9 +20,11 @@ The framework liveness route (`/up`) proves the application boots and deliberate
 
 ## Installation
 
+Recommended, through the rupirate facade (one dependency, enable only what you need):
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["health"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["health"] }
 ```
 
 ```bash
@@ -29,66 +34,84 @@ cargo add rupirate --features health
 
 Examples use the facade paths (`rupirate::health::`). If you installed the crate directly, use `rupirate_health::` instead.
 
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-health = "0.1.0"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-health = { path = "../rupirate-health" }
+rupirate-health = "0.1.1"
 ```
 
 Register the provider, then run `migrate` once for the `health_check_results` table:
 
 ```rust
-Application::configure().with_providers(|providers| {
-    providers.add(rupirate::health::HealthServiceProvider);
-})
+use laravel::Application;
+use rupirate::health::HealthServiceProvider;
+
+fn register() {
+    Application::configure().with_providers(|providers| {
+        providers.add(HealthServiceProvider);
+    });
+}
 ```
+
+```bash
+cargo run -- migrate
+```
+
+The provider discovers the `HEALTH_*` configuration, registers one `Health` service with the configured built-in checks, registers the results migration and the `health:check` and `health:prune` commands, and serves the endpoint at the configured path. A bad setting fails the boot with a message naming it.
 
 ## Quick Start
 
-The configured checks (database and cache by default) run at `GET /health`. Poll it from your load balancer or uptime monitor; it answers 200 when healthy and 503 when a check failed, with statuses only. For details, send the token:
+The configured checks (database and cache by default) run at `GET /health`. Poll it from your load balancer or uptime monitor; it answers 200 when healthy and 503 when a check failed, with statuses only:
 
 ```bash
-curl -H "X-Health-Token: $HEALTH_ACCESS_TOKEN" https://example.com/health
+curl https://shop.example.com/health
 ```
 
-Add a custom check once, in a `booted` callback:
+```json
+{"status":"ok","checks":[{"name":"database","status":"ok"},{"name":"cache","status":"ok"}]}
+```
+
+For messages, metadata, and durations, set `HEALTH_ACCESS_TOKEN` and send it back:
+
+```bash
+curl -H "X-Health-Token: your-long-access-token" https://shop.example.com/health
+```
+
+Add a custom check once, in a `booted` callback, so the provider has already wired the built-ins:
 
 ```rust
-use rupirate::health::{CheckOutcome, CustomCheck, Health};
+use laravel::Application;
+use rupirate::health::{CheckOutcome, CustomCheck, Health, HealthServiceProvider};
 
-Application::configure()
-    .with_providers(|providers| {
-        providers.add(rupirate::health::HealthServiceProvider);
-    })
-    .booted(|app| async move {
-        let health = app.resolve::<Health>().await?;
-        health
-            .register(CustomCheck::new("search-index", |_context| async {
-                CheckOutcome::ok()
-            }))
-            .map_err(|error| error.into_laravel_error())?;
-        Ok(())
-    })
+fn register() {
+    Application::configure()
+        .with_providers(|providers| {
+            providers.add(HealthServiceProvider);
+        })
+        .booted(|app| async move {
+            let health = app.resolve::<Health>().await?;
+            health
+                .register(CustomCheck::new("search-index", |_context| async {
+                    CheckOutcome::ok_with("index is current").meta("documents", 12034)
+                }))
+                .map_err(|error| error.into_laravel_error())?;
+            Ok(())
+        });
+}
 ```
 
 Schedule `health:check` every minute to store history and fire alerts, and `health:prune` daily.
 
 ## Configuration
 
-| Env | Default | Meaning |
+| Env var | Default | Description |
 |---|---|---|
 | `HEALTH_ENDPOINT_ENABLED` | `true` | Register the endpoint route |
 | `HEALTH_ENDPOINT_PATH` | `health` | Path the endpoint is served at |
 | `HEALTH_ACCESS_TOKEN` | _(empty)_ | Token for the detailed view; empty never serves it |
 | `HEALTH_CACHE_SECONDS` | `10` | Seconds a report is reused before checks rerun |
-| `HEALTH_CHECK_TIMEOUT_MS` | `5000` | Longest one check may run |
+| `HEALTH_CHECK_TIMEOUT_MS` | `5000` | Longest one check may run, in milliseconds |
 | `HEALTH_CHECKS` | `database,cache` | Built-in checks to register, comma separated |
 | `HEALTH_STORE_RESULTS` | `true` | Store `health:check` reports for history |
 | `HEALTH_RETENTION_DAYS` | `30` | Days of results `health:prune` keeps |
@@ -105,7 +128,7 @@ Schedule `health:check` every minute to store history and fire alerts, and `heal
 
 ## Documentation
 
-See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-health/DOCUMENTATION.md) for the full guide: every check, custom checks, the endpoint contract, stored history, alerting, and the security model.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-health/DOCUMENTATION.md) for the full guide: every check, custom checks, the endpoint contract, stored history, alerting, and the configuration and API references.
 
 ## Limitations
 
@@ -116,4 +139,4 @@ See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupir
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-health/LICENSE).

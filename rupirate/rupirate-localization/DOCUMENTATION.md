@@ -11,8 +11,18 @@
 - [Alternates](#alternates)
 - [The Middleware](#the-middleware)
 - [Per-Locale Model Attributes](#per-locale-model-attributes)
+  - [Fallback Chains](#fallback-chains)
+  - [Reading Translations](#reading-translations)
+  - [Writing Translations](#writing-translations)
+  - [Query Scopes](#query-scopes)
+  - [Caps and Validation](#caps-and-validation)
+  - [The TranslationDefaults Service](#the-translationdefaults-service)
 - [Configuration](#configuration)
 - [Migrating from rupirate-translatable](#migrating-from-rupirate-translatable)
+- [API Reference](#api-reference)
+  - [Locale and catalogs](#locale-and-catalogs)
+  - [Negotiation, URLs, and the service](#negotiation-urls-and-the-service)
+  - [Translatable (the `translatable` feature)](#translatable-the-translatable-feature)
 - [Limitations](#limitations)
 - [License](#license)
 
@@ -24,13 +34,15 @@ Three concept services share the allowlist through `Localization`. `LocaleNegoti
 
 The running example is a blog serving English, French, and Brazilian Portuguese, with English as the default.
 
-This package translates application messages, the `lang/` files of PHP Laravel, and — behind the `translatable` feature — gives models per-locale attributes stored as JSON. One `Locale` type keys both halves: the locale negotiation chooses is the locale catalogs answer in and model fields are read in, with no re-parsing between them.
+This package translates application messages from catalogs you build in code, and, behind the `translatable` feature, gives models per-locale attributes stored as JSON. One `Locale` type keys both halves: the locale negotiation chooses is the locale catalogs answer in and model fields are read in, with no re-parsing between them.
 
 ## Installation
 
+Recommended: install through the rupirate facade, one dependency with only the features you enable.
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["localization"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["localization"] }
 ```
 
 ```bash
@@ -38,29 +50,37 @@ rupirate = { version = "0.4", features = ["localization"] }
 cargo add rupirate --features localization
 ```
 
-Examples use the facade paths (`rupirate::localization::`). If you installed the crate directly, use `rupirate_localization::` instead.
+For per-locale model attributes, enable the translatable feature instead: `features = ["localization_translatable"]` on the facade.
+
+Or install the crate directly:
+
+```toml
+[dependencies]
+rupirate-localization = "0.2.1"
+```
+
+With per-locale model attributes, the direct install is `rupirate-localization = { version = "0.2.1", features = ["translatable"] }`. A plain install touches no database.
+
+Examples use the facade paths (`rupirate::localization::...`). If you installed the crate directly, use `rupirate_localization::...` instead.
 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-localization = "0.2.0"
+rupirate-localization = "0.2.1"
 # With per-locale model attributes:
-# rupirate-localization = { version = "0.2.0", features = ["translatable"] }
+# rupirate-localization = { version = "0.2.1", features = ["translatable"] }
 ```
 
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
-```toml
-[dependencies]
-rupirate-localization = { path = "../rupirate-localization" }
-```
-
-Register the provider in `src/app.rs`:
+Register the provider in your application:
 
 ```rust
+use laravel::Application;
+use rupirate::localization::LocalizationServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::localization::LocalizationServiceProvider);
-})
+    providers.add(LocalizationServiceProvider);
+});
 ```
 
 Declare your locales in the environment:
@@ -87,10 +107,14 @@ route.get("/pt-BR/posts", index).middleware(detect_locale);
 The handler reads the negotiated locale from the request extension:
 
 ```rust
+use laravel::http::Request;
 use rupirate::localization::CurrentLocale;
 
 async fn index(request: Request) -> String {
-    let locale = &request.extension::<CurrentLocale>().unwrap().0;
+    let locale = request
+        .extension::<CurrentLocale>()
+        .map(|current| current.locale().as_str().to_owned())
+        .unwrap_or_else(|| "en".to_owned());
     format!("Serving in {locale}")
 }
 ```
@@ -100,14 +124,16 @@ A visit to `/fr/posts` serves French and sets the locale cookie. A visit to `/po
 You build catalogs in code and translate with the current locale:
 
 ```rust
-use rupirate::localization::{Catalog, Locale, Translator};
+use rupirate::localization::{Catalog, Locale, LocalizationResult, Translator};
 
-let mut translator = Translator::new(Locale::parse("en")?);
-let mut fr = Catalog::new();
-fr.text("welcome", "Bienvenue, :name")?;
-translator.add_catalog(Locale::parse("fr")?, fr);
-
-let greeting = translator.translate(locale, "welcome", &[("name", "Ana")]);
+fn greeting() -> LocalizationResult<String> {
+    let mut translator = Translator::new(Locale::parse("en")?);
+    let mut fr = Catalog::new();
+    fr.text("welcome", "Bienvenue, :name")?;
+    translator.add_catalog(Locale::parse("fr")?, fr);
+    Ok(translator.translate(&Locale::parse("fr")?, "welcome", &[("name", "Ana")]))
+}
+// greeting() is "Bienvenue, Ana".
 ```
 
 ## Locales
@@ -122,7 +148,7 @@ assert_eq!(locale.region(), Some("BR"));
 assert_eq!(locale.parent(), Some(Locale::parse("pt")?));
 ```
 
-Parsing accepts `-` or `_` and any case, and normalizes to BCP 47 casing, so `PT_br` and `pt-BR` are the same locale. Subtags must arrive in BCP 47 order — language, script, region, variants — and extensions and private use (`en-US-u-ca-buddhist`, `en-x-private`) are refused. Validation is strict because a locale becomes a URL segment, a cookie value, a catalog key, and a JSON key and path segment: slashes, dots, whitespace, quotes, and over-long parts are refused, so a tag can never carry a path traversal or break out of a query. `ancestors` gives the locale and each parent, most specific first; `Locale` serializes as its tag and deserializes through the same validation.
+Parsing accepts `-` or `_` and any case, and normalizes to BCP 47 casing, so `PT_br` and `pt-BR` are the same locale. Subtags must arrive in BCP 47 order, language, script, region, variants, and extensions and private use (`en-US-u-ca-buddhist`, `en-x-private`) are refused. Validation is strict because a locale becomes a URL segment, a cookie value, a catalog key, and a JSON key and path segment: slashes, dots, whitespace, quotes, and over-long parts are refused, so a tag can never carry a path traversal or break out of a query. `ancestors` gives the locale and each parent, most specific first; `Locale` serializes as its tag and deserializes through the same validation.
 
 `parent` drops the last subtag: `zh-Hant-TW` falls back to `zh-Hant`, then `zh`. `is_rtl` and `direction` report text direction by language, for the `dir` attribute:
 
@@ -150,10 +176,9 @@ let text = translator.translate(&locale, "welcome", &[("name", "Ana")]);
 
 Placeholders are `:name` tokens, substituted in one pass. A replacement value that itself contains `:count` inserts literally and never reaches another placeholder, so user input cannot expand into the message. A placeholder with no replacement stays as written, visible instead of blank.
 
-A missing key returns the key itself, as PHP Laravel does, so an untranslated string shows in the interface instead of vanishing. `try_translate` returns `None` when you need to detect the miss, and `has` checks without translating.
+A missing key returns the key itself, so an untranslated string shows in the interface instead of vanishing. `try_translate` returns `None` when you need to detect the miss, and `has` checks without translating.
 
-> [!WARNING]
-> Replacement values insert raw. Escape the translated result for HTML the way you escape any string containing user input. The catalog text is yours; the values may not be.
+**Warning:** Replacement values insert raw. Escape the translated result for HTML the way you escape any string containing user input. The catalog text is yours; the values may not be.
 
 Catalog keys and messages are bounded: keys are at most 255 characters with no whitespace, messages at most 10,000 characters, and a catalog at most 100,000 entries.
 
@@ -265,7 +290,7 @@ The middleware detects and reports; it does not redirect. Whether `/posts` shoul
 
 ## Per-Locale Model Attributes
 
-With the `translatable` feature, `src/translatable/mod.rs` holds the `Translatable` trait, and `src/translatable/options.rs` holds `TranslatableOptions`, the per-model rules. Each translated field is one JSON column holding a locale-to-text object, the same storage shape upstream `spatie/laravel-translatable` uses. Add one JSON column per translated field in your migration (`table.json("title");`); the package ships no migrations, because the columns belong to your model. Declare the fields as `Json<TranslationMap>` and implement the trait:
+With the `translatable` feature, `src/translatable/mod.rs` holds the `Translatable` trait, and `src/translatable/options.rs` holds `TranslatableOptions`, the per-model rules. Each translated field is one JSON column holding a locale-to-text object. Add one JSON column per translated field in your migration (`table.json("title");`); the package ships no migrations, because the columns belong to your model. Declare the fields as `Json<TranslationMap>` and implement the trait:
 
 ```rust
 use laravel::db::Json;
@@ -304,7 +329,7 @@ Writes are in memory until `save`, which writes only the declared JSON columns, 
 
 ### Fallback Chains
 
-`src/locale.rs` also holds `FallbackChain`, the order locales are tried in when a translation is missing — the same chain message catalogs resolve through. A read for `pt-BR` with a fallback of `en` tries `pt-BR`, then its parent `pt`, then `en`.
+`src/locale.rs` also holds `FallbackChain`, the order locales are tried in when a translation is missing, the same chain message catalogs resolve through. A read for `pt-BR` with a fallback of `en` tries `pt-BR`, then its parent `pt`, then `en`.
 
 Declare one fallback locale on the options, several with an explicit chain, or none:
 
@@ -332,7 +357,7 @@ post.translation_exact("title", "fr")?;  // exactly fr, or None
 post.has_translation("title", "fr")?;    // reachable through the chain
 ```
 
-Every read names its locale. There is no magic attribute access and no ambient current locale, so which language answered is never a guess. The negotiated `Locale` from the request extension works as-is: `post.translation("title", current.locale().as_str())`. This is a deliberate difference from upstream, where `$post->title` silently returns the current locale's text.
+Every read names its locale. There is no magic attribute access and no ambient current locale, so which language answered is never a guess. The negotiated `Locale` from the request extension works as-is: `post.translation("title", current.locale().as_str())`.
 
 The accessor carries the wider reads:
 
@@ -372,8 +397,7 @@ translations.save().await?;
 
 `forget_locale` is how you retire a language from a row. Each removal returns whether, or how much, was stored.
 
-> [!WARNING]
-> `save` refuses when the row no longer exists, and when the stored data is invalid. A row deleted behind the model's back, or JSON written around this package, surfaces as an error instead of a silent success.
+**Warning:** `save` refuses when the row no longer exists, and when the stored data is invalid. A row deleted behind the model's back, or JSON written around this package, surfaces as an error instead of a silent success.
 
 ### Query Scopes
 
@@ -472,7 +496,7 @@ Configuration names locales; it does not carry translations. Catalogs are added 
 
 ## Migrating from rupirate-translatable
 
-`rupirate-translatable` folded into this crate as the `translatable` feature in 0.2.0. There is one `Locale`, one error type, one config, and one provider now. Model columns and the stored JSON shape are unchanged, and stored keys that are real locale tags — variants such as `de-DE-1996` included — keep working.
+`rupirate-translatable` folded into this crate as the `translatable` feature in 0.2.0. There is one `Locale`, one error type, one config, and one provider now. Model columns and the stored JSON shape are unchanged, and stored keys that are real locale tags, variants such as `de-DE-1996` included, keep working.
 
 | Before | After |
 | --- | --- |
@@ -490,6 +514,44 @@ Configuration names locales; it does not carry translations. Catalogs are added 
 One stored-data note: locale keys must now be well-formed BCP 47 in subtag order (language, script, region, variants). Nonsense keys the old permissive parser accepted, such as `en-foo` or `en-US-Latn`, fail validation as `InvalidStoredData`; rename them before upgrading.
 
 Localization users upgrading from 0.1: `Locale` now accepts variant subtags, `LocalizationError` gained the translatable variants (exhaustive matches need the new arms) and no longer implements `PartialEq`/`Eq`, and `LocalizationConfig` gained the `translatable_*` fields.
+
+## API Reference
+
+### Locale and catalogs
+
+| Type or method | What it does |
+|---|---|
+| `Locale::parse(tag)` | Validate and normalize a tag. `as_str`, `language`, `region`, `parent`, `ancestors`, `is_rtl`, and `direction` read it back. |
+| `FallbackChain::to(locale)` / `with_fallbacks([...])` / `disabled()` | The order locales are tried in when a translation is missing. |
+| `Catalog::new()` / `text(key, value)` / `insert(key, message)` | Build one locale's messages. |
+| `Message::text(..)` / `Message::plural(one, other)` | A plain message, or a plural message with `zero`, `two`, `few`, and `many` setters. |
+| `Translator::new(fallback)` / `add_catalog(locale, catalog)` | Hold the catalogs and the fallback locale. |
+| `translate(locale, key, replacements)` / `try_translate(..)` / `has(locale, key)` | Look a message up, with `:name` placeholders. |
+| `trans_choice(locale, key, count, replacements)` | Pick the plural form for a count. |
+| `Plurals::category(locale, count)` | The CLDR plural category for a count. |
+
+### Negotiation, URLs, and the service
+
+| Type or method | What it does |
+|---|---|
+| `LocaleNegotiator::new(supported, default)` / `negotiate(path, cookie, header)` | Choose the current locale from the three sources. |
+| `LocalizedRoutes::new(supported, default)` | Build localized URLs over the same allowlist. |
+| `localize_path(path, locale)` / `switch_locale(path, locale)` / `strip_locale(path)` | Prefix, switch, and strip the locale segment. |
+| `alternates(path, base_url)` | The `hreflang` set, plus `x-default`. |
+| `Localization::new(supported, default)` / `from_config(&config)` | The assembled service: `negotiator()`, `routes()`, `translator()`, `add_catalog(..)`. |
+| `detect_locale` / `detect_locale_with(service)` | Middleware storing a `CurrentLocale` extension. |
+| `LocalizationConfig` / `LocalizationError` | The `LOCALIZATION_*` section and the error type. |
+
+### Translatable (the `translatable` feature)
+
+| Type or method | What it does |
+|---|---|
+| `Translatable` | The model trait: `translatable_options()`, `translations()`, `translation(..)`, `translation_exact(..)`, `has_translation(..)`, `translations_for_locale(..)`, `validate_translations()`, `translated()`. |
+| `TranslatableOptions::create().field(column)` | Declare fields, fallback, and write caps. |
+| `Translations` | The accessor: `get`, `get_exact`, `get_or`, `has`, `all`, `locales`, `missing_locales`, `set`, `set_many`, `replace`, `forget`, `forget_all`, `forget_locale`, `validate`, `save`. |
+| `TranslatedQuery` | The scopes: `where_locale`, `where_locales`, `where_missing_locale`, `where_translation`, `where_translation_contains`, `order_by_translation`, `order_by_translation_desc`, `into_builder`, `get`, `first`. |
+| `TranslationDefaults` | Service-built options from configuration. |
+| `TranslationMap` | The stored shape: a locale-to-text map in a JSON column. |
 
 ## Limitations
 

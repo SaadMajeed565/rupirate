@@ -2,14 +2,12 @@
 //!
 //! Which one should you use? `rupirate-browsershot` is the low-level Chrome
 //! engine: screenshots and PDFs you drive yourself through the Chrome CLI.
-//! `rupirate-pdf` builds on it with a Laravel-shaped builder for HTML,
-//! view, and URL PDFs with headers, footers, and metadata, and also needs a
-//! Chrome binary. `rupirate-dompdf` renders HTML to PDF with printpdf and
-//! no browser, so it runs anywhere, but its CSS support is approximate.
+//! `rupirate-pdf` builds on it with a builder for HTML, view, file, and URL
+//! PDFs, and also offers an in-process printpdf engine that needs no
+//! browser but renders CSS approximately.
 //!
-//! Mirrors the idea of Spatie's Browsershot: a fluent builder that shells
-//! out to a headless Chrome binary. Unlike the PHP original this crate does
-//! not need Node or Puppeteer: it drives Chrome directly through the flags
+//! A fluent builder shells out to a headless Chrome binary. There is no
+//! Node and no Puppeteer: it drives Chrome directly through the flags
 //! the Chrome CLI itself understands (`--screenshot`, `--print-to-pdf`,
 //! `--dump-dom`, `--virtual-time-budget`, and friends). Everything the CLI
 //! can do is covered; features that need the DevTools protocol (full-page
@@ -21,8 +19,8 @@
 //! `BROWSERSHOT_CHROME_BINARY` environment variable, a search of `PATH` for
 //! the usual Chrome names, well-known install paths, and finally the
 //! platform default (`google-chrome`, or the app bundle path on macOS).
-//! Everything that does not need Chrome — command construction, URL and
-//! path guards, error handling — is fully testable without the tool
+//! Everything that does not need Chrome (command construction, URL and
+//! path guards, error handling) is fully testable without the tool
 //! installed.
 //!
 //! ```rust
@@ -216,7 +214,7 @@ impl Browsershot {
 
     /// Allow `http(s)://` targets on loopback, RFC1918, link-local, and cloud metadata hosts.
     ///
-    /// Default is **deny** — set this only when you trust every URL.
+    /// Default is **deny**. Set this only when you trust every URL.
     pub fn allow_private_network(mut self, allow: bool) -> Self {
         self.allow_private_network = allow;
         self
@@ -287,7 +285,7 @@ impl Browsershot {
     }
 
     /// Set an environment variable on the Chrome child process, e.g.
-    /// `("TZ", "UTC")`. Mirrors upstream `setEnvironmentOptions`.
+    /// `("TZ", "UTC")`.
     pub fn env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.env_vars.push((key.into(), value.into()));
         self
@@ -360,7 +358,7 @@ impl Browsershot {
 
     /// Fast-forward Chrome's virtual clock by this many milliseconds before
     /// capturing (`--virtual-time-budget`). This is the CLI approximation of
-    /// upstream `setDelay`: it lets JavaScript, fonts, and lazy resources
+    /// a delay: it lets JavaScript, fonts, and lazy resources
     /// finish before the screenshot or PDF is taken.
     pub fn delay_ms(mut self, delay_ms: u64) -> Self {
         self.delay_ms = Some(delay_ms);
@@ -375,8 +373,8 @@ impl Browsershot {
     }
 
     /// Block connections to these domains (and their subdomains) by mapping
-    /// them to `~NOTFOUND` with `--host-resolver-rules`. Mirrors upstream
-    /// `blockDomains`. Plain hostnames only, no IP addresses.
+    /// them to `~NOTFOUND` with `--host-resolver-rules`. Plain hostnames
+    /// only, no IP addresses.
     pub fn block_domains(mut self, domains: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.block_domains
             .extend(domains.into_iter().map(Into::into));
@@ -515,7 +513,7 @@ impl Browsershot {
     }
 
     /// Save the capture to `output`, choosing the format from the file
-    /// extension like upstream `save()`: `.pdf` writes a PDF, anything else
+    /// extension: `.pdf` writes a PDF, anything else
     /// writes a screenshot.
     pub fn save(&self, output: impl AsRef<Path>) -> Result<PathBuf, BrowsershotError> {
         let output = output.as_ref();
@@ -529,7 +527,7 @@ impl Browsershot {
         }
     }
 
-    /// Alias for [`Browsershot::pdf`], mirroring upstream `savePdf()`.
+    /// Alias for [`Browsershot::pdf`].
     pub fn save_pdf(&self, output: impl AsRef<Path>) -> Result<PathBuf, BrowsershotError> {
         self.pdf(output)
     }
@@ -555,15 +553,14 @@ impl Browsershot {
         result
     }
 
-    /// Take a screenshot and return it base64-encoded, like upstream
-    /// `base64Screenshot()`. No file is left on disk.
+    /// Take a screenshot and return it base64-encoded. No file is left
+    /// on disk.
     pub fn base64_screenshot(&self) -> Result<String, BrowsershotError> {
         use base64::Engine;
         Ok(base64::engine::general_purpose::STANDARD.encode(self.screenshot_bytes()?))
     }
 
-    /// Render a PDF and return it base64-encoded, like upstream `base64Pdf()`.
-    /// No file is left on disk.
+    /// Render a PDF and return it base64-encoded. No file is left on disk.
     pub fn base64_pdf(&self) -> Result<String, BrowsershotError> {
         use base64::Engine;
         Ok(base64::engine::general_purpose::STANDARD.encode(self.pdf_bytes()?))
@@ -1528,7 +1525,7 @@ mod tests {
     #[test]
     fn hung_binary_is_killed_by_process_timeout() {
         // A stub "chrome" that ignores every flag and sleeps past the
-        // budget must surface TimedOut — otherwise screenshot()/pdf()
+        // budget must surface TimedOut, otherwise screenshot()/pdf()
         // hang forever on a wedged browser.
         let script =
             std::env::temp_dir().join(format!("browsershot-hang-{}.sh", std::process::id()));

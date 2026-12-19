@@ -1,8 +1,11 @@
 # rupirate-impersonate
 
-Admin impersonation (log in as user) with leave-impersonation, permission hooks, and audit events for Laravel Rust.
+[![crates.io](https://img.shields.io/crates/v/rupirate-impersonate.svg)](https://crates.io/crates/rupirate-impersonate)
+[![downloads](https://img.shields.io/crates/d/rupirate-impersonate.svg)](https://crates.io/crates/rupirate-impersonate)
+[![license](https://img.shields.io/crates/l/rupirate-impersonate.svg)](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-impersonate/LICENSE)
+[![docs.rs](https://docs.rs/rupirate-impersonate/badge.svg)](https://docs.rs/rupirate-impersonate)
 
-Support work often needs to see what a user sees. This package lets an authorized user take an impersonation of another user and leave it again, built on the framework's session guard: taking logs the target in through `Auth::login`, so the session gets a new ID and no remember cookie is set for the target, and leaving logs the impersonator back in the same way. It is a port of `lab404/laravel-impersonate` for Laravel PHP, rebuilt natively in Rust and fail-closed. It is not affiliated with Lab404 or Laravel.
+Support work often needs to see what a user sees. This package lets an authorized user take an impersonation of another user and leave it again, built on the framework's session guard: taking logs the target in through `Auth::login`, so the session gets a new ID and no remember cookie is set for the target, and leaving logs the impersonator back in the same way. It is fail-closed: nobody impersonates by default, impersonations do not nest, and every take, leave, and refusal dispatches an audit event.
 
 ## Features
 
@@ -16,9 +19,11 @@ Support work often needs to see what a user sees. This package lets an authorize
 
 ## Installation
 
+Recommended: install through the rupirate facade, one dependency with only the features you enable.
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["impersonate"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["impersonate"] }
 ```
 
 ```bash
@@ -26,34 +31,38 @@ rupirate = { version = "0.4", features = ["impersonate"] }
 cargo add rupirate --features impersonate
 ```
 
-Examples use the facade paths (`rupirate::impersonate::`). If you installed the crate directly, use `rupirate_impersonate::` instead.
+Or install the crate directly:
+
+```toml
+[dependencies]
+rupirate-impersonate = "0.1.1"
+```
+
+Examples use the facade paths (`rupirate::impersonate::...`). If you installed the crate directly, use `rupirate_impersonate::...` instead.
 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-impersonate = "0.1.0"
+rupirate-impersonate = "0.1.1"
 ```
 
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
-```toml
-[dependencies]
-rupirate-impersonate = { path = "../rupirate-impersonate" }
-```
-
-Register the provider:
+Register the provider in your application:
 
 ```rust
+use laravel::Application;
+use rupirate::impersonate::ImpersonateServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::impersonate::ImpersonateServiceProvider);
-})
+    providers.add(ImpersonateServiceProvider);
+});
 ```
+
+The provider registers one `Impersonation` built from the `IMPERSONATE_*` settings below. It registers no routes and ships no migrations.
 
 ## Quick Start
 
-The examples below use the rupirate facade, the recommended way to use this package.
-
-Say who may impersonate, on your user type:
+This example is a support desk. An admin impersonates a customer to see what the customer sees, then leaves. Say who may impersonate, on your user type. `User` is your own user model, with an `is_admin` flag:
 
 ```rust
 use rupirate::impersonate::{CanBeImpersonated, CanImpersonate};
@@ -71,7 +80,7 @@ impl CanBeImpersonated for User {
 }
 ```
 
-Take and leave from your own admin routes:
+Take and leave from your own admin routes. `load_user` and `User::find` are your application's own lookups:
 
 ```rust
 use laravel::auth::Auth;
@@ -136,4 +145,4 @@ See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupir
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-impersonate/LICENSE).

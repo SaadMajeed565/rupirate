@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 — 2026-12-19
+
+Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.
+
 ## [0.2.0] - 2026-12-15
 
 - Security: SSRF guard now also filters DNS answers at connect time (DNS rebinding), and blocks CGNAT (100.64.0.0/10), documentation, benchmarking, discard and site-local ranges it previously allowed.

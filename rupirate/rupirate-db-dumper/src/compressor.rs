@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// A compressor the dump output is piped through before it is written to a
-/// file, following the upstream design: `program` is the compression
+/// file: `program` is the compression
 /// executable, `args` are its literal arguments, and `extension` is the
 /// file extension the compressed output uses, without the dot. The
 /// extension is not added to the output path automatically.

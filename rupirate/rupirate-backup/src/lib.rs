@@ -1,9 +1,9 @@
-//! Backup — app and database backups to local disk.
+//! Backup: app and database backups to local disk.
 //!
 //! A `Backup` service zips the configured source paths (plus a database
 //! dump) into a timestamped archive, copies it to every destination,
-//! and prunes old archives with Spatie's default retention strategy,
-//! in the shape of Spatie Backup.
+//! and prunes old archives with a daily, weekly, monthly, and yearly
+//! retention strategy.
 
 pub mod archive;
 pub mod backup;

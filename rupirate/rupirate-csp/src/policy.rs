@@ -47,8 +47,8 @@ impl CspPolicy {
         Self::default()
     }
 
-    /// A sensible starting policy, in the shape of upstream's Basic
-    /// preset: everything from your own origin, no objects, no
+    /// A sensible starting policy: everything from your own origin,
+    /// no objects, no
     /// framing by other sites, and a nonce for inline scripts and
     /// styles.
     ///

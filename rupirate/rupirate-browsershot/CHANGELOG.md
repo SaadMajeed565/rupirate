@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.7 — 2026-12-19
+
+Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.
+
 ## [0.1.6] - 2026-12-15
 
 - Docs: a "which one should you use?" note now compares this crate with `rupirate-pdf` (the Laravel-shaped builder on top of it) and `rupirate-dompdf` (no browser, approximate CSS) in the README, guide, and crate docs.

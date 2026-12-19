@@ -13,8 +13,7 @@ use crate::error::{LocalizationError, LocalizationResult};
 use crate::locale::FallbackChain;
 
 /// The stored shape of one translated field: locale tag to text,
-/// as a JSON object in one column, the same shape upstream
-/// `spatie/laravel-translatable` stores. Declare the model field as
+/// as a JSON object in one column. Declare the model field as
 /// `Json<TranslationMap>`.
 pub type TranslationMap = BTreeMap<String, String>;
 

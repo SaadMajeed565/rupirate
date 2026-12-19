@@ -16,8 +16,8 @@ pub struct Alternate {
     pub href: String,
 }
 
-/// Localized URL generation against a supported allowlist, in the
-/// shape of `mcamara/laravel-localization`: `/fr/posts` is the
+/// Localized URL generation against a supported allowlist:
+/// `/fr/posts` is the
 /// French posts page, and switching locale swaps the segment.
 ///
 /// Paths are validated before a segment is added. An absolute

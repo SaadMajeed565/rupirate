@@ -1,7 +1,7 @@
 //! One image package: manipulate, optimize, draw text, and render
 //! Open Graph images, in one vocabulary.
 //!
-//! A plain install is framework-free manipulation — open or decode
+//! A plain install is framework-free manipulation: open or decode
 //! an image, chain operations, encode or save it:
 //!
 //! ```rust
@@ -25,7 +25,7 @@
 //!   and a plain `ImageConfig` struct. This pulls the codec stack.
 //! - `optimize`: `optimize::OptimizerChain`, file optimization
 //!   via external CLI tools. It does not imply `manipulate`, so an
-//!   optimizer-only install stays light — spell it
+//!   optimizer-only install stays light. Spell it
 //!   `default-features = false, features = ["optimize"]`.
 //! - `text`: `Font`, `TextAlign`, and `Image::draw_text`.
 //! - `og`: the `og::OgImage` Open Graph preset (rendering, SVG,
@@ -33,7 +33,7 @@
 //!   `laravel`.
 //! - `laravel`: `ImageServiceProvider` and the environment-backed
 //!   config section. With `og` too, `og::OgImageServiceProvider`
-//!   adds the cache route and console commands — only when that
+//!   adds the cache route and console commands, only when that
 //!   separate provider is registered.
 //!
 //! ```toml

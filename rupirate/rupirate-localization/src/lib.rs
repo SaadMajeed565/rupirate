@@ -24,9 +24,8 @@
 //! One [`Locale`] type keys everything, so the locale the
 //! middleware negotiates is the locale catalogs answer in and
 //! model fields are read in, with no re-parsing between them.
-//! This is `mcamara/laravel-localization`, PHP Laravel's `lang/`
-//! files, and `spatie/laravel-translatable` as one package,
-//! rebuilt natively in Rust.
+//! Message catalogs, negotiation, localized URLs, and model
+//! attributes are one package over that one type.
 
 pub mod catalog;
 pub mod config;

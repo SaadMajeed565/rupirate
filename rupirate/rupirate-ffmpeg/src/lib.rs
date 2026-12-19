@@ -2,13 +2,12 @@
 //! HLS exports through the `ffmpeg` and `ffprobe` binaries.
 //!
 //! The framework stores uploads; it does not transcode them. This
-//! package is that step, modeled on pbmedia/laravel-ffmpeg but
-//! split into one concept per type instead of one fluent
-//! god-builder. It composes with `rupirate-medialibrary`:
-//! medialibrary attaches media to models and renders its own
-//! first-frame previews, this package does the deliberate media
-//! work (a 720p rendition, a thumbnail at 12 seconds, an HLS
-//! ladder) on files wherever they live.
+//! package is that step, split into one concept per type. It
+//! composes with `rupirate-medialibrary`: medialibrary attaches
+//! media to models and renders its own first-frame previews, this
+//! package does the deliberate media work (a 720p rendition, a
+//! thumbnail at 12 seconds, an HLS ladder) on files wherever they
+//! live.
 //!
 //! ```ignore
 //! Application::configure().with_providers(|providers| {

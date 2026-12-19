@@ -1,24 +1,29 @@
 # rupirate-ffmpeg
 
-Video and audio transcoding for Laravel Rust, through the FFmpeg and FFprobe binaries.
+[![crates.io](https://img.shields.io/crates/v/rupirate-ffmpeg.svg)](https://crates.io/crates/rupirate-ffmpeg)
+[![downloads](https://img.shields.io/crates/d/rupirate-ffmpeg.svg)](https://crates.io/crates/rupirate-ffmpeg)
+[![license](https://img.shields.io/crates/l/rupirate-ffmpeg.svg)](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-ffmpeg/LICENSE)
+[![docs.rs](https://docs.rs/rupirate-ffmpeg/badge.svg)](https://docs.rs/rupirate-ffmpeg)
 
-The framework stores uploads; it does not transcode them. This package is that step, modeled on pbmedia/laravel-ffmpeg but split into one concept per type instead of one fluent god-builder. It composes with rupirate-medialibrary, which attaches media to models and renders its own first-frame previews. It is not affiliated with Laravel or FFmpeg.
+Video and audio transcoding for Laravel Rust through the FFmpeg and FFprobe binaries. You probe an upload to learn what it really is, transcode it into the renditions your application serves, extract poster frames, and export an HLS ladder for adaptive streaming. Jobs are typed builders, one concept per type, so containers, codecs, and presets are enums and sizes and bitrates are validated numbers, never argument strings you assemble.
 
 ## Features
 
-- Probing with bounded, sanitized results: container, streams, duration, dimensions, frame rate, tags.
-- Typed transcode jobs: containers, codecs, and presets are enums; sizes, bitrates, CRF, trims, and metadata are validated numbers and text, never caller-built argument strings.
-- Thumbnails at a chosen timestamp, or a capped sequence of frames.
+- Probing with bounded, sanitized results: container, streams, duration, dimensions, frame rate, and tags.
+- Typed transcode jobs for MP4, WebM, Matroska, MOV, MP3, M4A, WAV, Ogg, and GIF, with H.264, H.265, VP9, AAC, Opus, MP3, Vorbis, PCM, copy, and none as codec choices.
+- Sizing, quality, trimming, audio, metadata, faststart, overwrite, and progress options on one builder.
+- Thumbnails at a chosen timestamp, or a capped sequence of frames for a storyboard.
 - HLS exports: a rendition ladder, variant playlists and segments, and a master playlist.
-- Progress callbacks while a transcode runs.
 - Safe by default: no shell, local-file inputs with a `file`-only protocol whitelist, canonicalized paths, symlink and traversal refusal, metadata stripped, and a timeout plus output-size cap enforced while the job runs.
-- Honest binary errors: a missing `ffmpeg` is named, with the setting that points at it.
+- Honest binary errors: a missing `ffmpeg` or `ffprobe` is named, with the setting that points at it.
 
 ## Installation
 
+Recommended, through the rupirate facade (one dependency, enable only what you need):
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["ffmpeg"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["ffmpeg"] }
 ```
 
 ```bash
@@ -28,76 +33,79 @@ cargo add rupirate --features ffmpeg
 
 Examples use the facade paths (`rupirate::ffmpeg::`). If you installed the crate directly, use `rupirate_ffmpeg::` instead.
 
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-ffmpeg = "0.1.0"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-ffmpeg = { path = "../rupirate-ffmpeg" }
+rupirate-ffmpeg = "0.1.1"
 ```
 
 Register the provider:
 
 ```rust
-Application::configure().with_providers(|providers| {
-    providers.add(rupirate::ffmpeg::FfmpegServiceProvider);
-})
+use laravel::Application;
+use rupirate::ffmpeg::FfmpegServiceProvider;
+
+fn register() {
+    Application::configure().with_providers(|providers| {
+        providers.add(FfmpegServiceProvider);
+    });
+}
 ```
 
-You also need the `ffmpeg` and `ffprobe` binaries on the server. Set `FFMPEG_REQUIRE_BINARY=true` in production so a missing install fails the boot, not the first job.
+The provider discovers the `FFMPEG_*` configuration and registers a ready `Ffmpeg` service for handlers and queue jobs to resolve. There are no migrations. You also need the `ffmpeg` and `ffprobe` binaries on the server. Set `FFMPEG_REQUIRE_BINARY=true` in production so a missing install fails the boot, not the first job.
 
 ## Quick Start
 
+Probe a lesson upload, write a 720p rendition, and capture a poster frame. Jobs block while FFmpeg runs, so this belongs in a queue job:
+
 ```rust
-use rupirate::ffmpeg::Ffmpeg;
+use rupirate::ffmpeg::{Ffmpeg, Result};
 
-let ffmpeg = laravel::resolve::<Ffmpeg>().await?;
+fn process_lesson(ffmpeg: &Ffmpeg) -> Result<u64> {
+    let probe = ffmpeg.probe("storage/uploads/lesson.mp4")?;
+    let height = probe.video_stream().and_then(|stream| stream.height);
+    assert!(height.is_some() || !probe.has_video());
 
-// What did the user actually upload?
-let probe = ffmpeg.probe("storage/uploads/intro.mp4")?;
-let height = probe.video_stream().and_then(|stream| stream.height);
+    let outcome = ffmpeg
+        .transcoder("storage/uploads/lesson.mp4", "storage/videos/lesson-720p.mp4")
+        .fit_height(720)
+        .crf(23)
+        .run()?;
 
-// A 720p web rendition. Jobs block, so run them in a queue job.
-ffmpeg
-    .transcoder("storage/uploads/intro.mp4", "storage/videos/intro-720p.mp4")
-    .fit_height(720)
-    .crf(23)
-    .run()?;
+    ffmpeg
+        .thumbnails("storage/uploads/lesson.mp4")
+        .width(640)
+        .capture(3.0, "storage/videos/lesson-poster.jpg")?;
 
-// A poster frame at 3 seconds.
-ffmpeg
-    .thumbnails("storage/uploads/intro.mp4")
-    .width(640)
-    .capture(3.0, "storage/videos/intro-poster.jpg")?;
+    Ok(outcome.output.bytes)
+}
 ```
+
+Resolve `Ffmpeg` from the container in your handler or job and pass it in, or build one with `Ffmpeg::new()` outside an application. The output directory must exist, and the output file must not exist yet unless you enable `overwrite(true)`.
 
 ## Configuration
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `FFMPEG_BINARY` | `ffmpeg` | The `ffmpeg` binary: a name on `PATH` or a path. |
-| `FFPROBE_BINARY` | `ffprobe` | The `ffprobe` binary: a name on `PATH` or a path. |
-| `FFMPEG_TIMEOUT_SECONDS` | `1800` | Seconds one job may run before it is killed. |
-| `FFMPEG_MAX_OUTPUT_BYTES` | `2147483648` | Largest output one job may produce, checked while it runs. |
-| `FFMPEG_THREADS` | `0` | Encoder threads. `0` lets FFmpeg choose. |
-| `FFMPEG_ALLOW_REMOTE_INPUTS` | `false` | Allow `https://` media inputs. See the guide before enabling. |
-| `FFMPEG_REQUIRE_BINARY` | `false` | Fail the boot when the binaries cannot run. |
+| Env var | Default | Description |
+|---|---|---|
+| `FFMPEG_BINARY` | `ffmpeg` | The `ffmpeg` binary: a name on `PATH` or a path |
+| `FFPROBE_BINARY` | `ffprobe` | The `ffprobe` binary: a name on `PATH` or a path |
+| `FFMPEG_TIMEOUT_SECONDS` | `1800` | Seconds one job may run before it is killed |
+| `FFMPEG_MAX_OUTPUT_BYTES` | `2147483648` | Largest output one job may produce, checked while it runs |
+| `FFMPEG_THREADS` | `0` | Encoder threads. `0` lets FFmpeg choose |
+| `FFMPEG_ALLOW_REMOTE_INPUTS` | `false` | Allow `https://` media inputs through `MediaInput::remote` |
+| `FFMPEG_REQUIRE_BINARY` | `false` | Fail the boot when the binaries cannot run |
 
 ## Documentation
 
-The full guide is in [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-ffmpeg/DOCUMENTATION.md).
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-ffmpeg/DOCUMENTATION.md) for the full guide: probing, transcoding, thumbnails, HLS streaming, remote inputs, errors, and the configuration and API references.
 
 ## Limitations
 
-- Jobs are blocking calls to an external binary. Run them from queue jobs or `spawn_blocking`, never directly in a request handler.
+- Jobs are blocking calls to an external binary. Run them from queue jobs or `tokio::task::spawn_blocking`, never directly in a request handler.
 - Inputs are local files by default. Remote `https` inputs are opt-in and policed, but hostnames are not resolved by this package, so a public name resolving to a private address is not caught here.
 - Storage disks are not abstracted: pass local paths. Download from object storage first, transcode, then upload the result.
-- No watermarking, filters beyond scaling, or multi-input composition (concat, overlays) in this version. The guarded `extra_args` escape hatch covers single encoder knobs.
+- No watermarking, filters beyond scaling, or multi-input composition (concat, overlays). The guarded `extra_args` escape hatch covers single encoder knobs.
 
 ## License
 

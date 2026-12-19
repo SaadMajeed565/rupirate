@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 — 2026-12-19
+
+Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.
+
 ## [0.2.0] - 2026-12-15
 
 - Security: a MongoDB connection URI password no longer leaks through `Debug` or `command_line()` (both redact it), and database-URL parse errors no longer echo the URL with its password.

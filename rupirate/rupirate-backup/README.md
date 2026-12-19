@@ -1,24 +1,30 @@
 # rupirate-backup
 
-App and database backups to local disk, for Laravel Rust.
+[![crates.io](https://img.shields.io/crates/v/rupirate-backup.svg)](https://crates.io/crates/rupirate-backup)
+[![downloads](https://img.shields.io/crates/d/rupirate-backup.svg)](https://crates.io/crates/rupirate-backup)
+[![license](https://img.shields.io/crates/l/rupirate-backup.svg)](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-backup/LICENSE)
+[![docs.rs](https://docs.rs/rupirate-backup/badge.svg)](https://docs.rs/rupirate-backup)
 
-You zip your app's files and a database dump into a timestamped archive, copy it to every destination, prune old archives with Spatie's retention strategy, and check backup health with `backup:monitor`. It is inspired by Spatie `spatie/laravel-backup` for Laravel PHP, rebuilt natively in Rust. It is not affiliated with Spatie or Laravel.
+App and database backups to local disk, for Laravel Rust. You zip your app's files and a database dump into a timestamped archive, copy it to every destination, prune old archives with a retention strategy that thins daily, weekly, monthly, and yearly, and check backup health with `backup:monitor` so a silently stopped backup run gets caught.
 
 ## Features
 
-- Zip archives of your files plus a database dump (SQLite, MySQL, PostgreSQL, MongoDB).
+- Zip archives of your files plus a database dump (SQLite, MySQL, PostgreSQL, MongoDB), written with owner-only permissions.
 - Multiple local destinations: the archive is written once, then copied to the rest.
-- Spatie's default cleanup strategy: keep all, then daily, weekly, monthly, yearly, plus a storage cap; the newest backup is never deleted.
-- `backup:monitor` health checks: newest backup age, total size limits, destination reachable.
-- AES-256 archive encryption with `BACKUP_ARCHIVE_PASSWORD`, and optional post-write verification.
-- Events for success, failure, and health, with mail and Slack notifications.
+- Retention cleanup: keep all, then one per day, per week, per month, per year, plus a storage cap. The newest backup is never deleted.
+- `backup:monitor` health checks: newest backup age, total size limits, destination reachable, with a failing exit code when unhealthy.
+- AES archive encryption with `BACKUP_ARCHIVE_PASSWORD` (AES-256 by default), and optional post-write verification of every checksum.
+- Live session ids kept out of the archive: `sessions` table rows are emptied in the archived copy by default.
+- Events for success, failure, cleanup, and health, with mail and Slack notifications.
 - `backup:run` flags: `--only-db`, `--only-files`, `--filename`, `--filename-suffix`, `--exclude`, `--destination-path`, `--disable-notifications`.
 
 ## Installation
 
+Recommended: install through the rupirate facade, one dependency with only the features you enable.
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["backup"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["backup"] }
 ```
 
 ```bash
@@ -26,32 +32,53 @@ rupirate = { version = "0.4", features = ["backup"] }
 cargo add rupirate --features backup
 ```
 
-Examples use the facade paths (`rupirate::backup::`). If you installed the crate directly, use `rupirate_backup::` instead.
-
-```toml
-# Or install the crate directly:
-[dependencies]
-rupirate-backup = "0.3.0"
-```
-
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
+Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-backup = { path = "../rupirate-backup" }
+rupirate-backup = "0.3.1"
 ```
 
-Register the provider:
+Examples use the facade paths (`rupirate::backup::...`). If you installed the crate directly, use `rupirate_backup::...` instead.
+
+Register the provider in your application:
 
 ```rust
-Application::configure().with_providers(|providers| {
-    providers.add(rupirate::backup::BackupServiceProvider);
-})
+use laravel::Application;
+use rupirate::backup::BackupServiceProvider;
+
+fn register_provider() {
+    Application::configure().with_providers(|providers| {
+        providers.add(BackupServiceProvider);
+    });
+}
 ```
+
+The provider registers the `Backup` and `Notifier` services and the `backup:run`, `backup:clean`, `backup:list`, and `backup:monitor` commands. The package needs no migrations and no database tables of its own.
 
 ## Quick Start
 
-The examples below use the rupirate facade, the recommended way to use this package.
+This example is a small shop app. Its uploads live in `storage/app`, its database is SQLite, and its archives go to `storage/app/backups`:
+
+```bash
+BACKUP_NAME=shop
+BACKUP_SOURCES=storage/app
+BACKUP_DESTINATION=storage/app/backups
+DATABASE_URL=sqlite://database/database.sqlite
+```
+
+```bash
+cargo run -- backup:run
+# Backup complete: storage/app/backups/shop-20261208-013000.zip (42 files, 183204 bytes).
+
+cargo run -- backup:list
+# storage/app/backups/shop-20261208-013000.zip (183204 bytes)
+
+cargo run -- backup:monitor
+# Backups are healthy: 1 backup(s), 183204 bytes total.
+```
+
+You run the same backup from code by injecting the service:
 
 ```rust
 use laravel::container::Inject;
@@ -59,53 +86,57 @@ use rupirate::backup::Backup;
 
 async fn nightly_backup(backup: Inject<Backup>) -> laravel::Result<()> {
     let result = backup.run()?;
-    println!("Backup: {} ({} files)", result.path.display(), result.files);
+    println!(
+        "Backup: {} ({} files, {} bytes)",
+        result.path.display(),
+        result.files,
+        result.size_bytes
+    );
     Ok(())
 }
 ```
 
-Schedule it in your app (a daily cron calling `./app backup:run`,
-a daily `./app backup:clean`, and a daily `./app backup:monitor`).
+Schedule `backup:run`, `backup:clean`, and `backup:monitor` daily in your app's scheduler or cron, with the monitor after the backup.
 
 ## Configuration
 
-| Env | Default | Meaning |
+| Env var | Default | Description |
 |---|---|---|
-| `BACKUP_NAME` | `backup` | Archive filename prefix |
-| `BACKUP_SOURCES` | `storage/app` | Comma-separated paths to include |
-| `BACKUP_EXCLUDE` | _(empty)_ | Comma-separated paths inside sources to leave out |
-| `BACKUP_DESTINATION` | `storage/app/backups` | Comma-separated directories archives are written to |
-| `BACKUP_KEEP_DAYS` | `7` | Keep all backups for this many days |
-| `BACKUP_KEEP_DAILY_DAYS` | `16` | Then keep one backup per day for this many days |
-| `BACKUP_KEEP_WEEKLY_WEEKS` | `8` | Then one per week for this many weeks |
-| `BACKUP_KEEP_MONTHLY_MONTHS` | `4` | Then one per month for this many months |
-| `BACKUP_KEEP_YEARLY_YEARS` | `2` | Then one per year for this many years |
-| `BACKUP_MAX_STORAGE_MB` | `5000` | Then delete oldest until under this many MB (`0` disables) |
-| `BACKUP_COMPRESSION_LEVEL` | `9` | Deflate level for the zip archive, 0-9 |
-| `BACKUP_ARCHIVE_PASSWORD` | _(empty)_ | AES archive password (empty disables encryption) |
-| `BACKUP_ENCRYPTION` | `default` | `none`, `default`, `aes128`, `aes192`, `aes256` |
-| `BACKUP_VERIFY` | `false` | Re-open the archive and check every entry after writing |
-| `BACKUP_TEMP_DIR` | _(empty)_ | Directory for temporary dump files |
-| `BACKUP_IGNORE_UNREADABLE_DIRS` | `false` | Skip unreadable files instead of failing |
-| `BACKUP_INCLUDE_DATABASE` | `true` | Include a database dump |
-| `BACKUP_EXCLUDE_TABLES` | `sessions` | Tables whose rows are emptied in the archived copy |
-| `DATABASE_URL` | _(empty)_ | Database to dump |
-| `BACKUP_MONITOR_MAX_AGE_DAYS` | `1` | Newest backup older than this is unhealthy |
-| `BACKUP_MONITOR_MAX_STORAGE_MB` | `5000` | Total size above this is unhealthy (`0` disables) |
-| `BACKUP_MONITOR_MIN_STORAGE_MB` | `0` | Total size below this is unhealthy (`0` disables) |
-| `BACKUP_NOTIFICATION_MAIL_TO` | _(empty)_ | Mail address notified about backups |
-| `BACKUP_SLACK_WEBHOOK_URL` | _(empty)_ | Slack incoming-webhook URL notified about backups |
-| `BACKUP_NOTIFY_ON_SUCCESS` | `false` | Also notify about successes and healthy monitor runs |
+| `BACKUP_NAME` | `backup` | Archive filename prefix. |
+| `BACKUP_SOURCES` | `storage/app` | Comma-separated paths to include. |
+| `BACKUP_EXCLUDE` | empty | Comma-separated paths inside the sources to leave out. |
+| `BACKUP_DESTINATION` | `storage/app/backups` | Comma-separated directories archives are written to. |
+| `BACKUP_KEEP_DAYS` | `7` | Keep all backups for this many days. |
+| `BACKUP_KEEP_DAILY_DAYS` | `16` | Then keep one backup per day for this many days. |
+| `BACKUP_KEEP_WEEKLY_WEEKS` | `8` | Then one per week for this many weeks. |
+| `BACKUP_KEEP_MONTHLY_MONTHS` | `4` | Then one per month for this many months. |
+| `BACKUP_KEEP_YEARLY_YEARS` | `2` | Then one per year for this many years. |
+| `BACKUP_MAX_STORAGE_MB` | `5000` | Then delete the oldest until under this many MB. `0` disables the cap. |
+| `BACKUP_COMPRESSION_LEVEL` | `9` | Deflate level for the zip archive, 0 to 9. |
+| `BACKUP_ARCHIVE_PASSWORD` | empty | AES archive password. Empty disables encryption. |
+| `BACKUP_ENCRYPTION` | `default` | `none`, `default`, `aes128`, `aes192`, or `aes256`. |
+| `BACKUP_VERIFY` | `false` | Re-open the archive and check every entry after writing. |
+| `BACKUP_TEMP_DIR` | empty | Directory for temporary dump files. Empty uses the system temp directory. |
+| `BACKUP_IGNORE_UNREADABLE_DIRS` | `false` | Skip unreadable files instead of failing. |
+| `BACKUP_INCLUDE_DATABASE` | `true` | Include a database dump. |
+| `BACKUP_EXCLUDE_TABLES` | `sessions` | Tables whose rows are emptied in the archived copy. |
+| `DATABASE_URL` | empty | The database to dump. |
+| `BACKUP_MONITOR_MAX_AGE_DAYS` | `1` | Newest backup older than this is unhealthy. |
+| `BACKUP_MONITOR_MAX_STORAGE_MB` | `5000` | Total size above this is unhealthy. `0` disables the check. |
+| `BACKUP_MONITOR_MIN_STORAGE_MB` | `0` | Total size below this is unhealthy. `0` disables the check. |
+| `BACKUP_NOTIFICATION_MAIL_TO` | empty | Mail address notified about backups. |
+| `BACKUP_SLACK_WEBHOOK_URL` | empty | Slack incoming-webhook URL notified about backups. |
+| `BACKUP_NOTIFY_ON_SUCCESS` | `false` | Also notify about successes and healthy monitor runs. |
 
 ## Documentation
 
-Full guide: [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-backup/DOCUMENTATION.md).
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-backup/DOCUMENTATION.md) for the full guide: running backups, database dumps, destinations, encryption, cleanup, monitoring, notifications, events, and the API reference.
 
 ## Limitations
 
-- Destinations are local directories only; remote disks (S3 and similar) are not supported yet.
-- MySQL, PostgreSQL, and MongoDB dumps need their native CLI tools (`mysqldump`, `pg_dump`, `mongodump`) installed; a missing binary fails the backup.
-- PostgreSQL excludes listed tables entirely (no data-only exclusion in the dumper); MySQL and SQLite empty only their rows.
+- Destinations are local directories only. Remote disks such as S3 are not supported. Mount remote storage locally, and keep at least one destination off the machine that runs the app.
+- MySQL, PostgreSQL, and MongoDB dumps need their native CLI tools (`mysqldump`, `pg_dump`, `mongodump`) installed. A missing binary fails the backup.
+- PostgreSQL excludes listed tables entirely. MySQL and SQLite empty only their rows.
 - Encrypted archives hide contents but not entry names, and a lost archive password cannot be recovered.
 
 ## License

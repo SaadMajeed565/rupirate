@@ -1,13 +1,11 @@
-//! Excel — spreadsheet import/export, framework-free by default.
+//! Excel: spreadsheet import/export, framework-free by default.
 //!
 //! One crate, one vocabulary: [`Excel`], [`Spreadsheet`], [`Sheet`],
 //! [`Cell`], [`Row`], [`ReadLimits`], [`ExcelError`]. It reads XLSX,
 //! XLS, ODS, CSV, and TSV and writes XLSX, ODS, CSV, and TSV (XLS is
-//! read-only). This is the maatwebsite/excel idea, in Rust, with the
-//! fluent reader/writer builders and the ODS codec that used to live
-//! in the `simple` module and the `rupirate-spreadsheet-ods` crate
-//! folded into the same typed model (0.5.0; see the changelog for the
-//! migration table).
+//! read-only). The fluent reader/writer builders and the ODS codec
+//! sit on the same typed model, so there is one `Sheet`, one `Cell`,
+//! one `ReadLimits`, and one `ExcelError` for every format.
 //!
 //! Three entry points over the one model:
 //!

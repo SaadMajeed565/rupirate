@@ -3,8 +3,7 @@
 //! The framework ships a liveness route (`/up`) that proves the
 //! application boots. It deliberately does not check the
 //! database, the cache, or anything else the application depends
-//! on. This package is that layer, in the shape of
-//! `spatie/laravel-health` rebuilt natively, one concept per type:
+//! on. This package is that layer, one concept per type:
 //!
 //! - [`Health`]: the registry and runner. Checks run
 //!   concurrently, each bounded by a timeout; reports are reused

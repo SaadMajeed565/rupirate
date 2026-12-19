@@ -1,7 +1,7 @@
-//! Activitylog — audit log of model changes with diffs.
+//! Activitylog: audit log of model changes with diffs.
 //!
 //! An `ActivityLogger` service records who did what to which model, with
-//! the changed attributes as a diff, in the shape of Spatie Activitylog.
+//! the changed attributes stored as a diff.
 //! Models can also log their own creates, updates, and deletes: implement
 //! [`LogsActivity`] and call the `log_model_*` helpers from the model's
 //! `Created` / `Updated` / `Deleted` listeners.

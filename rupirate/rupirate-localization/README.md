@@ -1,8 +1,11 @@
 # rupirate-localization
 
-The app in more than one language, for Laravel Rust: app translations, locale negotiation, localized URLs, and per-locale model attributes.
+[![crates.io](https://img.shields.io/crates/v/rupirate-localization.svg)](https://crates.io/crates/rupirate-localization)
+[![downloads](https://img.shields.io/crates/d/rupirate-localization.svg)](https://crates.io/crates/rupirate-localization)
+[![license](https://img.shields.io/crates/l/rupirate-localization.svg)](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-localization/LICENSE)
+[![docs.rs](https://docs.rs/rupirate-localization/badge.svg)](https://docs.rs/rupirate-localization)
 
-You declare the locales your application serves, and that list is the allowlist everything checks against: the URL segment, the locale cookie, and the `Accept-Language` header can only ever select a locale on it. Message catalogs carry your strings with placeholders and plural forms, paths gain a locale prefix (`/fr/posts`), and every page can advertise its `hreflang` alternates. With the `translatable` feature, models carry per-locale attributes stored as JSON, read and written through an explicit accessor that names the locale every time. One `Locale` type keys all of it, so the locale a request negotiates is the locale catalogs answer in and model fields are read in. It is built in the shape of `mcamara/laravel-localization`, PHP Laravel's `lang/` files, and `spatie/laravel-translatable`, rebuilt natively in Rust. It is not affiliated with Laravel or Spatie.
+You declare the locales your application serves, and that list is the allowlist everything checks against: the URL segment, the locale cookie, and the `Accept-Language` header can only ever select a locale on it. Message catalogs carry your strings with placeholders and plural forms, paths gain a locale prefix (`/fr/posts`), and every page can advertise its `hreflang` alternates. With the `translatable` feature, models carry per-locale attributes stored as JSON, read and written through an explicit accessor that names the locale every time. One `Locale` type keys all of it, so the locale a request negotiates is the locale catalogs answer in and model fields are read in.
 
 ## Features
 
@@ -16,9 +19,11 @@ You declare the locales your application serves, and that list is the allowlist 
 
 ## Installation
 
+Recommended: install through the rupirate facade, one dependency with only the features you enable.
+
 ```toml
-# Recommended - quick setup through the rupirate facade (one dependency, enable only what you need):
-rupirate = { version = "0.4", features = ["localization"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["localization"] }
 ```
 
 ```bash
@@ -26,29 +31,37 @@ rupirate = { version = "0.4", features = ["localization"] }
 cargo add rupirate --features localization
 ```
 
-Examples use the facade paths (`rupirate::localization::`). If you installed the crate directly, use `rupirate_localization::` instead.
+For per-locale model attributes, enable the translatable feature instead: `features = ["localization_translatable"]` on the facade.
+
+Or install the crate directly:
+
+```toml
+[dependencies]
+rupirate-localization = "0.2.1"
+```
+
+With per-locale model attributes, the direct install is `rupirate-localization = { version = "0.2.1", features = ["translatable"] }`. A plain install touches no database.
+
+Examples use the facade paths (`rupirate::localization::...`). If you installed the crate directly, use `rupirate_localization::...` instead.
 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-localization = "0.2.0"
+rupirate-localization = "0.2.1"
 # With per-locale model attributes:
-# rupirate-localization = { version = "0.2.0", features = ["translatable"] }
+# rupirate-localization = { version = "0.2.1", features = ["translatable"] }
 ```
 
-Or from a local checkout of <https://github.com/SaadMajeed565/rupirate>:
 
-```toml
-[dependencies]
-rupirate-localization = { path = "../rupirate-localization" }
-```
-
-Register the provider and declare your locales:
+Register the provider in your application, and declare your locales:
 
 ```rust
+use laravel::Application;
+use rupirate::localization::LocalizationServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::localization::LocalizationServiceProvider);
-})
+    providers.add(LocalizationServiceProvider);
+});
 ```
 
 ```bash
@@ -58,7 +71,7 @@ LOCALIZATION_DEFAULT=en
 
 ## Quick Start
 
-The examples below use the rupirate facade, the recommended way to use this package. Attach the middleware to the routes that serve pages:
+This example is a blog serving English, French, and Brazilian Portuguese, with English as the default. Attach the middleware to the routes that serve pages:
 
 ```rust
 use rupirate::localization::detect_locale;
@@ -67,21 +80,26 @@ route.get("/posts", index).middleware(detect_locale);
 route.get("/fr/posts", index).middleware(detect_locale);
 ```
 
-The handler reads the negotiated locale from the request and translates with it:
+The handler reads the negotiated locale from the request extension. Catalogs are built in code and translate with that locale:
 
 ```rust
+use laravel::http::Request;
 use rupirate::localization::{Catalog, CurrentLocale, Locale, Translator};
 
-let mut translator = Translator::new(Locale::parse("en")?);
-let mut fr = Catalog::new();
-fr.text("welcome", "Bienvenue, :name")?;
-translator.add_catalog(Locale::parse("fr")?, fr);
-
 async fn index(request: Request) -> String {
-    let locale = &request.extension::<CurrentLocale>().unwrap().0;
-    translator.translate(locale, "welcome", &[("name", "Ana")])
+    let locale = request
+        .extension::<CurrentLocale>()
+        .map(|current| current.locale().clone())
+        .unwrap_or_else(|| Locale::parse("en").unwrap());
+    let mut translator = Translator::new(Locale::parse("en").unwrap());
+    let mut fr = Catalog::new();
+    fr.text("welcome", "Bienvenue, :name").unwrap();
+    translator.add_catalog(Locale::parse("fr").unwrap(), fr);
+    translator.translate(&locale, "welcome", &[("name", "Ana")])
 }
 ```
+
+In a real app you build the translator once and share it, or add catalogs to the injected `Localization` service. A visit to `/fr/posts` then greets Ana in French, and `/posts` negotiates from the cookie, then `Accept-Language`, then English.
 
 Localized links and alternates come from `LocalizedRoutes`; see the full guide.
 
@@ -109,7 +127,7 @@ impl Translatable for Post {
 }
 ```
 
-Add one JSON column per translated field in your migration; the package ships no migrations, because the columns belong to your model. Write translations, save them, and read them back by locale — the negotiated `Locale` from the request works as-is:
+Add one JSON column per translated field in your migration; the package ships no migrations, because the columns belong to your model. Write translations, save them, and read them back by locale, the negotiated `Locale` from the request works as-is:
 
 ```rust
 post.translations().set("title", "en", "Hello")?;
@@ -143,7 +161,7 @@ A model's own `TranslatableOptions` carry their own settings and do not read thi
 
 ## Migrating from rupirate-translatable
 
-`rupirate-translatable` folded into this crate as the `translatable` feature in 0.2.0; there is one `Locale`, one error type, one config, and one provider now. Model columns and the stored JSON shape are unchanged, and stored keys that are real locale tags — variants such as `de-DE-1996` included — keep working.
+`rupirate-translatable` folded into this crate as the `translatable` feature in 0.2.0; there is one `Locale`, one error type, one config, and one provider now. Model columns and the stored JSON shape are unchanged, and stored keys that are real locale tags, variants such as `de-DE-1996` included, keep working.
 
 | Before | After |
 | --- | --- |

@@ -11,46 +11,57 @@
 - [Expiring an Impersonation](#expiring-an-impersonation)
 - [Audit Events](#audit-events)
 - [Configuration](#configuration)
+- [API Reference](#api-reference)
+  - [Impersonation](#impersonation)
+  - [Hooks, middleware, and events](#hooks-middleware-and-events)
 - [Limitations](#limitations)
 - [License](#license)
 
 ## Introduction
 
-`rupirate-impersonate` lets an authorized user log in as another user and leave again, the way upstream `lab404/laravel-impersonate` does for Laravel PHP. It is built on the framework's session guard, never around it.
+`rupirate-impersonate` lets an authorized user log in as another user and leave again. It is built on the framework's session guard, never around it: taking logs the target in through `Auth::login`, so the session gets a new ID and no remember cookie is set for the target, and leaving logs the impersonator back in the same way.
 
 The package is split by concept. `Impersonation` (`src/impersonation.rs`) takes, leaves, expires, and inspects. `CanImpersonate` and `CanBeImpersonated` (`src/policy.rs`) are the permission hooks. The events in `src/event.rs` are the audit trail. `protect_from_impersonation` and `ExpireImpersonation` (`src/middleware.rs`) keep impersonated sessions out of sensitive routes and end stale ones. `ImpersonateError` (`src/error.rs`) names every refusal and its HTTP status.
 
-The running example is a support admin who impersonates a customer to see what they see, then leaves.
+The running example is a support desk. The admin is a user with `is_admin` set, the customer is an ordinary user, and the admin impersonates the customer to see what the customer sees, then leaves. Both are the same `User` type, which carries an `is_admin` flag.
 
 ## Installation
 
-Install through the rupirate facade, the recommended way:
+Recommended: install through the rupirate facade, one dependency with only the features you enable.
 
 ```toml
-rupirate = { version = "0.4", features = ["impersonate"] }
+[dependencies]
+rupirate = { version = "0.5.1", features = ["impersonate"] }
+```
+
+```bash
+# Or with cargo:
+cargo add rupirate --features impersonate
 ```
 
 Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-impersonate = "0.1.0"
+rupirate-impersonate = "0.1.1"
 ```
 
-Examples use the facade paths (`rupirate::impersonate::`). If you installed the crate directly, use `rupirate_impersonate::` instead.
+Examples use the facade paths (`rupirate::impersonate::...`). If you installed the crate directly, use `rupirate_impersonate::...` instead.
 
-Register the provider in `src/app.rs`:
+Register the provider in your application:
 
 ```rust
+use laravel::Application;
+use rupirate::impersonate::ImpersonateServiceProvider;
+
 Application::configure().with_providers(|providers| {
-    providers.add(rupirate::impersonate::ImpersonateServiceProvider);
-})
+    providers.add(ImpersonateServiceProvider);
+});
 ```
 
 The provider registers one `Impersonation` built from the `IMPERSONATE_*` settings. It registers no routes: which URL takes or leaves an impersonation, and who may reach it, is your application's decision, as it should be for a feature this powerful.
 
-> [!WARNING]
-> Register take, leave, and force-leave routes as `POST` (or another state-changing method) behind authentication and CSRF protection, never as `GET` links. A `GET` take route is a cross-site request forgery: an admin who can be tricked into clicking a link impersonates whoever the link names. Upstream's built-in routes accept `GET` by default; this package registers no routes so that choice stays yours, and the safe choice is `POST`.
+**Warning:** Register take, leave, and force-leave routes as `POST` (or another state-changing method) behind authentication and CSRF protection, never as `GET` links. A `GET` take route is a cross-site request forgery: an admin who can be tricked into clicking a link impersonates whoever the link names. This package registers no routes, so that choice stays yours, and the safe choice is `POST`.
 
 You also need the framework session guard for your user type, registered with `with_auth` as usual. Impersonation works within that one user type.
 
@@ -74,7 +85,7 @@ impl CanBeImpersonated for User {
 }
 ```
 
-Take an impersonation from an admin route:
+Take an impersonation from an admin route. `load_user` and `User::find` below are your application's own lookups:
 
 ```rust
 use laravel::auth::Auth;
@@ -112,7 +123,7 @@ The session acts as the admin again, and both transitions are on the audit trail
 
 `CanImpersonate` answers who may impersonate. Its default is `false`, fail-closed: implementing the trait grants nothing until you say who may, answering from your own authorization such as a role or a permission. The hooks receive only the user, so tenant boundaries belong in them or in the handler that loads the target: when admins are scoped to a tenant, `can_impersonate` and the target lookup together must refuse a target outside the impersonator's tenant, because the package cannot know your tenants. Load the target fresh in the handler, so the hooks answer for the account as it is now, not as a stale copy remembers it.
 
-`CanBeImpersonated` answers who may be impersonated. Its default is `true`, as upstream: ordinary users can be impersonated by whoever `CanImpersonate` allows. Override it to protect accounts that must never be entered.
+`CanBeImpersonated` answers who may be impersonated. Its default is `true`: ordinary users can be impersonated by whoever `CanImpersonate` allows. Override it to protect accounts that must never be entered.
 
 Even without an override, a target who can impersonate others is refused unless `IMPERSONATE_ALLOW_IMPERSONATORS` is on. One admin becoming another admin by impersonation is the privilege-escalation path, and it stays closed unless you open it on purpose.
 
@@ -139,8 +150,7 @@ If the `ImpersonationStarted` audit event cannot be dispatched, the take is roll
 
 Refusals carry HTTP statuses, so a refusal shown to a browser is never a `500`: `401` when nobody is logged in, `409` for nesting or leaving when nothing runs, and `403` for every other rule. `ImpersonateError::status` names the mapping.
 
-> [!WARNING]
-> A remember cookie the impersonator already held is not cleared, because the framework cannot clear one without logging out. If the session expires while the cookie remains, the next request signs the impersonator back in through it and the impersonation ends without a leave. Do not use remember-me on accounts that may impersonate.
+**Warning:** A remember cookie the impersonator already held is not cleared, because the framework cannot clear one without logging out. If the session expires while the cookie remains, the next request signs the impersonator back in through it and the impersonation ends without a leave. Do not use remember-me on accounts that may impersonate.
 
 ## Leaving an Impersonation
 
@@ -164,13 +174,11 @@ impersonation.force_leave(&auth, &session).await?;
 
 Use it when the impersonator no longer exists, the state is corrupt, or a session is suspected compromised.
 
-> [!WARNING]
-> `force_leave` logs out the user the session currently acts as, the target, and rotates their remember token, ending their remember cookies on every device. That is the right answer for a compromised session and a heavy one for routine use; prefer `leave`.
+**Warning:** `force_leave` logs out the user the session currently acts as, the target, and rotates their remember token, ending their remember cookies on every device. That is the right answer for a compromised session and a heavy one for routine use; prefer `leave`.
 
 Leaving is always allowed, even when impersonation has been disabled since the take or the TTL has passed. The kill switch stops new takes; it never traps anybody inside a running impersonation.
 
-> [!WARNING]
-> Do not log out while impersonating as a way to leave. Logout acts on the user the session currently is, the target, and rotates their remember token. Leave first, then log out as yourself.
+**Warning:** Do not log out while impersonating as a way to leave. Logout acts on the user the session currently is, the target, and rotates their remember token. Leave first, then log out as yourself.
 
 ## Inspecting the Session
 
@@ -266,6 +274,34 @@ IDs are carried as text, so one event type serves every user type. Events carry 
 
 The session key and guard name must be plain names (letters, digits, `-`, `_`, starting with a letter), and the TTL at most one week. Anything else fails the boot with a clear message: a dotted session key writes nested session paths, a key such as `_auth.web` or `_token` would overwrite the framework auth record or CSRF token, and a guard name with whitespace or control characters would land in your audit logs. Each guard and user type needs its own session key and its own `Impersonation`; leaving refuses state recorded under a different guard name or user type.
 
+## API Reference
+
+### Impersonation
+
+| Method | What it does |
+|---|---|
+| `take(&auth, &session, &target)` | Start impersonating the target, after every rule check. |
+| `leave(&auth, &session, &impersonator)` | Leave, offering the impersonator you already hold. |
+| `leave_with(&auth, &session, resolver)` | Leave, resolving the impersonator by recorded id. |
+| `force_leave(&auth, &session)` | End the session outright and clear the state. |
+| `current(&session)` | The whole `ImpersonationState`, when it parses. |
+| `is_impersonating(&session)` | Whether any impersonation state is present, parseable or not. |
+| `is_expired(&session)` / `expire(&session)` | Report, or end, an impersonation past its TTL. |
+| `impersonator_id::<U>(&session)` / `impersonated_id::<U>(&session)` | The recorded ids, typed as `U::Id`. |
+| `new(config)` / `config()` | Build one yourself from an `ImpersonateConfig`, or read its config. |
+
+### Hooks, middleware, and events
+
+| Type | What it is |
+|---|---|
+| `CanImpersonate` | Who may impersonate. Default `false`. |
+| `CanBeImpersonated` | Who may be impersonated. Default `true`. |
+| `protect_from_impersonation` | Middleware refusing impersonated sessions with `403`. |
+| `ExpireImpersonation` | Middleware ending impersonations past the TTL. |
+| `ImpersonationStarted` / `ImpersonationLeft` / `ImpersonationDenied` | The audit events. |
+| `ImpersonateError` | Every refusal, with `status()` naming its HTTP status. |
+| `ImpersonateConfig` | The `IMPERSONATE_*` section, with `validate()` run at boot. |
+
 ## Limitations
 
 - One user type per impersonation. The framework session holds one logged-in user, so impersonating across different user types (a separate admin model into a user model) is not supported. Make the admin a user with a role, which is also how the permission hooks stay honest.
@@ -279,4 +315,4 @@ The session key and guard name must be plain names (letters, digits, `-`, `_`, s
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-impersonate/LICENSE).

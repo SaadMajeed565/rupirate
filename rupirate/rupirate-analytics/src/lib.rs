@@ -1,6 +1,6 @@
-//! Analytics — Google Analytics 4 reporting.
+//! Analytics: Google Analytics 4 reporting.
 //!
-//! An `Analytics` service in the shape of Spatie Analytics: visitors and
+//! An `Analytics` service for GA4 reports: visitors and
 //! page views per day, most visited pages, top referrers, browsers,
 //! countries, operating systems, user types, and custom queries, fetched
 //! from the GA4 Data API. Authenticates with a Google service-account

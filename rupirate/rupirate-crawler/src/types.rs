@@ -2,8 +2,7 @@
 
 use std::time::Duration;
 
-/// What kind of resource an extracted URL is. Mirrors the
-/// `ResourceType` enum of Spatie's crawler.
+/// What kind of resource an extracted URL is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ResourceType {
     /// A navigable link (`<a>`, `<link rel="next|prev">`).

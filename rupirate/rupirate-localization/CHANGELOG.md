@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 — 2026-12-19
+
+Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.
+
 All notable changes to `rupirate-localization` will be documented in this file.
 
 ## 0.2.0 - 2026-12-18

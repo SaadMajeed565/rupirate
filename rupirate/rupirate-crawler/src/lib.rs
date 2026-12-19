@@ -4,9 +4,9 @@
 //! client, extracts links with the configured [`UrlParser`], and calls
 //! an [`Observer`] for every response. Depth, page count, time limits,
 //! same-host-only crawling, `robots.txt`, profiles, throttles and a
-//! politeness delay are configurable. This mirrors Spatie's Crawler
-//! package for Laravel PHP, rebuilt natively in Rust. It is not
-//! affiliated with Spatie or Laravel.
+//! politeness delay are configurable. Non-public hosts are blocked
+//! by default, so a crawl of user-supplied URLs cannot reach your
+//! internal network.
 //!
 //! ```rust
 //! use rupirate_crawler::{Crawler, CrawlReport, Observer, Page};

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 — 2026-12-19
+
+Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.
+
 ## 0.1.0
 
 - Initial release: Mailgun, Postmark, SendGrid, Amazon SES (through SNS), and Resend as feature-gated drivers of one package, behind one routing API (`Mailbox`, `InboundEmail`, `Attachment`).

@@ -3,16 +3,16 @@
 //! Each dumper builds the right command line for its database's native
 //! tool (`mysqldump`, `pg_dump`, `sqlite3`, `mongodump`), with configurable
 //! binary paths, table selection, and optional compression, and either
-//! returns the dump as a string or writes it to a file. The tools themselves
-//! are not bundled: they must be installed on the machine running the dump,
-//! exactly like Spatie's DB Dumper package, which this crate is inspired by.
-//! It is not affiliated with Spatie or Laravel.
+//! returns the dump as bytes or a string or writes it to a file. The
+//! tools themselves are not bundled: they must be installed on the
+//! machine running the dump.
 //!
 //! Passwords are never passed on the command line for MySQL and PostgreSQL:
 //! they go through the `MYSQL_PWD` and `PGPASSWORD` environment variables,
 //! so they do not show up in process listings. MongoDB's `mongodump` offers
-//! no environment variable for the password, so it is passed as
-//! `--password=` and is redacted from `command_line()` and `Debug` output.
+//! no environment variable for the password, so it is passed as a
+//! `--password` argument and redacted in `command_line()` and `Debug`
+//! output.
 //!
 //! ```rust
 //! use rupirate_db_dumper::{SqliteDumper, Dumper};

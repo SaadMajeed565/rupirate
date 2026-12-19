@@ -3,9 +3,8 @@
 //!
 //! The framework resolves the client address behind trusted
 //! proxies; it has no idea where that address is. This package is
-//! the missing geography, in the shape of `torann/laravel-geoip`
-//! rebuilt natively. Same concept, different provider, so it is
-//! one package with feature-gated drivers:
+//! the missing geography. Same concept, different provider, so
+//! it is one package with feature-gated drivers:
 //!
 //! - [`GeoIp`] is the entry point: classification, cache, driver,
 //!   and fallback behind `lookup` (fail closed) and `locate`

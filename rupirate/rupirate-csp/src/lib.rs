@@ -1,4 +1,4 @@
-//! CSP — Content-Security-Policy headers for Laravel Rust.
+//! CSP: Content-Security-Policy headers for Laravel Rust.
 //!
 //! The framework's security middleware sends `X-Frame-Options` and
 //! `X-Content-Type-Options`, and its view layer can carry a CSP
@@ -10,11 +10,10 @@
 //!
 //! Attach [`add_csp_headers`] for the configured policy (the
 //! [`CspPolicy::basic`] preset by default), or build a policy in
-//! code and attach it with [`add_csp_policy`]. In the shape of
-//! Spatie's `laravel-csp`, rebuilt natively: directives and keywords
-//! are enums, and every string that reaches the header is validated
-//! when it is constructed, so a value from user input cannot break
-//! out of its directive.
+//! code and attach it with [`add_csp_policy`]. Directives and
+//! keywords are enums, and every string that reaches the header is
+//! validated when it is constructed, so a value from user input
+//! cannot break out of its directive.
 
 pub mod config;
 pub mod directive;

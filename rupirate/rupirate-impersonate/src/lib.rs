@@ -2,8 +2,7 @@
 //!
 //! Support and admin work often needs to see what a user sees.
 //! This package lets an authorized user take an impersonation of
-//! another user and leave it again, in the shape of
-//! `lab404/laravel-impersonate` rebuilt natively and fail-closed:
+//! another user and leave it again, fail-closed:
 //! nobody impersonates by default, impersonations do not nest, an
 //! admin cannot become another admin by impersonating them, and
 //! every take, leave, and refusal dispatches an audit event.
