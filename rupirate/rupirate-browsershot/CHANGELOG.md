@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.8 — 2026-12-21
+
+- Timeout now kills the whole Chrome process group on Unix: Chrome spawns in its own process group and expiry sends SIGKILL to the group, so renderer children cannot survive as orphans. Windows keeps child-only kill, stated as a limit in the docs.
+- Docs: new "Using from Tokio" section with a `spawn_blocking` example (the API is synchronous); README limitations state the same.
+
 ## 0.1.7 — 2026-12-19
 
 Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.

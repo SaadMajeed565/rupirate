@@ -116,7 +116,7 @@ Every module, its feature, its crate, and its current version:
 | `activitylog` | `activitylog` | `rupirate-activitylog` | 0.3.1 | Audit log of model changes with diffs |
 | `analytics` | `analytics` | `rupirate-analytics` | 0.3.1 | Google Analytics 4 reporting |
 | `backup` | `backup` | `rupirate-backup` | 0.3.1 | App and database backups to local disk |
-| `browsershot` | `browsershot` | `rupirate-browsershot` | 0.1.7 | Headless-Chrome screenshots and PDFs via the Chrome CLI |
+| `browsershot` | `browsershot` | `rupirate-browsershot` | 0.1.8 | Headless-Chrome screenshots and PDFs via the Chrome CLI |
 | `captcha` | `captcha` | `rupirate-captcha` | 0.2.1 | reCAPTCHA, Turnstile and hCaptcha bot checks plus a self-hosted honeypot strategy, with validation rules and middleware |
 | `cashier` | `cashier` | `rupirate-cashier` | 0.5.1 | Subscriptions and billing over Stripe and Paddle, plus verified webhooks |
 | `codes` | `codes` | `rupirate-codes` | 0.1.1 | QR codes and 1D barcodes as SVG and PNG, with signed image URLs |

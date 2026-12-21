@@ -17,7 +17,7 @@ This is the low-level Chrome engine: screenshots and PDFs you drive yourself. `r
 - Viewport size, device scale factor, scrollbars, delay, user agent, and proxy.
 - Domain blocking, output confinement, and SSRF guards on navigation targets, all failing closed before Chrome starts.
 - Chrome binary resolution from an env var, `PATH`, or well-known install paths.
-- Chrome version probe and a wall-clock timeout on every run, so a hung browser is killed instead of hanging the app.
+- Chrome version probe and a wall-clock timeout on every run, so a hung browser is killed instead of hanging the app. On Unix the timeout kills the whole Chrome process group, renderer children included.
 - Raw Chrome flags through `arg()`, with capture flags protected from override.
 
 ## Installation
@@ -38,7 +38,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-browsershot = "0.1.7"
+rupirate-browsershot = "0.1.8"
 ```
 
 Examples use the facade paths (`rupirate::browsershot::...`). If you installed the crate directly, use `rupirate_browsershot::...` instead.
@@ -87,6 +87,7 @@ See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupir
 
 ## Limitations
 
+- The API is synchronous and blocks the calling thread. From a Tokio app, run captures through `tokio::task::spawn_blocking` so a capture does not stall a runtime worker. On Windows a timeout kills only the Chrome process itself, not the children it spawned.
 - Live rendering needs a real headless Chrome binary. The crate is verified against a stub Chrome, not against a live Chrome.
 - Full-page capture, element clips, waiting for a selector, clicking, cookies, extra HTTP headers, and PDF paper size and margins need the DevTools protocol and are not supported.
 - Chrome writes PNG screenshots only. JPEG output is a conversion of that PNG.

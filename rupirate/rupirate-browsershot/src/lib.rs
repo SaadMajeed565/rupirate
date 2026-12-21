@@ -256,7 +256,9 @@ impl Browsershot {
     /// Give up if the page has not loaded within `timeout_ms` milliseconds.
     ///
     /// This sets Chrome's own `--timeout` flag and also bounds the whole
-    /// Chrome process: the process is killed once this budget expires.
+    /// Chrome run: once this budget expires the run is killed, on Unix
+    /// including every process Chrome spawned (the whole process
+    /// group), and the call fails with [`BrowsershotError::TimedOut`].
     pub fn timeout_ms(mut self, timeout_ms: u64) -> Self {
         self.timeout_ms = Some(timeout_ms);
         self
@@ -720,6 +722,14 @@ impl Browsershot {
         for (key, value) in &self.env_vars {
             command.env(key, value);
         }
+        // Chrome spawns renderer and GPU children. Put the run in its
+        // own process group so a timeout can kill the whole tree, not
+        // just the Chrome process at its head.
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
         let mut child = command.spawn().map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => {
                 BrowsershotError::BinaryNotFound(self.chrome_binary.clone())
@@ -751,11 +761,12 @@ impl Browsershot {
                     });
                 }
                 Ok(None) if Instant::now() >= deadline => {
-                    let _ = child.kill();
+                    kill_process_tree(&mut child);
                     let _ = child.wait();
-                    // Do not join the reader threads here: a grandchild
-                    // holding a pipe open would block the join forever.
-                    // The threads are detached and end when the pipes close.
+                    // Do not join the reader threads here: a process
+                    // that escaped the group could still hold a pipe
+                    // open and block the join forever. The threads are
+                    // detached and end when the pipes close.
                     return Err(BrowsershotError::TimedOut { timeout_ms });
                 }
                 Ok(None) => std::thread::sleep(Duration::from_millis(50)),
@@ -846,6 +857,33 @@ fn is_executable_path(path: &Path) -> bool {
     std::fs::metadata(path)
         .map(|m| m.is_file())
         .unwrap_or(false)
+}
+
+/// Kill a timed-out run and everything it spawned. On Unix the child
+/// was started in its own process group (group id = child pid), so one
+/// `SIGKILL` to the negative pid takes down Chrome and its renderer
+/// and GPU children together. On other platforms only the child
+/// itself is killed; its children can outlive the timeout there.
+fn kill_process_tree(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        // Declared directly instead of pulling in the `libc` crate for
+        // one call. `kill` with a negative pid signals the process
+        // group; SIGKILL is 9 on every Unix.
+        extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        const SIGKILL: i32 = 9;
+        // SAFETY: plain syscall with integer arguments; a group that
+        // already exited just returns an error, which we ignore.
+        let rc = unsafe { kill(-(child.id() as i32), SIGKILL) };
+        if rc == 0 {
+            return;
+        }
+        // Group kill failed (for example the group is already gone):
+        // fall through to killing the child directly.
+    }
+    let _ = child.kill();
 }
 
 /// Read a child pipe to the end. A missing pipe yields an empty buffer.
@@ -1547,6 +1585,70 @@ mod tests {
             matches!(err, BrowsershotError::TimedOut { timeout_ms: 300 }),
             "got {err:?}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn timeout_kills_the_whole_process_group() {
+        // Chrome spawns renderer children, so killing only the head
+        // process on timeout leaves orphans behind. The stub spawns a
+        // grandchild that inherits (and holds open) stdout and sleeps;
+        // after the timeout no grandchild may survive.
+        use std::os::unix::fs::PermissionsExt;
+        let pid_file =
+            std::env::temp_dir().join(format!("browsershot-grandchild-{}.pid", std::process::id()));
+        let script =
+            std::env::temp_dir().join(format!("browsershot-spawn-{}.sh", std::process::id()));
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nsleep 30 &\necho $! > {}\nwait\n",
+                pid_file.display()
+            ),
+        )
+        .unwrap();
+        let mut perms = std::fs::metadata(&script).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script, perms).unwrap();
+
+        let err = Browsershot::url("https://example.com")
+            .chrome_binary(script.to_string_lossy())
+            .timeout_ms(500)
+            .screenshot("/tmp/never-browsershot-group.png")
+            .unwrap_err();
+        assert!(
+            matches!(err, BrowsershotError::TimedOut { timeout_ms: 500 }),
+            "got {err:?}"
+        );
+
+        let grandchild_pid: i32 = std::fs::read_to_string(&pid_file)
+            .expect("stub must record its grandchild pid")
+            .trim()
+            .parse()
+            .expect("grandchild pid must be a number");
+        let _ = std::fs::remove_file(&script);
+        let _ = std::fs::remove_file(&pid_file);
+
+        // SIGKILL is immediate, but give the init process a moment to
+        // reap the reparented grandchild before judging it alive.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let alive = Command::new("kill")
+                .args(["-0", &grandchild_pid.to_string()])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if !alive {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "grandchild {grandchild_pid} survived the timeout kill"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     #[test]

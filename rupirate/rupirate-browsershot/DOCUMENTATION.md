@@ -11,6 +11,7 @@
 - [Reading the Rendered DOM](#reading-the-rendered-dom)
 - [Viewport and Scale](#viewport-and-scale)
 - [Waiting for the Page](#waiting-for-the-page)
+- [Using from Tokio](#using-from-tokio)
 - [Browser Options](#browser-options)
   - [Identity and network](#identity-and-network)
   - [Profile and sandbox](#profile-and-sandbox)
@@ -66,7 +67,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-browsershot = "0.1.7"
+rupirate-browsershot = "0.1.8"
 ```
 
 Examples in this guide use the facade paths (`rupirate::browsershot::...`). If you installed the crate directly, use `rupirate_browsershot::...` instead. Everything else is identical.
@@ -275,7 +276,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `delay_ms()` maps to Chrome's `--virtual-time-budget`: Chrome fast-forwards its virtual clock by that many milliseconds before capturing, which lets JavaScript, fonts, and lazy resources finish. It is a virtual clock, not a real sleep, and it is the CLI approximation of a delay. Waiting for a selector or for network idle needs the DevTools protocol and is not supported.
 
-`timeout_ms()` sets Chrome's own `--timeout` flag and also bounds the whole Chrome process. The process is killed once the budget expires, and the call fails with `TimedOut`. The default budget is 60 seconds, so a hung browser never hangs your app forever.
+`timeout_ms()` sets Chrome's own `--timeout` flag and also bounds the whole Chrome run. Once the budget expires the run is killed and the call fails with `TimedOut`. On Unix the kill takes down the whole process group, so the renderer and GPU children Chrome spawned die with it instead of surviving as orphans. On Windows only the Chrome process itself is killed, and its children can outlive the timeout. The default budget is 60 seconds, so a hung browser never hangs your app forever.
+
+## Using from Tokio
+
+Every capture call is synchronous: it spawns Chrome and blocks the calling thread until the capture finishes or the timeout expires. There is no async API. Calling it directly on a Tokio worker stalls that worker for the whole capture, so from a Tokio app run it through `tokio::task::spawn_blocking`:
+
+```rust
+use rupirate::browsershot::Browsershot;
+
+async fn capture_report() -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
+    let shot = Browsershot::url("https://example.com/monthly-report")
+        .window_size(1280, 800)
+        .timeout_ms(30_000);
+    let path = tokio::task::spawn_blocking(move || shot.screenshot("monthly-report.png"))
+        .await??;
+    Ok(path)
+}
+```
+
+The builder moves into the blocking task, the capture runs on Tokio's blocking thread pool, and the runtime workers stay free. The same pattern applies to `pdf()`, `body_html()`, and the bytes and base64 methods.
 
 ## Browser Options
 
@@ -598,6 +618,8 @@ There is one environment variable. Every other option is a builder method.
 
 ## Limitations
 
+- The API is synchronous and blocks the calling thread for the whole capture. There is no async API; from Tokio, run captures through `spawn_blocking` (see [Using from Tokio](#using-from-tokio)).
+- On timeout, Unix kills the whole Chrome process group. Windows kills only the Chrome process itself, so children it spawned can outlive the timeout there.
 - Live rendering needs a real headless Chrome binary. The crate is verified against a stub Chrome: command construction, the guards, and error handling are tested, and live rendering against a real Chrome is not. Verify `delay_ms`, domain blocking, and the rendering switches against your Chrome version before relying on them in production.
 - Features that need the DevTools protocol are not supported: full-page capture, element clips, waiting for a selector or a JavaScript function, waiting for network idle, clicking, typing, selecting options, cookies, extra HTTP headers, media and device emulation, dismissing dialogs, and script or style injection.
 - PDF paper size, margins, orientation, scale, page ranges, and custom header and footer HTML are not available through the Chrome CLI, so this crate does not offer them. Page size follows the print CSS of the page.
