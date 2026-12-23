@@ -43,7 +43,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["csp"] }
+rupirate = { version = "0.6.0", features = ["csp"] }
 ```
 
 ```bash
@@ -55,7 +55,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-csp = "0.1.1"
+rupirate-csp = "0.2.0"
 ```
 
 Examples in this guide use the facade paths (`rupirate::csp::...`). If you installed the crate directly, use `rupirate_csp::...` instead. Everything else is identical.

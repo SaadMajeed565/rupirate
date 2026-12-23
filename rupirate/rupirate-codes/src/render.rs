@@ -65,7 +65,11 @@ pub(crate) fn escape_xml(text: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("&#{};", c as u32)),
+            // XML 1.0 forbids most control characters even as
+            // character references; drop them instead of emitting
+            // a document parsers reject.
+            c if (c as u32) < 0x20 && !matches!(c, '\t' | '\n' | '\r') => {}
+            c if c == '\u{fffe}' || c == '\u{ffff}' => {}
             c => out.push(c),
         }
     }
@@ -252,4 +256,17 @@ pub(crate) fn bars_png(
 
 pub(crate) fn encode_png(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
     png::encode_rgba(width, height, pixels)
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use super::*;
+
+    #[test]
+    fn audit_escape_xml_drops_invalid_control_refs() {
+        let out = escape_xml("a\u{1}b\u{1f}c\td");
+        assert!(!out.contains("&#1;"), "{out}");
+        assert!(!out.contains("&#31;"), "{out}");
+        assert!(out.contains("a"), "{out}");
+    }
 }

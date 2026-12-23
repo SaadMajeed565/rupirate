@@ -73,7 +73,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["excel"] }
+rupirate = { version = "0.6.0", features = ["excel"] }
 ```
 
 ```bash
@@ -85,14 +85,14 @@ Or install the crate directly. A plain install is framework-free: the typed API,
 
 ```toml
 [dependencies]
-rupirate-excel = "0.5.1"
+rupirate-excel = "0.6.0"
 ```
 
 For the Laravel Rust integration on a direct install (`ExcelServiceProvider`, the environment-backed `ExcelConfig`, and the download response helpers), opt in with the `laravel` feature. It is the only feature and it is never default. ODS read and write are always on, because its dependencies are already in the tree and a gate would save nothing.
 
 ```toml
 [dependencies]
-rupirate-excel = { version = "0.5.1", features = ["laravel"] }
+rupirate-excel = { version = "0.6.0", features = ["laravel"] }
 ```
 
 Examples in this guide use the facade paths (`rupirate::excel::...`). If you installed the crate directly, use `rupirate_excel::...` instead. Everything else is identical.

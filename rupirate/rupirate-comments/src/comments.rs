@@ -142,6 +142,7 @@ impl Comments {
         body: &str,
         parent_id: Option<i64>,
     ) -> CommentsResult<Comment> {
+        author.validate()?;
         if author.is_guest() && !self.allow_guests {
             return Err(CommentsError::GuestsNotAllowed);
         }
@@ -209,10 +210,17 @@ impl Comments {
         let status = status.as_str();
         let (author_type, author_id, author_name) = author.columns();
         let (kind, subject_id) = (subject.kind(), subject.id());
-        let id: Option<i64> = db::query!(
-            "INSERT INTO comments (commentable_type, commentable_id, author_type, author_id, author_name, parent_id, body, status, depth, approved_at, edited_at, deleted_at, created_at, updated_at) VALUES ({kind}, {subject_id}, {author_type}, {author_id}, {author_name}, {parent_id}, {body}, {status}, {depth}, {approved_at}, NULL, NULL, {now}, {now}) RETURNING id"
-        )
-        .insert_returning_id()
+        // Transaction-wrapped: no natural key, so a
+        // lost-connection retry of a bare insert would post the
+        // comment twice.
+        let id: Option<i64> = db::transaction(async |tx| {
+            db::query!(
+                tx,
+                "INSERT INTO comments (commentable_type, commentable_id, author_type, author_id, author_name, parent_id, body, status, depth, approved_at, edited_at, deleted_at, created_at, updated_at) VALUES ({kind}, {subject_id}, {author_type}, {author_id}, {author_name}, {parent_id}, {body}, {status}, {depth}, {approved_at}, NULL, NULL, {now}, {now}) RETURNING id"
+            )
+            .insert_returning_id()
+            .await
+        })
         .await?;
         let id = id.ok_or_else(|| laravel::Error::msg("comment insert returned no id"))?;
         store::find(id).await?.ok_or_else(|| {
@@ -333,18 +341,32 @@ impl Comments {
         let requeue = self.require_approval
             && self.reapprove_on_edit
             && comment.status() == Some(CommentStatus::Approved);
-        if requeue {
+        // The status/deleted guard rides in the UPDATE itself: a
+        // moderator moving the comment to spam/rejected, or a
+        // delete landing between the read above and this write,
+        // must not let the edit resurrect it.
+        let updated = if requeue {
             db::query!(
-                "UPDATE comments SET body = {body}, status = 'pending', approved_at = NULL, edited_at = {now}, updated_at = {now} WHERE id = {id}"
+                "UPDATE comments SET body = {body}, status = 'pending', approved_at = NULL, edited_at = {now}, updated_at = {now} WHERE id = {id} AND status = 'approved' AND deleted_at IS NULL"
             )
             .update()
-            .await?;
+            .await?
         } else {
             db::query!(
-                "UPDATE comments SET body = {body}, edited_at = {now}, updated_at = {now} WHERE id = {id}"
+                "UPDATE comments SET body = {body}, edited_at = {now}, updated_at = {now} WHERE id = {id} AND status IN ('approved', 'pending') AND deleted_at IS NULL"
             )
             .update()
-            .await?;
+            .await?
+        };
+        if updated == 0 {
+            return Err(match store::find(id).await? {
+                None => CommentsError::NotFound { id },
+                Some(current) if current.is_deleted() => CommentsError::AlreadyDeleted { id },
+                Some(current) => CommentsError::InvalidTransition {
+                    from: current.status().unwrap_or(CommentStatus::Spam),
+                    to: CommentStatus::Pending,
+                },
+            });
         }
         store::find(id).await?.ok_or(CommentsError::NotFound { id })
     }

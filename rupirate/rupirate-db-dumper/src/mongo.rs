@@ -358,9 +358,12 @@ impl Dumper for MongoDumper {
         // temporary path and rename on success: a failed dump must
         // not destroy a pre-existing file at `path`, and a planted
         // symlink at `path` must not redirect the archive.
-        let (tmp_file, tmp) = crate::runner::create_temp_sibling(path)?;
-        drop(tmp_file);
-        let _ = std::fs::remove_file(&tmp);
+        // The archive lives inside a fresh private directory: a
+        // deleted placeholder file would leave a predictable name
+        // an attacker could replant as a symlink before mongodump
+        // creates it.
+        let tmp_dir = crate::runner::create_temp_dir_sibling(path)?;
+        let tmp = tmp_dir.join("archive");
         let tmp_string = tmp.display().to_string();
         let result = run_capture(&self.pass(Some(&tmp_string)));
         match result {
@@ -370,11 +373,13 @@ impl Dumper for MongoDumper {
                     use std::os::unix::fs::PermissionsExt;
                     let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
                 }
-                std::fs::rename(&tmp, path)?;
+                let renamed = std::fs::rename(&tmp, path);
+                let _ = std::fs::remove_dir_all(&tmp_dir);
+                renamed?;
                 Ok(path.to_path_buf())
             }
             Err(e) => {
-                let _ = std::fs::remove_file(&tmp);
+                let _ = std::fs::remove_dir_all(&tmp_dir);
                 Err(e)
             }
         }

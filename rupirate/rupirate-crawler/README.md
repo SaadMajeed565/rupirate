@@ -25,7 +25,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["crawler"] }
+rupirate = { version = "0.6.0", features = ["crawler"] }
 ```
 
 ```bash
@@ -37,7 +37,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-crawler = "0.2.1"
+rupirate-crawler = "0.3.0"
 ```
 
 Examples use the facade paths (`rupirate::crawler::...`). If you installed the crate directly, use `rupirate_crawler::...` instead.

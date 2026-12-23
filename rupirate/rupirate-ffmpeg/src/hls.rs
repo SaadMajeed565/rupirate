@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use crate::error::{FfmpegError, Result};
 use crate::ffmpeg::Ffmpeg;
-use crate::paths::{remove_partial, validate_input, validate_output_dir, MediaInput};
+use crate::paths::{remove_partial_dir, validate_input, validate_output_dir, MediaInput};
 use crate::runner::{run, RunSpec};
 use crate::transcode::format_seconds;
 
@@ -190,7 +190,7 @@ impl HlsStream {
                         variant_dir.display()
                     )));
                 }
-                remove_partial(&variant_dir);
+                remove_partial_dir(&variant_dir);
             }
             std::fs::create_dir(&variant_dir)
                 .map_err(|e| FfmpegError::io("creating the HLS variant directory", &e))?;
@@ -206,10 +206,15 @@ impl HlsStream {
                 "-nostdin".into(),
                 "-protocol_whitelist".into(),
                 input.protocol_whitelist().into(),
+                "-max_pixels".into(),
+                "268435456".into(),
                 "-i".into(),
                 input.argument(),
                 "-vf".into(),
-                format!("scale=-2:{}", variant.height),
+                format!(
+                    "scale='trunc(min(16384,iw*{}/ih)/2)*2':{}",
+                    variant.height, variant.height
+                ),
                 "-c:v".into(),
                 "libx264".into(),
                 "-pix_fmt".into(),
@@ -259,12 +264,12 @@ impl HlsStream {
                 None,
             );
             if let Err(error) = result {
-                remove_partial(&variant_dir);
+                remove_partial_dir(&variant_dir);
                 return Err(error);
             }
             let (segments, bytes) = count_segments(&variant_dir);
             if segments == 0 {
-                remove_partial(&variant_dir);
+                remove_partial_dir(&variant_dir);
                 return Err(FfmpegError::Failed {
                     program: "ffmpeg",
                     exit_code: Some(0),

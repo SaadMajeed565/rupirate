@@ -8,7 +8,9 @@ use laravel::http::Download;
 
 use crate::config::ExcelConfig;
 use crate::error::{invalid_row, ExcelError};
-use crate::spreadsheet::{validate_delimiter, Cell, Format, ReadLimits, Row, Sheet, Spreadsheet};
+use crate::spreadsheet::{
+    read_file_capped, validate_delimiter, Cell, Format, ReadLimits, Row, Sheet, Spreadsheet,
+};
 
 /// Map a spreadsheet row to your own type.
 ///
@@ -289,22 +291,7 @@ impl Excel {
                 path.display()
             )));
         }
-        if self.max_file_bytes > 0 {
-            let size = std::fs::metadata(path)
-                .map_err(|e| ExcelError::Unreadable {
-                    path: path.display().to_string(),
-                    source: e,
-                })?
-                .len();
-            crate::spreadsheet::check_file_bytes(
-                usize::try_from(size).unwrap_or(usize::MAX),
-                self.limits,
-            )?;
-        }
-        let bytes = std::fs::read(path).map_err(|e| ExcelError::Unreadable {
-            path: path.display().to_string(),
-            source: e,
-        })?;
+        let bytes = read_file_capped(path, self.limits)?;
         self.read(&bytes, extension)
     }
 

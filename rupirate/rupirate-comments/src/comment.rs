@@ -159,6 +159,17 @@ impl Author {
         Ok(Self::Guest { name })
     }
 
+    /// Re-check the author against the constructor rules. The
+    /// enum variants are public, so a hand-built author can carry
+    /// an over-long or control-carrying name the constructors
+    /// would have refused; every write path runs this first.
+    pub(crate) fn validate(&self) -> CommentsResult<()> {
+        match self {
+            Self::Registered { kind, .. } => validate_name("author type", kind.trim()),
+            Self::Guest { name } => validate_name("guest name", name.trim()),
+        }
+    }
+
     /// Whether this author is a guest.
     pub fn is_guest(&self) -> bool {
         matches!(self, Self::Guest { .. })
@@ -170,7 +181,7 @@ impl Author {
     pub fn is_same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Registered { kind: a, id: x }, Self::Registered { kind: b, id: y }) => {
-                a == b && x == y
+                a.trim() == b.trim() && x == y
             }
             _ => false,
         }
@@ -178,9 +189,11 @@ impl Author {
 
     /// The stored author columns: type, id, guest name.
     pub(crate) fn columns(&self) -> (Option<String>, Option<i64>, Option<String>) {
+        // Store the trimmed form validation checked: a hand-built
+        // variant must not persist padding the constructors strip.
         match self {
-            Self::Registered { kind, id } => (Some(kind.clone()), Some(*id), None),
-            Self::Guest { name } => (None, None, Some(name.clone())),
+            Self::Registered { kind, id } => (Some(kind.trim().to_owned()), Some(*id), None),
+            Self::Guest { name } => (None, None, Some(name.trim().to_owned())),
         }
     }
 }
@@ -298,7 +311,10 @@ pub struct CommentNode {
 pub(crate) fn validate_name(label: &'static str, value: &str) -> CommentsResult<()> {
     if value.trim().is_empty()
         || value.chars().count() > MAX_NAME_CHARS
-        || value.chars().any(|c| c.is_control())
+        || value.chars().any(|c| {
+            c.is_control()
+                || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}' | '\u{061c}')
+        })
     {
         return Err(CommentsError::InvalidName { label });
     }
@@ -327,4 +343,25 @@ pub(crate) fn validate_body(body: &str, max_chars: usize) -> CommentsResult<Stri
         return Err(CommentsError::BodyControlCharacters);
     }
     Ok(body.replace("\r\n", "\n").replace('\r', "\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hand_built_authors_store_trimmed_and_bidi_names_refuse() {
+        let guest = Author::Guest {
+            name: "  Visitor  ".to_owned(),
+        };
+        assert_eq!(guest.columns().2.as_deref(), Some("Visitor"));
+        let registered = Author::Registered {
+            kind: "  user ".to_owned(),
+            id: 7,
+        };
+        assert_eq!(registered.columns().0.as_deref(), Some("user"));
+        for name in ["Ada\u{202e}evil", "Ada\u{200b}", "\u{feff}Ada"] {
+            assert!(Author::guest(name).is_err(), "{name:?}");
+        }
+    }
 }

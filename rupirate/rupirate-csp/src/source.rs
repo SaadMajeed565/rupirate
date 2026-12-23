@@ -150,7 +150,8 @@ impl Source {
         let scheme = scheme.into();
         let scheme = scheme.strip_suffix(':').unwrap_or(&scheme);
         let mut chars = scheme.chars();
-        let valid = chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        let valid = scheme.len() <= 64
+            && chars.next().is_some_and(|c| c.is_ascii_alphabetic())
             && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
         if !valid {
             return Err(laravel::Error::msg(format!(
@@ -255,6 +256,9 @@ fn validate_host(host: &str) -> laravel::Result<()> {
     };
     if host.is_empty() {
         return reject("it is empty");
+    }
+    if host.len() > 2048 {
+        return reject("it is overlong");
     }
     if host == "*" {
         return reject("use Source::AnyHost to allow any host on purpose");
@@ -363,6 +367,9 @@ pub(crate) fn validate_report_url(url: &str, absolute_only: bool) -> laravel::Re
     if url.is_empty() {
         return reject("it is empty");
     }
+    if url.len() > 2048 {
+        return reject("it is overlong");
+    }
     if url.chars().any(|c| {
         c.is_whitespace()
             || c.is_control()
@@ -394,6 +401,7 @@ pub(crate) fn validate_report_url(url: &str, absolute_only: bool) -> laravel::Re
 /// Trusted Types policy name.
 pub(crate) fn validate_token(token: &str, what: &str) -> laravel::Result<()> {
     let valid = !token.is_empty()
+        && token.len() <= 128
         && token
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '#'));

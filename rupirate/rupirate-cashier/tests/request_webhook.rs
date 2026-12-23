@@ -63,6 +63,7 @@ mod stripe {
     // with a trailing zero: re-serializing changes the bytes.
     const PAYLOAD: &[u8] = br#"{
   "type" : "payment_intent.succeeded",
+  "livemode" : false,
   "id" : "evt_request_raw",
   "data" : { "object" : { "id" : "pi_1", "amount" : 1.50 } }
 }"#;

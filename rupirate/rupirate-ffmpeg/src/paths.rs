@@ -176,29 +176,21 @@ pub(crate) fn validate_remote_url(url: &str) -> Result<()> {
     if host.is_empty() {
         return Err(refuse("the URL has no host"));
     }
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        let blocked = match ip {
-            IpAddr::V4(v4) => {
-                v4.is_private()
-                    || v4.is_loopback()
-                    || v4.is_link_local()
-                    || v4.is_unspecified()
-                    || v4.is_broadcast()
-                    || v4.is_documentation()
-            }
-            IpAddr::V6(v6) => {
-                v6.is_loopback()
-                    || v6.is_unspecified()
-                    || v6.is_unique_local()
-                    || v6.is_unicast_link_local()
-            }
-        };
-        if blocked {
+    // Non-standard IPv4 spellings (127.1, 0177.0.0.1, 0x7f.0.0.1, a
+    // single integer) are resolved by inet_aton-style parsers in the
+    // HTTP stack, so judge them as the address they mean.
+    let ip = host
+        .parse::<IpAddr>()
+        .ok()
+        .or_else(|| parse_ipv4_whatwg(host).map(IpAddr::V4));
+    if let Some(ip) = ip {
+        if ip_is_blocked(ip) {
             return Err(refuse("the host is a private or local address"));
         }
         return Ok(());
     }
     let lower = host.to_ascii_lowercase();
+    let lower = lower.strip_suffix('.').unwrap_or(&lower).to_string();
     let local_name = lower == "localhost"
         || lower.ends_with(".localhost")
         || lower.ends_with(".local")
@@ -217,6 +209,101 @@ pub(crate) fn validate_remote_url(url: &str) -> Result<()> {
     Ok(())
 }
 
+fn ip_is_blocked(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            o[0] == 0
+                || v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || v4.is_multicast()
+                || o[0] >= 240
+                || (o[0] == 100 && (o[1] & 0b1100_0000) == 0b0100_0000)
+                || (o[0] == 198 && (o[1] & 0b1111_1110) == 18)
+        }
+        IpAddr::V6(v6) => {
+            if v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_unique_local()
+                || v6.is_unicast_link_local()
+                || v6.is_multicast()
+            {
+                return true;
+            }
+            if let Some(v4) = v6.to_ipv4() {
+                return ip_is_blocked(IpAddr::V4(v4));
+            }
+            let seg = v6.segments();
+            if seg[0] == 0x0064 && seg[1] == 0xff9b {
+                return ip_is_blocked(IpAddr::V4(std::net::Ipv4Addr::new(
+                    (seg[6] >> 8) as u8,
+                    seg[6] as u8,
+                    (seg[7] >> 8) as u8,
+                    seg[7] as u8,
+                )));
+            }
+            if seg[0] == 0x2002 {
+                return ip_is_blocked(IpAddr::V4(std::net::Ipv4Addr::new(
+                    (seg[1] >> 8) as u8,
+                    seg[1] as u8,
+                    (seg[2] >> 8) as u8,
+                    seg[2] as u8,
+                )));
+            }
+            seg[0] == 0x2001 && (seg[1] == 0 || seg[1] == 0x0db8 || seg[1] == 2)
+        }
+    }
+}
+
+/// WHATWG/inet_aton IPv4: 1-4 parts, decimal, octal (`0177`) or hex
+/// (`0x7f`), last part covering the remaining bytes.
+fn parse_ipv4_whatwg(host: &str) -> Option<std::net::Ipv4Addr> {
+    let host = host.strip_suffix('.').unwrap_or(host);
+    if host.is_empty() {
+        return None;
+    }
+    let parts: Vec<&str> = host.split('.').collect();
+    if parts.len() > 4 {
+        return None;
+    }
+    let mut numbers = Vec::with_capacity(parts.len());
+    for (i, part) in parts.iter().enumerate() {
+        if part.is_empty() {
+            return None;
+        }
+        let n = if let Some(hex) = part.strip_prefix("0x").or_else(|| part.strip_prefix("0X")) {
+            if hex.is_empty() {
+                return None;
+            }
+            u64::from_str_radix(hex, 16).ok()?
+        } else if part.len() > 1 && part.starts_with('0') {
+            u64::from_str_radix(&part[1..], 8).ok()?
+        } else {
+            if !part.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            part.parse::<u64>().ok()?
+        };
+        if i + 1 < parts.len() && n > 255 {
+            return None;
+        }
+        numbers.push(n);
+    }
+    let last = *numbers.last()?;
+    if last >= 256u64.checked_pow((5 - numbers.len()) as u32)? {
+        return None;
+    }
+    let mut value = last;
+    for (i, n) in numbers[..numbers.len() - 1].iter().enumerate() {
+        value += n * 256u64.pow((3 - i) as u32);
+    }
+    Some(std::net::Ipv4Addr::from(value as u32))
+}
+
 /// Validate an output file path and return the absolute path to hand
 /// to FFmpeg. `extensions` are the accepted lowercase extensions for
 /// the chosen container or image format.
@@ -229,6 +316,15 @@ pub(crate) fn validate_output(
     let file_name = output.file_name().ok_or_else(|| {
         FfmpegError::output(format!("output `{}` has no file name", output.display()))
     })?;
+    // image2/HLS muxers read `%03d`-style sequences in the output
+    // name as a frame pattern: the file written would not be the
+    // file validated (or capped, or returned).
+    if file_name.to_string_lossy().contains('%') {
+        return Err(FfmpegError::output(format!(
+            "output `{}` must not contain '%'; muxers treat it as a pattern",
+            output.display()
+        )));
+    }
     let extension = Path::new(file_name)
         .extension()
         .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
@@ -295,6 +391,12 @@ pub(crate) fn validate_output(
 /// when missing; its parent must exist. A symlinked directory is
 /// refused, and a non-empty directory needs overwrite.
 pub(crate) fn validate_output_dir(output: &Path, overwrite: bool) -> Result<PathBuf> {
+    if output.to_string_lossy().contains('%') {
+        return Err(FfmpegError::output(format!(
+            "output directory `{}` must not contain '%'; muxers treat it as a pattern",
+            output.display()
+        )));
+    }
     if let Ok(metadata) = output.symlink_metadata() {
         if metadata.file_type().is_symlink() {
             return Err(FfmpegError::output(format!(
@@ -382,6 +484,22 @@ pub(crate) fn tree_size(path: &Path, max_entries: usize) -> u64 {
 /// Remove a partial output after a killed or failed job. Only ever
 /// called with a path this package validated.
 pub(crate) fn remove_partial(path: &Path) {
+    // File outputs only: if the path was swapped for a directory
+    // after validation, recursively deleting it would destroy
+    // whatever the attacker pointed at. An empty directory is
+    // removed; a non-empty one is left alone.
+    if let Ok(metadata) = path.symlink_metadata() {
+        if metadata.is_dir() && !metadata.file_type().is_symlink() {
+            let _ = std::fs::remove_dir(path);
+        } else {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Remove an HLS variant directory this package created, with its
+/// segments. Only for directories the package itself made.
+pub(crate) fn remove_partial_dir(path: &Path) {
     if let Ok(metadata) = path.symlink_metadata() {
         if metadata.is_dir() && !metadata.file_type().is_symlink() {
             let _ = std::fs::remove_dir_all(path);
@@ -415,5 +533,32 @@ mod tests {
         ] {
             assert!(validate_remote_url(refused).is_err(), "accepted {refused}");
         }
+    }
+
+    #[test]
+    fn security_remote_url_nonstandard_private_hosts_are_refused() {
+        for refused in [
+            "https://127.1/video.mp4",
+            "https://0177.0.0.1/video.mp4",
+            "https://0x7f.0.0.1/video.mp4",
+            "https://2130706433/video.mp4",
+            "https://[::ffff:127.0.0.1]/video.mp4",
+            "https://[64:ff9b::7f00:1]/video.mp4",
+            "https://[2002:7f00:1::]/video.mp4",
+            "https://100.64.0.1/video.mp4",
+            "https://198.18.0.1/video.mp4",
+            "https://localhost./video.mp4",
+            "https://metadata.google.internal./video.mp4",
+            "https://service.internal./video.mp4",
+        ] {
+            assert!(validate_remote_url(refused).is_err(), "accepted {refused}");
+        }
+    }
+
+    #[test]
+    fn security_output_percent_pattern_is_refused() {
+        let dir = std::env::temp_dir();
+        let input = ValidatedInput::Remote("https://cdn.example.com/v.mp4".into());
+        assert!(validate_output(&dir.join("frame%03d.png"), &["png"], true, &input).is_err());
     }
 }

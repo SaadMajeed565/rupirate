@@ -218,6 +218,16 @@ impl SqliteDumper {
         validate_table_selection(&self.include_tables, &self.exclude_tables)?;
         validate_names(self.include_tables.iter().map(|s| s.as_str()), "table name")?;
         validate_names(self.exclude_tables.iter().map(|s| s.as_str()), "table name")?;
+        // `.dump 'a''b'` silently matches nothing in the sqlite3 CLI,
+        // so a quote in a selected name would produce a partial dump
+        // that looks successful. Fail closed.
+        for table in self.include_tables.iter().chain(&self.exclude_tables) {
+            if table.contains('\'') {
+                return Err(DbDumperError::InvalidArgument(format!(
+                    "table name {table:?} contains a single quote, which the sqlite3 .dump command cannot name exactly"
+                )));
+            }
+        }
         Ok(())
     }
 
@@ -226,7 +236,12 @@ impl SqliteDumper {
     /// it as an option.
     fn database_arg(&self) -> String {
         let display = self.database.display().to_string();
-        if display.starts_with('-') {
+        // A leading `-` would be read as an option and a leading
+        // `file:` as a SQLite URI (which can name another database
+        // or carry mode parameters); `./` forces a literal path.
+        if display.starts_with('-')
+            || display.len() >= 5 && display[..5].eq_ignore_ascii_case("file:")
+        {
             format!("./{display}")
         } else {
             display
@@ -257,7 +272,10 @@ impl SqliteDumper {
     }
 
     fn list_tables(&self) -> Result<Vec<String>, DbDumperError> {
-        let sql = "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name;";
+        // hex(name): a table name may contain newlines or leading
+        // spaces, which line-based parsing would corrupt into fake
+        // table names.
+        let sql = "SELECT hex(name) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name;";
         let pass = Pass {
             binary: self.binary.clone(),
             args: vec![self.database_arg(), sql.to_string()],
@@ -265,15 +283,34 @@ impl SqliteDumper {
             timeout: self.timeout,
         };
         let bytes = run_capture(&pass)?;
-        let tables: Vec<String> = String::from_utf8_lossy(&bytes)
-            .lines()
-            .map(|line| line.trim().to_string())
-            .filter(|line| !line.is_empty())
-            .collect();
+        let mut tables: Vec<String> = Vec::new();
+        for line in String::from_utf8_lossy(&bytes).lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let raw: Option<Vec<u8>> = (0..line.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(line.get(i..i + 2)?, 16).ok())
+                .collect();
+            let name = raw
+                .and_then(|raw| String::from_utf8(raw).ok())
+                .ok_or_else(|| {
+                    DbDumperError::InvalidArgument(
+                        "database contains a table name that is not valid UTF-8".to_string(),
+                    )
+                })?;
+            tables.push(name);
+        }
         // Table names come from the database file, which may be
         // hostile: a name with control characters must never reach
         // the sqlite3 CLI as part of a dot command.
         for table in &tables {
+            if table.contains('\'') {
+                return Err(DbDumperError::InvalidArgument(
+                    "database contains a table name with a single quote, which the sqlite3 .dump command cannot name exactly; refusing a partial dump".to_string(),
+                ));
+            }
             if table.chars().any(|c| c.is_control()) {
                 return Err(DbDumperError::InvalidArgument(
                     "database contains a table name with control characters".to_string(),
@@ -305,6 +342,11 @@ impl SqliteDumper {
             .into_iter()
             .filter(|table| !self.exclude_tables.contains(table))
             .collect();
+        if remaining.is_empty() {
+            return Err(DbDumperError::InvalidArgument(
+                "exclude_tables leaves no tables to dump; refusing an empty dump".to_string(),
+            ));
+        }
         Ok(remaining
             .iter()
             .map(|table| self.dump_table_pass(table))
@@ -434,5 +476,47 @@ mod tests {
         SqliteDumper::new(&db).dump_to_file(&out).unwrap();
         assert!(std::fs::read_to_string(&out).unwrap().contains("Ada"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn security_sqlite_quote_and_newline_table_names_fail_closed() {
+        let dir = std::env::temp_dir().join("rupirate-db-dumper-sqlite-hostile-names");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("test.db");
+        let status = Command::new("sqlite3").arg(&db)
+            .arg("CREATE TABLE \"a'b\" (id INTEGER); INSERT INTO \"a'b\" VALUES (1); CREATE TABLE ok (id INTEGER);")
+            .status();
+        if status.is_err() {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        // Including a quote-named table silently dumped nothing before.
+        assert!(SqliteDumper::new(&db)
+            .include_tables(vec!["a'b".to_string()])
+            .dump_to_string()
+            .is_err());
+        // Excluding the only other table must not silently drop a'b either.
+        assert!(SqliteDumper::new(&db)
+            .exclude_tables(vec!["ok".to_string()])
+            .dump_to_string()
+            .is_err());
+        // Excluding everything is an error, not an empty successful dump.
+        let db2 = dir.join("test2.db");
+        let _ = Command::new("sqlite3")
+            .arg(&db2)
+            .arg("CREATE TABLE only (id INTEGER);")
+            .status();
+        assert!(SqliteDumper::new(&db2)
+            .exclude_tables(vec!["only".to_string()])
+            .dump_to_string()
+            .is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn security_sqlite_file_uri_path_is_treated_as_literal() {
+        let dumper = SqliteDumper::new("file:victim.db?mode=rw");
+        assert_eq!(dumper.database_arg(), "./file:victim.db?mode=rw");
     }
 }

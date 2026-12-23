@@ -156,7 +156,7 @@ impl PostgresDumper {
     /// Take host, port, username, password and database from a
     /// `postgres://` or `postgresql://` URL, for example
     /// `postgres://backup:s3cret@db.example.com:5432/shop`. Parts already
-    /// set on the builder are replaced. A query string is ignored.
+    /// set on the builder are replaced. A query string is refused, so connection options in it are never silently dropped.
     pub fn set_database_url(mut self, url: &str) -> Result<Self, DbDumperError> {
         let parsed = parse_database_url(url, &["postgres", "postgresql"])?;
         if let Some(host) = parsed.host {
@@ -256,6 +256,28 @@ impl PostgresDumper {
         crate::validate::validate_binary(&self.binary)?;
         crate::validate::validate_port(self.port)?;
         validate_name(&self.database, "database name")?;
+        // pg_dump reads a positional database argument containing
+        // spaces/`=` as a conninfo string and `://` as a connection
+        // URI: either would redirect the dump (and PGPASSWORD) to
+        // another server. A database name is a name, not a DSN.
+        if self.database.chars().any(|c| c.is_whitespace())
+            || self.database.contains('=')
+            || self.database.contains("://")
+        {
+            return Err(DbDumperError::InvalidArgument(format!(
+                "database name {:?} must not contain whitespace, '=', or '://'; pg_dump would read it as a connection string",
+                self.database
+            )));
+        }
+        // --table values are patterns: `*`, `?` and `[...]` would
+        // match tables beyond the one named.
+        for table in self.include_tables.iter().chain(&self.exclude_tables) {
+            if table.contains(['*', '?', '[', ']']) {
+                return Err(DbDumperError::InvalidArgument(format!(
+                    "table name {table:?} contains pattern characters pg_dump would treat as wildcards"
+                )));
+            }
+        }
         check_no_nul_many([
             (self.binary.as_str(), "binary path"),
             (self.host.as_deref().unwrap_or(""), "host"),

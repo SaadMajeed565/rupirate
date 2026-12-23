@@ -92,8 +92,10 @@ fn parse_port(port: &str) -> Result<u16, DbDumperError> {
         .map_err(|_| DbDumperError::InvalidArgument(format!("bad port {port:?} in database URL")))
 }
 
-/// Parse `scheme://[user[:password]@]host[:port]/database`. A query string
-/// after the database name is ignored.
+/// Parse `scheme://[user[:password]@]host[:port]/database`. A query
+/// string is refused: options like `sslmode=require` would otherwise
+/// be silently dropped, downgrading the connection the caller asked
+/// for.
 pub(crate) fn parse_database_url(url: &str, schemes: &[&str]) -> Result<ParsedUrl, DbDumperError> {
     let (scheme, rest) = url.split_once("://").ok_or_else(|| {
         DbDumperError::InvalidArgument(format!(
@@ -111,6 +113,15 @@ pub(crate) fn parse_database_url(url: &str, schemes: &[&str]) -> Result<ParsedUr
         Some((authority, path)) => (authority, Some(path)),
         None => (rest, None),
     };
+    // `scheme://host?sslmode=require` (no slash) would otherwise
+    // parse the query as part of the host/port and silently drop
+    // or misread it; fragments likewise. Refuse both in the
+    // authority, and fragments in the path.
+    if authority.contains('?') || authority.contains('#') {
+        return Err(DbDumperError::InvalidArgument(
+            "database URL query strings and fragments are not supported; connection options in the query would be silently ignored".to_string(),
+        ));
+    }
     let (userinfo, hostport) = match authority.rfind('@') {
         Some(index) => (&authority[..index], &authority[index + 1..]),
         None => ("", authority),
@@ -123,7 +134,12 @@ pub(crate) fn parse_database_url(url: &str, schemes: &[&str]) -> Result<ParsedUr
     let (host, port) = parse_host_port(hostport)?;
     let database = match path {
         Some(path) => {
-            let name = path.split('?').next().unwrap_or("");
+            if path.contains('?') || path.contains('#') {
+                return Err(DbDumperError::InvalidArgument(
+                    "database URL query strings are not supported; connection options in the query would be silently ignored".to_string(),
+                ));
+            }
+            let name = path;
             if name.is_empty() {
                 None
             } else {

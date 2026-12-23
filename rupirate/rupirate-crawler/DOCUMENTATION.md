@@ -86,7 +86,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["crawler"] }
+rupirate = { version = "0.6.0", features = ["crawler"] }
 ```
 
 ```bash
@@ -98,7 +98,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-crawler = "0.2.1"
+rupirate-crawler = "0.3.0"
 ```
 
 Examples in this guide use the facade paths (`rupirate::crawler::...`). If you installed the crate directly, use `rupirate_crawler::...` instead. Everything else is identical.
@@ -760,7 +760,7 @@ A bad header name or value fails the crawl with `CrawlerError::InvalidConfigurat
 
 Credentials and custom headers are sent only to the start URL's origin (scheme, host, and port), so an external link cannot collect them. Call `credentials_for_all_hosts(true)` only when every host the crawl may reach is trusted with them.
 
-**Note:** A cross-host redirect starting on the start origin still carries non-sensitive custom headers, because the HTTP client only strips `Authorization` and `Cookie` on cross-host redirects.
+**Note:** While scoped credentials or custom headers are attached, a cross-origin redirect is not followed at all (the redirect response is delivered instead), so custom headers such as `X-Api-Key` cannot leak to the redirect target.
 
 ### Proxy
 

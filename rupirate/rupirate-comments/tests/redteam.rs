@@ -288,7 +288,7 @@ async fn purge_removes_comment_and_reactions(app: Application) {
 
     assert!(moderation.purge(comment.id).await.unwrap());
     assert!(comments.find(comment.id).await.unwrap().is_none());
-    assert!(reactions.summary(comment.id).await.unwrap().is_empty());
+    assert!(reactions.summary(comment.id).await.is_err());
     assert!(!moderation.purge(comment.id).await.unwrap());
 }
 
@@ -345,4 +345,30 @@ fn status_machine_table_is_exact() {
         }
     }
     assert_eq!(CommentStatus::parse("bogus"), None);
+}
+
+// --- Security audit 2026-12-23 (group G) ---
+
+#[laravel::test(app = create_app)]
+async fn audit_hand_built_author_variants_are_revalidated(app: Application) {
+    let _ = app;
+    let comments = open_comments().allow_guests(true);
+    // The enum variants are pub, so the validating constructors can
+    // be bypassed; insert must re-check.
+    let evil_guest = Author::Guest {
+        name: "<script>alert(1)</script>\u{1b}[31m".to_string(),
+    };
+    assert!(comments.post(&subject(), &evil_guest, "hi").await.is_err());
+    let huge_guest = Author::Guest {
+        name: "x".repeat(100_000),
+    };
+    assert!(comments.post(&subject(), &huge_guest, "hi").await.is_err());
+    let evil_registered = Author::Registered {
+        kind: "user\nforged".to_string(),
+        id: 7,
+    };
+    assert!(comments
+        .post(&subject(), &evil_registered, "hi")
+        .await
+        .is_err());
 }

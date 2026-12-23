@@ -137,10 +137,11 @@ fn policy_shapes_browsers_ignore_are_refused() {
     assert!(policy
         .try_add(Directive::UpgradeInsecureRequests, [Keyword::SelfOrigin])
         .is_err());
-    // An empty source list is not a directive.
-    let empty = CspPolicy::new().add(Directive::ScriptSrc, Vec::<Source>::new());
-    assert!(empty.validate().is_err());
-    assert!(empty.header_value(None).is_err());
+    // An empty source list is not a directive: refused at build
+    // time, not left to fail validation on every request.
+    assert!(policy
+        .try_add(Directive::ScriptSrc, Vec::<Source>::new())
+        .is_err());
     // report-to without a defined endpoint reports nowhere.
     let dangling = CspPolicy::basic().report_to("nowhere");
     assert!(dangling.validate().is_err());
@@ -373,4 +374,22 @@ fn a_bad_preset_fails_the_boot_even_when_disabled() {
             providers.add(CspServiceProvider);
         })
         .create();
+}
+
+#[test]
+fn empty_source_list_and_unbounded_values_are_refused_at_build_time() {
+    // SECURITY PoC: an empty source list built fine and then 500'd every
+    // request in middleware validate(); unbounded host/report values
+    // produced unbounded headers.
+    let mut policy = CspPolicy::new();
+    assert!(policy
+        .try_add(Directive::ScriptSrc, Vec::<Source>::new())
+        .is_err());
+    assert!(Source::host("a".repeat(100_000) + ".example.com").is_err());
+    assert!(Source::scheme("a".repeat(100_000)).is_err());
+    let mut policy = CspPolicy::new();
+    assert!(policy
+        .try_report_uri(format!("/{}", "a".repeat(100_000)))
+        .is_err());
+    assert!(policy.try_report_to("a".repeat(100_000)).is_err());
 }

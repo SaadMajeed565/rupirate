@@ -74,6 +74,7 @@ impl Reactions {
         reaction: &str,
     ) -> CommentsResult<ReactionOutcome> {
         let (kind, author_id) = self.registered(author)?;
+        let kind = kind.as_str();
         let reaction = validate_reaction(reaction)?;
         let comment = store::find(comment_id)
             .await?
@@ -106,13 +107,26 @@ impl Reactions {
         let now = laravel::now().timestamp();
         let _ = comment;
         // The unique index is the backstop: two racing toggles
-        // that both saw no row cannot both insert. The loser gets
-        // a database error rather than a double count.
-        db::query!(
+        // that both saw no row cannot both insert. On error,
+        // re-check: if the row now exists, the reaction is added
+        // (a racing toggle, or this insert committed before a
+        // lost connection and the framework retry hit the unique
+        // index) — report Added, not a false failure.
+        let inserted = db::query!(
             "INSERT INTO comment_reactions (comment_id, author_type, author_id, reaction, created_at, updated_at) VALUES ({comment_id}, {kind}, {author_id}, {reaction}, {now}, {now})"
         )
         .insert()
-        .await?;
+        .await;
+        if let Err(error) = inserted {
+            let exists: Vec<(i64,)> = db::query!(
+                "SELECT COUNT(*) FROM comment_reactions WHERE comment_id = {comment_id} AND author_type = {kind} AND author_id = {author_id} AND reaction = {reaction}"
+            )
+            .select_as::<(i64,)>()
+            .await?;
+            if exists.first().map(|row| row.0).unwrap_or(0) == 0 {
+                return Err(error.into());
+            }
+        }
         Ok(ReactionOutcome::Added)
     }
 
@@ -125,6 +139,7 @@ impl Reactions {
         reaction: &str,
     ) -> CommentsResult<bool> {
         let (kind, author_id) = self.registered(author)?;
+        let kind = kind.as_str();
         let reaction = validate_reaction(reaction)?;
         let removed = db::query!(
             "DELETE FROM comment_reactions WHERE comment_id = {comment_id} AND author_type = {kind} AND author_id = {author_id} AND reaction = {reaction}"
@@ -142,6 +157,7 @@ impl Reactions {
         reaction: &str,
     ) -> CommentsResult<bool> {
         let (kind, author_id) = self.registered(author)?;
+        let kind = kind.as_str();
         let reaction = validate_reaction(reaction)?;
         let rows: Vec<(i64,)> = db::query!(
             "SELECT COUNT(*) FROM comment_reactions WHERE comment_id = {comment_id} AND author_type = {kind} AND author_id = {author_id} AND reaction = {reaction}"
@@ -154,6 +170,15 @@ impl Reactions {
     /// Reaction counts on a comment, most-held first, then by
     /// name so the order is stable.
     pub async fn summary(&self, comment_id: i64) -> CommentsResult<Vec<ReactionSummary>> {
+        if !self.enabled {
+            return Err(CommentsError::ReactionsDisabled);
+        }
+        // Counts on a pending, rejected, spam, or deleted comment
+        // are not public information: refuse like `toggle` does.
+        store::find(comment_id)
+            .await?
+            .filter(|comment| comment.is_visible())
+            .ok_or(CommentsError::NotFound { id: comment_id })?;
         let rows: Vec<(String, i64)> = db::query!(
             "SELECT reaction, COUNT(*) FROM comment_reactions WHERE comment_id = {comment_id} GROUP BY reaction ORDER BY COUNT(*) DESC, reaction ASC"
         )
@@ -167,12 +192,13 @@ impl Reactions {
 
     /// The registered identity behind an author, or the refusal a
     /// guest or a disabled service gets.
-    fn registered<'a>(&self, author: &'a Author) -> CommentsResult<(&'a str, i64)> {
+    fn registered(&self, author: &Author) -> CommentsResult<(String, i64)> {
         if !self.enabled {
             return Err(CommentsError::ReactionsDisabled);
         }
+        author.validate()?;
         match author {
-            Author::Registered { kind, id } => Ok((kind, *id)),
+            Author::Registered { kind, id } => Ok((kind.trim().to_owned(), *id)),
             Author::Guest { .. } => Err(CommentsError::GuestsNotAllowed),
         }
     }

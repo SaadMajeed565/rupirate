@@ -3,7 +3,7 @@ name = "rupirate-codes"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
@@ -27,7 +27,7 @@ path = "src/lib.rs"
 [dependencies]
 # No framework features: the config Section machinery, routing, and
 # responses are always available.
-laravel-rust = { version = "0.4", default-features = false }
+laravel-rust = { version = "0.5", default-features = false }
 # The QR encoder itself (Reed-Solomon, masking, version selection) is
 # the `qrcode` crate with no rendering features: this package renders
 # the module grid to SVG and PNG itself, so colors, margins, logos,
@@ -45,5 +45,5 @@ sha2 = "0.10"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
 [dev-dependencies]
-laravel-rust = { version = "0.4", default-features = false }
+laravel-rust = { version = "0.5", default-features = false }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

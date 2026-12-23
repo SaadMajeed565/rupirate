@@ -12,6 +12,12 @@ use regex::Regex;
 use std::sync::OnceLock;
 use url::Url;
 
+/// Most URLs one extraction returns. A 10 MiB body can carry
+/// ~500k short links; extraction stops at this bound instead of
+/// allocating without limit (the crawler's discovered-URL cap is
+/// the same order of magnitude).
+pub(crate) const MAX_EXTRACTED_URLS: usize = 100_000;
+
 /// Extract URLs from a page body. `base_url` is the page's final
 /// URL (after redirects); relative links resolve against it.
 pub trait UrlParser: Send + Sync {
@@ -89,6 +95,9 @@ pub fn extract_links(html: &str, base: &Url) -> Vec<String> {
     });
     let mut links = Vec::new();
     for cap in re.captures_iter(html) {
+        if links.len() >= MAX_EXTRACTED_URLS {
+            break;
+        }
         let raw = cap[1].trim();
         if raw.is_empty() || raw.starts_with('#') {
             continue;
@@ -135,9 +144,17 @@ fn decode_entities(raw: &str) -> String {
             }
             None => {
                 // Numeric character reference, decimal or hex.
+                // Bound ';' scan (~12 chars): split_once over the
+                // whole tail per '&#' is quadratic.
                 let numeric = tail
                     .strip_prefix("&#")
-                    .and_then(|t| t.split_once(';'))
+                    .and_then(|t| {
+                        let mut end = t.len().min(12);
+                        while end > 0 && !t.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        t[..end].split_once(';')
+                    })
                     .and_then(|(digits, _)| {
                         let code = match digits.strip_prefix(['x', 'X']) {
                             Some(hex) => u32::from_str_radix(hex, 16).ok(),
@@ -197,6 +214,13 @@ fn malformed(
 }
 
 fn clean_link_text(inner: &str) -> Option<String> {
+    // Cap before regex/collapse: overlapping anchor windows each
+    // cleaning up to 64KiB amplifies work; output caps at 4000 chars.
+    let mut end = inner.len().min(8 * 1024);
+    while end > 0 && !inner.is_char_boundary(end) {
+        end -= 1;
+    }
+    let inner = &inner[..end];
     let text = strip_tags_regex().replace_all(inner, "");
     let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if collapsed.is_empty() {
@@ -257,6 +281,13 @@ impl UrlParser for LinkUrlParser {
             return vec![];
         };
         let mut resource_base = base.clone();
+        // All </a> positions, computed once: searching for the
+        // close tag from each anchor is O(n^2) on a page of
+        // unclosed anchors.
+        let close_positions: Vec<usize> = close_anchor_regex()
+            .find_iter(html)
+            .map(|m| m.start())
+            .collect();
         let mut out: Vec<ExtractedUrl> = Vec::new();
         let mut seen: std::collections::HashSet<(String, ResourceType)> =
             std::collections::HashSet::new();
@@ -270,6 +301,9 @@ impl UrlParser for LinkUrlParser {
         };
 
         for cap in tag_regex().captures_iter(html) {
+            if out.len() >= MAX_EXTRACTED_URLS {
+                break;
+            }
             let tag = cap[1].to_ascii_lowercase();
             let attrs = &cap[2];
             match tag.as_str() {
@@ -297,9 +331,19 @@ impl UrlParser for LinkUrlParser {
                     // </a>. An unclosed <a> still yields its URL,
                     // just without link text.
                     let after_open = cap.get(0).unwrap().end();
-                    let link_text = match close_anchor_regex().find_at(html, after_open) {
-                        Some(m) => clean_link_text(&html[after_open..m.start()]),
-                        None => None,
+                    // Search for </a> in a bounded window only:
+                    // scanning to end-of-body per anchor is O(n^2)
+                    // on a page of unclosed anchors (30k of them
+                    // took minutes). Link text is capped at 4000
+                    // chars anyway; a close tag past the window
+                    // just means no link text.
+                    const LINK_TEXT_WINDOW: usize = 64 * 1024;
+                    let close_idx = close_positions.partition_point(|pos| *pos < after_open);
+                    let link_text = match close_positions.get(close_idx) {
+                        Some(close) if *close - after_open <= LINK_TEXT_WINDOW => {
+                            clean_link_text(&html[after_open..*close])
+                        }
+                        _ => None,
                     };
                     match resolve_link(&resource_base, &href) {
                         Ok(Some(url)) => push(
@@ -510,6 +554,9 @@ impl UrlParser for SitemapUrlParser {
         let mut out = Vec::new();
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         for cap in loc_regex().captures_iter(xml) {
+            if out.len() >= MAX_EXTRACTED_URLS {
+                break;
+            }
             let raw = cap[1].trim();
             if raw.is_empty() {
                 continue;
@@ -543,6 +590,25 @@ mod tests {
 
     fn base() -> Url {
         Url::parse("https://example.com/docs/page.html").unwrap()
+    }
+
+    #[test]
+    fn entity_scan_and_link_text_are_bounded() {
+        // No ';' anywhere: unbounded split_once per '&#' is quadratic.
+        let raw = "&#".repeat(20_000);
+        let t = std::time::Instant::now();
+        assert_eq!(decode_entities(&raw), raw);
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            t.elapsed()
+        );
+        assert_eq!(decode_entities("&#38;"), "&");
+        // Link text is cleaned from a bounded prefix only.
+        let inner = format!("{}TAILMARKER", "x ".repeat(10_000));
+        let cleaned = clean_link_text(&inner).unwrap();
+        assert!(!cleaned.contains("TAILMARKER"));
+        assert!(cleaned.chars().count() <= 4000);
     }
 
     #[test]

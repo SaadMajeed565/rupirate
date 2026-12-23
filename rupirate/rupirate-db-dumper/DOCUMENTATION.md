@@ -52,7 +52,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["db_dumper"] }
+rupirate = { version = "0.6.0", features = ["db_dumper"] }
 ```
 
 ```bash
@@ -64,7 +64,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-db-dumper = "0.2.1"
+rupirate-db-dumper = "0.3.0"
 ```
 
 Examples in this guide use the facade paths (`rupirate::db_dumper::...`). If you installed the crate directly, use `rupirate_db_dumper::...` instead. Everything else is identical.
@@ -513,7 +513,7 @@ The method returns a `Result`, so it ends with `?` in the chain. Use `create()` 
 | `SqliteDumper` | `sqlite:`, `sqlite3:` |
 | `MongoDumper` | `mongodb://`, `mongodb+srv://` |
 
-URL parts are percent-decoded, so a password of `p@ss` is written as `p%40ss` in the URL. A query string after the database name is ignored. For SQLite the path follows the scheme directly: `sqlite:///var/lib/shop/shop.db` for an absolute path, or `sqlite:shop.db` for a relative one. For MongoDB the URL is stored as the connection URI. See [MongoDB Dumps](#mongodb-dumps) for the combination rules.
+URL parts are percent-decoded, so a password of `p@ss` is written as `p%40ss` in the URL. A query string after the database name is refused, so options like `sslmode=require` are never silently dropped. For SQLite the path follows the scheme directly: `sqlite:///var/lib/shop/shop.db` for an absolute path, or `sqlite:shop.db` for a relative one. For MongoDB the URL is stored as the connection URI. See [MongoDB Dumps](#mongodb-dumps) for the combination rules.
 
 ## Inspecting the Command
 

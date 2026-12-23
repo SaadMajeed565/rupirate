@@ -451,6 +451,12 @@ fn composite_logo(pixels: &mut [u8], dimension: u32, logo: &LogoImage, backgroun
 fn escape_wifi(field: &str) -> String {
     let mut out = String::with_capacity(field.len());
     for ch in field.chars() {
+        // Control characters (newlines above all) cannot be
+        // escaped in a WIFI:/MECARD: field and would smuggle a
+        // second payload line into scanners that split on them.
+        if ch.is_control() {
+            continue;
+        }
         if matches!(ch, '\\' | ';' | ',' | ':' | '"') {
             out.push('\\');
         }
@@ -462,9 +468,12 @@ fn escape_wifi(field: &str) -> String {
 /// Keeps only the characters a phone number may carry in a `tel:`
 /// or `SMSTO:` payload, so a number cannot smuggle a second field.
 fn sanitize_phone(number: &str) -> String {
+    // No `*` or `#`: `*#06#` and friends are USSD/MMI service
+    // codes, not phone numbers, and a scanned code must not offer
+    // to dial one.
     number
         .chars()
-        .filter(|c| c.is_ascii_digit() || matches!(c, '+' | '*' | '#' | '-' | '.' | '(' | ')'))
+        .filter(|c| c.is_ascii_digit() || matches!(c, '+' | '-' | '.' | '(' | ')'))
         .collect()
 }
 
@@ -525,6 +534,15 @@ mod tests {
             "MECARD:N:Ada\\; Lovelace;TEL:+15550102030;EMAIL:ada@example.com;;"
         );
         assert!(!format!("{:?}", QrCode::wifi("HomeNet", "secret-pw", true)).contains("secret-pw"));
+        assert_eq!(
+            QrCode::wifi("Home\nNet", "p\rw", true).content(),
+            "WIFI:T:WPA;S:HomeNet;P:pw;;"
+        );
+        assert!(!QrCode::contact("Ada\nTEL:123", "", "")
+            .content()
+            .contains('\n'));
+        assert_eq!(QrCode::phone("*#06#").content(), "tel:06");
+        assert_eq!(QrCode::sms("*#06#", "hi").content(), "SMSTO:06:hi");
         assert!(QrCode::geo(91.0, 0.0).is_err());
         assert!(QrCode::geo(f64::NAN, 0.0).is_err());
     }

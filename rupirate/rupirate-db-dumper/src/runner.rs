@@ -42,12 +42,66 @@ pub(crate) struct Pass {
 /// only receive the ones their pass explicitly sets.
 const PASSWORD_ENVS: [&str; 2] = ["MYSQL_PWD", "PGPASSWORD"];
 
+/// Inherited connection settings that could silently redirect a dump
+/// tool to another server (and send it the password), or weaken TLS.
+/// Children only receive connection settings this package sets.
+const CONNECTION_ENVS: &[&str] = &[
+    "PGHOST",
+    "PGHOSTADDR",
+    "PGPORT",
+    "PGUSER",
+    "PGDATABASE",
+    "PGSERVICE",
+    "PGSERVICEFILE",
+    "PGPASSFILE",
+    "PGSSLMODE",
+    "PGSSLCERT",
+    "PGSSLKEY",
+    "PGSSLROOTCERT",
+    "PGOPTIONS",
+    "PGTARGETSESSIONATTRS",
+    "PGREQUIRESSL",
+    "MYSQL_HOST",
+    "MYSQL_TCP_PORT",
+    "MYSQL_UNIX_PORT",
+];
+
 fn scrub_password_envs(cmd: &mut Command, keep: &[(String, String)]) {
-    for name in PASSWORD_ENVS {
+    for name in PASSWORD_ENVS.iter().chain(CONNECTION_ENVS) {
         if !keep.iter().any(|(k, _)| k == name) {
             cmd.env_remove(name);
         }
     }
+}
+
+/// Kill a child and, on Unix, its whole process group. Dump tools
+/// spawn helpers; killing only the direct child leaves grandchildren
+/// holding the stdout/stderr pipes, and joining the reader threads
+/// then blocks forever.
+fn kill_tree(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        // SAFETY: plain syscall; a group that already exited errors.
+        if unsafe { kill(-(child.id() as i32), 9) } == 0 {
+            let _ = child.wait();
+            return;
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn own_process_group(cmd: &mut Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(not(unix))]
+    let _ = cmd;
 }
 
 /// Spawn a child, retrying briefly on `ExecutableFileBusy`
@@ -90,6 +144,7 @@ fn spawn_pass(pass: &Pass) -> Result<Child, DbDumperError> {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
             scrub_password_envs(&mut cmd, &pass.envs);
+            own_process_group(&mut cmd);
             cmd
         },
         &pass.binary,
@@ -107,6 +162,7 @@ fn spawn_compressor(compressor: &dyn Compressor) -> Result<Child, DbDumperError>
                 .stderr(Stdio::piped());
             // The compressor never needs database credentials.
             scrub_password_envs(&mut cmd, &[]);
+            own_process_group(&mut cmd);
             cmd
         },
         &program.display().to_string(),
@@ -131,10 +187,47 @@ pub(crate) fn check_append_compressor(
 }
 
 fn command_failed(status: std::process::ExitStatus, stderr: Vec<u8>) -> DbDumperError {
+    command_failed_scrubbed(status, stderr, &[])
+}
+
+/// A tool can echo its arguments or environment on failure (a MongoDB
+/// URI, a password flag). Known secret values never reach the error.
+fn command_failed_scrubbed(
+    status: std::process::ExitStatus,
+    stderr: Vec<u8>,
+    secrets: &[String],
+) -> DbDumperError {
+    let mut text = String::from_utf8_lossy(&stderr).into_owned();
+    for secret in secrets {
+        if secret.len() >= 4 {
+            text = text.replace(secret.as_str(), "[redacted]");
+        }
+    }
     DbDumperError::CommandFailed {
         status,
-        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+        stderr: text,
     }
+}
+
+fn pass_secrets(pass: &Pass) -> Vec<String> {
+    let mut secrets: Vec<String> = pass.envs.iter().map(|(_, v)| v.clone()).collect();
+    for arg in &pass.args {
+        let lower = arg.to_ascii_lowercase();
+        if lower.contains("password") || lower.contains("passwd") || lower.contains("pwd=") {
+            if let Some((_, value)) = arg.split_once('=') {
+                secrets.push(value.to_string());
+            }
+        }
+        // URI userinfo password: scheme://user:pass@host
+        if let Some((_, rest)) = arg.split_once("://") {
+            if let Some((userinfo, _)) = rest.split_once('@') {
+                if let Some((_, pass)) = userinfo.split_once(':') {
+                    secrets.push(pass.to_string());
+                }
+            }
+        }
+    }
+    secrets
 }
 
 /// Read a stream to the end, keeping at most `cap` bytes. The rest
@@ -171,8 +264,7 @@ fn wait_with_deadline(
         }
         if let Some(deadline) = deadline {
             if Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_tree(child);
                 return Err(DbDumperError::Timeout {
                     binary: binary.to_string(),
                     timeout: timeout.unwrap_or_default(),
@@ -184,7 +276,9 @@ fn wait_with_deadline(
 }
 
 fn deadline_for(pass: &Pass) -> Option<Instant> {
-    pass.timeout.map(|t| Instant::now() + t)
+    // A huge timeout must not overflow Instant (panic = crash);
+    // treat it as no deadline.
+    pass.timeout.and_then(|t| Instant::now().checked_add(t))
 }
 
 /// Run one pass and capture its stdout bytes.
@@ -200,10 +294,16 @@ pub(crate) fn run_capture(pass: &Pass) -> Result<Vec<u8>, DbDumperError> {
         buf
     });
     let status = wait_with_deadline(&mut child, &pass.binary, deadline, pass.timeout)?;
+    // The child exited; grandchildren may still hold the pipes.
+    kill_tree(&mut child);
     let out = stdout_handle.join().unwrap_or_default();
     let stderr_bytes = stderr_handle.join().unwrap_or_default();
     if !status.success() {
-        return Err(command_failed(status, stderr_bytes));
+        return Err(command_failed_scrubbed(
+            status,
+            stderr_bytes,
+            &pass_secrets(pass),
+        ));
     }
     Ok(out)
 }
@@ -259,6 +359,47 @@ pub(crate) fn create_temp_sibling(path: &Path) -> Result<(File, PathBuf), DbDump
     )))
 }
 
+/// A uniquely named temporary directory next to `path`, created
+/// with `create_dir` (fails if the name exists) and owner-only on
+/// Unix. For tools that must create the output file themselves
+/// (mongodump `--archive`): the archive path inside a private
+/// directory cannot be pre-planted as a symlink, unlike a deleted
+/// placeholder file whose name is then handed to the tool.
+pub(crate) fn create_temp_dir_sibling(path: &Path) -> Result<PathBuf, DbDumperError> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
+    for _ in 0..100 {
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let mut name = file_name.clone();
+        name.push(format!(".tmpdir-{}-{nanos}-{n}", std::process::id()));
+        let dir = path.with_file_name(name);
+        match std::fs::create_dir(&dir) {
+            Ok(()) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+                }
+                return Ok(dir);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(DbDumperError::Io(e)),
+        }
+    }
+    Err(DbDumperError::Io(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not create a unique temporary dump directory",
+    )))
+}
+
 /// Create parent directories of `path` when it has a non-empty
 /// parent.
 pub(crate) fn create_parent_dirs(path: &Path) -> Result<(), DbDumperError> {
@@ -282,7 +423,9 @@ fn pump_pass_stdout(
     let mut stdout = child.stdout.take().expect("stdout was piped");
     let stderr = child.stderr.take().expect("stderr was piped");
     let stderr_handle = thread::spawn(move || read_capped(stderr, STDERR_CAP));
-    let (tx, rx) = mpsc::channel::<io::Result<Vec<u8>>>();
+    // Bounded: a fast dump tool and a slow writer must apply
+    // backpressure, not buffer the whole dump in memory.
+    let (tx, rx) = mpsc::sync_channel::<io::Result<Vec<u8>>>(16);
     let reader_handle = thread::spawn(move || loop {
         let mut buf = vec![0u8; 64 * 1024];
         match stdout.read(&mut buf) {
@@ -321,8 +464,10 @@ fn pump_pass_stdout(
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_tree(child);
+                // Drop the receiver so a reader blocked on the
+                // bounded channel wakes with a send error.
+                drop(rx);
                 let _ = reader_handle.join();
                 let _ = stderr_handle.join();
                 return Err(DbDumperError::Timeout {
@@ -333,14 +478,20 @@ fn pump_pass_stdout(
         }
     }
     if result.is_err() {
-        let _ = child.kill();
+        kill_tree(child);
     }
+    drop(rx);
     let status = wait_with_deadline(child, &pass.binary, deadline, pass.timeout)?;
+    kill_tree(child);
     let _ = reader_handle.join();
     let stderr_bytes = stderr_handle.join().unwrap_or_default();
     result?;
     if !status.success() {
-        return Err(command_failed(status, stderr_bytes));
+        return Err(command_failed_scrubbed(
+            status,
+            stderr_bytes,
+            &pass_secrets(pass),
+        ));
     }
     Ok(status)
 }
@@ -363,7 +514,14 @@ fn run_passes_through_compressor(
     let mut comp_stdout = comp.stdout.take().expect("stdout was piped");
     let comp_stderr = comp.stderr.take().expect("stderr was piped");
     let comp_stderr_handle = thread::spawn(move || read_capped(comp_stderr, STDERR_CAP));
-    let comp_stdout_handle = thread::spawn(move || io::copy(&mut comp_stdout, &mut file));
+    let comp_stdout_handle = thread::spawn(move || {
+        let copied = io::copy(&mut comp_stdout, &mut file)?;
+        // Sync before the caller renames the temp file over the
+        // destination: a crash must not leave a truncated dump
+        // under the final name.
+        file.sync_all()?;
+        Ok::<u64, io::Error>(copied)
+    });
     // Feed passes into the compressor stdin through a shared writer
     // handle; each pass enforces its own timeout.
     let mut stdin_writer = comp_stdin;
@@ -382,11 +540,33 @@ fn run_passes_through_compressor(
         }
     }
     drop(stdin_writer);
+    // A hung compressor must not hang the dump forever: bound its
+    // wait by the largest pass timeout when one is set.
+    let comp_timeout = passes.iter().filter_map(|p| p.timeout).max();
+    let comp_deadline = comp_timeout.and_then(|t| Instant::now().checked_add(t));
+    let comp_status = loop {
+        match comp.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) => {
+                if let Some(deadline) = comp_deadline {
+                    if Instant::now() >= deadline {
+                        kill_tree(&mut comp);
+                        break Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "compressor timed out",
+                        ));
+                    }
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => break Err(e),
+        }
+    };
+    kill_tree(&mut comp);
     let copy_result = comp_stdout_handle
         .join()
         .unwrap_or_else(|_| Err(io::Error::other("compressor output thread failed")));
     let comp_stderr_bytes = comp_stderr_handle.join().unwrap_or_default();
-    let comp_status = comp.wait();
     pass_result?;
     copy_result?;
     match comp_status {
@@ -429,8 +609,28 @@ fn open_append(path: &Path) -> Result<File, DbDumperError> {
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
+        // Never append a database dump through a planted symlink.
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        const O_NOFOLLOW: i32 = 0o400000;
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        const O_NOFOLLOW: i32 = 0x0100;
+        options.custom_flags(O_NOFOLLOW);
     }
-    Ok(options.open(path)?)
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(DbDumperError::InvalidArgument(format!(
+            "dump output {} is not a regular file",
+            path.display()
+        )));
+    }
+    // An existing file keeps its old permissions; a dump holds the
+    // whole database, so tighten to owner-only.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(file)
 }
 
 fn write_bytes_to_open_file(
@@ -450,7 +650,11 @@ fn write_bytes_to_open_file(
             let mut stdout = child.stdout.take().expect("stdout was piped");
             let stderr = child.stderr.take().expect("stderr was piped");
             let stderr_handle = thread::spawn(move || read_capped(stderr, STDERR_CAP));
-            let copy_handle = thread::spawn(move || io::copy(&mut stdout, &mut file));
+            let copy_handle = thread::spawn(move || {
+                let copied = io::copy(&mut stdout, &mut file)?;
+                file.sync_all()?;
+                Ok::<u64, io::Error>(copied)
+            });
             let write_result = stdin.write_all(bytes).and_then(|()| stdin.flush());
             drop(stdin);
             let copy_result = copy_handle
@@ -458,6 +662,7 @@ fn write_bytes_to_open_file(
                 .unwrap_or_else(|_| Err(io::Error::other("compressor output thread failed")));
             let stderr_bytes = stderr_handle.join().unwrap_or_default();
             let status = child.wait()?;
+            kill_tree(&mut child);
             write_result?;
             copy_result?;
             if !status.success() {
@@ -561,5 +766,101 @@ mod tests {
         );
         assert_eq!(strip_auto_increment(b"no option here"), b"no option here");
         assert_eq!(strip_auto_increment(b"AUTO_INCREMENT="), b"AUTO_INCREMENT=");
+    }
+
+    fn security_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn security_append_refuses_symlink_and_tightens_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = security_dir("rupirate-db-dumper-append-symlink");
+        let victim = dir.join("victim.txt");
+        std::fs::write(&victim, b"keep").unwrap();
+        let link = dir.join("dump.sql");
+        std::os::unix::fs::symlink(&victim, &link).unwrap();
+        assert!(
+            open_append(&link).is_err(),
+            "append must not follow a symlink"
+        );
+        assert_eq!(std::fs::read(&victim).unwrap(), b"keep");
+        let existing = dir.join("existing.sql");
+        std::fs::write(&existing, b"old").unwrap();
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o644)).unwrap();
+        drop(open_append(&existing).unwrap());
+        assert_eq!(
+            std::fs::metadata(&existing).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn security_huge_timeout_does_not_panic() {
+        let pass = Pass {
+            binary: "true".into(),
+            args: vec![],
+            envs: vec![],
+            timeout: Some(Duration::MAX),
+        };
+        // Overflow of Instant + Duration must not panic (1% crash rule).
+        let _ = deadline_for(&pass);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn security_timeout_kills_grandchildren_holding_pipes() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = security_dir("rupirate-db-dumper-grandchild");
+        let script = dir.join("fake-dump.sh");
+        std::fs::write(&script, "#!/bin/sh\nsleep 30 &\nexit 0\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let pass = Pass {
+                binary: script.display().to_string(),
+                args: vec![],
+                envs: vec![],
+                timeout: Some(Duration::from_millis(300)),
+            };
+            let _ = tx.send(run_capture(&pass).map(|_| ()).map_err(|e| e.to_string()));
+        });
+        // The direct child exits at once; the grandchild holding
+        // the pipes must not block the reader-thread joins.
+        let _result = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("must return promptly even when a grandchild holds the pipes");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn security_tool_stderr_does_not_leak_password() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = security_dir("rupirate-db-dumper-stderr-secret");
+        let script = dir.join("fake-dump.sh");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\necho \"auth failed password=hunter2secret $PGPASSWORD\" >&2\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let pass = Pass {
+            binary: script.display().to_string(),
+            args: vec!["--password=hunter2secret".into()],
+            envs: vec![("PGPASSWORD".into(), "hunter2secret".into())],
+            timeout: None,
+        };
+        let err = run_capture(&pass).unwrap_err().to_string();
+        assert!(
+            !err.contains("hunter2secret"),
+            "secret leaked in error: {err}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -52,7 +52,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["codes"] }
+rupirate = { version = "0.6.0", features = ["codes"] }
 ```
 
 ```bash
@@ -64,7 +64,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-codes = "0.1.1"
+rupirate-codes = "0.2.0"
 ```
 
 Examples in this guide use the facade paths (`rupirate::codes::...`). If you installed the crate directly, use `rupirate_codes::...` instead. Everything else is identical.

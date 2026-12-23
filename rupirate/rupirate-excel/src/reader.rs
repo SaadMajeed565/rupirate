@@ -19,7 +19,8 @@ use std::path::{Path, PathBuf};
 
 use crate::error::ExcelError;
 use crate::spreadsheet::{
-    check_file_bytes, validate_csv_options, Cell, Format, ReadLimits, Sheet, Spreadsheet,
+    check_file_bytes, read_file_capped, validate_csv_options, Cell, Format, ReadLimits, Sheet,
+    Spreadsheet,
 };
 
 /// Which sheet to read from a workbook.
@@ -238,33 +239,16 @@ impl SpreadsheetReader {
         })
     }
 
-    /// The input bytes, with the file-size limit enforced. A path is
-    /// stat-checked before it is read, so an oversized file is
-    /// refused without being loaded; the byte count is checked
-    /// again after the read in case the file grew in between.
+    /// The input bytes, with the file-size limit enforced on the
+    /// read stream itself, so a file that grows after any stat
+    /// check is still refused without being loaded whole.
     fn load_bytes(&self) -> Result<Vec<u8>, ExcelError> {
         match &self.source {
             Source::Bytes(bytes, _) => {
                 check_file_bytes(bytes.len(), self.limits)?;
                 Ok(bytes.clone())
             }
-            Source::Path(path) => {
-                if self.limits.max_file_bytes > 0 {
-                    let size = std::fs::metadata(path)
-                        .map_err(|e| ExcelError::Unreadable {
-                            path: path.display().to_string(),
-                            source: e,
-                        })?
-                        .len();
-                    check_file_bytes(usize::try_from(size).unwrap_or(usize::MAX), self.limits)?;
-                }
-                let bytes = std::fs::read(path).map_err(|e| ExcelError::Unreadable {
-                    path: path.display().to_string(),
-                    source: e,
-                })?;
-                check_file_bytes(bytes.len(), self.limits)?;
-                Ok(bytes)
-            }
+            Source::Path(path) => read_file_capped(path, self.limits),
         }
     }
 
@@ -576,21 +560,24 @@ impl CsvRows {
                 )
             }
             Source::Path(path) => {
-                if reader.limits.max_file_bytes > 0 {
-                    let size = std::fs::metadata(path)
-                        .map_err(|e| ExcelError::Unreadable {
-                            path: path.display().to_string(),
-                            source: e,
-                        })?
-                        .len();
-                    check_file_bytes(usize::try_from(size).unwrap_or(usize::MAX), reader.limits)?;
-                }
                 let file = std::fs::File::open(path).map_err(|e| ExcelError::Unreadable {
                     path: path.display().to_string(),
                     source: e,
                 })?;
                 (Box::new(file), path.display().to_string())
             }
+        };
+        // Enforce max_file_bytes on the stream: a stat check at
+        // creation cannot see a file that grows (or a FIFO) while
+        // rows are being pulled.
+        let source: Box<dyn Read> = if reader.limits.max_file_bytes > 0 {
+            Box::new(ByteLimitReader {
+                inner: source,
+                remaining: reader.limits.max_file_bytes as u64,
+                limit: reader.limits.max_file_bytes,
+            })
+        } else {
+            source
         };
         let csv_reader = csv::ReaderBuilder::new()
             .has_headers(false)
@@ -775,9 +762,56 @@ impl Iterator for CsvRows {
     }
 }
 
+/// Marker prefix for the byte-limit reader's io error, so
+/// `map_csv_error` can surface it as `FileTooLarge`, not a generic
+/// unreadable-file error.
+const BYTE_LIMIT_MARKER: &str = "rupirate-excel: file byte limit exceeded:";
+
+/// A reader that fails once more than `limit` bytes have been
+/// pulled through it.
+struct ByteLimitReader {
+    inner: Box<dyn Read>,
+    remaining: u64,
+    limit: usize,
+}
+
+impl Read for ByteLimitReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        if self.remaining == 0 {
+            // At the limit: one more byte means the input is over.
+            let mut probe = [0u8; 1];
+            return match self.inner.read(&mut probe)? {
+                0 => Ok(0),
+                _ => Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("{BYTE_LIMIT_MARKER}{}", self.limit),
+                )),
+            };
+        }
+        let cap = usize::try_from(self.remaining).unwrap_or(usize::MAX);
+        let take = buf.len().min(cap);
+        let n = self.inner.read(&mut buf[..take])?;
+        self.remaining -= n as u64;
+        Ok(n)
+    }
+}
+
 fn map_csv_error(e: csv::Error, path: &str) -> ExcelError {
     if e.is_io_error() {
         if let csv::ErrorKind::Io(io_err) = e.into_kind() {
+            if let Some(limit) = io_err
+                .to_string()
+                .strip_prefix(BYTE_LIMIT_MARKER)
+                .and_then(|rest| rest.trim().parse::<usize>().ok())
+            {
+                return ExcelError::FileTooLarge {
+                    size: limit.saturating_add(1),
+                    max: limit,
+                };
+            }
             return ExcelError::Unreadable {
                 path: path.to_string(),
                 source: io_err,

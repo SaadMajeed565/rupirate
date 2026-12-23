@@ -154,3 +154,21 @@ fn empty_binary_and_zero_port_are_rejected() {
         .is_err());
     assert!(MysqlDumper::new("shop").port(0).dump_to_string().is_err());
 }
+
+#[test]
+fn security_url_query_or_fragment_without_slash_is_refused() {
+    for url in [
+        "mysql://backup@db.example.com?sslmode=require",
+        "mysql://backup@db.example.com:3306?sslmode=require",
+        "mysql://backup@db.example.com#fragment",
+        "mysql://backup@db.example.com/shop#fragment",
+    ] {
+        assert!(
+            MysqlDumper::new("x").set_database_url(url).is_err(),
+            "accepted {url}"
+        );
+    }
+    assert!(MysqlDumper::new("x")
+        .set_database_url("mysql://backup@db.example.com/shop")
+        .is_ok());
+}

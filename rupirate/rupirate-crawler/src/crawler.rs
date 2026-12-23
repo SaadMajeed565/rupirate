@@ -44,6 +44,25 @@ fn parse_start_url(start_url: &str, default_scheme: &str) -> Result<Url, url::Pa
 /// discovered link must never be stored in the queue, echoed to
 /// observers, or written to logs; use
 /// [`Crawler::basic_auth`] for authentication instead.
+/// Strip embedded credentials from a raw URL string for errors and
+/// reports, including unparseable input (`user:pass@` cut by hand).
+fn redact_credentials(raw: &str) -> String {
+    if let Ok(url) = Url::parse(raw) {
+        return normalize(&url);
+    }
+    if let Some((scheme, rest)) = raw.split_once("://") {
+        if let Some((_, host)) = rest.rsplit_once('@') {
+            return format!("{scheme}://{host}");
+        }
+    }
+    if let Some(rest) = raw.strip_prefix("//") {
+        if let Some((_, host)) = rest.rsplit_once('@') {
+            return format!("//{host}");
+        }
+    }
+    raw.to_string()
+}
+
 fn normalize(url: &Url) -> String {
     let mut url = url.clone();
     url.set_fragment(None);
@@ -657,7 +676,7 @@ impl Crawler {
             ));
         }
         let start = parse_start_url(start_url, &self.http.default_scheme)
-            .map_err(|e| CrawlerError::InvalidUrl(start_url.to_string(), e))?;
+            .map_err(|e| CrawlerError::InvalidUrl(redact_credentials(start_url), e))?;
         let fake_mode = self.components.fake.is_some();
         if !fake_mode {
             self.check_host(&start)?;
@@ -980,8 +999,9 @@ impl Crawler {
         let profile = self.effective_profile();
         for ex in extracted {
             if let Some(reason) = &ex.malformed_reason {
+                let redacted = redact_credentials(&ex.url);
                 let error = CrawlerError::MalformedUrl {
-                    url: ex.url.clone(),
+                    url: redacted.clone(),
                     found_on: item.url.clone(),
                     reason: reason.clone(),
                 };
@@ -989,11 +1009,11 @@ impl Crawler {
                 let progress = self.progress(ctx);
                 {
                     let mut observer = lock(ctx.observer);
-                    observer.on_error(&ex.url, &error);
+                    observer.on_error(&redacted, &error);
                 }
                 if let Some(callback) = &self.hooks.on_failed {
                     callback(
-                        &ex.url,
+                        &redacted,
                         &error,
                         &progress,
                         Some(&item.url),
@@ -1109,10 +1129,9 @@ impl Crawler {
         let started = Instant::now();
         let mut request = client.get(url.clone());
         // Credentials and custom headers go only to the start
-        // origin unless the caller opted into all hosts. Note a
-        // cross-host redirect still carries non-sensitive custom
-        // headers (reqwest strips Authorization/Cookie itself);
-        // the docs call this out.
+        // origin unless the caller opted into all hosts, and the
+        // redirect policy stops cross-origin redirects while
+        // scoped secrets are attached, so they cannot leak.
         if self.http.credentials_all_hosts || origin_of(url) == ctx.base_origin {
             if let Some((user, pass)) = &self.http.basic_auth {
                 request = request.basic_auth(user, Some(pass));
@@ -1205,7 +1224,8 @@ impl Crawler {
             extracted = self.components.parser.extract_urls(body, url.as_str());
             for ex in &extracted {
                 if ex.malformed_reason.is_none() && ex.resource_type == ResourceType::Link {
-                    links.push(ex.url.clone());
+                    // Never report embedded credentials in page links.
+                    links.push(redact_credentials(&ex.url));
                 }
             }
         }
@@ -1215,7 +1235,9 @@ impl Crawler {
             String::new()
         };
         let page = Page {
-            url: url.to_string(),
+            // Final URL after redirects may carry credentials the
+            // redirect target embedded; never store or report them.
+            url: normalize(url),
             status,
             body,
             links,
@@ -1238,7 +1260,7 @@ impl Crawler {
         match host_block_reason(url) {
             Some(reason) => Err(CrawlerError::BlockedHost(format!(
                 "{} ({reason})",
-                url.as_str()
+                normalize(url)
             ))),
             None => Ok(()),
         }
@@ -1247,6 +1269,13 @@ impl Crawler {
     fn build_client(&self) -> Result<Client, CrawlerError> {
         let allow_private = self.http.allow_private_hosts;
         let max_redirects = self.limits.max_redirects;
+        // Scoped credentials/custom headers must not ride a
+        // cross-origin redirect: reqwest strips Authorization
+        // and Cookie itself, but a custom `X-Api-Key` header
+        // would be forwarded verbatim. Stop such redirects (the
+        // redirect response is delivered to the observer).
+        let scoped_secrets = !self.http.credentials_all_hosts
+            && (self.http.basic_auth.is_some() || !self.http.headers.is_empty());
         // Validate custom headers up front so a bad name/value is a
         // configuration error before any request, even though they
         // are now applied per request (origin scoping).
@@ -1268,7 +1297,11 @@ impl Crawler {
             // stopped, a redirect to a non-HTTP(S) scheme is never
             // followed, and a redirect loop stops at the limit.
             .redirect(reqwest::redirect::Policy::custom(move |attempt| {
-                if attempt.previous().len() >= max_redirects {
+                let cross_origin = attempt
+                    .previous()
+                    .last()
+                    .is_some_and(|prev| origin_of(prev) != origin_of(attempt.url()));
+                if attempt.previous().len() >= max_redirects || (scoped_secrets && cross_origin) {
                     attempt.stop()
                 } else if redirect_allowed(attempt.url(), allow_private) {
                     attempt.follow()
@@ -1287,7 +1320,10 @@ impl Crawler {
         }
         if let Some(proxy_url) = &self.http.proxy {
             let proxy = reqwest::Proxy::all(proxy_url).map_err(|e| {
-                CrawlerError::InvalidConfiguration(format!("invalid proxy {proxy_url:?}: {e}"))
+                CrawlerError::InvalidConfiguration(format!(
+                    "invalid proxy {:?}: {e}",
+                    redact_credentials(proxy_url)
+                ))
             })?;
             builder = builder.proxy(proxy);
         }

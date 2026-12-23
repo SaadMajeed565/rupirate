@@ -57,6 +57,42 @@ pub(crate) fn is_non_public_ip(ip: IpAddr) -> bool {
                 return is_non_public_ip(IpAddr::V4(v4));
             }
             let seg = ip.segments();
+            // Embedded-IPv4 forms: judge the embedded address, or
+            // the embedding is an SSRF bypass (NAT64
+            // 64:ff9b::a9fe:a9fe reaches the cloud metadata address
+            // through a translator; 6to4/Teredo likewise). The
+            // local-use NAT64 prefix 64:ff9b:1::/48 is never a
+            // public destination.
+            let embedded = |hi: u16, lo: u16| {
+                is_non_public_ip(IpAddr::V4(std::net::Ipv4Addr::new(
+                    (hi >> 8) as u8,
+                    (hi & 0xff) as u8,
+                    (lo >> 8) as u8,
+                    (lo & 0xff) as u8,
+                )))
+            };
+            if seg[..3] == [0x0064, 0xff9b, 0x0001] {
+                return true;
+            }
+            if seg[..6] == [0x0064, 0xff9b, 0, 0, 0, 0] {
+                return embedded(seg[6], seg[7]);
+            }
+            if seg[0] == 0x2002 {
+                return embedded(seg[1], seg[2]);
+            }
+            if seg[0] == 0x2001 && seg[1] == 0 {
+                // Teredo: server in seg[2..4], client IPv4 XORed
+                // with 0xffffffff in seg[6..8]; judge both.
+                return embedded(seg[2], seg[3]) || embedded(seg[6] ^ 0xffff, seg[7] ^ 0xffff);
+            }
+            // IPv4-translated ::ffff:0:a.b.c.d (RFC 2765).
+            if seg[..4] == [0, 0, 0, 0] && seg[4] == 0xffff && seg[5] == 0 {
+                return embedded(seg[6], seg[7]);
+            }
+            // Documentation 3fff::/20.
+            if seg[0] == 0x3fff && (seg[1] & 0xf000) == 0 {
+                return true;
+            }
             // Unique-local fc00::/7.
             (seg[0] & 0xfe00) == 0xfc00
                 // Link-local fe80::/10.
@@ -64,7 +100,12 @@ pub(crate) fn is_non_public_ip(ip: IpAddr) -> bool {
                 // Documentation 2001:db8::/32.
                 || (seg[0] == 0x2001 && seg[1] == 0x0db8)
                 // Benchmarking 2001:2::/48.
-                || (seg[0] == 0x2001 && seg[1] == 0x0002 && seg[2] == 0)
+                || (seg[0] == 0x2001 && seg[1] == 0x0002)
+                // ORCHID 2001:10::/28 and ORCHIDv2 2001:20::/28.
+                || (seg[0] == 0x2001 && (seg[1] & 0xfff0) == 0x0010)
+                || (seg[0] == 0x2001 && (seg[1] & 0xfff0) == 0x0020)
+                // SRv6 SIDs 5f00::/16.
+                || seg[0] == 0x5f00
                 // Discard-only 100::/64.
                 || (seg[0] == 0x0100 && seg[1] == 0 && seg[2] == 0 && seg[3] == 0)
                 // Site-local fec0::/10 (deprecated, still routed
@@ -184,6 +225,10 @@ mod tests {
             "http://[fd00::1]/",
             "http://[fe80::1]/",
             "http://[fec0::1]/",
+            // Teredo client 127.0.0.1 XORed: 80ff:fffe, public server.
+            "http://[2001:0:808:808::80ff:fffe]/",
+            "http://[::ffff:0:127.0.0.1]/",
+            "http://[3fff::1]/",
         ] {
             let parsed = Url::parse(url).unwrap();
             assert!(

@@ -32,7 +32,17 @@ impl RobotsRules {
     /// directives and malformed lines are ignored, `#` comments are
     /// stripped.
     pub fn parse(text: &str) -> Self {
+        let text = if text.len() > 512 * 1024 {
+            let mut end = 512 * 1024;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            &text[..end]
+        } else {
+            text
+        };
         let mut robots = RobotsRules::default();
+        let mut rule_count = 0usize;
         let mut current: Option<usize> = None;
         let mut saw_rule_in_group = false;
 
@@ -77,6 +87,10 @@ impl RobotsRules {
                         saw_rule_in_group = true;
                         continue;
                     }
+                    if rule_count >= 10_000 {
+                        continue;
+                    }
+                    rule_count += 1;
                     robots.groups[idx].rules.push((key == "allow", value));
                     saw_rule_in_group = true;
                 }
@@ -104,6 +118,7 @@ impl RobotsRules {
     /// Is `user_agent` allowed to fetch `path` (the path + query
     /// part of a URL, e.g. `/search?q=x`)?
     pub fn is_allowed(&self, user_agent: &str, path: &str) -> bool {
+        let path = &normalize_robots_path(path);
         let mut best_len: Option<usize> = None;
         let mut best_allow = true;
         for group in self.matching_groups(user_agent) {
@@ -111,7 +126,7 @@ impl RobotsRules {
                 if pattern.is_empty() {
                     continue;
                 }
-                if robots_pattern_matches(pattern, path) {
+                if robots_pattern_matches(&normalize_robots_path(pattern), path) {
                     let len = pattern.len();
                     match best_len {
                         None => {
@@ -174,6 +189,63 @@ impl RobotsRules {
             .map(|(_, group)| group)
             .collect()
     }
+}
+
+/// Normalize a robots path/pattern before matching: percent-decode
+/// unreserved characters and `/` (`/%70rivate/` is `/private/` to
+/// the origin server), collapse repeated slashes, and resolve dot
+/// segments. Without this, encoded or doubled-slash spellings of a
+/// disallowed path bypass the rule. `*`/`$` pattern characters and
+/// other percent-encodings are left intact.
+fn normalize_robots_path(path: &str) -> String {
+    let bytes = path.as_bytes();
+    let mut decoded = String::with_capacity(path.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(byte) = u8::from_str_radix(hex, 16) {
+                    if byte.is_ascii_alphanumeric()
+                        || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/')
+                    {
+                        decoded.push(byte as char);
+                        i += 3;
+                        continue;
+                    }
+                }
+            }
+        }
+        // Copy one UTF-8 char.
+        let ch_len = path[i..].chars().next().map_or(1, char::len_utf8);
+        decoded.push_str(&path[i..i + ch_len]);
+        i += ch_len;
+    }
+    // Collapse slashes and resolve `.`/`..` segments (query kept).
+    let (path_part, query) = match decoded.split_once('?') {
+        Some((p, q)) => (p.to_string(), Some(q.to_string())),
+        None => (decoded, None),
+    };
+    let trailing_slash = path_part.ends_with('/');
+    let mut segments: Vec<&str> = Vec::new();
+    for segment in path_part.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                segments.pop();
+            }
+            other => segments.push(other),
+        }
+    }
+    let mut out = String::from("/");
+    out.push_str(&segments.join("/"));
+    if trailing_slash && !segments.is_empty() {
+        out.push('/');
+    }
+    if let Some(query) = query {
+        out.push('?');
+        out.push_str(&query);
+    }
+    out
 }
 
 /// Match a robots.txt path pattern against a path. `*` matches any

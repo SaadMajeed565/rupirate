@@ -22,8 +22,9 @@
 //! Hostile-archive limits are format ceilings, enforced regardless
 //! of the caller's [`ReadLimits`]: the decompressed `content.xml`,
 //! the row, column, per-sheet cell, sheet-count, and workbook-cell
-//! counts are all capped, so a zip bomb or a repeated-cell blowup is
-//! rejected instead of exhausting memory. A caller's tighter
+//! counts and the total expanded cell-text bytes are all capped, so
+//! a zip bomb or a repeated-cell blowup is rejected instead of
+//! exhausting memory. A caller's tighter
 //! `ReadLimits` lower the ceilings further; they cannot raise them.
 //! The archive is never extracted to disk, so there is no zip-slip
 //! path.
@@ -64,6 +65,40 @@ pub(crate) const MAX_SHEETS: usize = 1_024;
 /// (8,388,608). The per-sheet cap alone does not bound a many-sheet
 /// repeated-row blowup.
 pub(crate) const MAX_WORKBOOK_CELLS: usize = 8_388_608;
+
+/// Maximum total rows across every sheet (1,048,576), empty rows
+/// included. The per-sheet row cap alone lets 1,024 sheets each
+/// repeat ~1M empty rows into ~1B row allocations.
+pub(crate) const MAX_WORKBOOK_ROWS: usize = 1_048_576;
+
+/// Maximum total expanded cell-text bytes accepted across a workbook
+/// (64 MiB). The cell-count caps alone do not bound memory: one
+/// 8 KiB text cell repeated across 16,384 columns is only 16,384
+/// cells but ~128 MiB of cloned strings, and `<text:s>` runs expand
+/// a few XML bytes into megabytes of spaces per cell. Every clone a
+/// repeat produces is charged against this budget before it is made.
+pub(crate) const MAX_EXPANDED_TEXT_BYTES: usize = 64 * 1024 * 1024;
+
+/// The text bytes a cell carries (the part a repeat clones).
+fn cell_text_len(cell: &Cell) -> usize {
+    match cell {
+        Cell::Text(text) | Cell::Formula(text) => text.len(),
+        _ => 0,
+    }
+}
+
+/// Charge `bytes` against the expanded-text budget.
+fn charge_text(text_bytes: &mut usize, bytes: usize) -> Result<(), ExcelError> {
+    *text_bytes = text_bytes.checked_add(bytes).ok_or_else(|| {
+        ExcelError::InvalidFormat("expanded cell text past the text budget".to_string())
+    })?;
+    if *text_bytes > MAX_EXPANDED_TEXT_BYTES {
+        return Err(ExcelError::InvalidFormat(format!(
+            "expanded cell text exceeds the {MAX_EXPANDED_TEXT_BYTES} byte budget"
+        )));
+    }
+    Ok(())
+}
 
 /// The effective ODS caps: the caller's [`ReadLimits`] tightened
 /// against the format ceilings above. `max_cells` in `ReadLimits` is
@@ -560,6 +595,7 @@ fn push_cells(
     limits: OdsLimits,
     total_cells: &mut usize,
     workbook_cells: &mut usize,
+    text_bytes: &mut usize,
 ) -> Result<(), ExcelError> {
     let repeat = repeat.max(1);
     // A cell outside any row (malformed input) is dropped, not
@@ -586,6 +622,12 @@ fn push_cells(
             max: limits.max_columns,
         });
     }
+    // Charge every clone's text before making it: the repeat is
+    // where a small archive turns into hundreds of MiB of strings.
+    let cloned = cell_text_len(&cell).checked_mul(repeat).ok_or_else(|| {
+        ExcelError::InvalidFormat("expanded cell text past the text budget".to_string())
+    })?;
+    charge_text(text_bytes, cloned)?;
     for _ in 0..repeat {
         row.push(cell.clone());
     }
@@ -637,6 +679,13 @@ fn parse_content_xml(xml: &str, limits: OdsLimits, names_only: bool) -> Result<P
     let mut in_table = false;
     let mut table_depth = 0usize;
     let mut workbook_cells: usize = 0;
+    let mut workbook_rows: usize = 0;
+    // Empty rows are deferred, not materialized: trailing empty
+    // repeats are dropped at sheet end, and only a following
+    // non-empty row forces the pending empties into the sheet.
+    let mut pending_empty_rows: usize = 0;
+    let mut pending_empty_segments: Vec<(Vec<Cell>, usize)> = Vec::new();
+    let mut text_bytes: usize = 0;
     let mut in_text_p = false;
     let mut text_p_seen = 0usize;
     let mut buf = Vec::new();
@@ -657,7 +706,14 @@ fn parse_content_xml(xml: &str, limits: OdsLimits, names_only: bool) -> Result<P
                     max: limits.max_columns,
                 });
             }
-            if let Some(count) = sheet.as_ref().map(|s| s.rows.len()) {
+            if let Some(count) = sheet.as_ref().map(|s| s.rows.len() + pending_empty_rows) {
+                workbook_rows = workbook_rows.saturating_add(repeat);
+                if workbook_rows > MAX_WORKBOOK_ROWS {
+                    return Err(ExcelError::TooManyRows {
+                        rows: workbook_rows,
+                        max: MAX_WORKBOOK_ROWS,
+                    });
+                }
                 if count
                     .checked_add(repeat)
                     .is_none_or(|n| n > limits.max_rows)
@@ -689,10 +745,33 @@ fn parse_content_xml(xml: &str, limits: OdsLimits, names_only: bool) -> Result<P
                         max: limits.max_workbook_cells,
                     });
                 }
+                // The extra row copies clone the row's cell text too.
+                if repeat > 1 {
+                    let row_text: usize = row
+                        .as_ref()
+                        .map(|r| r.iter().map(cell_text_len).sum())
+                        .unwrap_or(0);
+                    let cloned = row_text.checked_mul(repeat - 1).ok_or_else(|| {
+                        ExcelError::InvalidFormat(
+                            "expanded cell text past the text budget".to_string(),
+                        )
+                    })?;
+                    charge_text(&mut text_bytes, cloned)?;
+                }
             }
-            for _ in 0..repeat {
-                if let Some(row) = &row {
-                    if let Some(sheet) = sheet.as_mut() {
+            let is_empty_row = row.as_ref().is_some_and(|r| r.iter().all(Cell::is_empty));
+            if is_empty_row {
+                pending_empty_segments.push((row.clone().unwrap_or_default(), repeat));
+                pending_empty_rows += repeat;
+            } else if let Some(row) = &row {
+                if let Some(sheet) = sheet.as_mut() {
+                    for (template, count) in pending_empty_segments.drain(..) {
+                        for _ in 0..count {
+                            sheet.rows.push(template.clone());
+                        }
+                    }
+                    pending_empty_rows = 0;
+                    for _ in 0..repeat {
                         sheet.rows.push(row.clone());
                     }
                 }
@@ -707,10 +786,11 @@ fn parse_content_xml(xml: &str, limits: OdsLimits, names_only: bool) -> Result<P
                 if !attrs.has_value {
                     let count = $count;
                     // text:c is attacker-controlled: cap the expansion
-                    // at the content limit instead of allocating count
-                    // spaces.
-                    if count > limits.max_content_xml_bytes
-                        || cell.len() + count > limits.max_content_xml_bytes
+                    // at the expanded-text budget instead of allocating
+                    // count spaces. The workbook total is charged when
+                    // the finished cell is pushed.
+                    if count > MAX_EXPANDED_TEXT_BYTES
+                        || cell.len() + count > MAX_EXPANDED_TEXT_BYTES
                     {
                         return Err(ExcelError::InvalidFormat(
                             "cell text expansion past the content limit".to_string(),
@@ -761,6 +841,8 @@ fn parse_content_xml(xml: &str, limits: OdsLimits, names_only: bool) -> Result<P
                             }
                             parsed.names.push(name.clone());
                             total_cells = 0;
+                            pending_empty_rows = 0;
+                            pending_empty_segments.clear();
                             if !names_only {
                                 sheet = Some(Sheet::new(name));
                             }
@@ -838,6 +920,7 @@ fn parse_content_xml(xml: &str, limits: OdsLimits, names_only: bool) -> Result<P
                             limits,
                             &mut total_cells,
                             &mut workbook_cells,
+                            &mut text_bytes,
                         )?;
                     }
                     // Empty <text:s/> and <text:line-break/> carry the
@@ -914,6 +997,7 @@ fn parse_content_xml(xml: &str, limits: OdsLimits, names_only: bool) -> Result<P
                                 limits,
                                 &mut total_cells,
                                 &mut workbook_cells,
+                                &mut text_bytes,
                             )?;
                         }
                     }
@@ -929,6 +1013,8 @@ fn parse_content_xml(xml: &str, limits: OdsLimits, names_only: bool) -> Result<P
                         if table_depth == 0 {
                             // Finish this sheet and wait for the next one.
                             in_table = false;
+                            pending_empty_rows = 0;
+                            pending_empty_segments.clear();
                             finish_sheet(&mut parsed, &mut sheet);
                         }
                     }
@@ -1178,6 +1264,43 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, ExcelError::TooManyRows { .. }), "got {err:?}");
+    }
+
+    #[test]
+    fn security_empty_row_repeats_charge_workbook_budget() {
+        // Two sheets each repeating 600k empty rows: under the
+        // per-sheet cap, over the workbook row budget.
+        let table = |name: &str| {
+            format!(
+                r#"<table:table table:name="{name}"><table:table-row table:number-rows-repeated="600000"><table:table-cell/></table:table-row></table:table>"#
+            )
+        };
+        let xml = format!(
+            r#"<?xml version="1.0"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet>{}{}</office:spreadsheet></office:body></office:document-content>"#,
+            table("A"),
+            table("B")
+        );
+        let mut buffer = Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut buffer);
+            zip.start_file("content.xml", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(xml.as_bytes()).unwrap();
+            zip.finish().unwrap();
+        }
+        let err = Spreadsheet::from_ods_bytes(&buffer.into_inner(), false).unwrap_err();
+        assert!(matches!(err, ExcelError::TooManyRows { .. }), "got {err:?}");
+    }
+
+    #[test]
+    fn security_trailing_empty_repeats_not_materialized_middle_kept() {
+        let inner = r#"<table:table-row><table:table-cell><text:p>a</text:p></table:table-cell></table:table-row><table:table-row table:number-rows-repeated="1000000"><table:table-cell/></table:table-row>"#;
+        let sheet = string_sheet(&wrap_ods(inner));
+        assert_eq!(sheet.string_rows(), vec![vec!["a".to_string()]]);
+        let inner = r#"<table:table-row><table:table-cell><text:p>a</text:p></table:table-cell></table:table-row><table:table-row table:number-rows-repeated="2"><table:table-cell/></table:table-row><table:table-row><table:table-cell><text:p>b</text:p></table:table-cell></table:table-row>"#;
+        let sheet = string_sheet(&wrap_ods(inner));
+        assert_eq!(sheet.rows.len(), 4);
+        assert_eq!(sheet.string_rows()[3], vec!["b".to_string()]);
     }
 
     #[test]

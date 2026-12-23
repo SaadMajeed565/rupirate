@@ -188,7 +188,7 @@ impl MysqlDumper {
     /// Take host, port, username, password and database from a
     /// `mysql://` or `mariadb://` URL, for example
     /// `mysql://backup:s3cret@db.example.com:3306/shop`. Parts already
-    /// set on the builder are replaced. A query string is ignored.
+    /// set on the builder are replaced. A query string is refused, so connection options in it are never silently dropped.
     pub fn set_database_url(mut self, url: &str) -> Result<Self, DbDumperError> {
         let parsed = parse_database_url(url, &["mysql", "mariadb"])?;
         if let Some(host) = parsed.host {

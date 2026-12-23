@@ -498,7 +498,7 @@ impl Feed {
             out.push_str("</item>\n");
         }
         out.push_str("</channel>\n</rss>\n");
-        Ok(out)
+        check_rendered_size(out)
     }
 
     /// Render as Atom 1.0.
@@ -610,7 +610,7 @@ impl Feed {
             out.push_str("</entry>\n");
         }
         out.push_str("</feed>\n");
-        Ok(out)
+        check_rendered_size(out)
     }
 
     /// Render as JSON Feed 1.1.
@@ -688,23 +688,29 @@ impl Feed {
                 .map(|name| json!({ "name": name }))
                 .collect::<Vec<_>>());
         }
-        serde_json::to_string_pretty(&feed)
-            .map_err(|error| FeedError::Serialization(error.to_string()))
+        let out = serde_json::to_string_pretty(&feed)
+            .map_err(|error| FeedError::Serialization(error.to_string()))?;
+        check_rendered_size(out)
     }
 
     /// Render in the requested format, with its media type. When a
     /// custom renderer is set, it renders instead and the format is
     /// ignored.
     pub fn render(&self, format: FeedFormat) -> Result<(String, &'static str), FeedError> {
-        if let Some(renderer) = &self.renderer {
-            let body = renderer(self)?;
-            return Ok((body, format.media_type()));
-        }
-        let body = match format {
-            FeedFormat::Rss => self.to_rss()?,
-            FeedFormat::Atom => self.to_atom()?,
-            FeedFormat::Json => self.to_json()?,
+        let body = if let Some(renderer) = &self.renderer {
+            renderer(self)?
+        } else {
+            match format {
+                FeedFormat::Rss => self.to_rss()?,
+                FeedFormat::Atom => self.to_atom()?,
+                FeedFormat::Json => self.to_json()?,
+            }
         };
+        // Belt and braces: the rendered document itself never
+        // exceeds the byte bound, whatever path produced it.
+        if body.len() > MAX_FEED_BYTES {
+            return Err(FeedError::TooLarge(body.len()));
+        }
         Ok((body, format.media_type()))
     }
 
@@ -754,10 +760,35 @@ impl Feed {
                 return Err(FeedError::MissingField(field));
             }
         }
-        let mut total_bytes = self.title.len()
-            + self.description.len()
-            + self.link.len()
-            + self.feed_url.as_ref().map_or(0, String::len);
+        // Count every string that can be rendered, weighted by XML
+        // escape expansion (& -> &amp; is 5x): counting only some
+        // fields at raw length let author/enclosure/image fields —
+        // or a body of '&' — render far past MAX_FEED_BYTES.
+        fn weighted(s: &str) -> usize {
+            s.chars()
+                .map(|c| match c {
+                    '&' => 5,
+                    '<' | '>' => 4,
+                    '"' | '\'' => 6,
+                    c => c.len_utf8(),
+                })
+                .sum()
+        }
+        fn weighted_opt(s: &Option<String>) -> usize {
+            s.as_deref().map_or(0, weighted)
+        }
+        let mut total_bytes = weighted(&self.title)
+            + weighted(&self.description)
+            + weighted(&self.link)
+            + weighted_opt(&self.feed_url)
+            + weighted_opt(&self.language)
+            + weighted_opt(&self.image)
+            + weighted_opt(&self.favicon)
+            + weighted_opt(&self.copyright)
+            + weighted_opt(&self.generator)
+            + weighted_opt(&self.stylesheet)
+            + weighted_opt(&self.discovery_type)
+            + weighted_opt(&self.content_type);
         for item in &self.items {
             if item.id.trim().is_empty() {
                 return Err(FeedError::MissingField("item id"));
@@ -769,12 +800,20 @@ impl Feed {
                 return Err(FeedError::MissingField("item link"));
             }
             total_bytes = total_bytes
-                .saturating_add(item.id.len())
-                .saturating_add(item.title.len())
-                .saturating_add(item.link.len())
-                .saturating_add(item.summary.as_ref().map_or(0, String::len))
-                .saturating_add(item.content.as_ref().map_or(0, String::len))
-                .saturating_add(item.categories.iter().map(String::len).sum::<usize>());
+                .saturating_add(weighted(&item.id))
+                .saturating_add(weighted(&item.title))
+                .saturating_add(weighted(&item.link))
+                .saturating_add(weighted_opt(&item.summary))
+                .saturating_add(weighted_opt(&item.content))
+                .saturating_add(weighted_opt(&item.author))
+                .saturating_add(weighted_opt(&item.author_email))
+                .saturating_add(weighted_opt(&item.image))
+                .saturating_add(
+                    item.enclosure
+                        .as_ref()
+                        .map_or(0, |e| weighted(&e.url) + weighted(&e.mime_type)),
+                )
+                .saturating_add(item.categories.iter().map(|c| weighted(c)).sum::<usize>());
             if total_bytes > MAX_FEED_BYTES {
                 return Err(FeedError::TooLarge(total_bytes));
             }
@@ -832,6 +871,17 @@ struct ResolvedUrls {
 /// A URL that will be published in a feed must be HTTP(S) and carry
 /// no credentials: `https://user:pass@example.com/` in a feed hands
 /// the password to every reader. Errors never echo the credentials.
+/// Final rendered-size bound, mirroring `render`: validate counts
+/// each field once, but formats repeat fields (summary also as
+/// content, authors at feed level, JSON pretty-printing), so only
+/// the finished document can be judged exactly.
+fn check_rendered_size(body: String) -> Result<String, FeedError> {
+    if body.len() > MAX_FEED_BYTES {
+        return Err(FeedError::TooLarge(body.len()));
+    }
+    Ok(body)
+}
+
 fn check_web_url(url: &Url, raw: &str) -> Result<(), FeedError> {
     if !matches!(url.scheme(), "http" | "https") {
         return Err(FeedError::InvalidScheme(redact_url(raw)));

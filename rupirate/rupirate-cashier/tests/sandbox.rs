@@ -226,9 +226,7 @@ async fn stripe_sandbox_customer_checkout_subscription_cancel() {
         assert!(payment.id.starts_with("cs_"), "got {}", payment.id);
         assert_eq!(payment.mode, "payment");
     } else {
-        eprintln!(
-            "CASHIER_SANDBOX_STRIPE_PAYMENT_PRICE_ID unset: one-time Checkout not exercised"
-        );
+        eprintln!("CASHIER_SANDBOX_STRIPE_PAYMENT_PRICE_ID unset: one-time Checkout not exercised");
     }
 
     // A trial subscription needs no payment method, so the full
@@ -239,7 +237,11 @@ async fn stripe_sandbox_customer_checkout_subscription_cancel() {
         .await
         .expect("create Stripe trial subscription");
     eprintln!("stripe sandbox subscription: {}", subscription.id);
-    assert!(subscription.id.starts_with("sub_"), "got {}", subscription.id);
+    assert!(
+        subscription.id.starts_with("sub_"),
+        "got {}",
+        subscription.id
+    );
     assert!(subscription.active(), "status {:?}", subscription.status);
     assert!(subscription.has_price(&price_id));
 
@@ -418,7 +420,10 @@ async fn paddle_sandbox_customer_checkout_transaction() {
 
     // Paddle has no create-subscription API: the unified call must
     // fail with the Checkout pointer, live as well as in fakes.
-    let refused = cashier.subscriptions().create(&customer.id, &price_id).await;
+    let refused = cashier
+        .subscriptions()
+        .create(&customer.id, &price_id)
+        .await;
     assert!(refused.is_err(), "Paddle subscription create must refuse");
 
     let session = cashier

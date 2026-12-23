@@ -79,6 +79,11 @@ pub(crate) fn run(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     let mut child = command.spawn().map_err(|error| match error.kind() {
         std::io::ErrorKind::NotFound => FfmpegError::BinaryNotFound {
             binary: spec.binary.to_string(),
@@ -156,7 +161,9 @@ pub(crate) fn run(
         })
     });
 
-    let deadline = Instant::now() + spec.timeout;
+    let deadline = Instant::now()
+        .checked_add(spec.timeout)
+        .unwrap_or_else(Instant::now);
     let mut stdout_bytes: Vec<u8> = Vec::new();
     let mut progress_state = ProgressState::default();
     let mut overflow = false;
@@ -170,7 +177,16 @@ pub(crate) fn run(
                     stdout_bytes.extend_from_slice(line.as_bytes());
                     if let Some(callback) = progress.as_deref_mut() {
                         if let Some(update) = progress_state.feed(&line) {
-                            callback(update);
+                            // A panicking callback must not orphan
+                            // the running FFmpeg process.
+                            let result =
+                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    callback(update)
+                                }));
+                            if let Err(payload) = result {
+                                kill(&mut child);
+                                std::panic::resume_unwind(payload);
+                            }
                         }
                     }
                 }
@@ -212,8 +228,9 @@ pub(crate) fn run(
         std::thread::sleep(Duration::from_millis(25));
     };
 
-    // The child exited; collect the rest of stdout and the stderr
-    // tail. The reader threads end when the pipes close.
+    // The child exited; kill any grandchildren still holding the
+    // pipes, then collect the rest of stdout and the stderr tail.
+    kill(&mut child);
     let stderr_tail = join_threads(stdout_thread, stderr_thread);
     loop {
         match stdout_rx.try_recv() {
@@ -255,6 +272,18 @@ pub(crate) fn run(
 }
 
 fn kill(child: &mut Child) {
+    // Kill the whole process group: grandchildren holding the pipes
+    // would otherwise block the reader-thread joins forever.
+    #[cfg(unix)]
+    {
+        extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        if unsafe { kill(-(child.id() as i32), 9) } == 0 {
+            let _ = child.wait();
+            return;
+        }
+    }
     let _ = child.kill();
     let _ = child.wait();
 }

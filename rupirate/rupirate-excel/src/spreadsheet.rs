@@ -842,6 +842,34 @@ pub(crate) fn check_file_bytes(len: usize, limits: ReadLimits) -> Result<(), Exc
     Ok(())
 }
 
+/// Read a whole file, enforcing `max_file_bytes` on the stream
+/// itself. A stat-then-`fs::read` pair is a TOCTOU hole: a file
+/// that grows (or a FIFO) between the check and the read is loaded
+/// whole before the post-read check can refuse it. Reading through
+/// `take(limit + 1)` bounds the allocation at the limit.
+pub(crate) fn read_file_capped(
+    path: &std::path::Path,
+    limits: ReadLimits,
+) -> Result<Vec<u8>, ExcelError> {
+    use std::io::Read;
+    let unreadable = |e: std::io::Error| ExcelError::Unreadable {
+        path: path.display().to_string(),
+        source: e,
+    };
+    let file = std::fs::File::open(path).map_err(unreadable)?;
+    let mut bytes = Vec::new();
+    if limits.max_file_bytes > 0 {
+        file.take((limits.max_file_bytes as u64).saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(unreadable)?;
+        check_file_bytes(bytes.len(), limits)?;
+    } else {
+        let mut file = file;
+        file.read_to_end(&mut bytes).map_err(unreadable)?;
+    }
+    Ok(bytes)
+}
+
 /// Refuse a zip-based file whose entries expand past
 /// `limits.max_uncompressed_bytes` in total, from the zip headers,
 /// before the parser decompresses anything. When the bytes are not
@@ -866,11 +894,17 @@ pub(crate) fn check_uncompressed_size(bytes: &[u8], limits: ReadLimits) -> Resul
     }
     let mut total: u64 = 0;
     for i in 0..archive.len() {
-        if let Ok(entry) = archive.by_index(i) {
-            total = total.saturating_add(entry.size());
-            if total > max {
-                return Err(ExcelError::UncompressedTooLarge { size: total, max });
-            }
+        // An entry that cannot be opened (encrypted, unsupported
+        // method, corrupt header) has an unknown expanded size:
+        // refuse rather than skip it and under-count the total.
+        let entry = archive.by_index(i).map_err(|e| {
+            ExcelError::InvalidFormat(format!(
+                "zip entry {i} cannot be checked for uncompressed size: {e}"
+            ))
+        })?;
+        total = total.saturating_add(entry.size());
+        if total > max {
+            return Err(ExcelError::UncompressedTooLarge { size: total, max });
         }
     }
     Ok(())
@@ -901,15 +935,35 @@ pub(crate) fn check_sheet_count(count: usize, limits: ReadLimits) -> Result<(), 
 /// Every CSV/TSV write in this crate applies this to text and
 /// formula cells; call it yourself only when building CSV by hand.
 pub fn escape_csv_formula(value: &str) -> std::borrow::Cow<'_, str> {
-    let first = value
-        .chars()
-        .find(|c| !matches!(c, ' ' | '\t' | '\r' | '\n' | '\u{b}' | '\u{c}' | '\u{feff}'));
+    // Spreadsheet apps strip or ignore assorted leading controls,
+    // Unicode whitespace, and invisible format characters before
+    // deciding a cell is a formula, so look past all of them: a
+    // NUL, NBSP, or zero-width space in front of `=2+5` must not
+    // smuggle the formula past the escape.
+    fn ignorable_prefix(c: char) -> bool {
+        c.is_whitespace()
+            || c.is_control()
+            || matches!(
+                c,
+                '\u{00ad}'
+                    | '\u{034f}'
+                    | '\u{061c}'
+                    | '\u{180b}'..='\u{180e}'
+                    | '\u{200b}'..='\u{200f}'
+                    | '\u{202a}'..='\u{202e}'
+                    | '\u{2060}'..='\u{2064}'
+                    | '\u{2066}'..='\u{206f}'
+                    | '\u{fe00}'..='\u{fe0f}'
+                    | '\u{feff}'
+                    | '\u{e0000}'..='\u{e007f}'
+                    | '\u{e0100}'..='\u{e01ef}'
+            )
+    }
+    let first = value.chars().find(|c| !ignorable_prefix(*c));
     match first {
         Some('=') | Some('+') | Some('-') | Some('@') | Some('|') | Some('%') => {
             // A plain number is not a formula: leave `-42` alone.
-            let trimmed = value
-                .trim_start_matches([' ', '\t', '\r', '\n', '\u{b}', '\u{c}', '\u{feff}'])
-                .trim_end();
+            let trimmed = value.trim_start_matches(ignorable_prefix).trim_end();
             if trimmed
                 .parse::<f64>()
                 .map(|n| n.is_finite())
@@ -1817,6 +1871,19 @@ mod tests {
         assert_eq!(escape_csv_formula("-2+3"), "'-2+3");
         assert_eq!(escape_csv_formula("=2+5"), "'=2+5");
         assert_eq!(escape_csv_formula("safe"), "safe");
+        for prefix in [
+            '\u{034f}',
+            '\u{061c}',
+            '\u{180e}',
+            '\u{fe00}',
+            '\u{fe0f}',
+            '\u{e0001}',
+            '\u{e0020}',
+            '\u{e0100}',
+        ] {
+            let value = format!("{prefix}=2+5");
+            assert_eq!(escape_csv_formula(&value), format!("'{value}"), "{value:?}");
+        }
     }
 
     #[test]
@@ -1844,5 +1911,28 @@ mod tests {
             ),
             Err(ExcelError::TooManyRows { .. })
         ));
+    }
+
+    #[test]
+    fn security_uncompressed_check_refuses_unopenable_entries() {
+        // A zip whose entry is flagged encrypted cannot be opened
+        // for the size check; it must be refused, not skipped.
+        let mut buffer = Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut buffer);
+            zip.start_file("a.txt", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(b"hello").unwrap();
+            zip.finish().unwrap();
+        }
+        let mut bytes = buffer.into_inner();
+        // Set the encrypted flag (bit 0) in local and central headers.
+        bytes[6] |= 0x01;
+        let central = bytes.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+        bytes[central + 8] |= 0x01;
+        let err =
+            check_uncompressed_size(&bytes, ReadLimits::new().max_uncompressed_bytes(1_000_000))
+                .unwrap_err();
+        assert!(matches!(err, ExcelError::InvalidFormat(_)), "got {err:?}");
     }
 }

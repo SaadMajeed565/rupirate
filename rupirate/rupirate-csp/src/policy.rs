@@ -142,6 +142,14 @@ impl CspPolicy {
             self.set_entry(directive, Entry::Valueless);
             return Ok(());
         }
+        if sources.is_empty() {
+            // An empty source list renders a directive browsers ignore
+            // and fails validate() at request time (a 500 on every
+            // page): refuse it where it is built.
+            return Err(laravel::Error::msg(format!(
+                "`{directive}` was given no sources; add a source or remove the directive"
+            )));
+        }
         if sources.contains(&Source::Nonce) && !directive.accepts_nonce() {
             return Err(laravel::Error::msg(format!(
                 "browsers ignore nonces in `{directive}`; nonces belong in \

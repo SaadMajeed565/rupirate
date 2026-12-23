@@ -47,7 +47,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["feed"] }
+rupirate = { version = "0.6.0", features = ["feed"] }
 ```
 
 ```bash
@@ -59,7 +59,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-feed = "0.3.1"
+rupirate-feed = "0.4.0"
 ```
 
 Examples in this guide use the facade paths (`rupirate::feed::...`). If you installed the crate directly, use `rupirate_feed::...` instead. Everything else is identical.
