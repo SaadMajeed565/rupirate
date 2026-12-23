@@ -47,9 +47,10 @@ pub trait SignatureValidator: Send + Sync {
     fn validate(&self, delivery: &DeliveryContext<'_>) -> Result<String, WebhookError>;
 }
 
-/// Verifies the rupirate scheme: HMAC-SHA256 over
-/// `<timestamp>.<delivery id>.<event>.<raw payload>` (the event is
-/// empty when the sender sent none), header `t=<unix>,v1=<hex>`,
+/// Verifies the rupirate scheme: HMAC-SHA256 over the
+/// domain-separated, length-prefixed timestamp, delivery id,
+/// event (empty when the sender sent none), and raw payload,
+/// header `t=<unix>,v1=<hex>`,
 /// the scheme the send side of this package signs with. Because the id
 /// and event are inside the signature, this validator trusts
 /// those headers.

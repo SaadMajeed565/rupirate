@@ -7,18 +7,24 @@ use crate::registry::{self, PACKAGES};
 /// catches prefix/substring slips (`sanct`, `query`).
 pub fn suggestions(query: &str) -> Vec<&'static str> {
     let q = query.trim().to_ascii_lowercase();
+    // Package names are short; a huge query is not a typo. Without
+    // this cap the edit-distance scan is quadratic in attacker-
+    // controlled input length.
+    if q.is_empty() || q.chars().count() > 64 {
+        return Vec::new();
+    }
     let mut scored: Vec<(usize, &'static str)> = Vec::new();
     for p in PACKAGES {
         let mut best = usize::MAX;
-        for cand in [p.name, p.module, p.crate_name] {
-            let d = levenshtein(&q, cand);
-            best = best.min(d);
-            if cand.starts_with(&q) || q.starts_with(cand) || cand.contains(&q) {
-                best = best.min(1);
-            }
-        }
         // Allow roughly one typo per three characters, at least two.
         let budget = (q.len() / 3).max(2);
+        for cand in [p.name, p.module, p.crate_name] {
+            if cand.starts_with(&q) || q.starts_with(cand) || cand.contains(&q) {
+                best = best.min(1);
+            } else if q.len().abs_diff(cand.len()) <= budget {
+                best = best.min(levenshtein(&q, cand));
+            }
+        }
         if best <= budget {
             scored.push((best, p.name));
         }

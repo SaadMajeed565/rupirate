@@ -7,7 +7,7 @@
 //! ecosystem:
 //!
 //! ```toml
-//! rupirate = { version = "0.5.0", features = ["sanctum", "passport"] }
+//! rupirate = { version = "0.6.0", features = ["sanctum", "passport"] }
 //! ```
 //!
 //! ```ignore
@@ -17,7 +17,7 @@
 //! Nothing is enabled by default. Each package sits behind its own
 //! feature, named after the package with `-` turned into `_`, so you
 //! only download and compile what you ask for. A bare
-//! `rupirate = "0.5.0"` dependency enables no package at all. There is
+//! `rupirate = "0.6.0"` dependency enables no package at all. There is
 //! deliberately no `all` feature.
 //!
 //! Every package still works on its own as its own crate
@@ -34,6 +34,8 @@
 //!
 //! See the repository at <https://github.com/SaadMajeed565/rupirate>
 //! for the full list of packages and their documentation.
+
+#![forbid(unsafe_code)]
 
 /// The package registry: every rupirate package, its module, feature,
 /// crate, and version. The single source of truth the facade wiring

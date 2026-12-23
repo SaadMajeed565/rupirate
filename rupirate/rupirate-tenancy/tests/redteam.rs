@@ -371,7 +371,7 @@ async fn r_dotdot_tenant_id_escapes_storage(app: Application) {
     // the context is set directly, as if such a tenant were current.
     laravel::context::add(TENANT_CONTEXT_KEY, "..".to_owned());
     let storage = TenantStorage::new("local", "tenants");
-    assert_eq!(storage.path("x.pdf"), "tenants/_/x.pdf");
+    assert_eq!(storage.path("x.pdf"), "tenants/%2E%2E/x.pdf");
     laravel::context::forget(TENANT_CONTEXT_KEY);
 }
 
@@ -861,4 +861,31 @@ async fn r_sqlite_confinement_resolves_symlinks_and_hash(app: Application) {
         let _ = std::fs::remove_file(&outside);
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[laravel::test(app = create)]
+async fn reserved_cache_index_key_cannot_be_overwritten(app: Application) {
+    // SECURITY PoC: put("__keys", ...) overwrote the flush index, so a
+    // later flush could be aimed at chosen keys / lose track of real ones.
+    use laravel::time::ToSpan;
+    let _tenancy = app.resolve::<Tenancy>().await;
+    let cache = TenantCache::new();
+    assert!(cache.put("__keys", &"victim", 10.minutes()).await.is_err());
+    assert!(cache.get::<String>("__keys").await.is_err());
+    assert!(cache.forget("__keys").await.is_err());
+}
+
+#[laravel::test(app = create)]
+async fn tenant_connection_cannot_shadow_the_central_connection(app: Application) {
+    // SECURITY PoC: connection_prefix + tenant id naming the central
+    // connection registered the tenant DB over central.
+    let tenancy = app.resolve::<Tenancy>().await;
+    let tenant = tenancy
+        .tenants()
+        .create("acme", "acme.example.com", "sqlite::memory:")
+        .await
+        .unwrap();
+    tenancy.set_central_connection_name(tenancy.databases().connection_name(&tenant));
+    assert!(tenancy.context().initialize(&tenant).await.is_err());
+    assert_eq!(TenantContext::current_id(), None);
 }

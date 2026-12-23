@@ -66,8 +66,9 @@ pub fn list(ctx: &mut Ctx, installed_only: bool) -> Result<()> {
         &table,
     );
     let wired = PACKAGES.iter().filter(|p| p.is_wired()).count();
+    ctx.line("");
     ctx.line(&format!(
-        "\n{} packages ({} wired into the facade, {} pending). \
+        "{} packages ({} wired into the facade, {} pending). \
          Install with `cargo rupirate add <package>`.",
         PACKAGES.len(),
         wired,
@@ -252,7 +253,8 @@ pub fn outdated(ctx: &mut Ctx) -> Result<()> {
         ctx.line("all rupirate dependencies are up to date");
     } else {
         print_table(ctx, &["CRATE", "REQUIREMENT", "LATEST"], &rows);
-        ctx.line("\nrun `cargo rupirate update` to bump these requirements");
+        ctx.line("");
+        ctx.line("run `cargo rupirate update` to bump these requirements");
     }
     if any_registry_fallback {
         ctx.line(

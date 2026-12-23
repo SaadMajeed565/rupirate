@@ -42,12 +42,16 @@ pub fn doctor(ctx: &mut Ctx) -> Result<()> {
             return report(ctx, problems, warnings);
         }
     };
-    ctx.line(&format!("manifest: {}", manifest.path.display()));
-    ctx.line(&format!(
-        "registry: {} packages, facade {}",
-        PACKAGES.len(),
-        registry::FACADE_VERSION
-    ));
+    // `--json` output must be pure JSON for machine consumers;
+    // the human header lines would corrupt it.
+    if !ctx.json {
+        ctx.line(&format!("manifest: {}", manifest.path.display()));
+        ctx.line(&format!(
+            "registry: {} packages, facade {}",
+            PACKAGES.len(),
+            registry::FACADE_VERSION
+        ));
+    }
 
     if manifest.has_target_deps() {
         warnings.push(
@@ -134,6 +138,119 @@ pub fn doctor(ctx: &mut Ctx) -> Result<()> {
         }
     }
 
+    // Supplemental scan: every other table Cargo reads, source
+    // overrides, type-confused entries, and [patch] replacements.
+    // The checks above cover the edit table; a bogus feature in
+    // [dev-dependencies] or a git-sourced crate in [dependencies]
+    // must not earn a clean bill of health.
+    let edit_label = manifest.edit_table_label();
+    let mut facade_tables: Vec<String> = Vec::new();
+    for (table, dep) in manifest.all_dependencies() {
+        let is_facade = dep.crate_name == "rupirate";
+        let is_package = PACKAGES.iter().any(|p| p.crate_name == dep.crate_name);
+        let removed = registry::find_removed(&dep.crate_name);
+        if !is_facade && !is_package && removed.is_none() {
+            continue;
+        }
+        if is_facade {
+            facade_tables.push(table.clone());
+        }
+        for invalid in &dep.invalid {
+            problems.push(format!(
+                "[{table}] `{}`: {invalid}; Cargo will reject this manifest",
+                dep.key
+            ));
+        }
+        if let Some(git) = &dep.git {
+            warnings.push(format!(
+                "[{table}] `{}` comes from git `{git}`, not crates.io; version checks do not verify that source",
+                dep.crate_name
+            ));
+        }
+        if let Some(path) = &dep.path {
+            warnings.push(format!(
+                "[{table}] `{}` comes from path `{path}`, not crates.io; version checks do not verify that source",
+                dep.crate_name
+            ));
+        }
+        if let Some(registry_name) = &dep.registry {
+            warnings.push(format!(
+                "[{table}] `{}` comes from alternate registry `{registry_name}`, not crates.io",
+                dep.crate_name
+            ));
+        }
+        if table == edit_label {
+            continue; // feature/removed/req checks already ran above
+        }
+        if is_facade {
+            for feature in &dep.features {
+                if PACKAGES.iter().any(|p| p.feature == feature) || is_forwarding_feature(feature) {
+                    continue;
+                }
+                match registry::find_removed(feature) {
+                    Some(r) => problems.push(format!(
+                        "[{table}] facade feature `{feature}` was removed in rupirate 0.5.0: `{}` merged into `{}`; {}",
+                        r.name, r.survivor, r.hint
+                    )),
+                    None => problems.push(format!(
+                        "[{table}] unknown facade feature `{feature}`; the build will fail"
+                    )),
+                }
+            }
+            check_req(
+                "rupirate",
+                dep.version_req.as_deref(),
+                registry::FACADE_VERSION,
+                &mut warnings,
+            );
+        }
+        if let Some(r) = removed {
+            warnings.push(format!(
+                "[{table}] `{}` was merged into `{}` in rupirate 0.5.0 and is removed after its grace window; {}",
+                r.crate_name, r.survivor, r.hint
+            ));
+        }
+        if let Some(package) = PACKAGES.iter().find(|p| p.crate_name == dep.crate_name) {
+            check_req(
+                package.crate_name,
+                dep.version_req.as_deref(),
+                package.version,
+                &mut warnings,
+            );
+        }
+    }
+    if facade_tables.len() > 1 {
+        warnings.push(format!(
+            "the rupirate facade is declared in multiple tables ({}); features unify across them",
+            facade_tables.join(", ")
+        ));
+    }
+    for (table, dep) in manifest.patch_entries() {
+        // [replace] keys look like `rupirate:0.5.0`.
+        let base = dep.key.split(':').next().unwrap_or(&dep.key);
+        let is_rupirate = base == "rupirate"
+            || dep.crate_name == "rupirate"
+            || PACKAGES
+                .iter()
+                .any(|p| p.crate_name == base || p.crate_name == dep.crate_name)
+            || registry::find_removed(base).is_some();
+        if is_rupirate {
+            let source = dep
+                .path
+                .as_deref()
+                .map(|p| format!("path `{p}`"))
+                .or_else(|| dep.git.as_deref().map(|g| format!("git `{g}`")))
+                .unwrap_or_else(|| "another source".to_owned());
+            warnings.push(format!(
+                "[{table}] replaces `{}` with {source}; the crates.io version does not describe the code that will build",
+                dep.crate_name
+            ));
+        }
+        for invalid in &dep.invalid {
+            problems.push(format!("[{table}] `{}`: {invalid}", dep.key));
+        }
+    }
+
     report(ctx, problems, warnings)
 }
 
@@ -158,32 +275,37 @@ fn check_req(
 /// Kept in step with `Cargo.toml`; the drift test checks the
 /// package features, and this list is the documented exception.
 fn is_forwarding_feature(feature: &str) -> bool {
-    matches!(
-        feature,
-        "cashier-paddle"
-            | "cashier_paddle"
-            | "settings-redis"
-            | "settings_redis"
-            | "tenancy-redis"
-            | "tenancy_redis"
-            | "cli"
-            | "socialite_facebook"
-            | "socialite_discord"
-            | "socialite_gitlab"
-            | "socialite_linkedin"
-            | "socialite_spotify"
-            | "socialite_twitch"
-            | "socialite_bitbucket"
-            | "pdf_chrome"
-            | "pdf_printpdf"
-            | "captcha_honeypot"
-            | "localization_translatable"
-            | "pulse_queues"
-            | "mailcoach_sdk_mailer"
-            | "image_optimize"
-            | "image_text"
-            | "image_og"
-    )
+    // `default` is Cargo's own feature name, always known even
+    // though the facade enables nothing by default.
+    feature == "default"
+        || matches!(
+            feature,
+            "cashier-paddle"
+                | "cashier_paddle"
+                | "settings-redis"
+                | "settings_redis"
+                | "tenancy-redis"
+                | "tenancy_redis"
+                | "cli"
+                | "socialite_facebook"
+                | "socialite_discord"
+                | "socialite_gitlab"
+                | "socialite_linkedin"
+                | "socialite_spotify"
+                | "socialite_twitch"
+                | "socialite_bitbucket"
+                | "pdf_chrome"
+                | "pdf_printpdf"
+                | "captcha_honeypot"
+                | "opening_hours_holidays"
+                | "localization_translatable"
+                | "pulse_queues"
+                | "pulse_schedule"
+                | "mailcoach_sdk_mailer"
+                | "image_optimize"
+                | "image_text"
+                | "image_og"
+        )
 }
 
 fn report(ctx: &mut Ctx, problems: Vec<String>, warnings: Vec<String>) -> Result<()> {

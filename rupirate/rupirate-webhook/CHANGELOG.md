@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0 — 2026-12-23
+
+- Security hardening from the ecosystem-wide wild-attacker audit (two waves, plus a reattack of the upgraded tree): stricter input validation and resource bounds, fail-closed error paths, and regression tests for the holes found in this package. Inputs that were previously accepted and could crash, hang, leak, or bypass a check are now refused, so treat this as a breaking release even where the API shape is unchanged.
+- The optional Laravel Rust integration moved to Laravel Rust 0.5.
+- **Breaking (signing scheme v2):** the signed message is now the domain separator `rupirate-webhook/v2` followed by the timestamp, delivery id, event, and raw payload, each length-prefixed with its length as a big-endian `u64` (HMAC-SHA256, same `t=<unix>,v1=<hex>` header). The old dotted `<timestamp>.<id>.<event>.<payload>` construction no longer verifies, so senders and receivers must upgrade together.
+
 ## 0.1.1 — 2026-12-19
 
 Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.

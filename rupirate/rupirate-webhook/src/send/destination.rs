@@ -135,7 +135,26 @@ impl DestinationPolicy {
             IpAddr::V6(v6) => {
                 let s = v6.segments();
                 let embedded = v6.to_ipv4_mapped().or_else(|| {
-                    if s[0] == 0x0064 && s[1] == 0xff9b && s[2..6] == [0, 0, 0, 0] {
+                    if s[0..6] == [0, 0, 0, 0, 0, 0] && !(s[6] == 0 && s[7] <= 1) {
+                        // IPv4-compatible ::a.b.c.d: judged by the
+                        // embedded address, so ::127.0.0.1 cannot
+                        // smuggle loopback. :: and ::1 keep their
+                        // IPv6 meaning (unspecified / loopback).
+                        Some(std::net::Ipv4Addr::new(
+                            (s[6] >> 8) as u8,
+                            s[6] as u8,
+                            (s[7] >> 8) as u8,
+                            s[7] as u8,
+                        ))
+                    } else if s[0..4] == [0, 0, 0, 0] && s[4] == 0xffff && s[5] == 0 {
+                        // IPv4-translated ::ffff:0:0/96.
+                        Some(std::net::Ipv4Addr::new(
+                            (s[6] >> 8) as u8,
+                            s[6] as u8,
+                            (s[7] >> 8) as u8,
+                            s[7] as u8,
+                        ))
+                    } else if s[0] == 0x0064 && s[1] == 0xff9b && s[2..6] == [0, 0, 0, 0] {
                         Some(std::net::Ipv4Addr::new(
                             (s[6] >> 8) as u8,
                             s[6] as u8,
@@ -177,6 +196,14 @@ impl DestinationPolicy {
                     || v6.is_unspecified()
                     || (v6.segments()[0] == 0x2001 && v6.segments()[1] == 0x0db8)
                     || (v6.segments()[0] == 0x2001 && v6.segments()[1] == 0x0000)
+                    // Benchmarking, ORCHID, SRv6 SIDs, discard-only,
+                    // and documentation ranges are never destinations.
+                    || (v6.segments()[0] == 0x2001 && v6.segments()[1] == 0x0002)
+                    || (v6.segments()[0] == 0x2001
+                        && (0x0010..=0x003f).contains(&v6.segments()[1]))
+                    || v6.segments()[0] == 0x5f00
+                    || (v6.segments()[0] == 0x0100 && v6.segments()[1..4] == [0, 0, 0])
+                    || (v6.segments()[0] == 0x3fff && v6.segments()[1] < 0x1000)
             }
         };
         if never {
@@ -208,6 +235,11 @@ impl DestinationPolicy {
                     || v6.is_multicast()
                     || (v6.segments()[0] & 0xfe00) == 0xfc00
                     || (v6.segments()[0] & 0xffc0) == 0xfe80
+                    // Deprecated site-local and local-use NAT64.
+                    || (v6.segments()[0] & 0xffc0) == 0xfec0
+                    || (v6.segments()[0] == 0x0064
+                        && v6.segments()[1] == 0xff9b
+                        && v6.segments()[2] == 0x0001)
                     || (v6.segments()[0] == 0x2001 && v6.segments()[1] == 0x0db8)
             }
         };

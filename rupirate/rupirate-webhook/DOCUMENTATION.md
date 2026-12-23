@@ -52,6 +52,8 @@ flowchart LR
 
 Stripe and Paddle deliveries are not this package's job. `rupirate-cashier` verifies those provider schemes itself; this package is the generic pair.
 
+> **Migration (signing scheme v2):** the signed message is now the domain separator `rupirate-webhook/v2` followed by the timestamp, delivery id, event, and raw payload, each length-prefixed with its length as a big-endian `u64`, HMAC-SHA256 hex in the same `t=<unix>,v1=<hex>` header. The old dotted `<timestamp>.<id>.<event>.<payload>` construction no longer verifies, so senders and receivers must upgrade together; a mixed fleet will reject each other's deliveries with a generic 400.
+
 Examples use the facade paths (`rupirate::webhook::`). If you installed the crate directly, swap the prefix for `rupirate_webhook::` and every example works unchanged.
 
 ## Installation
@@ -60,7 +62,7 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["webhook"] }
+rupirate = { version = "0.6.0", features = ["webhook"] }
 ```
 
 ```bash
@@ -74,7 +76,7 @@ Or install the crate directly. Both directions compile by default, with no frame
 
 ```toml
 [dependencies]
-rupirate-webhook = "0.1.1"
+rupirate-webhook = "0.2.0"
 ```
 
 Register the provider in `src/app.rs`:
@@ -88,7 +90,7 @@ Application::configure().with_providers(|providers| {
 });
 ```
 
-The provider discovers the `WEBHOOK_*` configuration and registers whichever directions are enabled: one `Webhooks` service and one `WebhookReceiver` for injection, plus the endpoint at `POST /webhooks` (or your `WEBHOOK_RECEIVE_PATH`). The route has no middleware group, so no CSRF token or session is involved, and it is throttled at 120 requests a minute per client IP. A set-but-invalid secret or policy fails the boot with a clear message. No migration is needed.
+The provider discovers the `WEBHOOK_*` configuration and registers whichever directions are enabled: one `Webhooks` service and one `WebhookReceiver` for injection, plus the endpoint at `POST /webhooks` (or your `WEBHOOK_RECEIVE_PATH`). The route has no middleware group, so no CSRF token or session is involved, and it is throttled at 120 requests a minute per client network (IPv4 address, IPv6 /64). A set-but-invalid secret or policy fails the boot with a clear message. No migration is needed.
 
 ## Features
 
@@ -102,9 +104,9 @@ Framework integration is never a default feature. Without `laravel` the core sti
 
 ```toml
 # Receive only, framework-free:
-rupirate-webhook = { version = "0.1.1", default-features = false, features = ["receive"] }
+rupirate-webhook = { version = "0.2.0", default-features = false, features = ["receive"] }
 # Both directions in Laravel Rust (what the facade's `webhook` feature enables):
-rupirate-webhook = { version = "0.1.1", features = ["laravel"] }
+rupirate-webhook = { version = "0.2.0", features = ["laravel"] }
 ```
 
 ## Getting Started
@@ -197,9 +199,9 @@ The one scheme lives in `src/scheme.rs`; the signer is in `src/send/signer.rs` a
 x-webhook-signature: t=1700000000,v1=<hex hmac-sha256>
 ```
 
-The signed message is `<timestamp>.<delivery id>.<event>.<raw payload bytes>` (the event is empty when the call has none), so the id and event headers are bound to the signature and cannot be swapped on a captured delivery to defeat deduplication or reroute processing, signed with HMAC-SHA256 and verified in constant time. The fresh timestamp per attempt means a retry never replays a stale signature, while the stable `x-webhook-id` lets the receiver drop duplicates. The timestamp must be within `WEBHOOK_RECEIVE_TOLERANCE_SECONDS` of the receiver's clock (300 by default), so a captured delivery cannot be replayed later. Malformed headers, stale timestamps, and wrong secrets all answer the same generic 400, so a forger cannot tell which check failed. Nothing is stored or processed for a delivery that fails verification.
+The signed message is the domain separator `rupirate-webhook/v2` followed by the timestamp (as its decimal text), delivery id, event (empty when the call has none), and raw payload bytes, each prefixed with its length as a big-endian `u64`, so the id and event headers are bound to the signature and cannot be swapped or re-split on a captured delivery to defeat deduplication or reroute processing. The MAC is HMAC-SHA256, hex encoded, verified in constant time. Senders and receivers must upgrade together: signatures in the old dotted `<timestamp>.<id>.<event>.<payload>` construction no longer verify. The fresh timestamp per attempt means a retry never replays a stale signature, while the stable `x-webhook-id` lets the receiver drop duplicates. The timestamp must be within `WEBHOOK_RECEIVE_TOLERANCE_SECONDS` of the receiver's clock (300 by default), so a captured delivery cannot be replayed later. Malformed headers, stale timestamps, and wrong secrets all answer the same generic 400, so a forger cannot tell which check failed. Nothing is stored or processed for a delivery that fails verification.
 
-The wire format is unchanged from `rupirate-webhook-server` / `rupirate-webhook-client` 0.1.0, so a 0.1.0 sender still verifies against this receiver and vice versa; mixed-version fleets interoperate during migration.
+The header format (`t=<unix>,v1=<hex>`) is unchanged, but the signed bytes are not: the v2 length-prefixed construction replaces the dotted construction of `rupirate-webhook` 0.1.x and the old `rupirate-webhook-server` / `rupirate-webhook-client` pair, and old signatures no longer verify. Upgrade senders and receivers together; there is no mixed-version interop for the default scheme.
 
 Both directions share one payload-cap vocabulary: `DEFAULT_MAX_PAYLOAD_BYTES` is 256 KiB and `HARD_MAX_PAYLOAD_BYTES` is a unified 1 MiB, whatever the configuration says. (The old sender already capped at 1 MiB while the old receiver allowed 5 MiB; the unified cap is the sender's, so no payload this package's sender could produce is affected. Receivers that accepted 1-5 MiB payloads from other senders must now refuse them.) The built-in route sets the framework body limit to the configured cap, so an oversized body is refused while it is read, not after it is buffered. Payloads must be valid JSON unless you turn `WEBHOOK_RECEIVE_REQUIRE_JSON` off for a sender that posts another format you parse yourself.
 
@@ -479,12 +481,12 @@ Every default can also be set in code: on `Webhooks` (`secret`, `secrets`, `retr
 
 ## Migrating from webhook-client / webhook-server
 
-`rupirate-webhook` 0.1.0 replaces `rupirate-webhook-client` 0.1.0 (which received) and `rupirate-webhook-server` 0.1.0 (which sent). The names were inverted against intuition and the two crates duplicated the scheme, secret, error, header, and cap vocabulary; one package with direction features replaces both. The wire protocol is unchanged, so migration is mechanical and mixed-version fleets interoperate.
+`rupirate-webhook` 0.1.0 replaced `rupirate-webhook-client` 0.1.0 (which received) and `rupirate-webhook-server` 0.1.0 (which sent). The names were inverted against intuition and the two crates duplicated the scheme, secret, error, header, and cap vocabulary; one package with direction features replaces both. That migration was mechanical, but the signing scheme has since moved to the v2 length-prefixed construction (see the migration note in the Introduction): signatures from the old pair, or from `rupirate-webhook` 0.1.x, no longer verify, so upgrade senders and receivers together.
 
 | Before | After |
 |---|---|
-| `rupirate-webhook-client = "0.1.0"` | `rupirate-webhook = { version = "0.1.1", features = ["laravel"] }` (add `default-features = false, features = ["receive", "laravel"]` for receive-only) |
-| `rupirate-webhook-server = "0.1.0"` | `rupirate-webhook = { version = "0.1.1", features = ["laravel"] }` (or `default-features = false, features = ["send", "laravel"]` for send-only) |
+| `rupirate-webhook-client = "0.1.0"` | `rupirate-webhook = { version = "0.2.0", features = ["laravel"] }` (add `default-features = false, features = ["receive", "laravel"]` for receive-only) |
+| `rupirate-webhook-server = "0.1.0"` | `rupirate-webhook = { version = "0.2.0", features = ["laravel"] }` (or `default-features = false, features = ["send", "laravel"]` for send-only) |
 | facade `webhook_client` / `webhook_server` features and modules | facade `webhook` feature and `rupirate::webhook::` module |
 | `rupirate_webhook_client::X` | `rupirate_webhook::receive::X` (shared types at `rupirate_webhook::`) |
 | `rupirate_webhook_server::X` | `rupirate_webhook::send::X` (shared types at `rupirate_webhook::`) |

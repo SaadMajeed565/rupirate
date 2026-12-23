@@ -1,20 +1,25 @@
 //! The one signing scheme both directions share.
 //!
-//! The signed message is
-//! `<timestamp>.<delivery id>.<event>.<raw payload bytes>` (the
-//! event is empty when the call has none), HMAC-SHA256, hex
-//! encoded, carried as `t=<unix seconds>,v1=<hex>` in
-//! [`SIGNATURE_HEADER`]. Because the id and event are inside the
-//! signature, neither header can be swapped on a captured delivery
-//! to defeat deduplication or reroute processing, and the
-//! timestamp gives receivers replay protection.
+//! The signed message is a domain separator
+//! (`rupirate-webhook/v2`) followed by the timestamp, delivery id,
+//! event (empty when the call has none), and raw payload bytes,
+//! each prefixed with its length as a big-endian `u64`.
+//! HMAC-SHA256, hex encoded, carried as `t=<unix seconds>,v1=<hex>`
+//! in [`SIGNATURE_HEADER`]. Because the id and event are inside
+//! the signature *with their lengths*, neither header can be
+//! swapped or re-split on a captured delivery to defeat
+//! deduplication or reroute processing, and the timestamp gives
+//! receivers replay protection.
 //!
 //! This module is the single construction: the send side signs
 //! with it and the receive side verifies with it, so the two
-//! cannot drift. The wire format is unchanged from
-//! `rupirate-webhook-server` / `rupirate-webhook-client` 0.1.0, so
-//! a 0.1.0 sender still verifies against this receiver and vice
-//! versa.
+//! cannot drift. The length prefixes replace the old dotted
+//! `<timestamp>.<id>.<event>.<payload>` construction, whose field
+//! boundaries were ambiguous when an id or event contained a dot:
+//! a captured delivery could be re-split into a different id and
+//! event with identical signed bytes. Senders and receivers must
+//! therefore upgrade together; signatures in the old construction
+//! no longer verify.
 //!
 //! The framework has this primitive internally, but it is
 //! `#[doc(hidden)]` in laravel-rust 0.4 (re-verified 2026-12-17)
@@ -76,24 +81,22 @@ fn mac(key: &[u8], parts: &[&[u8]]) -> Hmac<Sha256> {
     mac
 }
 
-/// The parts of the signed message, in order. One construction,
-/// used by signing and verification alike.
+/// The MAC of one delivery under the length-prefixed scheme.
+/// One construction, used by signing and verification alike.
 #[cfg(any(feature = "send", feature = "receive"))]
-fn signed_parts<'a>(
-    timestamp: &'a [u8],
-    id: &'a str,
-    event: &'a str,
-    payload: &'a [u8],
-) -> [&'a [u8]; 7] {
-    [
-        timestamp,
-        b".",
-        id.as_bytes(),
-        b".",
-        event.as_bytes(),
-        b".",
-        payload,
-    ]
+fn delivery_mac(
+    key: &[u8],
+    timestamp: &[u8],
+    id: &str,
+    event: &str,
+    payload: &[u8],
+) -> Hmac<Sha256> {
+    let mut mac = mac(key, &[b"rupirate-webhook/v2"]);
+    for part in [timestamp, id.as_bytes(), event.as_bytes(), payload] {
+        mac.update(&(part.len() as u64).to_be_bytes());
+        mac.update(part);
+    }
+    mac
 }
 
 /// The signature header value for `payload` at `timestamp` (unix
@@ -108,15 +111,12 @@ pub(crate) fn sign_header(
     payload: &[u8],
 ) -> String {
     let timestamp_text = timestamp.to_string();
-    let signature: String = mac(
-        secret,
-        &signed_parts(timestamp_text.as_bytes(), id, event, payload),
-    )
-    .finalize()
-    .into_bytes()
-    .iter()
-    .map(|byte| format!("{byte:02x}"))
-    .collect();
+    let signature: String = delivery_mac(secret, timestamp_text.as_bytes(), id, event, payload)
+        .finalize()
+        .into_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
     format!("t={timestamp},v1={signature}")
 }
 
@@ -136,12 +136,9 @@ pub(crate) fn verify(
     let Some(bytes) = decode_hex(candidate) else {
         return false;
     };
-    mac(
-        secret,
-        &signed_parts(timestamp_text.as_bytes(), id, event, payload),
-    )
-    .verify_slice(&bytes)
-    .is_ok()
+    delivery_mac(secret, timestamp_text.as_bytes(), id, event, payload)
+        .verify_slice(&bytes)
+        .is_ok()
 }
 
 /// Whether `candidate` (hex) is the HMAC of the raw payload alone

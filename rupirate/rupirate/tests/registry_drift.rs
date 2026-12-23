@@ -11,6 +11,7 @@ use rupirate::registry::{Status, FACADE_VERSION, PACKAGES};
 const CARGO_TOML: &str = include_str!("../Cargo.toml");
 const LIB_RS: &str = include_str!("../src/lib.rs");
 const DOCUMENTATION: &str = include_str!("../DOCUMENTATION.md");
+const DOCTOR_RS: &str = include_str!("../src/cli/commands/doctor.rs");
 
 /// Forwarding features that legitimately exist in Cargo.toml without
 /// being packages (driver selection for one package).
@@ -31,8 +32,10 @@ const FORWARDING: &[&str] = &[
     "pdf_chrome",
     "pdf_printpdf",
     "captcha_honeypot",
+    "opening_hours_holidays",
     "localization_translatable",
     "pulse_queues",
+    "pulse_schedule",
     "mailcoach_sdk_mailer",
     "image_optimize",
     "image_text",
@@ -212,6 +215,15 @@ fn naming_rule_holds() {
         CARGO_TOML.contains("all-features = true"),
         "docs.rs must build with all features"
     );
+    // Doctor must recognize every forwarding feature (plus `cli`)
+    // as legitimate; a missing entry makes doctor report a real
+    // feature as unknown (pulse_schedule drifted exactly this way).
+    for feature in FORWARDING.iter().chain(["cli"].iter()) {
+        assert!(
+            DOCTOR_RS.contains(&format!("\"{feature}\"")),
+            "doctor.rs does not list forwarding feature `{feature}`"
+        );
+    }
     // Documented forwarding features exist and stay documented here.
     for feature in FORWARDING {
         assert!(

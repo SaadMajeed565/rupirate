@@ -27,14 +27,14 @@ Add the crate from crates.io, with the features you need. Nothing is enabled by 
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["sanctum", "medialibrary"] }
+rupirate = { version = "0.6.0", features = ["sanctum", "medialibrary"] }
 ```
 
 ## Quick Start
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["sanctum"] }
+rupirate = { version = "0.6.0", features = ["sanctum"] }
 ```
 
 ```rust
@@ -66,7 +66,7 @@ cargo rupirate outdated
 cargo rupirate doctor
 ```
 
-`add`/`install`, `remove`/`uninstall`, `update`, `info`, `search`, and `init` round out the set; `--dry-run`, `--offline`, and `--json` apply where they make sense. Versions default to the latest lines, and you can set a chosen version manually: `cargo rupirate update sanctum` updates one package, `cargo rupirate update sanctum --to 0.3.1` pins or downgrades it, and `cargo rupirate add sanctum --version 0.3.1` installs at that version. The full command reference is in the documentation.
+`add`/`install`, `remove`/`uninstall`, `update`, `info`, `search`, and `init` round out the set; `--dry-run`, `--offline`, and `--json` apply where they make sense. Versions default to the latest lines, and you can set a chosen version manually: `cargo rupirate update sanctum` updates one package, `cargo rupirate update sanctum --to 0.5.1` pins or downgrades it, and `cargo rupirate add sanctum --version 0.5.1` installs at that version. The full command reference is in the documentation.
 
 ## Configuration
 
@@ -84,10 +84,10 @@ See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupir
 
 ## Limitations
 
-- No feature is enabled by default: a bare `rupirate = "0.5.1"` dependency gives you no package at all.
+- No feature is enabled by default: a bare `rupirate = "0.6.0"` dependency gives you no package at all.
 - There is no `all` feature: you enable each package by name.
 - Social login is one module: `socialite` is the OAuth login API with redirect and callback routes (Google, GitHub, Microsoft from the framework, plus Facebook, which lives only there), and the extra drivers (Discord, GitLab, LinkedIn, Spotify, Twitch, Bitbucket) are forwarding features such as `socialite_discord`. One package for one purpose: the eleven crates that duplicated a survivor (dompdf, honeypot, horizon, image-optimizer, mailcoach-mailer, og-image, socialite-providers, spreadsheet-ods, translatable, webhook-client, webhook-server) were merged into their survivors and removed in 0.5.0; the migration table is in the documentation, and `cargo rupirate` names the survivor when you ask for a removed package.
-- The facade version (0.5.0) is not the version of the packages inside it: tenancy is 0.6.0, cashier, excel, image, permission and sanctum are 0.5.0, mailcoach-sdk, medialibrary, passport, pdf and socialite are 0.4.0, ten packages are 0.3.0, and the rest are on their 0.2.x or 0.1.x lines.
+- The facade version (0.6.0) is not the version of the packages inside it: tenancy is 0.7.0, cashier, excel, image, permission and sanctum are 0.6.0, mailcoach-sdk, medialibrary, passport, pdf and socialite are 0.5.0, ten packages are 0.4.0, and the rest are on their 0.3.x or 0.2.x lines.
 - Enabling a feature pulls in that package's own dependencies: enabling `sanctum` also brings in the database backend it stores tokens in.
 - Docs.rs builds this crate with all features on, so its docs list every module.
 

@@ -23,7 +23,8 @@ pub trait Signer: Send + Sync {
     }
 }
 
-/// HMAC-SHA256 over `<timestamp>.<id>.<event>.<payload>`, hex
+/// HMAC-SHA256 over the domain-separated, length-prefixed
+/// timestamp, id, event, and payload, hex
 /// encoded: the scheme the receive side of this package verifies
 /// by default, so the two directions interoperate with no extra
 /// configuration.

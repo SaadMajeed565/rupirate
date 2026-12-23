@@ -15,13 +15,16 @@ fn sign(secret: &str, timestamp: i64, id: &str, event: &str, payload: &[u8]) -> 
     use hmac::{Hmac, KeyInit, Mac};
     use sha2::Sha256;
     let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).unwrap();
-    mac.update(timestamp.to_string().as_bytes());
-    mac.update(b".");
-    mac.update(id.as_bytes());
-    mac.update(b".");
-    mac.update(event.as_bytes());
-    mac.update(b".");
-    mac.update(payload);
+    mac.update(b"rupirate-webhook/v2");
+    for part in [
+        timestamp.to_string().as_bytes(),
+        id.as_bytes(),
+        event.as_bytes(),
+        payload,
+    ] {
+        mac.update(&(part.len() as u64).to_be_bytes());
+        mac.update(part);
+    }
     let signature: String = mac
         .finalize()
         .into_bytes()

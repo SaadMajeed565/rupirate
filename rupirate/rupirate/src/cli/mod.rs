@@ -198,7 +198,7 @@ pub fn run_with_lookups(
         Ok(cli) => cli,
         Err(e) => {
             let code = e.exit_code();
-            let text = e.render().to_string();
+            let text = commands::sanitize_terminal_multiline(&e.render().to_string());
             if code == 0 {
                 let _ = write!(out, "{text}");
             } else {
@@ -243,7 +243,11 @@ pub fn run_with_lookups(
         Ok(()) => 0,
         Err(e) => {
             if !e.message.is_empty() {
-                let _ = writeln!(ctx.err, "error: {}", e.message);
+                let _ = writeln!(
+                    ctx.err,
+                    "error: {}",
+                    commands::sanitize_terminal(&e.message)
+                );
             }
             e.code
         }

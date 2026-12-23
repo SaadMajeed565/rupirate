@@ -428,25 +428,48 @@ impl WebhookReceiver {
         let Some(webhook) = self.store.claim(id, now, PROCESSING_LEASE_SECONDS) else {
             return Ok(ProcessOutcome::AlreadyClaimed);
         };
+        // The fencing token for this claim: a late outcome from
+        // this attempt must not overwrite a reclaiming retry.
+        let claim_attempts = webhook.attempts;
+        let claim_since = match webhook.status {
+            WebhookStatus::Processing { since } => since,
+            _ => now,
+        };
         // Spawned so a panicking processor marks the delivery failed
         // instead of taking the request down with it.
         let mut task = tokio::spawn(processor.process(webhook));
         let result = tokio::time::timeout(self.process_timeout, &mut task).await;
         match result {
             Ok(Ok(Ok(()))) => {
-                self.store.update(id, WebhookStatus::Processed, None);
+                self.store.update_claimed(
+                    id,
+                    claim_attempts,
+                    claim_since,
+                    WebhookStatus::Processed,
+                    None,
+                );
                 Ok(ProcessOutcome::Processed)
             }
             Ok(Ok(Err(message))) => {
                 let message = clean_error(&message);
-                self.store
-                    .update(id, WebhookStatus::Failed, Some(message.clone()));
+                self.store.update_claimed(
+                    id,
+                    claim_attempts,
+                    claim_since,
+                    WebhookStatus::Failed,
+                    Some(message.clone()),
+                );
                 Err(WebhookError::ProcessingFailed(message))
             }
             Ok(Err(_join_error)) => {
                 let message = "processing panicked".to_owned();
-                self.store
-                    .update(id, WebhookStatus::Failed, Some(message.clone()));
+                self.store.update_claimed(
+                    id,
+                    claim_attempts,
+                    claim_since,
+                    WebhookStatus::Failed,
+                    Some(message.clone()),
+                );
                 Err(WebhookError::ProcessingFailed(message))
             }
             Err(_) => {
@@ -455,12 +478,28 @@ impl WebhookReceiver {
                 // effects and then be retried into applying them
                 // again.
                 task.abort();
+                // Give the aborted task a bounded moment to
+                // actually stop before the delivery is marked
+                // failed and a retry may reclaim it: abort is
+                // cancellation at the next await point, not
+                // instant death, and a still-running processor
+                // racing its own retry can apply side effects
+                // twice. Bounded, because a processor that never
+                // yields cannot be waited out; the fenced update
+                // below still keeps its late outcome from
+                // clobbering the retry's.
+                let _ = tokio::time::timeout(Duration::from_secs(5), &mut task).await;
                 let message = format!(
                     "processing timed out after {} seconds",
                     self.process_timeout.as_secs()
                 );
-                self.store
-                    .update(id, WebhookStatus::Failed, Some(message.clone()));
+                self.store.update_claimed(
+                    id,
+                    claim_attempts,
+                    claim_since,
+                    WebhookStatus::Failed,
+                    Some(message.clone()),
+                );
                 Err(WebhookError::ProcessingFailed(message))
             }
         }

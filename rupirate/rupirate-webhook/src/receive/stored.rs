@@ -96,6 +96,30 @@ pub trait WebhookStore: Send + Sync {
     /// Move a delivery to a new status, recording the attempt and
     /// error where relevant.
     fn update(&self, id: &str, status: WebhookStatus, error: Option<String>);
+    /// Fenced form of [`WebhookStore::update`]: apply the update
+    /// only while the delivery is still claimed by the attempt
+    /// that `claim` handed out (identified by its attempt count
+    /// and lease start), and report whether it applied. A
+    /// processor whose lease expired and was reclaimed by a
+    /// retry must not overwrite the retry's outcome with its own
+    /// late success or failure.
+    ///
+    /// The default keeps the old unfenced behavior so existing
+    /// stores keep compiling; override it (a conditional update
+    /// on status/attempts in a database store) to get the
+    /// fencing. [`InMemoryWebhookStore`] overrides it.
+    fn update_claimed(
+        &self,
+        id: &str,
+        claim_attempts: u32,
+        claim_since: i64,
+        status: WebhookStatus,
+        error: Option<String>,
+    ) -> bool {
+        let _ = (claim_attempts, claim_since);
+        self.update(id, status, error);
+        true
+    }
     /// Pending, failed, and lease-expired processing deliveries,
     /// oldest first, at most `limit`. Deferred processing drains
     /// these.
@@ -216,6 +240,38 @@ impl WebhookStore for InMemoryWebhookStore {
                 }
             }
         }
+    }
+
+    fn update_claimed(
+        &self,
+        id: &str,
+        claim_attempts: u32,
+        claim_since: i64,
+        status: WebhookStatus,
+        error: Option<String>,
+    ) -> bool {
+        let Ok(mut inner) = self.inner.lock() else {
+            return false;
+        };
+        let Some(webhook) = inner.by_id.get_mut(id) else {
+            return false;
+        };
+        // The fence: still processing under exactly this claim.
+        // A reclaimed delivery has a higher attempt count (and a
+        // later lease start), so the stale processor's update is
+        // dropped instead of clobbering the new attempt.
+        if webhook.attempts != claim_attempts
+            || webhook.status != (WebhookStatus::Processing { since: claim_since })
+        {
+            return false;
+        }
+        webhook.status = status;
+        if error.is_some() {
+            webhook.last_error = error;
+        } else if status == WebhookStatus::Processed {
+            webhook.last_error = None;
+        }
+        true
     }
 
     fn claim(&self, id: &str, now: i64, lease_seconds: i64) -> Option<StoredWebhook> {

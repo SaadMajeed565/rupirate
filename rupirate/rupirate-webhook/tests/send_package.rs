@@ -87,9 +87,8 @@ async fn signature_matches_framework_hmac_and_id_is_stable_across_retries() {
             .map(|(_, v)| v.clone())
             .unwrap()
     };
-    // Independently computed HMAC-SHA256 of
-    // "1700000000.wh_test_delivery_1.order.paid.{\"id\":1}" under
-    // the test secret.
+    // Independently computed HMAC-SHA256 of the length-prefixed
+    // scheme under the test secret.
     assert_eq!(
         header(0, "x-webhook-signature"),
         format!("t=1700000000,v1={}", expected_signature())
@@ -165,8 +164,16 @@ fn expected_signature() -> String {
     use hmac::{Hmac, KeyInit, Mac};
     use sha2::Sha256;
     let mut mac = Hmac::<Sha256>::new_from_slice(SECRET.as_bytes()).unwrap();
-    mac.update(b"1700000000.wh_test_delivery_1.order.paid.");
-    mac.update(br#"{"id":1}"#);
+    mac.update(b"rupirate-webhook/v2");
+    for part in [
+        b"1700000000".as_slice(),
+        b"wh_test_delivery_1".as_slice(),
+        b"order.paid".as_slice(),
+        br#"{"id":1}"#.as_slice(),
+    ] {
+        mac.update(&(part.len() as u64).to_be_bytes());
+        mac.update(part);
+    }
     mac.finalize()
         .into_bytes()
         .iter()

@@ -32,13 +32,62 @@ pub struct Ctx<'a> {
     pub err: &'a mut dyn Write,
 }
 
+/// Strip terminal control sequences from text before it reaches
+/// stdout/stderr. Manifest contents and typed arguments are
+/// attacker-controlled in an untrusted checkout: a feature named
+/// `ESC ] 8 ;; https://evil BEL x` must not become a clickable
+/// hyperlink, a screen clear, or a title change in the user's
+/// terminal (or a forged line in CI logs).
+pub fn sanitize_terminal(text: &str) -> String {
+    sanitize_terminal_inner(text, false)
+}
+
+/// [`sanitize_terminal`] for text that is legitimately several
+/// lines (a dry-run manifest render, clap's help): newlines are
+/// kept, everything else is stripped exactly the same way.
+/// Single-line fields must use [`sanitize_terminal`], where a
+/// newline in attacker-controlled text would forge a log line.
+pub fn sanitize_terminal_multiline(text: &str) -> String {
+    sanitize_terminal_inner(text, true)
+}
+
+fn sanitize_terminal_inner(text: &str, keep_newlines: bool) -> String {
+    text.chars()
+        .map(|c| match c {
+            '\n' if keep_newlines => '\n',
+            '\n' | '\t' => ' ',
+            c if c.is_control() => '\u{fffd}',
+            // Bidi controls, zero-width and word-joiner characters,
+            // line/paragraph separators, Arabic letter mark,
+            // deprecated format controls, interlinear annotation
+            // anchors, and Unicode tag characters: all can hide,
+            // reorder, or forge terminal/log text invisibly.
+            '\u{061c}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}'
+            | '\u{e0001}'
+            | '\u{e0020}'..='\u{e007f}' => '\u{fffd}',
+            c => c,
+        })
+        .collect()
+}
+
 impl Ctx<'_> {
     pub fn line(&mut self, text: &str) {
-        let _ = writeln!(self.out, "{text}");
+        let _ = writeln!(self.out, "{}", sanitize_terminal(text));
+    }
+
+    /// Print legitimately multi-line text (dry-run renders),
+    /// sanitized except for its newlines.
+    pub fn multiline(&mut self, text: &str) {
+        let _ = writeln!(self.out, "{}", sanitize_terminal_multiline(text));
     }
 
     pub fn warn(&mut self, text: &str) {
-        let _ = writeln!(self.err, "warning: {text}");
+        let _ = writeln!(self.err, "warning: {}", sanitize_terminal(text));
     }
 
     /// Load the project manifest, erroring when there is none.

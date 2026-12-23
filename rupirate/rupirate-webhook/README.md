@@ -7,9 +7,11 @@
 
 Send and receive signed webhooks with one scheme, one secret type, and one error type. Sending and receiving are two directions of one protocol pair, and this package is that pair: the receiver verifies exactly the scheme the sender signs, the same `SigningSecret` object configures both sides, and an application that does both (the normal SaaS shape) registers one provider and sets one secret. Provider-specific schemes such as Stripe and Paddle stay in rupirate-cashier, which verifies those itself.
 
+> **Migration (signing scheme v2):** the signed message is now the domain separator `rupirate-webhook/v2` followed by the timestamp, delivery id, event, and raw payload, each length-prefixed with its length as a big-endian `u64`, HMAC-SHA256 hex in the same `t=<unix>,v1=<hex>` header. The old dotted `<timestamp>.<id>.<event>.<payload>` construction no longer verifies, so senders and receivers must upgrade together; a mixed fleet will reject each other's deliveries with a generic 400.
+
 ## Features
 
-- `send` (default): HMAC-SHA256 signing in the `t=<unix>,v1=<hex>` form over `<timestamp>.<id>.<event>.<payload>`, a fresh signature per attempt with a stable delivery id, bounded retries with exponential backoff and capped `Retry-After`, an SSRF destination policy (HTTPS and public destinations only, redirects never followed), per-call secrets, and a bounded delivery log that never records payloads, secrets, or full URLs.
+- `send` (default): HMAC-SHA256 signing in the `t=<unix>,v1=<hex>` form over the domain-separated, length-prefixed timestamp, id, event, and payload (senders and receivers must use the same scheme version; the old dotted construction no longer verifies), a fresh signature per attempt with a stable delivery id, bounded retries with exponential backoff and capped `Retry-After`, an SSRF destination policy (HTTPS and public destinations only, redirects never followed), per-call secrets, and a bounded delivery log that never records payloads, secrets, or full URLs.
 - `receive` (default): constant-time verification with secret rotation and timestamp tolerance, store-then-process with deduplication on the signed delivery id (or the signature), failed deliveries reprocessing on sender retry, inline or deferred processing, and a bounded in-memory store that never evicts unprocessed work.
 - `laravel` (opt-in, never default): one `WebhookServiceProvider`, `WEBHOOK_*` environment configuration, a throttled `POST /webhooks` endpoint with the payload cap enforced while the body is read, request-based receiving, and the framework HTTP sender. Without it the core still works framework-free: send through your own `Sender`, receive through `receive(RawDelivery)`.
 
@@ -21,7 +23,7 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["webhook"] }
+rupirate = { version = "0.6.0", features = ["webhook"] }
 ```
 
 ```bash
@@ -35,11 +37,11 @@ Or install the crate directly. Both directions compile by default, with no frame
 
 ```toml
 [dependencies]
-rupirate-webhook = "0.1.1"
+rupirate-webhook = "0.2.0"
 # Laravel Rust integration:
-# rupirate-webhook = { version = "0.1.1", features = ["laravel"] }
+# rupirate-webhook = { version = "0.2.0", features = ["laravel"] }
 # One direction only, framework-free:
-# rupirate-webhook = { version = "0.1.1", default-features = false, features = ["receive"] }
+# rupirate-webhook = { version = "0.2.0", default-features = false, features = ["receive"] }
 ```
 
 Register the provider:

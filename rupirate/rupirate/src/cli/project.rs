@@ -79,10 +79,26 @@ pub fn discover_optional(cwd: &Path, explicit: Option<&Path>) -> Result<Option<P
 }
 
 fn canonical(path: &Path) -> Result<PathBuf> {
-    path.canonicalize().map_err(|e| {
+    let resolved = path.canonicalize().map_err(|e| {
         Error::user(format!(
             "cannot resolve manifest path `{}`: {e}",
             path.display()
         ))
-    })
+    })?;
+    // A symlinked `Cargo.toml` must still resolve to a file named
+    // `Cargo.toml`. Otherwise an untrusted checkout could point the
+    // CLI at any TOML-parseable file on disk (a config, a secrets
+    // file) and have `add`/`update` rewrite it.
+    if resolved
+        .file_name()
+        .map(|n| n != "Cargo.toml")
+        .unwrap_or(true)
+    {
+        return Err(Error::user(format!(
+            "manifest `{}` resolves to `{}`, which is not a Cargo.toml; refusing to edit it",
+            path.display(),
+            resolved.display()
+        )));
+    }
+    Ok(resolved)
 }

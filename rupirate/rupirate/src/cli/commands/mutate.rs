@@ -18,17 +18,21 @@ pub fn init(ctx: &mut Ctx, names: &[String]) -> Result<()> {
     let existing = ctx.manifest_optional()?;
     match existing {
         Some(mut manifest) => {
-            let changed = ensure_facade(ctx, &mut manifest, &packages, None);
+            let changed = ensure_facade(ctx, &mut manifest, &packages, None)?;
             finish(ctx, &manifest, changed, "initialized rupirate")
         }
         None => {
             let path = ctx.cwd.join("Cargo.toml");
-            let dir_name = ctx
-                .cwd
-                .file_name()
-                .map(|n| n.to_string_lossy().replace('-', "_"))
-                .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| "app".to_owned());
+            // The directory name is interpolated into TOML text,
+            // so it must be a plain crate name first: a directory
+            // named `evil"\n[dependencies]\npwned = "1` must not
+            // inject a dependency into the created manifest.
+            let dir_name = sanitize_crate_name(
+                &ctx.cwd
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            );
             let features: Vec<String> = packages.iter().map(|p| p.feature.to_owned()).collect();
             let feature_list = features
                 .iter()
@@ -42,10 +46,20 @@ pub fn init(ctx: &mut Ctx, names: &[String]) -> Result<()> {
             );
             if ctx.dry_run {
                 ctx.line(&format!("dry run: would create {}", path.display()));
-                ctx.line(&text);
+                ctx.multiline(&text);
                 return Ok(());
             }
-            std::fs::write(&path, &text)
+            // create_new, never write-through: a pre-planted
+            // (possibly broken) symlink at Cargo.toml, or a
+            // manifest that appeared since discovery, must not be
+            // followed or overwritten.
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .map_err(|e| Error::user(format!("cannot create `{}`: {e}", path.display())))?;
+            use std::io::Write as _;
+            file.write_all(text.as_bytes())
                 .map_err(|e| Error::user(format!("cannot create `{}`: {e}", path.display())))?;
             ctx.line(&format!("created {}", path.display()));
             report_enabled(ctx, &packages);
@@ -87,6 +101,18 @@ pub fn add(ctx: &mut Ctx, names: &[String], direct: bool, version: Option<&str>)
         for package in &packages {
             match manifest.find_dep(package.crate_name) {
                 Some(dep) => match &desired {
+                    Some(desired) if dep.has_source_override() => {
+                        return Err(Error::user(format!(
+                            "{} comes from a path, git, or alternate-registry source, not crates.io, so there is no crates.io version to set",
+                            package.crate_name
+                        )));
+                    }
+                    Some(_) if dep.workspace => {
+                        return Err(Error::user(format!(
+                            "{} is inherited from the workspace root (`workspace = true`), so its version is set there, not in this manifest",
+                            package.crate_name
+                        )));
+                    }
                     Some(desired) => {
                         changed |= set_requirement(
                             ctx,
@@ -139,7 +165,7 @@ pub fn add(ctx: &mut Ctx, names: &[String], direct: bool, version: Option<&str>)
             &mut manifest,
             &packages,
             desired.as_ref().map(|d| d.req.as_str()),
-        );
+        )?;
     }
     finish(ctx, &manifest, changed, "updated")
 }
@@ -173,8 +199,11 @@ pub fn remove(ctx: &mut Ctx, names: &[String], direct: bool) -> Result<()> {
         };
         let mut features = dep.features.clone();
         for package in &packages {
-            if let Some(pos) = features.iter().position(|f| f == package.feature) {
-                features.remove(pos);
+            if features.iter().any(|f| f == package.feature) {
+                // Remove every occurrence: a duplicated feature
+                // entry left behind would keep the package enabled
+                // after `remove` reported it disabled.
+                features.retain(|f| f != package.feature);
                 changed = true;
                 ctx.line(&format!("disabled feature `{}`", package.feature));
             } else {
@@ -184,11 +213,18 @@ pub fn remove(ctx: &mut Ctx, names: &[String], direct: bool) -> Result<()> {
                 )));
             }
         }
-        let req = dep
-            .version_req
-            .clone()
-            .unwrap_or_else(|| registry::FACADE_VERSION_REQ.to_owned());
-        manifest.set_dep("rupirate", &req, &features);
+        if dep.has_source_override() || dep.workspace {
+            // Feature removal only: never inject a crates.io
+            // `version` beside `path`/`git`/`workspace = true`
+            // (or drop a stray one) as a side effect.
+            manifest.set_dep_features("rupirate", &features);
+        } else {
+            let req = dep
+                .version_req
+                .clone()
+                .unwrap_or_else(|| registry::FACADE_VERSION_REQ.to_owned());
+            manifest.set_dep("rupirate", &req, &features);
+        }
         if features.is_empty() {
             ctx.line(
                 "note: the facade now enables no packages; remove the `rupirate` \
@@ -218,6 +254,10 @@ struct Target {
     features: Vec<String>,
     current_req: Option<String>,
     via_facade: bool,
+    /// path/git/registry source: bumping the version requirement
+    /// would not change what code builds, so it is left alone.
+    source_override: bool,
+    workspace: bool,
 }
 
 /// `update <package> [--to <v>]`: move only this package. Through
@@ -246,26 +286,36 @@ fn update_one(ctx: &mut Ctx, name: &str, to: Option<&str>) -> Result<()> {
 
     let mut targets: Vec<Target> = Vec::new();
     if matches!(state, Installed::Facade | Installed::Both) {
-        let dep = manifest.find_dep("rupirate").expect("facade dep checked");
-        targets.push(Target {
-            crate_name: "rupirate",
-            registry_version: registry::FACADE_VERSION,
-            features: dep.features,
-            current_req: dep.version_req,
-            via_facade: true,
-        });
+        if let Some(dep) = manifest.find_dep("rupirate") {
+            targets.push(Target {
+                crate_name: "rupirate",
+                registry_version: registry::FACADE_VERSION,
+                source_override: dep.has_source_override(),
+                workspace: dep.workspace,
+                features: dep.features,
+                current_req: dep.version_req,
+                via_facade: true,
+            });
+        }
     }
     if matches!(state, Installed::Direct | Installed::Both) {
-        let dep = manifest
-            .find_dep(package.crate_name)
-            .expect("direct dep checked");
-        targets.push(Target {
-            crate_name: package.crate_name,
-            registry_version: package.version,
-            features: dep.features,
-            current_req: dep.version_req,
-            via_facade: false,
-        });
+        if let Some(dep) = manifest.find_dep(package.crate_name) {
+            targets.push(Target {
+                crate_name: package.crate_name,
+                registry_version: package.version,
+                source_override: dep.has_source_override(),
+                workspace: dep.workspace,
+                features: dep.features,
+                current_req: dep.version_req,
+                via_facade: false,
+            });
+        }
+    }
+    if targets.is_empty() {
+        return Err(Error::user(format!(
+            "`{}` is not installed in this project",
+            package.name
+        )));
     }
 
     if let Some(desired) = &desired {
@@ -275,6 +325,26 @@ fn update_one(ctx: &mut Ctx, name: &str, to: Option<&str>) -> Result<()> {
     let mut changed = false;
     let mut fallback = false;
     for target in &targets {
+        if target.workspace {
+            if desired.is_some() {
+                return Err(Error::user(format!(
+                    "{} is inherited from the workspace root (`workspace = true`), so its version is set there, not in this manifest",
+                    target.crate_name
+                )));
+            }
+            ctx.warn(&format!(
+                "{} is inherited from the workspace root (`workspace = true`); leaving its requirement alone",
+                target.crate_name
+            ));
+            continue;
+        }
+        if target.source_override {
+            ctx.warn(&format!(
+                "{} comes from a path, git, or alternate-registry source, not crates.io; leaving its requirement alone",
+                target.crate_name
+            ));
+            continue;
+        }
         let Some(req) = target.current_req.as_deref() else {
             return Err(Error::user(format!(
                 "{} has no version requirement (path or git dependency), \
@@ -317,7 +387,19 @@ fn update_one(ctx: &mut Ctx, name: &str, to: Option<&str>) -> Result<()> {
                 if source == Source::Registry {
                     fallback = true;
                 }
-                let latest_v = version::parse(&latest).expect("registry versions parse");
+                // A malformed "latest" (hostile or broken
+                // crates.io answer) falls back to the registry
+                // version; it must never panic the command.
+                let latest_v = match version::parse(&latest) {
+                    Some(v) => v,
+                    None => {
+                        fallback = true;
+                        match version::parse(target.registry_version) {
+                            Some(v) => v,
+                            None => continue,
+                        }
+                    }
+                };
                 if version::is_outdated(req, latest_v) {
                     let new_req = version::req_for(latest_v);
                     if target.via_facade {
@@ -377,6 +459,18 @@ fn update_all(ctx: &mut Ctx) -> Result<()> {
             return false;
         };
         touched += 1;
+        if dep.has_source_override() {
+            ctx.warn(&format!(
+                "{crate_name} comes from a path, git, or alternate-registry source, not crates.io; leaving it alone"
+            ));
+            return false;
+        }
+        if dep.workspace {
+            ctx.warn(&format!(
+                "{crate_name} is inherited from the workspace root (`workspace = true`); leaving it alone"
+            ));
+            return false;
+        }
         let Some(req) = dep.version_req.clone() else {
             ctx.warn(&format!(
                 "{crate_name} has no version requirement (path or git dependency); leaving it alone"
@@ -443,14 +537,33 @@ fn facade_has_feature(manifest: &Manifest, package: &Package) -> bool {
 /// Ensure the facade dependency exists with the packages' features
 /// enabled. An existing requirement is respected unless
 /// `req_override` names a chosen one (`add --version`). Returns
-/// true when the manifest changed.
+/// true when the manifest changed. A chosen version is refused
+/// when the facade does not come from crates.io here — a path,
+/// git, or alternate-registry source, or `workspace = true`
+/// inheritance — because writing a `version` key there would
+/// report success while changing nothing that builds (the same
+/// refusal the `--direct` path already makes).
 fn ensure_facade(
     ctx: &mut Ctx,
     manifest: &mut Manifest,
     packages: &[&Package],
     req_override: Option<&str>,
-) -> bool {
+) -> Result<bool> {
     let dep = manifest.find_dep("rupirate");
+    if req_override.is_some() {
+        if let Some(dep) = &dep {
+            if dep.has_source_override() {
+                return Err(Error::user(
+                    "rupirate comes from a path, git, or alternate-registry source, not crates.io, so there is no crates.io version to set",
+                ));
+            }
+            if dep.workspace {
+                return Err(Error::user(
+                    "rupirate is inherited from the workspace root (`workspace = true`), so its version is set there, not in this manifest; edit the workspace root's `rupirate` requirement instead",
+                ));
+            }
+        }
+    }
     let mut features: Vec<String> = dep.as_ref().map(|d| d.features.clone()).unwrap_or_default();
     let mut changed = dep.is_none();
     for package in packages {
@@ -480,7 +593,7 @@ fn ensure_facade(
     if changed {
         manifest.set_dep("rupirate", &req, &features);
     }
-    changed
+    Ok(changed)
 }
 
 /// A version the user chose manually (`--version` / `--to`): the
@@ -494,14 +607,55 @@ struct DesiredVersion {
 /// `v0.4.1`. Pre-release suffixes are refused, like everywhere else
 /// in this CLI.
 fn parse_desired(text: &str, flag: &str) -> Result<DesiredVersion> {
-    let parsed = version::parse(text).ok_or_else(|| {
+    // One leading `v` is tolerated; a second one is not a version
+    // (`version::parse` would strip it again and accept `vv0.5`).
+    let trimmed = text.trim();
+    if trimmed.strip_prefix('v').is_some_and(|rest| rest.starts_with('v')) {
+        return Err(Error::user(format!(
+            "{flag} `{text}` is not a version this command can set; \
+             use a release version like `0.4` or `0.4.1`"
+        )));
+    }
+    // Tolerate leading zeros here (`01.02`) so they can be
+    // normalized below instead of written into the manifest.
+    let cleaned = trimmed
+        .strip_prefix('v')
+        .unwrap_or(trimmed)
+        .split('.')
+        .map(|part| {
+            let stripped = part.trim_start_matches('0');
+            if stripped.is_empty() && !part.is_empty() {
+                "0"
+            } else {
+                stripped
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(".");
+    let parsed = version::parse(&cleaned).ok_or_else(|| {
         Error::user(format!(
             "{flag} `{text}` is not a version this command can set; \
              use a release version like `0.4` or `0.4.1`"
         ))
     })?;
+    // Write the normalized requirement, never the raw text:
+    // `01.02` verifies as 1.2.0 but Cargo rejects leading zeros
+    // in a requirement, so writing it verbatim would break the
+    // manifest this command just edited.
+    let components = text
+        .trim()
+        .strip_prefix('v')
+        .unwrap_or_else(|| text.trim())
+        .split('.')
+        .count()
+        .min(3);
+    let req = match components {
+        1 => format!("{}", parsed.0),
+        2 => format!("{}.{}", parsed.0, parsed.1),
+        _ => format!("{}.{}.{}", parsed.0, parsed.1, parsed.2),
+    };
     Ok(DesiredVersion {
-        req: text.trim().trim_start_matches('v').to_owned(),
+        req,
         exact: format!("{}.{}.{}", parsed.0, parsed.1, parsed.2),
     })
 }
@@ -523,7 +677,7 @@ fn verify_version_exists(ctx: &mut Ctx, crate_name: &str, desired: &DesiredVersi
     match (ctx.version_lookup)(crate_name, &desired.exact) {
         Some(true) => Ok(()),
         Some(false) => Err(Error::user(format!(
-            "version {} of `{crate_name}` does not exist on crates.io; \
+            "version {} of `{crate_name}` does not exist on crates.io (or is yanked); \
              nothing was changed. Check the version, or run \
              `cargo rupirate outdated` to see the latest line",
             desired.exact
@@ -600,10 +754,35 @@ fn finish(ctx: &mut Ctx, manifest: &Manifest, changed: bool, verb: &str) -> Resu
             "dry run: would write {} as:",
             manifest.path.display()
         ));
-        ctx.line(&manifest.render());
+        ctx.multiline(&manifest.render());
         return Ok(());
     }
     manifest.save(false)?;
     ctx.line(&format!("{verb} {}", manifest.path.display()));
     Ok(())
+}
+
+/// A directory name reduced to a valid crate name: ASCII letters,
+/// digits, `_`, `-` (as `_`), starting with a letter, bounded
+/// length, `app` when nothing usable remains. Anything else
+/// (quotes, newlines, spaces, unicode) is dropped or replaced, so
+/// the result can be interpolated into TOML text safely.
+fn sanitize_crate_name(raw: &str) -> String {
+    let mut name: String = raw
+        .chars()
+        .map(|c| match c {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '_' => c,
+            '-' => '_',
+            _ => '_',
+        })
+        .collect();
+    while name.starts_with(|c: char| !c.is_ascii_alphabetic()) {
+        name.remove(0);
+    }
+    name.truncate(64);
+    if name.is_empty() {
+        "app".to_owned()
+    } else {
+        name
+    }
 }

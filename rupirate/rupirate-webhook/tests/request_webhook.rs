@@ -27,9 +27,16 @@ const PAYLOAD: &[u8] = br#"{
 
 fn sign(payload: &[u8]) -> String {
     let mut mac = Hmac::<Sha256>::new_from_slice(SECRET.as_bytes()).unwrap();
-    mac.update(NOW.to_string().as_bytes());
-    mac.update(b".evt_request_raw.order.paid.");
-    mac.update(payload);
+    mac.update(b"rupirate-webhook/v2");
+    for part in [
+        NOW.to_string().as_bytes(),
+        b"evt_request_raw".as_slice(),
+        b"order.paid".as_slice(),
+        payload,
+    ] {
+        mac.update(&(part.len() as u64).to_be_bytes());
+        mac.update(part);
+    }
     let signature: String = mac
         .finalize()
         .into_bytes()

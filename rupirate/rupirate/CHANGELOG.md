@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0 — 2026-12-23
+
+- Security-hardening wave across the ecosystem: every package was attacked the way a hacker would (two audit waves, plus a reattack after the Laravel Rust 0.5 upgrade), holes were proven with failing tests before they were fixed, and regression tests stay. All 57 packages move one minor line and the facade re-pins every one of them; inputs that were previously accepted and could crash, hang, leak, or bypass a check are now refused, so treat the whole wave as breaking. Per-package changelogs carry the specific breaks (webhook signing scheme v2, scramble docs off by default, pdf Chrome sandbox on, mailbox DMARC `all_passed()`, tenancy `Option<JobId>`, db-dumper query URLs refused, sitemap same-origin crawling, among others).
+- Packages move to Laravel Rust 0.5 (the framework-free packages stay framework-free).
+- New features in the wave: backup restore (`backup:restore`), fortify one-time login codes, and pulse scheduled-task monitoring (`pulse_schedule`).
+- New forwarding feature `opening_hours_holidays` (`opening_hours` plus closing on public holidays from `rupirate-holidays`), closing the one gap where a package opt-in had no facade forwarding feature. The `cargo rupirate` command recognises it in `doctor`, like every other forwarding feature.
+- The `cargo rupirate` command itself was in the audit: manifest editing, crates.io lookups, and `doctor` checks were hardened with the rest.
+
 ## 0.5.1 — 2026-12-19
 
 Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.
