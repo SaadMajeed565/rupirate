@@ -92,3 +92,38 @@ fn hostile_paths_normalize_away() {
     // Keys are checked through the summary in the integration
     // test; here the buffer bound and no-panic path are the point.
 }
+
+// --- Security audit 2026-12-23 (group G) ---
+
+#[test]
+fn audit_sanitize_redacts_basic_cookie_quoted_and_tab_bearer() {
+    use rupirate_pulse::sanitize::sanitize_text;
+    for (input, secret) in [
+        ("Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
+        ("Authorization: Bearer\tabc.def.ghi", "abc.def.ghi"),
+        ("Cookie: session=supersecretvalue", "supersecretvalue"),
+        ("passwd=supersecretvalue", "supersecretvalue"),
+        (
+            "dsn=postgres://u:supersecretvalue@db/app",
+            "supersecretvalue",
+        ),
+        ("password=\"two words secret\"", "words"),
+    ] {
+        let out = sanitize_text(input);
+        assert!(!out.contains(secret), "{input} -> {out}");
+    }
+}
+
+#[test]
+fn audit_scrub_error_redacts_basic_and_cookie() {
+    for (input, secret) in [
+        ("Authorization: Basic dXNlcjpwYXNz failed", "dXNlcjpwYXNz"),
+        (
+            "Cookie: session=supersecretvalue failed",
+            "supersecretvalue",
+        ),
+    ] {
+        let out = rupirate_pulse::scrub_error(input);
+        assert!(!out.contains(secret), "{input} -> {out}");
+    }
+}

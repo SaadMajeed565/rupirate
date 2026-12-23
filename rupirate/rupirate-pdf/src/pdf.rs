@@ -199,7 +199,7 @@ impl Unit {
 
 /// What to render: raw HTML, an HTML file, a URL, or a framework
 /// view (`laravel` feature).
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub enum PdfSource {
     /// Raw HTML.
     Html(String),
@@ -216,6 +216,26 @@ pub enum PdfSource {
         name: String,
         data: serde_json::Value,
     },
+}
+
+impl std::fmt::Debug for PdfSource {
+    /// Never print the HTML, the URL (credentials, signed query), or
+    /// view data: a source is exactly what ends up in logs.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Html(html) => f
+                .debug_tuple("Html")
+                .field(&format!("[{} bytes]", html.len()))
+                .finish(),
+            Self::File(path) => f.debug_tuple("File").field(path).finish(),
+            Self::Url(_) => f.debug_tuple("Url").field(&"[redacted]").finish(),
+            #[cfg(feature = "laravel")]
+            Self::View { name, .. } => f
+                .debug_struct("View")
+                .field("name", name)
+                .finish_non_exhaustive(),
+        }
+    }
 }
 
 /// Page margins in millimetres.
@@ -793,9 +813,10 @@ impl Pdf {
         self
     }
 
-    /// Pass `--no-sandbox` to Chrome (chrome engine). Default true:
-    /// keep it on when the app runs in a container as root, where
-    /// Chrome's sandbox cannot start.
+    /// Pass `--no-sandbox` to Chrome (chrome engine). Default false:
+    /// Chrome runs with its sandbox. Set it true only when the app
+    /// runs in a container as root, where Chrome's sandbox cannot
+    /// start.
     pub fn no_sandbox(mut self, no_sandbox: bool) -> Self {
         self.no_sandbox = no_sandbox;
         self.set_no_sandbox = true;
@@ -985,7 +1006,7 @@ impl Pdf {
                 std::fs::create_dir_all(parent)?;
             }
         }
-        std::fs::write(&path, bytes)?;
+        write_pdf_atomically(&path, &bytes)?;
         Ok(path)
     }
 
@@ -1036,6 +1057,29 @@ impl Pdf {
         if let PdfSource::Html(html) = &self.source {
             self.check_html_size(html.len())?;
         }
+        // Header/footer HTML is injected into the document, so the
+        // same size cap applies: otherwise it is an uncapped second
+        // HTML input.
+        if let Some(header) = &self.header_html {
+            self.check_html_size(header.len())?;
+        }
+        if let Some(footer) = &self.footer_html {
+            self.check_html_size(footer.len())?;
+        }
+        if let Some(text) = &self.header_text {
+            if text.len() > 8192 {
+                return Err(PdfError::InvalidArgument(
+                    "header_text exceeds 8192 bytes".to_string(),
+                ));
+            }
+        }
+        if let Some(text) = &self.footer_text {
+            if text.len() > 8192 {
+                return Err(PdfError::InvalidArgument(
+                    "footer_text exceeds 8192 bytes".to_string(),
+                ));
+            }
+        }
         if self.timeout_secs == 0 || self.timeout_secs > 3_600 {
             return Err(PdfError::InvalidArgument(format!(
                 "timeout_secs must be between 1 and 3600, got {}",
@@ -1065,6 +1109,25 @@ impl Pdf {
             validate_download_name(name)?;
         }
         if let Some(metadata) = &self.metadata {
+            for (what, value) in [
+                ("title", &metadata.title),
+                ("author", &metadata.author),
+                ("subject", &metadata.subject),
+                ("creator", &metadata.creator),
+            ] {
+                if value.as_ref().is_some_and(|v| v.len() > 8192) {
+                    return Err(PdfError::Metadata(format!(
+                        "metadata {what} exceeds 8192 bytes"
+                    )));
+                }
+            }
+            if metadata.keywords.len() > 256
+                || metadata.keywords.iter().map(|k| k.len()).sum::<usize>() > 8192
+            {
+                return Err(PdfError::Metadata(
+                    "metadata keywords exceed 256 entries / 8192 bytes total".to_string(),
+                ));
+            }
             if let Some(date) = &metadata.creation_date {
                 if !crate::meta::is_valid_pdf_date(date) {
                     return Err(PdfError::Metadata(format!(
@@ -1338,6 +1401,55 @@ fn validate_download_name(name: &str) -> Result<(), PdfError> {
     Ok(())
 }
 
+/// Write PDF bytes to `path` through a temporary sibling and a
+/// rename, so a symlink planted at `path` is replaced itself rather
+/// than followed onto a victim file, and no reader sees a partial
+/// PDF.
+fn write_pdf_atomically(path: &Path, bytes: &[u8]) -> Result<(), PdfError> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
+    for _ in 0..100 {
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let mut name = file_name.clone();
+        name.push(format!(".tmp-{}-{nanos}-{n}", std::process::id()));
+        let tmp = path.with_file_name(name);
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o644);
+        }
+        match options.open(&tmp) {
+            Ok(mut file) => {
+                let result = file
+                    .write_all(bytes)
+                    .and_then(|()| file.sync_all())
+                    .and_then(|()| std::fs::rename(&tmp, path));
+                if result.is_err() {
+                    let _ = std::fs::remove_file(&tmp);
+                }
+                return result.map_err(PdfError::from);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(PdfError::from(e)),
+        }
+    }
+    Err(PdfError::Io(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "could not create a unique temporary PDF file",
+    )))
+}
+
 /// The text of the first `<title>` element, trimmed, or `None` when
 /// there is no title or it is empty. Tag matching is
 /// case-insensitive; the common entities are decoded so
@@ -1401,7 +1513,14 @@ pub(crate) fn extract_html_title(html: &str) -> Option<String> {
         rest = &tail[end + 1..];
     }
     out.push_str(rest);
-    let collapsed = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut collapsed = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.len() > 8192 {
+        let mut cut = 8192;
+        while !collapsed.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        collapsed.truncate(cut);
+    }
     if collapsed.is_empty() {
         None
     } else {
@@ -1660,5 +1779,68 @@ mod tests {
         );
         assert_eq!(extract_html_title("<p>no title</p>"), None);
         assert_eq!(extract_html_title("<title>  </title>"), None);
+    }
+
+    #[test]
+    fn security_source_debug_redacts_html_and_url_credentials() {
+        let html = format!("{:?}", PdfSource::Html("<p>secret-token-123</p>".into()));
+        assert!(!html.contains("secret-token-123"), "{html}");
+        let url = format!(
+            "{:?}",
+            PdfSource::Url("https://user:hunter2secret@example.com/?token=abc".into())
+        );
+        assert!(!url.contains("hunter2secret"), "{url}");
+    }
+
+    #[test]
+    fn security_header_footer_and_metadata_are_capped() {
+        let big = "x".repeat(20_000);
+        assert!(Pdf::from_html("<p>hi</p>")
+            .max_html_bytes(1_000)
+            .header_html(big.clone())
+            .validate()
+            .is_err());
+        assert!(Pdf::from_html("<p>hi</p>")
+            .max_html_bytes(1_000)
+            .footer_html(big)
+            .validate()
+            .is_err());
+        let meta = PdfMetadata::new().title("t".repeat(20_000));
+        assert!(Pdf::from_html("<p>hi</p>")
+            .metadata(meta)
+            .validate()
+            .is_err());
+        let meta = PdfMetadata::new().keywords((0..10_000).map(|i| format!("k{i}")));
+        assert!(Pdf::from_html("<p>hi</p>")
+            .metadata(meta)
+            .validate()
+            .is_err());
+    }
+
+    #[test]
+    fn security_html_title_is_capped() {
+        let html = format!("<title>{}</title>", "t".repeat(100_000));
+        assert!(extract_html_title(&html).unwrap().len() <= 8192);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn security_save_write_does_not_follow_symlink() {
+        let dir =
+            std::env::temp_dir().join(format!("rupirate-pdf-save-symlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let victim = dir.join("victim.txt");
+        std::fs::write(&victim, b"keep").unwrap();
+        let link = dir.join("out.pdf");
+        std::os::unix::fs::symlink(&victim, &link).unwrap();
+        write_pdf_atomically(&link, b"%PDF-fake").unwrap();
+        assert_eq!(std::fs::read(&victim).unwrap(), b"keep");
+        assert_eq!(std::fs::read(&link).unwrap(), b"%PDF-fake");
+        assert!(!std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

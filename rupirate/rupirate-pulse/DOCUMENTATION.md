@@ -18,6 +18,7 @@
   - [Job metrics](#job-metrics)
   - [Failed jobs](#failed-jobs)
   - [Supervisor pools](#supervisor-pools)
+- [Scheduled Tasks](#scheduled-tasks)
 - [The Dashboard](#the-dashboard)
   - [Enabling the dashboard](#enabling-the-dashboard)
   - [Dashboard routes](#dashboard-routes)
@@ -37,13 +38,14 @@
 
 ## Introduction
 
-`rupirate-pulse` is the in-app performance and queue-operations layer for your Laravel Rust application. It records which routes, queries, and jobs got slow, what is throwing, how your queues are moving, and which jobs failed, then shows all of it as cards on one dashboard.
+`rupirate-pulse` is the in-app performance and queue-operations layer for your Laravel Rust application. It records which routes, queries, and jobs got slow, what is throwing, how your queues are moving, which jobs failed, and whether your scheduled tasks ran, then shows all of it as cards on one dashboard.
 
 The core pieces are:
 
 - **`Pulse`**, the entry point and the bounded recording buffer. You resolve it from the container and take the recorder or card you need from it.
 - **Recorders**, one type per signal: `Usage`, `SlowRoutes`, `SlowQueries`, `SlowJobs`, and `Exceptions`. Recorders sanitize and buffer. They never write to the database and never fail the work they observe.
 - **Queue operations**: `JobMetrics` for throughput, outcomes, and runtimes; `Queues` for current depths; `FailedJobs` for inspection, deletion, and opt-in retry; and `Supervisors` for worker pools rendered as commands.
+- **Scheduled tasks**: `ScheduledTasks` records each task's last run, duration, and outcome from the framework scheduler events and judges it against its expected schedule, so a task that stops firing reports as missed instead of silently absent.
 - **Cards**: queue depths and a live `Servers` snapshot, read at dashboard time.
 - **`Aggregates`**, the minute-bucket storage behind the summary cards.
 - **`DashboardAuth`** and the `require_pulse_token` middleware, the one gate on the dashboard. The dashboard is off by default and refuses everyone until a token is set.
@@ -57,6 +59,9 @@ flowchart LR
     J[Job events] --> B
     B -->|background flush| A[(pulse_aggregates)]
     J --> M[(pulse_job_metrics)]
+    S[Scheduler events] --> T[(pulse_scheduled_tasks)]
+    S --> B
+    T --> D
     A --> D[Dashboard and summary]
     M --> D
 ```
@@ -71,7 +76,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["pulse"] }
+rupirate = { version = "0.6.0", features = ["pulse"] }
 ```
 
 ```bash
@@ -83,7 +88,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-pulse = "0.2.1"
+rupirate-pulse = "0.3.0"
 ```
 
 Examples in this guide use the facade paths (`rupirate::pulse::...`). If you installed the crate directly, use `rupirate_pulse::...` instead. Everything else is identical.
@@ -99,7 +104,7 @@ Application::configure().with_providers(|providers| {
 });
 ```
 
-The provider discovers the `PULSE_*` configuration, registers one `Pulse` service, registers the migrations and the `pulse:prune` and `pulse:summary` commands, and validates the configuration at boot. A bad setting fails the boot with a message naming the setting. At boot it also registers the slow-query listener, hands the queues card the framework queue manager, and starts the background flush loop in every process that records, web, worker, or console. With the `queues` feature it listens to the framework `JobProcessed` event for slow jobs and job metrics. It registers the dashboard routes only when `PULSE_DASHBOARD_ENABLED=true`.
+The provider discovers the `PULSE_*` configuration, registers one `Pulse` service, registers the migrations and the `pulse:prune` and `pulse:summary` commands, and validates the configuration at boot. A bad setting fails the boot with a message naming the setting. At boot it also registers the slow-query listener, hands the queues card the framework queue manager, and starts the background flush loop in every process that records, web, worker, or console. With the `queues` feature it listens to the framework `JobProcessed` event for slow jobs and job metrics. With the `schedule` feature it listens to the framework scheduler events for scheduled-task starts, finishes, and skips. It registers the dashboard routes only when `PULSE_DASHBOARD_ENABLED=true`.
 
 Then run the migrations:
 
@@ -109,33 +114,35 @@ cargo run -- migrate
 
 ### Recorder features
 
-Which recorders compile is a cargo feature choice. All three families are on by default, and the facade install gets all three:
+Which recorders compile is a cargo feature choice. All four families are on by default, and the facade install gets all four:
 
 | Feature | What it records |
 |---|---|
 | `requests` | The `record_pulse` middleware, request usage, slow routes, and exceptions. |
 | `queries` | Slow queries, through the framework database listener. |
 | `queues` | Slow jobs, queue depths, job metrics, failed-job inspection and retry, and supervisor pools. |
+| `schedule` | Scheduled-task monitoring: registration, run recording from the scheduler events, and missed and late detection. |
 
 A queue-only install records no routes or queries. It is a direct install with the other families turned off:
 
 ```toml
 [dependencies]
-rupirate-pulse = { version = "0.2.1", default-features = false, features = ["queues"] }
+rupirate-pulse = { version = "0.3.0", default-features = false, features = ["queues"] }
 ```
 
 An application-only install drops `queues` the same way. Every combination carries the same dependency tree. The features gate the code surface, not the install size.
 
 ### Migrations
 
-The package ships two migration files:
+The package ships three migration files:
 
 | File | What it does |
 |---|---|
 | `database/migrations/2026_12_15_000001_create_pulse_aggregates_table.rs` | Creates `pulse_aggregates`: one row per minute bucket, signal kind, and sanitized key, with a unique key on those three columns. |
 | `database/queue_migrations/2026_12_18_000001_create_pulse_job_metrics_table.rs` | Creates `pulse_job_metrics`, with the `queues` feature: one row per minute bucket, connection, queue, job, and outcome. |
+| `database/schedule_migrations/2026_12_21_000001_create_pulse_scheduled_tasks_table.rs` | Creates `pulse_scheduled_tasks`, with the `schedule` feature: one row per monitored task, holding its expected schedule and last run. |
 
-Both tables aggregate at write time. A busy minute increments counters on existing rows instead of adding a row per request or per job.
+The aggregate tables aggregate at write time. A busy minute increments counters on existing rows instead of adding a row per request or per job. `pulse_scheduled_tasks` holds one state row per task. Its run history aggregates into `pulse_aggregates` like every other signal.
 
 ## Getting Started
 
@@ -165,7 +172,9 @@ fn app() {
 
 **Note:** The framework gives packages no global-middleware registration, so attachment is explicit. A route without the middleware is not measured. Attach it to your `web` and `api` groups to measure the whole application.
 
-Slow queries, slow jobs, and job throughput need no wiring. The provider registers on the framework query listener and job events at boot, in every process that registers the provider. Register the provider in your worker processes too, or their jobs record nothing.
+Register the shop's scheduled tasks so a task that never fires is visible. Registration is explicit, one call per task, covered in [Scheduled Tasks](#scheduled-tasks) below.
+
+Slow queries, slow jobs, job throughput, and scheduled-task runs need no wiring. The provider registers on the framework query listener and job events at boot, in every process that registers the provider. Register the provider in your worker processes too, or their jobs record nothing.
 
 Watch the shop's invoice queue by naming it in the environment:
 
@@ -555,9 +564,130 @@ The framework worker claims jobs safely across processes, so a pool is one comma
 
 Pool names, connections, and queues must be plain identifiers: letters, digits, dashes, and underscores, at most 64 characters. A pool holds 1 to 32 queues, 1 to 256 processes, and a concurrency of 1 to 256. Validation runs when you add a pool and when you render commands, so a rendered command never needs shell quoting and cannot smuggle flags. An invalid pool, or a pool name already taken, fails with `PulseError::InvalidInput` naming the broken rule. Defaults are one process, concurrency 1, and the `default` queue.
 
+## Scheduled Tasks
+
+The `schedule` feature is on by default. `pulse.scheduled_tasks()` monitors your scheduled tasks: when each last ran, how long it took, whether it succeeded, when it is expected next, and whether it missed its expected time.
+
+The framework scheduler dispatches an event as each task starts, finishes, and is skipped, and each event carries the task name and its five-field cron expression. The provider listens to those events, so runs record themselves in the `schedule:run` process with no wiring. What the framework does not expose is the schedule itself. There is no registry a package can enumerate, so pulse cannot list a task that has never run unless you register it. Registration is explicit, one call per task, and it is what makes a task that never fires report as missed instead of absent.
+
+Register at boot, beside the schedule definition. Registration is idempotent, keeps run history, and updates the schedule and grace when they change:
+
+```rust
+use rupirate::pulse::Pulse;
+
+async fn register_tasks(pulse: &Pulse) -> laravel::Result<()> {
+    pulse
+        .scheduled_tasks()
+        .monitor("emails:send")
+        .cron("0 8 * * *")
+        .register()
+        .await?;
+    pulse
+        .scheduled_tasks()
+        .monitor("reports:generate")
+        .cron("0 6 * * MON-FRI")
+        .grace_seconds(900)
+        .register()
+        .await
+}
+```
+
+Name each task with `Task::name` in the schedule definition and register the same name. Without a name, the scheduler reports a command task by its full command line, arguments included, and the two spellings will not meet: the registered row would wait forever while runs accumulate under the command line. Task names are sanitized before storage like every recorded key, so a credential-shaped argument does not store its value.
+
+The expression is the same five-field cron expression the framework runs, evaluated in UTC: minute, hour, day of month, month, and day of week, with lists, ranges, steps, month and weekday names, and the `L`, `W`, and `#` calendar forms. When both day fields are restricted, a day matching either field fires, as the framework does. An expression pulse cannot read fails registration with the field named, instead of monitoring against a guessed schedule.
+
+Recurring work the cron scheduler does not drive, such as a tick or an external timer, registers on an interval instead. The interval counts from the last start, or from registration before the first run:
+
+```rust
+use rupirate::pulse::Pulse;
+
+async fn register_heartbeat(pulse: &Pulse) -> laravel::Result<()> {
+    pulse
+        .scheduled_tasks()
+        .monitor("cache:warm")
+        .every_seconds(3600)
+        .register()
+        .await
+}
+```
+
+A task nobody registered still appears after its first run, learned from its events with its expression included, and is judged from then on. Only the never-ran case needs registration.
+
+### States: missed, late, due
+
+Read every task and how it stands, missed and failed first:
+
+```rust
+use rupirate::pulse::{Pulse, TaskState};
+
+async fn task_report(pulse: &Pulse) -> laravel::Result<()> {
+    for task in pulse.scheduled_tasks().list().await? {
+        println!(
+            "{}: {:?}, last outcome {}, last duration {:?} ms, next expected {:?}",
+            task.name,
+            task.state,
+            task.last_outcome,
+            task.last_duration_ms,
+            task.next_expected_at
+        );
+        if task.state == TaskState::Missed {
+            println!("  missed its expected run at {:?}", task.expected_at);
+        }
+        if task.last_run_late {
+            println!("  last run started {:?} seconds late", task.last_lateness_seconds);
+        }
+    }
+    Ok(())
+}
+```
+
+Each `ScheduledTask` carries the name, expression or interval, grace, state, registration time, last start and finish as Unix seconds, last duration, last outcome (`never`, `running`, `succeeded`, or `failed`), last exit code, last lateness, run, failure, and skip counts, the last skip time, the next expected run, and the expected time the task is due or missed for.
+
+The state is one of:
+
+| State | Meaning |
+|---|---|
+| `pending` | Registered, not yet due, and never run. |
+| `ok` | Ran for its latest expected time and finished cleanly. |
+| `running` | A run is in progress. |
+| `due` | An expected time has passed within the grace period and no run has started for it yet. |
+| `missed` | An expected time passed beyond the grace period with no run and no recorded skip for it. |
+| `failed` | The last run failed and nothing newer is due. |
+| `unknown` | Pulse cannot evaluate the schedule, because no expression or interval is registered or the expression cannot be read. Runs still record. Only the expectation is unknown. |
+
+The grace period is how long past an expected time a run may start before the task counts as missed. It defaults to `PULSE_SCHEDULE_GRACE_SECONDS` (300 seconds) and a task may declare its own at registration with `grace_seconds(...)`, from 0 to 604800. Expectations start at registration: a task registered at noon for an 08:00 schedule owes nothing for that morning.
+
+A run that starts past its grace period is late, not missed. `last_lateness_seconds` records how late it started against its expected time and `last_run_late` flags it past grace. Late is the warning before missed: a task creeping later each day is visible before it stops.
+
+A due run the scheduler skips covers its expected time. A `when` or `skip` predicate, another runner claiming the task, and an overlap lock all dispatch a skipped event, and pulse records it in `skips` and `last_skipped_at`. A task your predicate holds back on weekends is not reported missed for Saturday.
+
+A failed task dispatches a finished event and then a failed event. Pulse records the finish once, from the finished event, so failures never double count. A predicate or lock failure dispatches only the failed event and records no run. The task did not run, and missed detection says so.
+
+State lives in `pulse_scheduled_tasks`, one row per task, because the scheduler records from its own process and the dashboard reads from another. Run history aggregates into `pulse_aggregates` under the `scheduled_task` and `scheduled_task_failed` kinds, so the summary cards rank tasks by longest run and by failures, and pruning bounds the history. `pulse:prune` also deletes task rows nobody has registered, run, or skipped within retention once they are due or missed. A monthly task still waiting for its next run is kept however old its last run is.
+
+`PULSE_SCHEDULE_RECORDING_ENABLED=false` stops run recording while keeping registration and status reads. `PULSE_ENABLED=false` stops recording too. A recording failure is logged and swallowed. A listener error would fail `schedule:run`, and monitoring must never fail the task it monitors.
+
+For a custom scheduler, record runs with explicit fields and time. `list_at` and `find_at` judge tasks as of an explicit time, which is how the package tests missed detection without waiting:
+
+```rust
+use rupirate::pulse::Pulse;
+
+async fn record_run(pulse: &Pulse) -> laravel::Result<()> {
+    let tasks = pulse.scheduled_tasks();
+    tasks
+        .record_start_at("emails:send", Some("0 8 * * *"), 1_797_840_000)
+        .await?;
+    tasks
+        .record_finish_at("emails:send", Some("0 8 * * *"), true, 45_000, Some(0), 1_797_840_045)
+        .await
+}
+```
+
+**Note:** Scheduled-task runs record only in processes that register the provider. Register it in the application the scheduler runs, which is the same application that defines the schedule.
+
 ## The Dashboard
 
-The dashboard shows the cards as one HTML page and as JSON. It is off by default, because it shows routes, SQL fingerprints, exceptions, queue depths and throughput, failed jobs, and host state.
+The dashboard shows the cards as one HTML page and as JSON. It is off by default, because it shows routes, SQL fingerprints, exceptions, queue depths and throughput, failed jobs, scheduled tasks, and host state.
 
 ### Enabling the dashboard
 
@@ -584,8 +714,8 @@ With the default prefix, the routes are:
 
 | Route | What it returns |
 |---|---|
-| `GET /pulse` | The cards as HTML: last hour requests and exceptions, load, dropped entries, slow routes, slow queries, slow jobs, exceptions, busiest routes, queue depths, job throughput, and the newest 25 failed jobs. |
-| `GET /pulse/api/summary?window=3600` | The cards as JSON: `summary`, `queues`, `server`, `buffered`, and `dropped`, plus `queue_summary` and `failed_count` with the `queues` feature. |
+| `GET /pulse` | The cards as HTML: last hour requests and exceptions, load, dropped entries, slow routes, slow queries, slow jobs, exceptions, busiest routes, scheduled tasks with their states, queue depths, job throughput, and the newest 25 failed jobs. |
+| `GET /pulse/api/summary?window=3600` | The cards as JSON: `summary`, `queues`, `server`, `buffered`, and `dropped`, plus `queue_summary` and `failed_count` with the `queues` feature and `scheduled_tasks` with the `schedule` feature. |
 | `GET /pulse/api/failed?limit=50&offset=0` | Failed jobs as JSON, redacted. `queues` feature only. |
 | `POST /pulse/api/failed/{id}/retry` | Retry one failed job. `queues` feature only, and only where retry is enabled. |
 | `DELETE /pulse/api/failed/{id}` | Delete one failed job. `queues` feature only. |
@@ -612,7 +742,7 @@ fn may_see(pulse: &Pulse, presented: Option<&str>) -> bool {
 
 ## Storage, Buffering, and Sampling
 
-Aggregates live in `pulse_aggregates`, one row per minute, signal kind, and key. Job metrics live in `pulse_job_metrics`, one row per minute, connection, queue, job, and outcome. Signal kinds are `route`, `slow_route`, `slow_query`, `slow_job`, and `exception`. `pulse:prune` deletes buckets in both tables older than `PULSE_RETENTION_DAYS` (7 by default). Schedule it daily. Aggregation bounds the storage, and pruning bounds the history.
+Aggregates live in `pulse_aggregates`, one row per minute, signal kind, and key. Job metrics live in `pulse_job_metrics`, one row per minute, connection, queue, job, and outcome. Scheduled-task state lives in `pulse_scheduled_tasks`, one row per monitored task. Signal kinds are `route`, `slow_route`, `slow_query`, `slow_job`, `exception`, `scheduled_task`, and `scheduled_task_failed`. `pulse:prune` deletes buckets older than `PULSE_RETENTION_DAYS` (7 by default) and scheduled-task rows gone stale. Schedule it daily. Aggregation bounds the storage, and pruning bounds the history.
 
 Recorders push into a capped in-memory buffer, `PULSE_BUFFER_CAPACITY` entries (1024 by default). A background loop the provider starts flushes every `PULSE_FLUSH_SECONDS` (5 by default) in every process that records, so recording never writes to the database on the request path. Dashboard reads flush first, and you can flush by hand:
 
@@ -651,14 +781,14 @@ async fn raw_buckets(pulse: &Pulse) -> laravel::Result<()> {
 }
 ```
 
-`pulse.aggregates().summary(window_seconds, per_card)` reads a summary with your own card size, at most 100 keys per card. `pulse.aggregates().prune()` and `pulse.job_metrics().prune()` delete old buckets directly and return the rows removed.
+`pulse.aggregates().summary(window_seconds, per_card)` reads a summary with your own card size, at most 100 keys per card. `pulse.aggregates().prune()`, `pulse.job_metrics().prune()`, and `pulse.scheduled_tasks().prune()` delete old buckets and stale tasks directly and return the rows removed.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `cargo run -- pulse:summary` | Prints the window's requests, exceptions, slow routes, slow queries, and exceptions, plus job attempts, failures, and per-queue totals with the `queues` feature. `--window` sets the window in seconds and defaults to 3600. |
-| `cargo run -- pulse:prune` | Deletes aggregate and job-metric buckets older than `PULSE_RETENTION_DAYS` and prints how many rows went. |
+| `cargo run -- pulse:summary` | Prints the window's requests, exceptions, slow routes, slow queries, and exceptions, plus scheduled-task counts with missed and failed tasks named with the `schedule` feature, and job attempts, failures, and per-queue totals with the `queues` feature. `--window` sets the window in seconds and defaults to 3600. |
+| `cargo run -- pulse:prune` | Deletes aggregate and job-metric buckets older than `PULSE_RETENTION_DAYS`, deletes stale scheduled tasks, and prints how many rows went. |
 
 ```bash
 cargo run -- pulse:summary --window=3600
@@ -668,7 +798,7 @@ cargo run -- pulse:prune
 ## Security Model
 
 - The dashboard is off by default, token-gated in constant time, and refuses everyone with no token set. A token shorter than 16 characters fails the boot.
-- Recorded keys are sanitized before storage: normalized paths, fingerprinted SQL, truncated names, and redacted exception text. Query strings, headers, bodies, and query bindings are never read.
+- Recorded keys are sanitized before storage: normalized paths, fingerprinted SQL, truncated names, redacted exception text, and sanitized scheduled-task names, so a command line carrying a credential-shaped argument does not store its value. Query strings, headers, bodies, and query bindings are never read.
 - Exception messages are off by default.
 - Failed-job payloads show the job name and data shape only, never values. Error previews are scrubbed and truncated. Retry is disabled until one database connection is opted in.
 - Dashboard rendering escapes every recorded key.
@@ -686,7 +816,8 @@ Every setting is a `PULSE_*` environment variable, read into `PulseConfig` in `s
 | `PULSE_DASHBOARD_ENABLED` | `false` | Register the dashboard routes. |
 | `PULSE_DASHBOARD_PREFIX` | `pulse` | Path prefix the dashboard is served under. A plain path prefix, at most 64 characters. |
 | `PULSE_ACCESS_TOKEN` | _(empty)_ | Token dashboard requests present in `X-Pulse-Token`. Empty refuses everyone. At least 16 characters when the dashboard is enabled. |
-| `PULSE_RETENTION_DAYS` | `7` | Days of minute aggregates and job metrics `pulse:prune` keeps. From 1 to 365. |
+| `PULSE_DASHBOARD_WRITE_TOKEN` | _(empty)_ | Separate token for dashboard mutations (failed-job retry/delete), presented in `X-Pulse-Write-Token`. Empty disables dashboard mutations; must differ from the access token. |
+| `PULSE_RETENTION_DAYS` | `7` | Days of minute aggregates and job metrics `pulse:prune` keeps, and how long a scheduled task may go unseen before it is stale. From 1 to 365. |
 | `PULSE_SLOW_ROUTE_MS` | `1000` | A request at or above this duration also records as a slow route. From 1 to 3,600,000. |
 | `PULSE_SLOW_QUERY_MS` | `1000` | A query at or above this duration records as a slow query. From 1 to 3,600,000. |
 | `PULSE_SLOW_JOB_MS` | `1000` | A job attempt at or above this duration records as a slow job. From 1 to 3,600,000. |
@@ -697,6 +828,8 @@ Every setting is a `PULSE_*` environment variable, read into `PulseConfig` in `s
 | `PULSE_EXCLUDE_PATHS` | `pulse,health,up` | Path prefixes never recorded, comma separated. At most 32 prefixes. |
 | `PULSE_STORE_EXCEPTION_MESSAGES` | `false` | Keep the sanitized exception message beside the exception name. |
 | `PULSE_QUEUE_RECORDING_ENABLED` | `true` | Record job attempts into `pulse_job_metrics`. `PULSE_ENABLED=false` turns this off too. |
+| `PULSE_SCHEDULE_RECORDING_ENABLED` | `true` | Record scheduled-task runs from the scheduler events. `PULSE_ENABLED=false` turns this off too. Registration and status reads keep working. |
+| `PULSE_SCHEDULE_GRACE_SECONDS` | `300` | How long past an expected time a scheduled run may start before the task counts as missed. From 0 to 604800. A task may declare its own grace at registration. |
 | `PULSE_FAILED_JOBS_TABLE` | `failed_jobs` | The failed-jobs table to inspect. Must be a plain identifier. |
 | `PULSE_JOBS_TABLE` | `jobs` | The jobs table a retry inserts into. Must be a plain identifier. |
 | `PULSE_RETRY_CONNECTION` | _(empty)_ | The one queue connection whose failed jobs may retry. Empty disables retry entirely. |
@@ -761,6 +894,7 @@ Pulse 0.1 users: `QueueDepth` gains `oldest_pending_at` and `approximate`, `Puls
 | `usage()`, `slow_routes()`, `exceptions()` | Request recorders. `requests` feature. |
 | `slow_queries()` | The slow-query recorder. `queries` feature. |
 | `slow_jobs()`, `queues()`, `job_metrics()`, `failed_jobs()`, `supervisors()` | Queue operations. `queues` feature. |
+| `scheduled_tasks()` | Scheduled-task monitoring: `monitor`, `list`, `find`, `prune`, and explicit run recording. `schedule` feature. |
 | `servers()` | The server snapshot card. Always present. |
 | `aggregates()` | Minute-bucket storage: `record`, `buckets`, `summary`, `prune`. |
 | `dashboard_auth()` | Token authorization for your own handlers. |
@@ -775,11 +909,11 @@ Recorder methods: `Usage::record(method, path, duration_ms)`, `SlowRoutes::recor
 
 ### Summary and queue types
 
-`Summary` (in `src/aggregates.rs`) carries `since`, the cards `routes`, `slow_routes`, `slow_queries`, `slow_jobs`, and `exceptions` as `Vec<KeyTotals>`, and `total_requests` and `total_exceptions`. A `KeyTotals` is a `key`, a `count`, an `average_duration_ms`, and a `max_duration_ms`. Busiest routes rank by count. Slow cards rank by longest duration. Exceptions rank by count.
+`Summary` (in `src/aggregates.rs`) carries `since`, the cards `routes`, `slow_routes`, `slow_queries`, `slow_jobs`, `exceptions`, `scheduled_tasks`, and `scheduled_task_failures` as `Vec<KeyTotals>`, and `total_requests` and `total_exceptions`. A `KeyTotals` is a `key`, a `count`, an `average_duration_ms`, and a `max_duration_ms`. Busiest routes rank by count. Slow cards rank by longest duration. Exceptions rank by count.
 
 `QueueSummary` (in `src/job_metrics.rs`) carries `since`, overall `totals`, `queues` and `jobs` maps of `QueueTotals`, `throughput` points per minute, and `last_activity` per queue. A `QueueTotals` is `attempts`, `succeeded`, `failed`, `retrying`, `average_duration_ms`, `max_duration_ms`, and `failure_rate`.
 
-`QueueDepth` (in `src/recorders/queues.rs`) and `FailedJob` (in `src/failed_jobs.rs`) are covered in their sections above. `ServerSnapshot` (in `src/recorders/servers.rs`) carries the load, memory, uptime, and CPU fields, each optional.
+`QueueDepth` (in `src/recorders/queues.rs`), `FailedJob` (in `src/failed_jobs.rs`), and `ScheduledTask` with `TaskState` (in `src/scheduled_tasks.rs`) are covered in their sections above. The cron evaluator is `Cron` in `src/cron.rs`: `Cron::parse(expression)`, `next_after(unix_seconds)`, and `previous_at_or_before(unix_seconds)`, all in UTC. `ServerSnapshot` (in `src/recorders/servers.rs`) carries the load, memory, uptime, and CPU fields, each optional.
 
 ### PulseError
 
@@ -806,7 +940,9 @@ Recorder methods: `Usage::record(method, path, duration_ms)`, `SlowRoutes::recor
 - No worker registry exists in the framework, so pulse reports recent queue activity and depths, never invented worker state. Supervisor pools render commands. Your process manager runs them.
 - Failed-job retry works only for a database queue connection you opt in, and the reinserted payload's dispatch timestamp and deduplication id are not refreshed. Other drivers keep `queue:retry`.
 - Job metrics and slow jobs record only in processes that register the provider. Sync jobs dispatch no job events and record nothing.
-- The package test suite runs on SQLite. The aggregates and job-metrics SQL is plain upsert-style SQL and the migrations use the framework schema builder, but Postgres and MySQL have not been run live.
+- Scheduled-task monitoring needs explicit registration per task to report a task that never runs, because the framework exposes no schedule registry to enumerate. Unregistered tasks appear after their first run. Sub-minute repeat intervals are not carried on scheduler events, so a sub-minute task is judged on its cron expression, at minute grain.
+- Scheduled-task runs record only in processes that register the provider, which includes the `schedule:run` process when the provider is registered in the application.
+- The package test suite runs on SQLite. The aggregates, job-metrics, and scheduled-task SQL is plain upsert-style SQL and the migrations use the framework schema builder, but Postgres and MySQL have not been run live.
 
 ## License
 

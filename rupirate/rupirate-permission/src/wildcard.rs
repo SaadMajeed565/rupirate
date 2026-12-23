@@ -14,17 +14,13 @@
 //!   both resources.
 //!
 //! The matching is Spatie's `WildcardPermission` algorithm, ported
-//! from the upstream PHP source: the model's granted permissions are
-//! built into a nested index per guard, and a wanted permission is
-//! checked by walking its parts down that index. A part that is
-//! missing from the index fails the check, unless the index holds a
-//! `*` at that level; reaching a granted permission's end (a terminal
-//! node) passes, because a granted permission implies everything
-//! below it. A granted permission with an empty part (for example
+//! from the upstream PHP source: a wanted permission is checked part by part against each granted
+//! pattern: a part matches when it is one of the granted part's comma
+//! subparts or that part holds `*`, and a granted pattern implies
+//! everything below it. Matching never expands the comma
+//! cross-product, so a name like `a,b.a,b.…` cannot hang the check. A granted permission with an empty part (for example
 //! `posts..create` or `posts.`) is malformed and the check errors
 //! instead of guessing.
-
-use std::collections::HashMap;
 
 /// The wildcard token: `*` means ALL at that part.
 pub const WILDCARD_TOKEN: &str = "*";
@@ -35,89 +31,97 @@ pub const PART_DELIMITER: char = '.';
 /// Subparts inside one part are separated by commas.
 pub const SUBPART_DELIMITER: char = ',';
 
-/// One node of the wildcard index: the granted permissions below
-/// this point, plus whether a granted permission ends here.
+/// Longest granted/wanted name matched. Stored names are capped at
+/// 255 characters by the service; this bound keeps a direct call with
+/// a megabyte name from costing a megabyte of matching work.
+const MAX_NAME_BYTES: usize = 1024;
+
+/// One granted pattern: dot-separated parts, each a set of comma
+/// subparts. Matching compares part by part and never expands the
+/// comma cross-product: `a,b.a,b.…` with 26 parts is 26 comparisons,
+/// not 2^26 index nodes (the expansion a trie build performs, which
+/// a 103-character granted name could use to hang every check).
+#[derive(Debug)]
+struct Pattern {
+    parts: Vec<Vec<String>>,
+}
+
+/// The granted permissions, parsed once for matching.
 #[derive(Debug, Default)]
 pub struct WildcardIndex {
-    children: HashMap<String, WildcardIndex>,
-    terminal: bool,
+    patterns: Vec<Pattern>,
 }
 
 impl WildcardIndex {
-    /// Build the index from the granted permission names. Errors when
-    /// a granted permission is malformed (an empty part or subpart),
+    /// Parse the granted permission names. Errors when a granted
+    /// permission is malformed (an empty part or subpart, or overlong),
     /// so a bad stored name fails the check instead of matching
     /// silently.
     pub fn build(granted: &[String]) -> laravel::Result<Self> {
-        let mut index = WildcardIndex::default();
+        let mut patterns = Vec::with_capacity(granted.len());
         for name in granted {
-            index.insert(name)?;
-        }
-        Ok(index)
-    }
-
-    fn insert(&mut self, permission: &str) -> laravel::Result<()> {
-        let parts: Vec<&str> = permission.split(PART_DELIMITER).collect();
-        self.insert_parts(&parts, permission)
-    }
-
-    fn insert_parts(&mut self, parts: &[&str], permission: &str) -> laravel::Result<()> {
-        if parts.is_empty() {
-            self.terminal = true;
-            return Ok(());
-        }
-        let part = parts[0];
-        if part.is_empty() {
-            return Err(malformed(permission));
-        }
-        if !part.contains(SUBPART_DELIMITER) {
-            let child = self.children.entry(part.to_owned()).or_default();
-            return child.insert_parts(&parts[1..], permission);
-        }
-        for subpart in part.split(SUBPART_DELIMITER) {
-            if subpart.is_empty() {
-                return Err(malformed(permission));
+            if name.len() > MAX_NAME_BYTES {
+                return Err(malformed(name));
             }
-            let child = self.children.entry(subpart.to_owned()).or_default();
-            child.insert_parts(&parts[1..], permission)?;
+            let mut parts = Vec::new();
+            for part in name.split(PART_DELIMITER) {
+                if part.is_empty() {
+                    return Err(malformed(name));
+                }
+                let subparts: Vec<String> =
+                    part.split(SUBPART_DELIMITER).map(str::to_owned).collect();
+                if subparts.iter().any(|subpart| subpart.is_empty()) {
+                    return Err(malformed(name));
+                }
+                parts.push(subparts);
+            }
+            patterns.push(Pattern { parts });
         }
-        Ok(())
+        Ok(Self { patterns })
     }
 
-    /// Whether any granted permission in this index implies the wanted
-    /// permission. The wanted name is walked as-is (it is not
-    /// validated): an empty part in it looks up the terminal marker,
-    /// which is the upstream behaviour.
+    /// Whether any granted permission implies the wanted permission.
+    /// A granted pattern implies everything below it (`posts` implies
+    /// `posts.create`), a `*` subpart matches any one part, and a
+    /// pattern longer than the wanted name never matches (`posts.*`
+    /// does not imply `posts`).
     pub fn implies(&self, wanted: &str) -> bool {
-        let parts: Vec<&str> = wanted.split(PART_DELIMITER).collect();
-        self.check(&parts)
-    }
-
-    fn check(&self, parts: &[&str]) -> bool {
-        // A granted permission ends here, so everything below it is
-        // implied: `posts` implies `posts.create`.
-        if self.terminal {
-            return true;
-        }
-        if parts.is_empty() {
+        if wanted.len() > MAX_NAME_BYTES {
             return false;
         }
-        let first = parts[0];
-        if let Some(child) = self.children.get(first) {
-            if child.check(&parts[1..]) {
-                return true;
-            }
+        let wanted_parts: Vec<&str> = wanted.split(PART_DELIMITER).collect();
+        // A malformed wanted name matches nothing — not even
+        // `*`: an empty part (`posts..create`, `posts.`, ``) or
+        // an empty comma subpart is not a permission anyone was
+        // granted, and a `*` part must not be read as covering
+        // the empty segment.
+        if wanted_parts
+            .iter()
+            .any(|part| part.is_empty() || part.split(SUBPART_DELIMITER).any(|sub| sub.is_empty()))
+        {
+            return false;
         }
-        if let Some(child) = self.children.get(WILDCARD_TOKEN) {
-            return child.check(&parts[1..]);
-        }
-        false
+        self.patterns.iter().any(|pattern| {
+            pattern.parts.len() <= wanted_parts.len()
+                && pattern
+                    .parts
+                    .iter()
+                    .zip(&wanted_parts)
+                    .all(|(subparts, part)| {
+                        subparts
+                            .iter()
+                            .any(|subpart| subpart == part || subpart == WILDCARD_TOKEN)
+                    })
+        })
     }
 }
 
 fn malformed(permission: &str) -> laravel::Error {
+    // Bound the name in the error: it may be attacker-length junk and
+    // errors land in logs.
+    let shown: String = permission.chars().take(80).collect();
     laravel::Error::msg(format!(
-        "wildcard permission `{permission}` is not properly formatted"
+        "wildcard permission `{shown}` is not properly formatted"
     ))
 }
 
@@ -197,5 +201,39 @@ mod tests {
         assert!(wildcard_implies(&granted(&["posts."]), "posts.create").is_err());
         assert!(wildcard_implies(&granted(&[".posts"]), "posts.create").is_err());
         assert!(wildcard_implies(&granted(&["posts.create,,edit"]), "posts.create").is_err());
+    }
+
+    #[test]
+    fn malformed_wanted_names_match_nothing() {
+        // SECURITY: `*` used to cover the empty segment of a
+        // malformed wanted name.
+        for wanted in [
+            "",
+            ".posts",
+            "posts.",
+            "posts..create",
+            "posts.create,",
+            ".",
+        ] {
+            assert!(
+                !wildcard_implies(&granted(&["*"]), wanted).unwrap(),
+                "{wanted:?}"
+            );
+            assert!(
+                !wildcard_implies(&granted(&["posts.*"]), wanted).unwrap(),
+                "{wanted:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn comma_expansion_is_not_exponential() {
+        // SECURITY PoC: 26 two-way comma parts materialise 2^26 index
+        // nodes in a naive expansion, from a 103-char granted name.
+        let granted = vec![vec!["a,b"; 26].join(".")];
+        let wanted = vec!["a"; 26].join(".");
+        assert!(wildcard_implies(&granted, &wanted).unwrap());
+        let denied = vec!["c"; 26].join(".");
+        assert!(!wildcard_implies(&granted, &denied).unwrap());
     }
 }

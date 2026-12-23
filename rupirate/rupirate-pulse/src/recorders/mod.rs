@@ -6,7 +6,11 @@
 //! dashboard time. Which recorders exist is a feature choice:
 //! `requests` (usage, slow routes, exceptions), `queries` (slow
 //! queries), and `queues` (slow jobs, queue depths); the server
-//! card is always present.
+//! card is always present. Scheduled-task monitoring is the
+//! `schedule` feature and lives in
+//! [`scheduled_tasks`](crate::scheduled_tasks): it keeps state in
+//! the database, because the scheduler and the dashboard are
+//! different processes.
 
 #[cfg(feature = "requests")]
 mod exceptions;

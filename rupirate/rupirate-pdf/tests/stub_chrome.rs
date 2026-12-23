@@ -98,7 +98,10 @@ async fn bytes_renders_html_through_the_stub() {
     assert!(bytes.starts_with(b"%PDF-"), "not a PDF: {bytes:?}");
     assert!(args.contains(&"--headless".to_string()));
     assert!(args.contains(&"--disable-gpu".to_string()));
-    assert!(args.contains(&"--no-sandbox".to_string()));
+    assert!(
+        !args.contains(&"--no-sandbox".to_string()),
+        "sandbox must stay on by default"
+    );
     assert!(args.contains(&"--disable-dev-shm-usage".to_string()));
     assert!(args.contains(&"--no-pdf-header-footer".to_string()));
     assert!(args.contains(&"--virtual-time-budget=5000".to_string()));

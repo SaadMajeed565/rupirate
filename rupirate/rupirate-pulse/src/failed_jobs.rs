@@ -157,8 +157,8 @@ impl FailedJobs {
             > 0)
     }
 
-    /// Retry one failed job by inserting its payload back into the
-    /// jobs table, then deleting the failed row.
+    /// Retry one failed job: claim (delete) the failed row,
+    /// then insert its payload back into the jobs table.
     ///
     /// Retry is opt-in and narrow by design. The framework exposes
     /// no public requeue, so pulse only retries when
@@ -185,22 +185,40 @@ impl FailedJobs {
         {
             return Err(PulseError::RetryNotAllowed.into_laravel_error());
         }
-        let now = Timestamp::now();
-        db::table(self.config.jobs_table.clone())
-            .insert(db::values! {
-                queue: row.queue.clone(),
-                payload: row.payload.clone(),
-                attempts: 0i64,
-                reserved_at: None::<Timestamp>,
-                available_at: now,
-                created_at: now,
-            })
-            .await?;
-        if !self.forget(id).await? {
-            log::warn!(
-                "pulse retried failed job {id} but could not delete its failed row; it may run twice if retried again"
-            );
-        }
+        // Claim-delete and jobs-insert in ONE transaction: a
+        // lost connection mid-retry (Laravel Rust 0.5 retries
+        // writes outside transactions) must not queue the job
+        // twice or lose it, and a failed insert rolls the claim
+        // back instead of needing a restore insert. Note: the
+        // raw reinsert does not acquire a unique job's lock, so
+        // retrying a failed unique job while a newer same-unique
+        // job is queued can run both — use `queue:retry` for
+        // unique jobs.
+        let failed_table = self.config.failed_jobs_table.clone();
+        let jobs_table = self.config.jobs_table.clone();
+        let id = id.to_string();
+        db::transaction(async move |_tx| {
+            let claimed = db::table(failed_table)
+                .filter(col("job_id").eq(id.clone()))
+                .delete()
+                .await?;
+            if claimed == 0 {
+                return Err(PulseError::FailedJobNotFound.into_laravel_error());
+            }
+            let now = Timestamp::now();
+            db::table(jobs_table)
+                .insert(db::values! {
+                    queue: row.queue.clone(),
+                    payload: row.payload.clone(),
+                    attempts: 0i64,
+                    reserved_at: None::<Timestamp>,
+                    available_at: now,
+                    created_at: now,
+                })
+                .await?;
+            Ok(())
+        })
+        .await?;
         Ok(())
     }
 
@@ -233,6 +251,9 @@ impl FailedJobs {
 /// no shape, never the raw text.
 #[must_use]
 pub fn payload_shape(payload: &str) -> (Option<String>, Option<String>, Vec<(String, String)>) {
+    if payload.len() > 1024 * 1024 {
+        return (None, None, Vec::new());
+    }
     let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) else {
         return (None, None, Vec::new());
     };
@@ -277,6 +298,12 @@ fn value_type(value: &serde_json::Value) -> &'static str {
 /// full error stays in the table.
 #[must_use]
 pub fn scrub_error(error: &str) -> String {
+    // Bound the work, then run the shared sanitizer (Basic and
+    // Bearer credentials, cookie/password assignments) before
+    // the email pass below.
+    let bounded: String = error.chars().take(8192).collect();
+    let error = crate::sanitize::sanitize_text(&bounded);
+    let error = error.as_str();
     let mut out = String::with_capacity(error.len());
     let mut previous_bearer = false;
     for token in error.split_inclusive(char::is_whitespace) {
@@ -309,7 +336,7 @@ pub fn scrub_error(error: &str) -> String {
         } else {
             trimmed.to_owned()
         };
-        previous_bearer = lower == "bearer";
+        previous_bearer = lower == "bearer" || lower == "basic";
         out.push_str(&scrubbed);
         out.push_str(suffix);
     }

@@ -35,7 +35,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["phone"] }
+rupirate = { version = "0.6.0", features = ["phone"] }
 ```
 
 ```bash
@@ -46,7 +46,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-phone = "0.1.1"
+rupirate-phone = "0.2.0"
 ```
 
 Examples use the facade paths (`rupirate::phone::`). If you installed the crate directly, use `rupirate_phone::` instead.

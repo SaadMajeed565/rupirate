@@ -71,7 +71,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["permission"] }
+rupirate = { version = "0.6.0", features = ["permission"] }
 ```
 
 ```bash
@@ -83,7 +83,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-permission = "0.5.1"
+rupirate-permission = "0.6.0"
 ```
 
 Examples in this guide use the facade paths (`rupirate::permission::...`). If you installed the crate directly, use `rupirate_permission::...` instead. Everything else is identical.
@@ -862,7 +862,7 @@ async fn team_assignments() -> laravel::Result<()> {
 
 Permission lookups are cached in the framework's shared cache store, the store `CACHE_STORE` names, keyed per model, guard, and team. A cached list for one team is never served to another.
 
-A revoke on one instance is visible to every other instance sharing the store. Every write bumps a shared generation counter, and a cached entry is only trusted while the generation it was stored under still matches, so a role-level write invalidates every entry without enumerating keys. A cached entry also expires after `PERMISSION_CACHE_TTL_SECONDS` (default 3600, one hour), so a stale entry cannot survive an invalidation that was missed. The generation counter lives 30 days. If it expires, the counter resets and every entry becomes a miss: a re-query, never a stale read.
+A revoke on one instance is visible to every other instance sharing the store. Every write bumps a shared generation counter, and a cached entry is only trusted while the generation it was stored under still matches, so a role-level write invalidates every entry without enumerating keys. A cached entry also expires after `PERMISSION_CACHE_TTL_SECONDS` (default 3600, one hour), so a stale entry cannot survive an invalidation that was missed. The generation counter lives 30 days. If it expires or is evicted, it is re-initialized to a fresh value no stored entry can carry, so every entry becomes a miss: a re-query, never a stale read, and a lost counter cannot resurrect a revoked grant.
 
 The store must be shared and durable for this to work. Set `CACHE_STORE=database` (the default store for apps that run the framework's cache tables migration, which creates the `cache` and `cache_locks` tables) or `redis`. With the default `memory` store the cache is per-process, and a revoke on one instance does not reach the others. The package logs a warning once per process when it sees `memory` or `discard`.
 
@@ -1061,6 +1061,7 @@ Every method below is async and returns `laravel::Result<...>`, except the build
 - The two model pivot tables have no composite primary key. The key cannot hold the nullable `model_uuid` column, and it blocked the same role in two teams. The service checks for an existing row before inserting, so a duplicate only appears when two requests assign the same role at the same instant. A duplicate row is harmless: checks are set-based, reads dedupe by id, and sync and revoke delete every matching row.
 - There is no audit trail of who granted or revoked what. Creates, grants, revokes, syncs, and deletes are logged, and that log is the record.
 - The package has not run in a production app yet. It is tested, not battle-tested.
+- There is no typed validation error. Invalid input (a malformed name, guard, or team id, for example) and database failures surface as the framework's generic error, so a handler that propagates one with `?` answers `500`, never a `422`. Validate user input in your handler first when you need a `422`; the middleware's own answers stay `403` for a denied check and `500` for a database error, never a pass.
 
 ## License
 

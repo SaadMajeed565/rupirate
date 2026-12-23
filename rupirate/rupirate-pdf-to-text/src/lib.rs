@@ -195,19 +195,38 @@ pub struct Metadata {
     pub version: String,
 }
 
+/// A version string is a few characters (`1.4`); cap a hostile
+/// header's version like every other metadata field.
+fn cap_version(version: String) -> String {
+    version.chars().take(32).collect()
+}
+
+fn cap_metadata_field(value: Option<String>) -> Option<String> {
+    value.map(|mut v| {
+        if v.len() > 8192 {
+            let mut cut = 8192;
+            while !v.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            v.truncate(cut);
+        }
+        v
+    })
+}
+
 impl From<lopdf::PdfMetadata> for Metadata {
     fn from(meta: lopdf::PdfMetadata) -> Self {
         Self {
-            title: meta.title,
-            author: meta.author,
-            subject: meta.subject,
-            keywords: meta.keywords,
-            creator: meta.creator,
-            producer: meta.producer,
-            creation_date: meta.creation_date,
-            modification_date: meta.modification_date,
+            title: cap_metadata_field(meta.title),
+            author: cap_metadata_field(meta.author),
+            subject: cap_metadata_field(meta.subject),
+            keywords: cap_metadata_field(meta.keywords),
+            creator: cap_metadata_field(meta.creator),
+            producer: cap_metadata_field(meta.producer),
+            creation_date: cap_metadata_field(meta.creation_date),
+            modification_date: cap_metadata_field(meta.modification_date),
             page_count: meta.page_count,
-            version: meta.version,
+            version: cap_version(meta.version),
         }
     }
 }
@@ -296,16 +315,9 @@ impl Pdf {
         path: impl AsRef<Path>,
         max_bytes: u64,
     ) -> Result<Self, PdfToTextError> {
-        let path = path.as_ref();
-        if let Ok(metadata) = std::fs::metadata(path) {
-            if metadata.len() > max_bytes {
-                return Err(PdfToTextError::TooLarge {
-                    size: metadata.len(),
-                    limit: max_bytes,
-                });
-            }
-        }
-        Self::from_path(path)
+        // Read through the capped reader: a stat-then-load check
+        // races a file that grows or is swapped after the stat.
+        Self::from_path_with_limits(path, ReadLimits::new().with_max_bytes(max_bytes), None)
     }
 
     /// Load a PDF from bytes in memory.
@@ -458,15 +470,52 @@ impl Pdf {
 
     /// The text of the given pages (1-based page numbers), in the order
     /// given. Unknown page numbers are skipped.
+    fn check_page_request(&self, pages: &[u32]) -> Result<(), PdfToTextError> {
+        // Duplicate page numbers repeat the extraction work; the
+        // request itself is bounded by the page limit.
+        if let Some(max) = self.limits.max_pages {
+            if pages.len() > max {
+                return Err(PdfToTextError::LimitExceeded {
+                    kind: "pages",
+                    found: pages.len(),
+                    limit: max,
+                });
+            }
+        }
+        Ok(())
+    }
+
     pub fn text_of_pages(&self, pages: &[u32]) -> Result<String, PdfToTextError> {
+        self.check_page_request(pages)?;
         let known: HashSet<u32> = self.document.get_pages().keys().copied().collect();
-        let wanted: Vec<u32> = pages
-            .iter()
-            .copied()
-            .filter(|p| known.contains(p))
-            .collect();
-        let text = self.document.extract_text(&wanted).map_err(map_error)?;
-        self.limits.check_text(&text)?;
+        // Page by page, checking the cumulative size as we go, so a
+        // decompression bomb aborts at the limit instead of after
+        // the whole document has been materialized.
+        let mut text = String::new();
+        for page in pages.iter().copied().filter(|p| known.contains(p)) {
+            if let Some(max) = self.limits.max_text_bytes {
+                // Check the page's content-stream size before
+                // lopdf materializes the page text: a single page
+                // must not allocate unbounded text only to fail
+                // the limit check afterwards.
+                let remaining = max.saturating_sub(text.len());
+                if let Some(page_id) = self.document.get_pages().get(&page) {
+                    if let Ok(content) = self.document.get_page_content(*page_id) {
+                        let content_cap = remaining.saturating_mul(16).max(1_048_576);
+                        if content.len() > content_cap {
+                            return Err(PdfToTextError::LimitExceeded {
+                                kind: "text bytes",
+                                found: content.len(),
+                                limit: max,
+                            });
+                        }
+                    }
+                }
+            }
+            let page_text = self.document.extract_text(&[page]).map_err(map_error)?;
+            text.push_str(&page_text);
+            self.limits.check_text(&text)?;
+        }
         Ok(text)
     }
 
@@ -499,8 +548,20 @@ impl Pdf {
     pub fn text_per_page(&self) -> Result<Vec<String>, PdfToTextError> {
         let pages: Vec<u32> = self.document.get_pages().keys().copied().collect();
         let mut out = Vec::with_capacity(pages.len());
+        let mut total = 0usize;
         for page in pages {
-            out.push(self.text_of_page(page)?);
+            let text = self.text_of_page(page)?;
+            total = total.saturating_add(text.len());
+            if let Some(max) = self.limits.max_text_bytes {
+                if total > max {
+                    return Err(PdfToTextError::LimitExceeded {
+                        kind: "text bytes",
+                        found: total,
+                        limit: max,
+                    });
+                }
+            }
+            out.push(text);
         }
         Ok(out)
     }
@@ -518,7 +579,8 @@ impl Pdf {
     /// The layout-preserved text of the given pages (1-based page numbers),
     /// in the order given. Unknown page numbers are skipped.
     pub fn text_layout_of_pages(&self, pages: &[u32]) -> Result<String, PdfToTextError> {
-        let text = layout::extract_layout(&self.document, pages)?;
+        self.check_page_request(pages)?;
+        let text = layout::extract_layout(&self.document, pages, self.limits.max_text_bytes)?;
         self.limits.check_text(&text)?;
         Ok(text)
     }
@@ -560,7 +622,8 @@ impl Pdf {
     /// Every word on the given pages (1-based page numbers), in the order
     /// given. Unknown page numbers are skipped.
     pub fn words_of_pages(&self, pages: &[u32]) -> Result<Vec<Word>, PdfToTextError> {
-        let words = layout::extract_words(&self.document, pages)?;
+        self.check_page_request(pages)?;
+        let words = layout::extract_words(&self.document, pages, self.limits.max_words)?;
         if let Some(max) = self.limits.max_words {
             if words.len() > max {
                 return Err(PdfToTextError::LimitExceeded {
@@ -585,7 +648,7 @@ impl Pdf {
     pub fn metadata(&self) -> Metadata {
         let mut meta = Metadata {
             page_count: self.page_count() as u32,
-            version: self.document.version.clone(),
+            version: cap_version(self.document.version.clone()),
             ..Default::default()
         };
         if let Some(info) = self.info_dict() {
@@ -601,7 +664,7 @@ impl Pdf {
             ];
             for (key, field) in fields {
                 if let Ok(value) = info.get(key).and_then(|obj| self.decode_info_string(obj)) {
-                    *field = Some(value);
+                    *field = cap_metadata_field(Some(value));
                 }
             }
         }
@@ -671,16 +734,26 @@ impl Pdf {
         path: impl AsRef<Path>,
         max_bytes: u64,
     ) -> Result<Metadata, PdfToTextError> {
+        use std::io::Read;
         let path = path.as_ref();
-        if let Ok(metadata) = std::fs::metadata(path) {
-            if metadata.len() > max_bytes {
-                return Err(PdfToTextError::TooLarge {
-                    size: metadata.len(),
-                    limit: max_bytes,
-                });
-            }
+        let file = std::fs::File::open(path).map_err(|e| PdfToTextError::Unreadable {
+            path: path.display().to_string(),
+            source: e,
+        })?;
+        let mut bytes = Vec::new();
+        file.take(max_bytes.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(|e| PdfToTextError::Unreadable {
+                path: path.display().to_string(),
+                source: e,
+            })?;
+        if bytes.len() as u64 > max_bytes {
+            return Err(PdfToTextError::TooLarge {
+                size: bytes.len() as u64,
+                limit: max_bytes,
+            });
         }
-        Self::metadata_from_path(path)
+        Self::metadata_from_bytes(&bytes)
     }
 
     /// The document's Info dictionary, when the trailer points at one.
@@ -736,6 +809,13 @@ mod tests {
     /// Build a minimal one-page PDF containing `text` as a literal
     /// string in a content stream. Offsets are computed, not guessed.
     fn minimal_pdf(text: &str) -> Vec<u8> {
+        minimal_pdf_stream(&format!(
+            "BT /F1 24 Tf 100 700 Td ({}) Tj ET\n",
+            escape_pdf_string(text)
+        ))
+    }
+
+    fn minimal_pdf_stream(stream: &str) -> Vec<u8> {
         let mut pdf = Vec::new();
         let mut offsets: Vec<usize> = Vec::new();
         pdf.extend_from_slice(b"%PDF-1.4\n");
@@ -751,10 +831,6 @@ mod tests {
             b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n",
         );
         // 4: content stream
-        let stream = format!(
-            "BT /F1 24 Tf 100 700 Td ({}) Tj ET\n",
-            escape_pdf_string(text)
-        );
         offsets.push(pdf.len());
         pdf.extend_from_slice(
             format!(
@@ -832,5 +908,77 @@ mod tests {
         let text = extract_text(&path).unwrap();
         assert!(text.contains("From disk"));
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn security_text_per_page_respects_aggregate_limit() {
+        // Two pages sharing one page object, each under the limit,
+        // together over it.
+        let mut bytes = minimal_pdf("0123456789");
+        let text = String::from_utf8_lossy(&bytes)
+            .into_owned()
+            .replace("/Kids [3 0 R] /Count 1", "/Kids [3 0 R 3 0 R]   ");
+        bytes = text.into_bytes();
+        let limits = ReadLimits::new().with_max_text_bytes(15);
+        let pdf = Pdf::from_bytes_with_limits(&bytes, limits, None).unwrap();
+        assert_eq!(pdf.page_count(), 2);
+        assert!(
+            pdf.text_per_page().is_err(),
+            "aggregate text must respect the limit"
+        );
+    }
+
+    #[test]
+    fn security_duplicate_page_requests_are_capped() {
+        let bytes = minimal_pdf("hello world");
+        let limits = ReadLimits::untrusted();
+        let pdf = Pdf::from_bytes_with_limits(&bytes, limits, None).unwrap();
+        let pages = vec![1u32; 100_000];
+        assert!(pdf.text_of_pages(&pages).is_err());
+        assert!(pdf.words_of_pages(&pages).is_err());
+        assert!(pdf.text_layout_of_pages(&pages).is_err());
+    }
+
+    #[test]
+    fn security_metadata_fields_are_capped() {
+        let meta = Metadata::from(lopdf::PdfMetadata {
+            title: Some("t".repeat(100_000)),
+            author: None,
+            subject: None,
+            keywords: None,
+            creator: None,
+            producer: None,
+            creation_date: None,
+            modification_date: None,
+            custom: Default::default(),
+            page_count: 1,
+            version: "9".repeat(100_000),
+        });
+        assert!(meta.title.unwrap().len() <= 8192);
+        assert!(meta.version.len() <= 32);
+    }
+
+    #[test]
+    fn security_huge_content_stream_refused_before_text_extract() {
+        // >1MiB of non-text operators plus a tiny string: with a
+        // small text limit the content-stream pre-check refuses
+        // before lopdf materializes the page.
+        let mut stream = "0 0 m ".repeat(300_000);
+        stream.push_str("BT /F1 24 Tf 100 700 Td (hi) Tj ET\n");
+        let bytes = minimal_pdf_stream(&stream);
+        let limits = ReadLimits::new().with_max_text_bytes(10);
+        let pdf = Pdf::from_bytes_with_limits(&bytes, limits, None).unwrap();
+        assert!(pdf.text_of_page(1).is_err());
+        assert!(pdf.text_layout_of_page(1).is_err());
+    }
+
+    #[test]
+    fn security_tj_array_text_budget_enforced() {
+        let items = "(aaaa) 0 ".repeat(100);
+        let stream = format!("BT /F1 24 Tf 100 700 Td [{items}] TJ ET\n");
+        let bytes = minimal_pdf_stream(&stream);
+        let limits = ReadLimits::new().with_max_text_bytes(10);
+        let pdf = Pdf::from_bytes_with_limits(&bytes, limits, None).unwrap();
+        assert!(pdf.text_layout_of_page(1).is_err());
     }
 }

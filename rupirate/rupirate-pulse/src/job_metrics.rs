@@ -173,10 +173,14 @@ impl JobMetrics {
         {
             return Ok(());
         }
-        let inserted = db::query!(
-            "INSERT INTO pulse_job_metrics (bucket_start, connection, queue, job_name, outcome, attempts, total_duration_ms, max_duration_ms, created_at, updated_at) VALUES ({bucket}, {connection}, {queue}, {job_name}, {outcome}, 1, {duration_ms}, {duration_ms}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
-        )
-        .insert()
+        let inserted = db::transaction(async |tx| {
+            db::query!(
+                tx,
+                "INSERT INTO pulse_job_metrics (bucket_start, connection, queue, job_name, outcome, attempts, total_duration_ms, max_duration_ms, created_at, updated_at) VALUES ({bucket}, {connection}, {queue}, {job_name}, {outcome}, 1, {duration_ms}, {duration_ms}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+            )
+            .insert()
+            .await
+        })
         .await;
         match inserted {
             Ok(_) => Ok(()),
@@ -204,10 +208,16 @@ impl JobMetrics {
         outcome: &str,
         duration_ms: i64,
     ) -> laravel::Result<u64> {
-        db::query!(
-            "UPDATE pulse_job_metrics SET attempts = attempts + 1, total_duration_ms = total_duration_ms + {duration_ms}, max_duration_ms = CASE WHEN max_duration_ms < {duration_ms} THEN {duration_ms} ELSE max_duration_ms END, updated_at = CURRENT_TIMESTAMP WHERE bucket_start = {bucket} AND connection = {connection} AND queue = {queue} AND job_name = {job_name} AND outcome = {outcome}"
-        )
-        .update()
+        // Transaction-wrapped: a relative increment must not
+        // double-count on lost-connection retry.
+        db::transaction(async |tx| {
+            db::query!(
+                tx,
+                "UPDATE pulse_job_metrics SET attempts = attempts + 1, total_duration_ms = total_duration_ms + {duration_ms}, max_duration_ms = CASE WHEN max_duration_ms < {duration_ms} THEN {duration_ms} ELSE max_duration_ms END, updated_at = CURRENT_TIMESTAMP WHERE bucket_start = {bucket} AND connection = {connection} AND queue = {queue} AND job_name = {job_name} AND outcome = {outcome}"
+            )
+            .update()
+            .await
+        })
         .await
     }
 

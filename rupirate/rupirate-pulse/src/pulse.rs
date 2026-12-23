@@ -17,6 +17,8 @@ use crate::recorders::SlowQueries;
 use crate::recorders::{Exceptions, SlowRoutes, Usage};
 #[cfg(feature = "queues")]
 use crate::recorders::{Queues, SlowJobs};
+#[cfg(feature = "schedule")]
+use crate::scheduled_tasks::ScheduledTasks;
 #[cfg(feature = "queues")]
 use crate::supervisors::Supervisors;
 
@@ -274,6 +276,14 @@ impl Pulse {
     #[must_use]
     pub fn supervisors(&self) -> Supervisors {
         Supervisors::new()
+    }
+
+    /// Scheduled-task monitoring: registration, run recording,
+    /// and missed/late status.
+    #[cfg(feature = "schedule")]
+    #[must_use]
+    pub fn scheduled_tasks(&self) -> ScheduledTasks {
+        ScheduledTasks::new(self.clone())
     }
 
     /// Server snapshot card.

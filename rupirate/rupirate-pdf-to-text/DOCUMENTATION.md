@@ -46,7 +46,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["pdf_to_text"] }
+rupirate = { version = "0.6.0", features = ["pdf_to_text"] }
 ```
 
 ```bash
@@ -57,7 +57,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-pdf-to-text = "0.2.1"
+rupirate-pdf-to-text = "0.3.0"
 ```
 
 Examples use the facade paths (`rupirate::pdf_to_text::`). If you installed the crate directly, use `rupirate_pdf_to_text::` instead.

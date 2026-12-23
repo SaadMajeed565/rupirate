@@ -8,6 +8,7 @@ use laravel::Application;
 use rupirate_pulse::{Pulse, PulseServiceProvider};
 
 const TOKEN: &str = "test-pulse-token-123456";
+const WRITE_TOKEN: &str = "test-pulse-write-token-123456";
 
 fn create() -> Application {
     Application::configure()
@@ -16,6 +17,7 @@ fn create() -> Application {
         .with_env("SESSION_DRIVER", "memory")
         .with_env("PULSE_DASHBOARD_ENABLED", "true")
         .with_env("PULSE_ACCESS_TOKEN", TOKEN)
+        .with_env("PULSE_DASHBOARD_WRITE_TOKEN", WRITE_TOKEN)
         .with_env("PULSE_RETRY_CONNECTION", "database")
         .with_env("PULSE_QUEUES", "database:default,database:emails")
         .refresh_database()
@@ -177,17 +179,25 @@ async fn failed_job_retry_and_delete(app: Application) {
         .unwrap();
     assert_eq!(queued, vec![("emails".to_owned(), 0)]);
 
-    // Retry through the dashboard endpoint, then delete.
+    // Retry through the dashboard endpoint, then delete. The read
+    // token alone must not authorize either mutation.
     seed_failed_job("job-http", "database", "default").await;
+    app.post("/pulse/api/failed/job-http/retry")
+        .header("x-pulse-token", TOKEN)
+        .form([("x", "y")])
+        .await
+        .assert_status(403);
     let retried = app
         .post("/pulse/api/failed/job-http/retry")
         .header("x-pulse-token", TOKEN)
+        .header("x-pulse-write-token", WRITE_TOKEN)
         .form([("x", "y")])
         .await;
     retried.assert_ok();
     let deleted = app
         .delete("/pulse/api/failed/job-redis")
         .header("x-pulse-token", TOKEN)
+        .header("x-pulse-write-token", WRITE_TOKEN)
         .await;
     deleted.assert_ok();
     assert_eq!(pulse.failed_jobs().count().await.unwrap(), 0);
@@ -201,4 +211,23 @@ async fn queue_depths_come_from_the_framework(app: Application) {
     assert_eq!(depths.len(), 2);
     assert_eq!(depths[0].connection, "database");
     assert_eq!(depths[0].pending, Some(0));
+}
+
+#[laravel::test(app = create)]
+async fn failed_job_retry_rolls_back_when_insert_fails(app: Application) {
+    create_queue_tables().await;
+    seed_failed_job("job-rollback", "database", "emails").await;
+    laravel::db::query!("DROP TABLE jobs")
+        .statement()
+        .await
+        .unwrap();
+    let pulse = app.resolve::<Pulse>().await;
+    assert!(pulse.failed_jobs().retry("job-rollback").await.is_err());
+    // Claim and insert are one transaction: the failed row survives.
+    assert!(pulse
+        .failed_jobs()
+        .find("job-rollback")
+        .await
+        .unwrap()
+        .is_some());
 }

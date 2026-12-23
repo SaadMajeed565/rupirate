@@ -23,7 +23,12 @@ impl PhoneCast {
     /// lookup by number work.
     #[must_use]
     pub fn to_storage(number: &PhoneNumber) -> String {
-        number.to_e164()
+        // Extension is part of identity (Eq/Hash), so storage must
+        // carry it or a round-trip silently changes the number.
+        match number.extension() {
+            Some(extension) => format!("{};ext={extension}", number.to_e164()),
+            None => number.to_e164(),
+        }
     }
 
     /// Read a stored value back. The stored form must be a valid
@@ -36,14 +41,26 @@ impl PhoneCast {
     /// [`PhoneError`] when the stored value is not a valid
     /// international number.
     pub fn from_storage(stored: &str) -> Result<PhoneNumber, PhoneError> {
-        PhoneNumber::parse_valid(stored, None)
+        match stored.split_once(";ext=") {
+            Some((base, extension)) => {
+                if extension.is_empty()
+                    || extension.len() > 20
+                    || !extension.bytes().all(|b| b.is_ascii_digit())
+                {
+                    return Err(PhoneError::Unparseable);
+                }
+                PhoneNumber::parse_valid(&format!("{base} ext. {extension}"), None)
+            }
+            None => PhoneNumber::parse_valid(stored, None),
+        }
     }
 }
 
 impl serde::Serialize for PhoneNumber {
-    /// Serializes as the E.164 string, such as `"+14155550132"`.
+    /// Serializes as the E.164 string, such as `"+14155550132"`,
+    /// with `;ext=` appended when an extension is present.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&self.to_e164())
+        serializer.serialize_str(&PhoneCast::to_storage(self))
     }
 }
 

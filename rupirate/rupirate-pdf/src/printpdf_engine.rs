@@ -69,7 +69,7 @@ impl Pdf {
             options.margin_left = Some(margins.left);
         }
 
-        let images = image_map(&html, &self.images);
+        let images = image_map(&html, &self.images)?;
         let fonts: BTreeMap<String, Base64OrRaw> = self
             .fonts
             .iter()
@@ -220,9 +220,22 @@ fn apply_default_font(default_font: &str, html: &str) -> String {
 /// found in the HTML, keyed by their exact `src`, plus the images
 /// registered with [`Pdf::add_image`], which win on a clash. Remote
 /// `http(s)` sources are never added, so they can never be fetched.
-fn image_map(html: &str, registered: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Base64OrRaw> {
+fn image_map(
+    html: &str,
+    registered: &BTreeMap<String, Vec<u8>>,
+) -> Result<BTreeMap<String, Base64OrRaw>, PdfError> {
+    let sources = extract_data_uri_sources(html);
+    // Data-URI images are cloned into the map; cap count and total
+    // payload like registered images, especially when the HTML size
+    // cap is disabled.
+    let total: usize = sources.iter().map(|s| s.len()).sum();
+    if sources.len() > 256 || total > 64 * 1024 * 1024 {
+        return Err(PdfError::PrintPdf(
+            "data-URI images exceed the limit of 256 images / 64 MiB total".to_string(),
+        ));
+    }
     let mut images: BTreeMap<String, Base64OrRaw> = BTreeMap::new();
-    for src in extract_data_uri_sources(html) {
+    for src in sources {
         // printpdf 0.13's HTML image decoder base64-decodes the
         // value as-is, without stripping a `data:...;base64,`
         // prefix, so hand it the payload only, keyed by the full
@@ -237,7 +250,7 @@ fn image_map(html: &str, registered: &BTreeMap<String, Vec<u8>>) -> BTreeMap<Str
     for (src, bytes) in registered {
         images.insert(src.clone(), Base64OrRaw::Raw(bytes.clone()));
     }
-    images
+    Ok(images)
 }
 
 /// The byte index just after the first `<tag ...>` opening tag,
@@ -322,10 +335,13 @@ fn max_tag_nesting(html: &str) -> usize {
             }
             k += 1;
         }
-        let self_closing = k > j && bytes[k - 1] == b'/';
+        let _self_closing = k > j && bytes[k - 1] == b'/';
         if closing {
             depth = depth.saturating_sub(1);
-        } else if !self_closing && !VOID.contains(&name.as_str()) {
+        } else if !VOID.contains(&name.as_str()) {
+            // HTML parsers ignore the self-closing flag on non-void
+            // elements: <div/> opens a div that stays open, so it
+            // counts toward nesting exactly like <div>.
             depth += 1;
             max_depth = max_depth.max(depth);
             if max_depth > 512 {
@@ -497,5 +513,22 @@ mod tests {
         let parsed = parse_pdf_date("D:20261218092311+05'00'").unwrap();
         assert_eq!(parsed.offset.hours, 5);
         assert!(parse_pdf_date("2026-12-18").is_none());
+    }
+
+    #[test]
+    fn security_self_closing_non_void_tags_still_count_as_nesting() {
+        // HTML parsers ignore the self-closing flag on non-void
+        // elements: <div/> opens a div that stays open.
+        assert!(max_tag_nesting(&"<div/>".repeat(600)) > 512);
+        assert!(max_tag_nesting(&"<br/>".repeat(600)) <= 512);
+    }
+
+    #[test]
+    fn security_data_uri_images_are_capped() {
+        let mut html = String::new();
+        for i in 0..300 {
+            html.push_str(&format!("<img src=\"data:image/png;base64,AAAA{i}\">"));
+        }
+        assert!(image_map(&html, &BTreeMap::new()).is_err());
     }
 }

@@ -24,7 +24,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["permission"] }
+rupirate = { version = "0.6.0", features = ["permission"] }
 ```
 
 ```bash
@@ -36,7 +36,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-permission = "0.5.1"
+rupirate-permission = "0.6.0"
 ```
 
 Examples use the facade paths (`rupirate::permission::...`). If you installed the crate directly, use `rupirate_permission::...` instead.
@@ -106,6 +106,7 @@ See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupir
 - The migrations and the full test suite are verified on SQLite and on live Postgres 16. MySQL runs the same schema-builder calls but has not been run live.
 - The shared cache needs a shared, durable cache store (`CACHE_STORE=database` or `redis`) for a revoke on one instance to reach the others. With the per-process `memory` store it does not, and the package logs a warning.
 - The two model pivot tables have no composite primary key, so two requests assigning the same role at the same instant can leave a duplicate row. Checks are set-based and reads dedupe, so a duplicate changes nothing.
+- There is no typed validation error: invalid input surfaces as the framework's generic error, so a handler propagating it answers `500`, not `422`. Validate user input first when you need a `422`.
 
 ## License
 

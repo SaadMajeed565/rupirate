@@ -44,12 +44,12 @@ pub struct PdfConfig {
     /// settle (chrome engine).
     #[cfg_attr(feature = "laravel", env("PDF_VIRTUAL_TIME_BUDGET_MS", default = 5000))]
     pub virtual_time_budget_ms: u64,
-    /// Pass `--no-sandbox` to Chrome (chrome engine). Keep this on
+    /// Pass `--no-sandbox` to Chrome (chrome engine). Off by
+    /// default: rendering untrusted HTML with the sandbox off gives
+    /// a compromised renderer the app's privileges. Turn it on only
     /// when the app runs in a container as root, where Chrome's
-    /// sandbox cannot start; turn it off when the sandbox is
-    /// available. Rendering untrusted HTML with the sandbox off gives
-    /// a compromised renderer the app's privileges.
-    #[cfg_attr(feature = "laravel", env("PDF_NO_SANDBOX", default = true))]
+    /// sandbox cannot start.
+    #[cfg_attr(feature = "laravel", env("PDF_NO_SANDBOX", default = false))]
     pub no_sandbox: bool,
     /// Largest HTML input a render accepts, in bytes. `0` disables
     /// the limit. Bounds memory on both engines.
@@ -76,7 +76,7 @@ impl Default for PdfConfig {
             landscape: false,
             timeout_secs: 30,
             virtual_time_budget_ms: 5000,
-            no_sandbox: true,
+            no_sandbox: false,
             max_html_bytes: 10_000_000,
             default_font: String::new(),
         }

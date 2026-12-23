@@ -31,6 +31,14 @@ pub struct PulseConfig {
     #[env("PULSE_ACCESS_TOKEN", default = "")]
     pub access_token: String,
 
+    /// The separate token dashboard mutations (failed-job retry
+    /// and delete) must present in the `X-Pulse-Write-Token`
+    /// header. Empty (the default) disables dashboard mutations
+    /// entirely: the read token alone never authorizes a write,
+    /// and a write token equal to the read token is refused too.
+    #[env("PULSE_DASHBOARD_WRITE_TOKEN", default = "")]
+    pub dashboard_write_token: String,
+
     /// Days of minute aggregates to keep. `pulse:prune` deletes
     /// older buckets; schedule it daily.
     #[env("PULSE_RETENTION_DAYS", default = 7)]
@@ -108,6 +116,19 @@ pub struct PulseConfig {
     /// requeue for other drivers, and pulse does not fake one.
     #[env("PULSE_RETRY_CONNECTION", default = "")]
     pub retry_connection: String,
+
+    /// Whether scheduled-task runs are recorded from the
+    /// framework scheduler events. `PULSE_ENABLED=false` turns
+    /// this off too. Explicit registration and status reads keep
+    /// working either way.
+    #[env("PULSE_SCHEDULE_RECORDING_ENABLED", default = true)]
+    pub schedule_recording_enabled: bool,
+
+    /// How long past an expected time a scheduled run may start
+    /// before the task counts as missed, in seconds. A task may
+    /// declare its own grace at registration.
+    #[env("PULSE_SCHEDULE_GRACE_SECONDS", default = 300)]
+    pub schedule_grace_seconds: i64,
 
     /// The longest failed-job error text the dashboard shows, in
     /// characters. Errors can carry sensitive values; the full text
@@ -206,6 +227,14 @@ impl PulseConfig {
         if self.dashboard_enabled && !self.access_token.is_empty() && self.access_token.len() < 16 {
             return bad("PULSE_ACCESS_TOKEN must be at least 16 characters");
         }
+        if !self.dashboard_write_token.is_empty()
+            && (self.dashboard_write_token.len() < 16
+                || self.dashboard_write_token == self.access_token)
+        {
+            return bad(
+                "PULSE_DASHBOARD_WRITE_TOKEN must be at least 16 characters and differ from PULSE_ACCESS_TOKEN",
+            );
+        }
         for (name, value) in [
             ("PULSE_SLOW_ROUTE_MS", self.slow_route_ms),
             ("PULSE_SLOW_QUERY_MS", self.slow_query_ms),
@@ -242,6 +271,9 @@ impl PulseConfig {
         }
         if !is_identifier(&self.jobs_table) {
             return bad("PULSE_JOBS_TABLE must be a plain table name");
+        }
+        if !(0..=604_800).contains(&self.schedule_grace_seconds) {
+            return bad("PULSE_SCHEDULE_GRACE_SECONDS must be between 0 and 604800");
         }
         if self.error_preview_chars == 0 || self.error_preview_chars > 10_000 {
             return bad("PULSE_ERROR_PREVIEW_CHARS must be between 1 and 10000");

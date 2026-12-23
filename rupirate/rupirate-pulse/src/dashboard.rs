@@ -55,6 +55,30 @@ impl DashboardAuth {
                     .ct_eq(self.config.access_token.as_bytes()),
             )
     }
+
+    /// Whether `presented` authorizes a dashboard mutation
+    /// (failed-job retry/delete). Mutations need their own token,
+    /// distinct from the read token; with no write token
+    /// configured they are disabled, however valid the read
+    /// token is.
+    #[must_use]
+    pub fn authorized_write(&self, presented: Option<&str>) -> bool {
+        if !self.config.dashboard_enabled
+            || self.config.dashboard_write_token.is_empty()
+            || self.config.dashboard_write_token == self.config.access_token
+        {
+            return false;
+        }
+        let Some(presented) = presented else {
+            return false;
+        };
+        presented.len() == self.config.dashboard_write_token.len()
+            && bool::from(
+                presented
+                    .as_bytes()
+                    .ct_eq(self.config.dashboard_write_token.as_bytes()),
+            )
+    }
 }
 
 /// Refuse dashboard requests without a valid `X-Pulse-Token`.
@@ -66,6 +90,23 @@ pub async fn require_pulse_token(
 ) -> laravel::Result<Response> {
     let presented = request.header("x-pulse-token");
     if !pulse.dashboard_auth().authorized(presented) {
+        return Err(PulseError::Unauthorized.into_laravel_error());
+    }
+    Ok(next.run(request).await)
+}
+
+/// Refuse dashboard mutations without the separate write token
+/// in `X-Pulse-Write-Token`. The read token does not suffice.
+#[middleware]
+pub async fn require_pulse_write_token(
+    pulse: Inject<Pulse>,
+    request: Request,
+    next: Next,
+) -> laravel::Result<Response> {
+    let auth = pulse.dashboard_auth();
+    if !auth.authorized(request.header("x-pulse-token"))
+        || !auth.authorized_write(request.header("x-pulse-write-token"))
+    {
         return Err(PulseError::Unauthorized.into_laravel_error());
     }
     Ok(next.run(request).await)
@@ -88,10 +129,10 @@ pub fn routes(routes: &mut Router, prefix: &str) {
             .middleware(require_pulse_token);
         routes
             .post(&format!("/{prefix}/api/failed/{{id}}/retry"), failed_retry)
-            .middleware(require_pulse_token);
+            .middleware(require_pulse_write_token);
         routes
             .delete(&format!("/{prefix}/api/failed/{{id}}"), failed_delete)
-            .middleware(require_pulse_token);
+            .middleware(require_pulse_write_token);
     }
 }
 
@@ -154,6 +195,11 @@ async fn summary(pulse: Inject<Pulse>, request: Request) -> laravel::Result<Resp
             .unwrap_or(serde_json::Value::Null);
         body["failed_count"] = serde_json::json!(pulse.failed_jobs().count().await.unwrap_or(0));
     }
+    #[cfg(feature = "schedule")]
+    {
+        body["scheduled_tasks"] = serde_json::to_value(pulse.scheduled_tasks().list().await?)
+            .unwrap_or(serde_json::Value::Null);
+    }
     Ok(Response::new(Json(body))
         .with_header("cache-control", "no-store")
         .with_header("x-content-type-options", "nosniff"))
@@ -193,6 +239,7 @@ async fn index(pulse: Inject<Pulse>) -> laravel::Result<Response> {
          <h2>Slow jobs</h2>{}\
          <h2>Exceptions</h2>{}\
          <h2>Busiest routes</h2>{}\
+         <h2>Scheduled tasks</h2>{}\
          <h2>Queues</h2><table><tr><th>Queue</th><th>Pending</th><th>Delayed</th><th>Reserved</th></tr>{queue_rows}</table>{}\
          </body></html>",
         summary.total_requests,
@@ -206,6 +253,7 @@ async fn index(pulse: Inject<Pulse>) -> laravel::Result<Response> {
         card_table(&summary.slow_jobs),
         card_table(&summary.exceptions),
         card_table(&summary.routes),
+        schedule_section(&pulse).await,
         queue_section(&pulse).await,
     );
     Ok(Response::new(html)
@@ -249,6 +297,42 @@ async fn queue_section(pulse: &Pulse) -> String {
 
 #[cfg(not(feature = "queues"))]
 async fn queue_section(_pulse: &Pulse) -> String {
+    String::new()
+}
+
+/// The scheduled-task section of the page: every monitored task
+/// and how it stands, missed and failed first, escaped like
+/// every recorded key. Empty without the `schedule` feature.
+#[cfg(feature = "schedule")]
+async fn schedule_section(pulse: &Pulse) -> String {
+    let Ok(tasks) = pulse.scheduled_tasks().list().await else {
+        return String::new();
+    };
+    let mut rows = String::new();
+    for task in &tasks {
+        let schedule = match (&task.expression, task.interval_seconds) {
+            (Some(expression), _) => escape(expression),
+            (None, Some(interval)) => format!("every {interval} seconds"),
+            (None, None) => "unknown".to_owned(),
+        };
+        rows.push_str(&format!(
+            "<tr><td>{}</td><td>{schedule}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            escape(&task.name),
+            escape(&format!("{:?}", task.state).to_ascii_lowercase()),
+            escape(&task.last_outcome),
+            task.last_duration_ms
+                .map_or("unknown".to_owned(), |ms| format!("{ms} ms")),
+            task.next_expected_at
+                .map_or("unknown".to_owned(), |at| at.to_string()),
+        ));
+    }
+    format!(
+        "<table><tr><th>Task</th><th>Schedule</th><th>State</th><th>Last outcome</th><th>Last duration</th><th>Next expected (Unix)</th></tr>{rows}</table>"
+    )
+}
+
+#[cfg(not(feature = "schedule"))]
+async fn schedule_section(_pulse: &Pulse) -> String {
     String::new()
 }
 
@@ -309,6 +393,18 @@ mod tests {
         assert!(!auth.authorized(None));
         assert!(!auth.authorized(Some("wrong-token-value!")));
         assert!(auth.authorized(Some("a-long-enough-token")));
+        // The read token never authorizes a mutation, and with no
+        // write token configured mutations are disabled.
+        assert!(!auth.authorized_write(Some("a-long-enough-token")));
+        let config = PulseConfig {
+            dashboard_enabled: true,
+            access_token: "a-long-enough-token".to_owned(),
+            dashboard_write_token: "a-different-write-token".to_owned(),
+            ..PulseConfig::default()
+        };
+        let auth = DashboardAuth::new(config);
+        assert!(!auth.authorized_write(Some("a-long-enough-token")));
+        assert!(auth.authorized_write(Some("a-different-write-token")));
     }
 
     #[test]

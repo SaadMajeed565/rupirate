@@ -54,7 +54,7 @@ async fn config_defaults_come_from_the_section(app: Application) {
     assert!(!config.landscape);
     assert_eq!(config.timeout_secs, 30);
     assert_eq!(config.virtual_time_budget_ms, 5000);
-    assert!(config.no_sandbox);
+    assert!(!config.no_sandbox);
     assert_eq!(config.max_html_bytes, 10_000_000);
     assert_eq!(config.default_font, "");
 }

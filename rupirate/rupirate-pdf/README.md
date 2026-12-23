@@ -24,9 +24,9 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["pdf"] }
+rupirate = { version = "0.6.0", features = ["pdf"] }
 # Both engines:
-# rupirate = { version = "0.5.1", features = ["pdf_printpdf"] }
+# rupirate = { version = "0.6.0", features = ["pdf_printpdf"] }
 ```
 
 ```bash
@@ -39,11 +39,11 @@ Or install the crate directly. A plain install is the core only and renders noth
 
 ```toml
 [dependencies]
-rupirate-pdf = { version = "0.4.1", features = ["chrome", "laravel"] }
+rupirate-pdf = { version = "0.5.0", features = ["chrome", "laravel"] }
 # No browser instead:
-# rupirate-pdf = { version = "0.4.1", features = ["printpdf", "laravel"] }
+# rupirate-pdf = { version = "0.5.0", features = ["printpdf", "laravel"] }
 # Framework-free, both engines:
-# rupirate-pdf = { version = "0.4.1", features = ["chrome", "printpdf"] }
+# rupirate-pdf = { version = "0.5.0", features = ["chrome", "printpdf"] }
 ```
 
 Register the provider, with the `laravel` feature:
@@ -133,7 +133,7 @@ With the `laravel` feature, settings come from the environment. Without it, `Pdf
 | `PDF_LANDSCAPE` | `false` | Default orientation. `true` is landscape. |
 | `PDF_TIMEOUT_SECS` | `30` | Seconds before a Chrome render is killed. |
 | `PDF_VIRTUAL_TIME_BUDGET_MS` | `5000` | Milliseconds of virtual time Chrome waits for JavaScript and network to settle. |
-| `PDF_NO_SANDBOX` | `true` | Pass `--no-sandbox` to Chrome. |
+| `PDF_NO_SANDBOX` | `false` | Pass `--no-sandbox` to Chrome. |
 | `PDF_MAX_HTML_BYTES` | `10000000` | Largest HTML input a render accepts, in bytes. `0` disables the limit. |
 | `PDF_DEFAULT_FONT` | `` (empty) | Default font family on the printpdf engine. Empty means the built-in default. |
 

@@ -24,7 +24,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["period"] }
+rupirate = { version = "0.6.0", features = ["period"] }
 ```
 
 ```bash
@@ -35,7 +35,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-period = "0.2.1"
+rupirate-period = "0.3.0"
 ```
 
 Examples use the facade paths (`rupirate::period::`). If you installed the crate directly, use `rupirate_period::` instead.

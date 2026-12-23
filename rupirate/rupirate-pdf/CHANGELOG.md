@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0 — 2026-12-23
+
+- Security hardening from the ecosystem-wide wild-attacker audit (two waves, plus a reattack of the upgraded tree): stricter input validation and resource bounds, fail-closed error paths, and regression tests for the holes found in this package. Inputs that were previously accepted and could crash, hang, leak, or bypass a check are now refused, so treat this as a breaking release even where the API shape is unchanged.
+- The optional Laravel Rust integration moved to Laravel Rust 0.5.
+- **Breaking:** Chrome runs with its sandbox by default (`PDF_NO_SANDBOX=false`). Containers running as root that cannot start the sandbox must set `PDF_NO_SANDBOX=true` or `no_sandbox(true)`.
+- The `rupirate-browsershot` requirement moves to the 0.2 line.
+
 ## 0.4.1 — 2026-12-19
 
 Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.

@@ -29,6 +29,15 @@
 //!   pulse reports recent activity as activity and does not invent
 //!   worker state. There is no Redis assumption: metrics live
 //!   in the application database.
+//! - Scheduled-task monitoring (the `schedule` feature):
+//!   [`ScheduledTasks`] records each task's last run, duration,
+//!   and outcome from the framework scheduler events, and judges
+//!   it against its expected schedule. The framework exposes no
+//!   schedule registry a package can enumerate, so tasks register
+//!   explicitly; that registration is what makes a task that
+//!   never fires report as missed instead of absent. Unregistered
+//!   tasks appear after their first run, learned from their
+//!   events.
 //! - Cards: queue depths and a live [`Servers`] snapshot.
 //! - [`Aggregates`]: minute-bucket storage with pruning, so
 //!   storage is bounded by keys times minutes kept.
@@ -39,8 +48,9 @@
 //!
 //! Which recorders compile is a feature choice, all on by
 //! default: `requests` (middleware, usage, slow routes,
-//! exceptions), `queries` (slow queries), and `queues` (slow jobs
-//! and the queue operations above). A queue-only install is
+//! exceptions), `queries` (slow queries), `queues` (slow jobs
+//! and the queue operations above), and `schedule` (scheduled-
+//! task monitoring). A queue-only install is
 //! `default-features = false, features = ["queues"]` and records
 //! no routes or queries.
 //!
@@ -57,6 +67,8 @@
 pub mod aggregates;
 pub mod commands;
 pub mod config;
+#[cfg(feature = "schedule")]
+pub mod cron;
 pub mod dashboard;
 pub mod error;
 #[cfg(feature = "queues")]
@@ -69,6 +81,8 @@ pub mod provider;
 pub mod pulse;
 pub mod recorders;
 pub mod sanitize;
+#[cfg(feature = "schedule")]
+pub mod scheduled_tasks;
 #[cfg(feature = "queues")]
 pub mod supervisors;
 
@@ -94,5 +108,7 @@ pub use recorders::{Exceptions, SlowRoutes, Usage};
 #[cfg(feature = "queues")]
 pub use recorders::{QueueDepth, Queues, SlowJobs};
 pub use recorders::{ServerSnapshot, Servers};
+#[cfg(feature = "schedule")]
+pub use scheduled_tasks::{MonitorTask, ScheduledTask, ScheduledTasks, TaskState};
 #[cfg(feature = "queues")]
 pub use supervisors::{SupervisorPool, Supervisors};

@@ -25,6 +25,10 @@ pub mod kind {
     pub const SLOW_JOB: &str = "slow_job";
     /// 5xx responses and explicitly recorded exceptions.
     pub const EXCEPTION: &str = "exception";
+    /// Finished scheduled-task runs, by task name.
+    pub const SCHEDULED_TASK: &str = "scheduled_task";
+    /// Finished scheduled-task runs that failed, by task name.
+    pub const SCHEDULED_TASK_FAILED: &str = "scheduled_task_failed";
 }
 
 /// One entry waiting in the buffer or being flushed.
@@ -85,6 +89,10 @@ pub struct Summary {
     pub slow_jobs: Vec<KeyTotals>,
     /// Exceptions by count.
     pub exceptions: Vec<KeyTotals>,
+    /// Scheduled tasks by longest run.
+    pub scheduled_tasks: Vec<KeyTotals>,
+    /// Failed scheduled tasks by count.
+    pub scheduled_task_failures: Vec<KeyTotals>,
     /// Total sampled requests in the window.
     pub total_requests: i64,
     /// Total exceptions in the window.
@@ -155,10 +163,17 @@ impl Aggregates {
         if self.increment(bucket, kind, key, count, total, max).await? > 0 {
             return Ok(());
         }
-        let inserted = db::query!(
-            "INSERT INTO pulse_aggregates (bucket_start, kind, entry_key, count, total_duration_ms, max_duration_ms, created_at, updated_at) VALUES ({bucket}, {kind}, {key}, {count}, {total}, {max}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
-        )
-        .insert()
+        // Transaction-wrapped writes: relative increments and
+        // the insert must not double-apply on lost-connection
+        // retry.
+        let inserted = db::transaction(async |tx| {
+            db::query!(
+                tx,
+                "INSERT INTO pulse_aggregates (bucket_start, kind, entry_key, count, total_duration_ms, max_duration_ms, created_at, updated_at) VALUES ({bucket}, {kind}, {key}, {count}, {total}, {max}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+            )
+            .insert()
+            .await
+        })
         .await;
         match inserted {
             Ok(_) => Ok(()),
@@ -185,10 +200,14 @@ impl Aggregates {
         total: i64,
         max: i64,
     ) -> laravel::Result<u64> {
-        db::query!(
-            "UPDATE pulse_aggregates SET count = count + {count}, total_duration_ms = total_duration_ms + {total}, max_duration_ms = CASE WHEN max_duration_ms < {max} THEN {max} ELSE max_duration_ms END, updated_at = CURRENT_TIMESTAMP WHERE bucket_start = {bucket} AND kind = {kind} AND entry_key = {key}"
-        )
-        .update()
+        db::transaction(async |tx| {
+            db::query!(
+                tx,
+                "UPDATE pulse_aggregates SET count = count + {count}, total_duration_ms = total_duration_ms + {total}, max_duration_ms = CASE WHEN max_duration_ms < {max} THEN {max} ELSE max_duration_ms END, updated_at = CURRENT_TIMESTAMP WHERE bucket_start = {bucket} AND kind = {kind} AND entry_key = {key}"
+            )
+            .update()
+            .await
+        })
         .await
     }
 
@@ -290,6 +309,8 @@ pub fn summarize(since: i64, buckets: &[AggregateBucket], per_card: usize) -> Su
         slow_queries: card(kind::SLOW_QUERY, true),
         slow_jobs: card(kind::SLOW_JOB, true),
         exceptions: card(kind::EXCEPTION, false),
+        scheduled_tasks: card(kind::SCHEDULED_TASK, true),
+        scheduled_task_failures: card(kind::SCHEDULED_TASK_FAILED, false),
         total_requests: total(kind::ROUTE),
         total_exceptions: total(kind::EXCEPTION),
     }

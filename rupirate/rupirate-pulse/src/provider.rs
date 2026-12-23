@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use laravel::config::{Config, Env};
-#[cfg(feature = "queues")]
+#[cfg(any(feature = "queues", feature = "schedule"))]
 use laravel::container::Inject;
 use laravel::container::{Container, Registrar};
-#[cfg(feature = "queues")]
+#[cfg(any(feature = "queues", feature = "schedule"))]
 use laravel::event::Event;
 use laravel::foundation::ServiceProvider;
 #[cfg(feature = "queues")]
@@ -22,6 +22,8 @@ use crate::pulse::Pulse;
 laravel::db::migrations!(fn migrations = "database/migrations");
 #[cfg(feature = "queues")]
 laravel::db::migrations!(fn queue_migrations = "database/queue_migrations");
+#[cfg(feature = "schedule")]
+laravel::db::migrations!(fn schedule_migrations = "database/schedule_migrations");
 
 /// Entry point for the pulse package.
 ///
@@ -34,7 +36,8 @@ laravel::db::migrations!(fn queue_migrations = "database/queue_migrations");
 /// ```
 ///
 /// Then run `migrate` once for the `pulse_aggregates` table (and
-/// `pulse_job_metrics` with the `queues` feature) and attach the
+/// `pulse_job_metrics` with the `queues` feature,
+/// `pulse_scheduled_tasks` with the `schedule` feature) and attach the
 /// `record_pulse` middleware to the routes you want measured.
 /// The provider:
 ///
@@ -46,6 +49,10 @@ laravel::db::migrations!(fn queue_migrations = "database/queue_migrations");
 ///   `JobProcessed` event once for slow jobs and throughput
 ///   metrics, logging and swallowing recording failures so
 ///   monitoring never fails a job,
+/// - with the `schedule` feature, listens to the framework
+///   scheduler events for scheduled-task starts, finishes, and
+///   skips, swallowing recording failures the same way, because
+///   a listener error would fail `schedule:run`,
 /// - at boot registers the slow-query listener on the framework
 ///   database listener (the `queries` feature), hands the queues
 ///   card the queue manager, and starts the background flush
@@ -74,11 +81,19 @@ impl ServiceProvider for PulseServiceProvider {
         app.migrations().add(migrations());
         #[cfg(feature = "queues")]
         app.migrations().add(queue_migrations());
+        #[cfg(feature = "schedule")]
+        app.migrations().add(schedule_migrations());
         app.commands()
             .add::<crate::commands::Prune>()
             .add::<crate::commands::Summary>();
         #[cfg(feature = "queues")]
         app.events().listen(record_processed);
+        #[cfg(feature = "schedule")]
+        {
+            app.events().listen(record_task_starting);
+            app.events().listen(record_task_finished);
+            app.events().listen(record_task_skipped);
+        }
         if config.dashboard_enabled {
             let prefix = config.prefix().to_owned();
             // Token-authenticated, no session: register outside
@@ -150,5 +165,54 @@ fn start_flush_loop(pulse: Pulse) {
     });
     if let Err(error) = started {
         log::warn!("pulse could not start its flush loop: {error}");
+    }
+}
+
+/// Record one scheduled task starting. Failures are logged, never
+/// propagated: a listener error fails `schedule:run`, and a
+/// metrics table problem must not fail the task being monitored.
+#[cfg(feature = "schedule")]
+async fn record_task_starting(
+    event: Event<laravel::schedule::events::ScheduledTaskStarting>,
+    pulse: Inject<Pulse>,
+) {
+    if let Err(error) = pulse.scheduled_tasks().record_start(&event).await {
+        log::warn!(
+            "pulse could not record scheduled task {} starting: {error}",
+            crate::scheduled_tasks::event_task_name(&event.task)
+        );
+    }
+}
+
+/// Record one scheduled task finishing, success or failure. A
+/// failed task also dispatches a failed event after this one;
+/// pulse records the finish once, here, so failures never double
+/// count.
+#[cfg(feature = "schedule")]
+async fn record_task_finished(
+    event: Event<laravel::schedule::events::ScheduledTaskFinished>,
+    pulse: Inject<Pulse>,
+) {
+    if let Err(error) = pulse.scheduled_tasks().record_finish(&event).await {
+        log::warn!(
+            "pulse could not record scheduled task {} finishing: {error}",
+            crate::scheduled_tasks::event_task_name(&event.result.task)
+        );
+    }
+}
+
+/// Record one due scheduled task the scheduler skipped. A skip
+/// covers its expected time, so a task skipped by a predicate,
+/// another runner, or an overlap lock is not reported missed.
+#[cfg(feature = "schedule")]
+async fn record_task_skipped(
+    event: Event<laravel::schedule::events::ScheduledTaskSkipped>,
+    pulse: Inject<Pulse>,
+) {
+    if let Err(error) = pulse.scheduled_tasks().record_skip(&event).await {
+        log::warn!(
+            "pulse could not record scheduled task {} skipped: {error}",
+            crate::scheduled_tasks::event_task_name(&event.task)
+        );
     }
 }

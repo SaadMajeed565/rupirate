@@ -42,9 +42,12 @@
 //! generation it was stored under still matches. A cached entry also
 //! expires after `PERMISSION_CACHE_TTL_SECONDS` (default 3600, one
 //! hour), so a stale entry cannot survive an invalidation that was
-//! missed. The generation counter lives 30 days; if it expires, the
-//! counter resets and every entry becomes a miss (a re-query, never
-//! a stale read).
+//! missed. The generation counter lives 30 days; if it expires or
+//! is evicted, the next reader re-initializes it to a fresh,
+//! never-before-used value, so every entry stored under the old
+//! counter becomes a miss (a re-query, never a stale read) — a
+//! lost counter must not resurrect grants revoked since an old
+//! entry was stored. A cache error likewise bypasses the cache.
 //!
 //! The store must be shared and durable for this to work: set
 //! `CACHE_STORE=database` (the default store for apps that run the
@@ -88,8 +91,9 @@ use crate::wildcard::WildcardIndex;
 const GENERATION_KEY: &str = "permission:generation";
 
 /// How long the generation counter lives in the shared cache. It is
-/// long on purpose: if it expires, the counter resets to 0 and every
-/// cached entry becomes a miss (a re-query, never a stale read).
+/// long on purpose; if it expires or is evicted it is
+/// re-initialized to a fresh value (see `shared_generation`), so
+/// every cached entry becomes a miss, never a stale read.
 const GENERATION_TTL: Duration = Duration::from_secs(30 * 24 * 3600);
 
 /// Warn once per process when the default cache store cannot back
@@ -117,9 +121,15 @@ fn entry_key(
     teams: bool,
     team: Option<i64>,
 ) -> String {
+    // Length-prefix every segment: with plain `:` joins, model type
+    // `a` + text id `1` and model type `a:text` + int id `1` produced
+    // the identical key, serving one model's grants to another.
+    let id = model_id.cache_key();
     let key = format!(
-        "permission:perms:{model_type}:{}:{guard}",
-        model_id.cache_key()
+        "permission:perms:v2:{}:{model_type}:{}:{id}:{}:{guard}",
+        model_type.len(),
+        id.len(),
+        guard.len()
     );
     if !teams {
         return key;
@@ -180,7 +190,10 @@ impl Core {
     /// How long a cached permission list lives in the shared cache
     /// store. Default one hour.
     pub(crate) fn with_cache_ttl(mut self, ttl: Duration) -> Self {
-        self.cache_ttl = ttl;
+        // Clamp well below the generation counter's 30-day life, as
+        // defense in depth: an entry must not outlive the counter
+        // generation it was stamped under.
+        self.cache_ttl = ttl.min(Duration::from_secs(7 * 24 * 3600));
         self
     }
 
@@ -280,10 +293,19 @@ impl Core {
             return Ok(role);
         }
         let now = Self::now();
-        let created = match db::query!(
-            "INSERT INTO roles (name, guard_name, team_id, created_at, updated_at) VALUES ({name}, {guard}, {team_id}, {now}, {now}) RETURNING id"
-        )
-        .insert_returning_id()
+        // Insert inside a transaction: global roles have
+        // team_id NULL, which never collides in the unique
+        // index, so a lost-connection retry of a bare insert
+        // would duplicate the role. Inside a transaction the
+        // framework does not retry the write.
+        let created = match db::transaction(async |tx| {
+            db::query!(
+                tx,
+                "INSERT INTO roles (name, guard_name, team_id, created_at, updated_at) VALUES ({name}, {guard}, {team_id}, {now}, {now}) RETURNING id"
+            )
+            .insert_returning_id()
+            .await
+        })
         .await
         {
             Ok(Some(id)) => self
@@ -321,10 +343,14 @@ impl Core {
             return Ok(permission);
         }
         let now = Self::now();
-        let created = match db::query!(
-            "INSERT INTO permissions (name, guard_name, created_at, updated_at) VALUES ({name}, {guard}, {now}, {now}) RETURNING id"
-        )
-        .insert_returning_id()
+        let created = match db::transaction(async |tx| {
+            db::query!(
+                tx,
+                "INSERT INTO permissions (name, guard_name, created_at, updated_at) VALUES ({name}, {guard}, {now}, {now}) RETURNING id"
+            )
+            .insert_returning_id()
+            .await
+        })
         .await
         {
             Ok(Some(id)) => self
@@ -525,10 +551,16 @@ impl Core {
         if exists.is_some() {
             return Ok(());
         }
-        db::query!(
-            "INSERT INTO model_has_roles (role_id, model_type, model_id, model_uuid, team_id) VALUES ({role_id}, {model_type}, {int_id}, {text_id}, {team})"
-        )
-        .insert()
+        // Transaction-wrapped: the pivot has no unique index, so
+        // a lost-connection retry would duplicate the assignment.
+        db::transaction(async |tx| {
+            db::query!(
+                tx,
+                "INSERT INTO model_has_roles (role_id, model_type, model_id, model_uuid, team_id) VALUES ({role_id}, {model_type}, {int_id}, {text_id}, {team})"
+            )
+            .insert()
+            .await
+        })
         .await?;
         self.forget_model(model_type, &model_id, guard).await;
         log::info!(
@@ -656,10 +688,14 @@ impl Core {
         if exists.is_some() {
             return Ok(());
         }
-        db::query!(
-            "INSERT INTO model_has_permissions (permission_id, model_type, model_id, model_uuid, team_id) VALUES ({permission_id}, {model_type}, {int_id}, {text_id}, {team})"
-        )
-        .insert()
+        db::transaction(async |tx| {
+            db::query!(
+                tx,
+                "INSERT INTO model_has_permissions (permission_id, model_type, model_id, model_uuid, team_id) VALUES ({permission_id}, {model_type}, {int_id}, {text_id}, {team})"
+            )
+            .insert()
+            .await
+        })
         .await?;
         self.forget_model(model_type, &model_id, guard).await;
         log::info!(
@@ -905,25 +941,64 @@ impl Core {
         .await?;
 
         // If a write bumped the generation while we were querying, do
-        // not put the stale snapshot back.
-        if self.shared_generation().await == generation {
-            self.store_permissions(&key, generation, &permissions).await;
+        // not put the stale snapshot back. With no trustworthy
+        // generation (cache failure) nothing is stored either.
+        if let Some(generation) = generation {
+            if self.shared_generation().await == Some(generation) {
+                self.store_permissions(&key, generation, &permissions).await;
+            }
         }
         Ok(permissions)
     }
 
-    /// The current permission generation from the shared cache. A
-    /// missing key is generation 0 (no writes yet); a cache failure
-    /// is also 0, which only means entries are not trusted on this
-    /// read and the database is queried instead.
-    async fn shared_generation(&self) -> i64 {
+    /// The current permission generation from the shared cache,
+    /// or `None` when none can be trusted (a cache failure): the
+    /// caller then bypasses the cache and queries the database.
+    ///
+    /// A missing key is NOT generation 0. Entries stored before
+    /// a revoke carry the generation of their day; if a lost
+    /// counter (expiry, eviction, a flushed store that kept the
+    /// entries) read back as 0, an old entry stamped 0 would be
+    /// trusted again and the revoked grant would resurrect.
+    /// Instead a missing key is re-initialized — atomically,
+    /// with `add` — to a fresh value no stored entry can carry,
+    /// so every pre-existing entry is a miss. The loser of an
+    /// initialization race re-reads the winner's value.
+    async fn shared_generation(&self) -> Option<i64> {
         match cache::get::<i64>(GENERATION_KEY).await {
-            Ok(generation) => generation.unwrap_or(0),
+            Ok(Some(generation)) => Some(generation),
+            Ok(None) => {
+                let candidate = fresh_generation();
+                match cache::add(
+                    GENERATION_KEY,
+                    candidate,
+                    ExactDuration::from(GENERATION_TTL),
+                )
+                .await
+                {
+                    Ok(true) => Some(candidate),
+                    Ok(false) => match cache::get::<i64>(GENERATION_KEY).await {
+                        Ok(generation) => generation,
+                        Err(error) => {
+                            log::warn!(
+                                "permission: shared cache read failed, loading from the database: {error}"
+                            );
+                            None
+                        }
+                    },
+                    Err(error) => {
+                        log::warn!(
+                            "permission: shared cache write failed, loading from the database: {error}"
+                        );
+                        None
+                    }
+                }
+            }
             Err(error) => {
                 log::warn!(
                     "permission: shared cache read failed, loading from the database: {error}"
                 );
-                0
+                None
             }
         }
     }
@@ -931,7 +1006,14 @@ impl Core {
     /// A cached permission list for `key`, trusted only when the
     /// generation it was stored under still matches. Returns `None`
     /// on a miss, a generation mismatch, or a cache failure.
-    async fn cached_permissions(&self, key: &str, generation: i64) -> Option<Vec<Permission>> {
+    async fn cached_permissions(
+        &self,
+        key: &str,
+        generation: Option<i64>,
+    ) -> Option<Vec<Permission>> {
+        // No trustworthy generation: no entry is trusted, not
+        // even one stamped 0.
+        let generation = generation?;
         warn_about_nondurable_cache_store();
         match cache::get::<CachedPermissions>(key).await {
             Ok(Some(entry)) if entry.generation == generation => Some(entry.permissions),
@@ -1142,9 +1224,13 @@ impl Core {
         {
             Ok(_) => {}
             Err(error) => {
-                log::error!(
-                    "permission: could not bump the shared cache generation, cached permissions may stay stale until their TTL: {error}"
-                );
+                log::error!("permission: could not bump the shared cache generation: {error}");
+                // Best effort: drop the counter so the next reader
+                // re-initializes a fresh generation and every
+                // entry stored under the old one becomes a miss,
+                // instead of stale entries surviving to their TTL
+                // once the cache recovers.
+                let _ = cache::forget(GENERATION_KEY).await;
             }
         }
     }
@@ -1181,6 +1267,20 @@ impl Core {
     pub(crate) async fn forget_cached_permissions(&self) {
         self.forget_all().await;
     }
+}
+
+/// A generation value no previously stored entry can carry: the
+/// current time in nanoseconds (far above any counter value the
+/// old increment-from-zero scheme reached), mixed with the
+/// process id so two stores initialized in the same nanosecond
+/// by different processes still differ.
+fn fresh_generation() -> i64 {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos() as u64)
+        .unwrap_or(0);
+    let mixed = nanos ^ (u64::from(std::process::id()) << 32) ^ 0x9e37_79b9_7f4a_7c15;
+    i64::try_from(mixed & (i64::MAX as u64)).unwrap_or(i64::MAX)
 }
 
 /// Warn once per process when the default cache store cannot back the
@@ -1246,5 +1346,35 @@ mod name_tests {
         assert!(normalize_name(&ok, "role").is_ok());
         let long = "é".repeat(256);
         assert!(normalize_name(&long, "role").is_err());
+    }
+
+    #[test]
+    fn cache_keys_cannot_collide_across_model_type_and_id_kind() {
+        // SECURITY PoC: ("a", text "1") and ("a:text", int 1) used to
+        // produce the identical key, serving one model's grants to another.
+        let a = super::entry_key("a", &super::ModelId::Text("1".into()), "web", false, None);
+        let b = super::entry_key("a:text", &super::ModelId::Int(1), "web", false, None);
+        assert_ne!(a, b);
+        let c = super::entry_key("a", &super::ModelId::Int(1), "web:team:1", false, None);
+        let d = super::entry_key("a", &super::ModelId::Int(1), "web", true, Some(1));
+        assert_ne!(c, d);
+    }
+
+    #[test]
+    fn fresh_generation_never_collides_with_counter_values() {
+        // SECURITY: a re-initialized generation must not equal 0
+        // or any small counter value an old entry may carry, or
+        // losing the counter resurrects revoked grants.
+        let generation = super::fresh_generation();
+        assert!(generation > 1_000_000_000_000);
+    }
+
+    #[test]
+    fn cache_ttl_is_clamped_below_generation_lifetime() {
+        // SECURITY PoC: an entry outliving the 30-day generation
+        // counter must not be trusted under a later generation.
+        let core =
+            super::Core::new("web").with_cache_ttl(std::time::Duration::from_secs(u64::MAX / 2));
+        assert!(core.cache_ttl <= std::time::Duration::from_secs(7 * 24 * 3600));
     }
 }

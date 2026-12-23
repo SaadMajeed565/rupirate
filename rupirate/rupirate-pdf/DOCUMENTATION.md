@@ -52,9 +52,9 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["pdf"] }
+rupirate = { version = "0.6.0", features = ["pdf"] }
 # Both engines:
-# rupirate = { version = "0.5.1", features = ["pdf_printpdf"] }
+# rupirate = { version = "0.6.0", features = ["pdf_printpdf"] }
 ```
 
 ```bash
@@ -67,11 +67,11 @@ Or install the crate directly. A plain install is the framework-free core only: 
 
 ```toml
 [dependencies]
-rupirate-pdf = { version = "0.4.1", features = ["chrome", "laravel"] }
+rupirate-pdf = { version = "0.5.0", features = ["chrome", "laravel"] }
 # No browser instead:
-# rupirate-pdf = { version = "0.4.1", features = ["printpdf", "laravel"] }
+# rupirate-pdf = { version = "0.5.0", features = ["printpdf", "laravel"] }
 # Framework-free, both engines:
-# rupirate-pdf = { version = "0.4.1", features = ["chrome", "printpdf"] }
+# rupirate-pdf = { version = "0.5.0", features = ["chrome", "printpdf"] }
 ```
 
 | Feature | What it adds |
@@ -462,11 +462,11 @@ let pdf = renderer
 | `timeout_secs(..)` | Seconds before the render is killed. 1 to 3600. |
 | `virtual_time_budget_ms(..)` | Milliseconds of virtual time Chrome waits for JS and network to settle. |
 | `chrome_path(..)` | Browser binary override. Empty means auto-resolve. |
-| `no_sandbox(..)` | Pass `--no-sandbox` to Chrome. Default true. |
+| `no_sandbox(..)` | Pass `--no-sandbox` to Chrome. Default false. |
 | `allow_private_network(..)` | Allow loopback, private, and metadata hosts. Default false. |
 | `allow_file_urls(..)` | Allow `file://` targets and `file:` references in HTML. Default false. |
 
-**Warning:** `--no-sandbox` is on by default, so Chrome runs without its sandbox. That is what containers running as root need, because Chrome's sandbox cannot start there. Rendering untrusted HTML with the sandbox off gives a compromised renderer the app's privileges, so turn it off with `no_sandbox(false)` whenever the sandbox is available.
+**Warning:** `--no-sandbox` is off by default, so Chrome runs with its sandbox. Containers running as root cannot start the sandbox and need `no_sandbox(true)` (or `PDF_NO_SANDBOX=true`); rendering untrusted HTML with the sandbox off gives a compromised renderer the app's privileges.
 
 `Pdf` debug output redacts the source HTML, the proxy URL, and the user agent.
 
@@ -533,7 +533,7 @@ With the `laravel` feature you configure the package with env vars. The provider
 | `PDF_LANDSCAPE` | `false` | Default orientation. `true` is landscape. |
 | `PDF_TIMEOUT_SECS` | `30` | Seconds before a Chrome render is killed. |
 | `PDF_VIRTUAL_TIME_BUDGET_MS` | `5000` | Milliseconds of virtual time Chrome waits for JavaScript and network to settle. |
-| `PDF_NO_SANDBOX` | `true` | Pass `--no-sandbox` to Chrome. |
+| `PDF_NO_SANDBOX` | `false` | Pass `--no-sandbox` to Chrome. |
 | `PDF_MAX_HTML_BYTES` | `10000000` | Largest HTML input a render accepts, in bytes. `0` disables the limit. |
 | `PDF_DEFAULT_FONT` | `` (empty) | Default font family for rendered text on the printpdf engine. Empty means the built-in default. |
 

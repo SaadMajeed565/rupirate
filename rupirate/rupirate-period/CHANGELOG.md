@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0 — 2026-12-23
+
+- Re-released in step with the ecosystem security-hardening wave and minor-line move. This package needed no code change in the audit; extreme-input regression tests now pin that its period arithmetic does not panic at the representable date bounds.
+
 ## 0.2.1 — 2026-12-19
 
 Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.

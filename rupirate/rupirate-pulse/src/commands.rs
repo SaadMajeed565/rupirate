@@ -6,19 +6,19 @@ use laravel::container::Inject;
 use crate::pulse::Pulse;
 
 /// Delete aggregate and job-metric buckets older than the
-/// configured retention.
+/// configured retention, and scheduled tasks gone stale.
 ///
 /// Schedule it daily. Storage is already bounded by aggregation;
 /// pruning bounds the history.
 ///
 /// ```console
 /// $ cargo run -- pulse:prune
-/// Pruned 12 aggregate bucket(s) and 3 job-metric bucket(s) older than 7 day(s).
+/// Pruned 12 aggregate bucket(s), 3 job-metric bucket(s), and 1 stale scheduled task(s) older than 7 day(s).
 /// ```
 #[derive(clap::Parser)]
 #[command(
     name = "pulse:prune",
-    about = "Delete old pulse aggregate and job-metric buckets"
+    about = "Delete old pulse buckets and stale scheduled tasks"
 )]
 pub struct Prune;
 
@@ -30,8 +30,12 @@ impl Prune {
         let pruned_metrics = pulse.job_metrics().prune().await?;
         #[cfg(not(feature = "queues"))]
         let pruned_metrics = 0;
+        #[cfg(feature = "schedule")]
+        let pruned_tasks = pulse.scheduled_tasks().prune().await?;
+        #[cfg(not(feature = "schedule"))]
+        let pruned_tasks = 0;
         console.info(format!(
-            "Pruned {pruned} aggregate bucket(s) and {pruned_metrics} job-metric bucket(s) older than {} day(s).",
+            "Pruned {pruned} aggregate bucket(s), {pruned_metrics} job-metric bucket(s), and {pruned_tasks} stale scheduled task(s) older than {} day(s).",
             pulse.config().retention_days
         ));
         Ok(())
@@ -79,6 +83,36 @@ impl Summary {
                 "  exception {}: {} time(s)",
                 totals.key, totals.count
             ));
+        }
+        #[cfg(feature = "schedule")]
+        {
+            let tasks = pulse.scheduled_tasks().list().await?;
+            let missed = tasks
+                .iter()
+                .filter(|task| task.state == crate::scheduled_tasks::TaskState::Missed)
+                .count();
+            let failed = tasks
+                .iter()
+                .filter(|task| task.state == crate::scheduled_tasks::TaskState::Failed)
+                .count();
+            console.info(format!(
+                "Scheduled tasks: {} monitored, {missed} missed, {failed} failed.",
+                tasks.len()
+            ));
+            for task in tasks.iter().filter(|task| {
+                matches!(
+                    task.state,
+                    crate::scheduled_tasks::TaskState::Missed
+                        | crate::scheduled_tasks::TaskState::Failed
+                )
+            }) {
+                console.info(format!(
+                    "  scheduled task {}: {}, last outcome {}",
+                    task.name,
+                    format!("{:?}", task.state).to_ascii_lowercase(),
+                    task.last_outcome
+                ));
+            }
         }
         #[cfg(feature = "queues")]
         {

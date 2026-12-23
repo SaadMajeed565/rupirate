@@ -141,3 +141,40 @@ async fn out_of_band_change_stays_stale_until_reset(app: Application) {
     b.forget_cached().await;
     assert!(!b.can("user", 1, "deploy", None).await.unwrap());
 }
+
+#[laravel::test(app = create)]
+async fn lost_generation_counter_does_not_resurrect_a_revoked_grant(app: Application) {
+    ensure_cache_tables().await;
+    let a = app.resolve::<Permissions>().await;
+    let b = Permissions::new("web");
+
+    a.create("deploy", None).await.unwrap();
+    a.give("user", 1, "deploy", None).await.unwrap();
+
+    // Simulate the counter expiring/evicting before B caches:
+    // B's entry is then stored under whatever a missing counter
+    // reads as.
+    laravel::cache::forget("permission:generation")
+        .await
+        .unwrap();
+    assert!(b.can("user", 1, "deploy", None).await.unwrap());
+
+    // The grant is removed out of band, and the counter is lost
+    // again. A missing counter must not read back as the
+    // generation B's stale entry was stamped with.
+    let model_type = "user";
+    let model_id: i64 = 1;
+    laravel::db::query!(
+        "DELETE FROM model_has_permissions WHERE model_type = {model_type} AND model_id = {model_id}"
+    )
+    .delete()
+    .await
+    .unwrap();
+    laravel::cache::forget("permission:generation")
+        .await
+        .unwrap();
+    assert!(
+        !b.can("user", 1, "deploy", None).await.unwrap(),
+        "a lost generation counter resurrected a revoked grant"
+    );
+}
