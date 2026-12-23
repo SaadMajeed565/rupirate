@@ -81,7 +81,7 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["opening_hours"] }
+rupirate = { version = "0.6.0", features = ["opening_hours"] }
 ```
 
 ```bash
@@ -95,7 +95,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-opening-hours = "0.2.1"
+rupirate-opening-hours = "0.3.0"
 ```
 
 The crate needs no service provider, no config file, and no database. It depends on `chrono`, `chrono-tz`, `serde_json`, and `thiserror`. The optional `holidays` feature adds `rupirate-holidays`; see [Holidays](#holidays).
@@ -788,12 +788,19 @@ In JSON definitions, a day is `{"hours": [...], "data": ...}` and a range is `{"
 
 ## Holidays
 
-The holidays integration needs the `holidays` feature, which adds a dependency on the `rupirate-holidays` crate. The facade has no forwarding feature for it, so enable it on the direct crate install:
+The holidays integration needs the `holidays` feature, which adds a dependency on the `rupirate-holidays` crate. Through the facade, enable the `opening_hours_holidays` forwarding feature (`opening_hours` plus the crate's `holidays` feature):
 
 ```toml
 [dependencies]
-rupirate-opening-hours = { version = "0.2.1", features = ["holidays"] }
-rupirate-holidays = "0.2.1"
+rupirate = { version = "0.6.0", features = ["opening_hours_holidays"] }
+```
+
+Or enable it on the direct crate install:
+
+```toml
+[dependencies]
+rupirate-opening-hours = { version = "0.3.0", features = ["holidays"] }
+rupirate-holidays = "0.3.0"
 ```
 
 Then you close on every public holiday in a calendar with `close_on_holidays()`. This example uses the direct crate paths:

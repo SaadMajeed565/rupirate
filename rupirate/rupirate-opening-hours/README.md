@@ -15,7 +15,7 @@ Business opening-hours logic for Laravel Rust: is it open now, when does it open
 - IANA timezone support for inputs and outputs, with daylight-saving gaps and fall-back hours handled.
 - JSON definitions (`OpeningHours::create`) and schema.org `OpeningHoursSpecification` import and export.
 - JSON metadata on days and ranges, overlap validation, and optional merging of overlapping ranges.
-- Optional `holidays` feature that closes on public holidays from `rupirate-holidays`.
+- Optional `holidays` feature that closes on public holidays from `rupirate-holidays` (through the facade: the `opening_hours_holidays` forwarding feature).
 - Typed errors for bad ranges, dates, timezones, and definitions: nothing panics on bad input.
 
 ## Installation
@@ -24,7 +24,7 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["opening_hours"] }
+rupirate = { version = "0.6.0", features = ["opening_hours"] }
 ```
 
 ```bash
@@ -38,7 +38,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-opening-hours = "0.2.1"
+rupirate-opening-hours = "0.3.0"
 ```
 
 ## Quick Start

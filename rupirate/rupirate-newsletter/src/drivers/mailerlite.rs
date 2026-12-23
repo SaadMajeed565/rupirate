@@ -37,6 +37,21 @@ impl std::fmt::Debug for MailerLite {
     }
 }
 
+/// How strictly a subscriber response must prove membership of
+/// the list being asked about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Membership {
+    /// A read: missing or excluding membership means not on it.
+    Require,
+    /// A subscribe response, which may omit groups right after
+    /// creation but must not exclude the list.
+    AllowMissing,
+    /// Existence only, whatever groups they are in: the double
+    /// opt-in guard, where an existing subscriber in any group
+    /// must be left untouched.
+    Ignore,
+}
+
 impl MailerLite {
     /// # Errors
     ///
@@ -79,15 +94,21 @@ impl MailerLite {
         list: &ListId,
         email: &EmailAddress,
         object: &serde_json::Map<String, serde_json::Value>,
+        membership: Membership,
     ) -> Result<Option<Subscriber>, NewsletterError> {
-        if let Some(returned) = text_field(object, "email") {
-            if !returned.eq_ignore_ascii_case(email.as_str()) {
-                return Err(self.core.malformed());
-            }
+        match text_field(object, "email") {
+            Some(returned) if returned.eq_ignore_ascii_case(email.as_str()) => {}
+            _ => return Err(self.core.malformed()),
         }
-        // When the provider reports group membership, a subscriber
-        // who is not in this group is not on this list.
-        if let Some(groups) = object.get("groups").and_then(|value| value.as_array()) {
+        // A subscriber who is not in this group is not on this
+        // list. On a read, missing membership evidence proves
+        // nothing and fails closed; only the subscribe response
+        // may omit it right after creation.
+        let groups = object.get("groups").and_then(|value| value.as_array());
+        if groups.is_none() && membership == Membership::Require {
+            return Ok(None);
+        }
+        if let Some(groups) = groups.filter(|_| membership != Membership::Ignore) {
             let in_group = groups.iter().any(|group| {
                 group
                     .as_object()
@@ -149,6 +170,33 @@ impl NewsletterDriver for MailerLite {
                     feature: "subscribe without updating an existing subscriber",
                 });
             }
+            if options.is_double_opt_in() {
+                // MailerLite's upsert has no status_if_new: an
+                // explicit `unconfirmed` would demote an existing
+                // active subscriber when anyone submits their
+                // address to a double opt-in form, and omitting
+                // the status would create new subscribers active
+                // without confirmation. So look first: an
+                // existing subscriber (in any group) is returned
+                // untouched, and only a genuinely new address is
+                // created unconfirmed below.
+                let answer = self
+                    .core
+                    .execute(
+                        "GET",
+                        self.subscriber_url(email),
+                        self.headers(),
+                        None,
+                        true,
+                    )
+                    .await?;
+                if answer.status != 404 {
+                    let object = data_object(&self.core, &answer)?;
+                    return self
+                        .parse_subscriber(list, email, &object, Membership::Ignore)?
+                        .ok_or_else(|| self.core.malformed());
+                }
+            }
             let mut fields = serde_json::Map::new();
             if let Some(first) = &validated.first_name {
                 fields.insert("name".into(), first.clone().into());
@@ -171,7 +219,10 @@ impl NewsletterDriver for MailerLite {
                 .into(),
             );
             body.insert("groups".into(), serde_json::json!([list.as_str()]));
-            if !fields.is_empty() {
+            // No profile fields on double opt-in either: an
+            // unconfirmed submission must not set a profile the
+            // confirmer never chose. Set them after confirmation.
+            if !fields.is_empty() && !options.is_double_opt_in() {
                 body.insert("fields".into(), fields.into());
             }
             let answer = self
@@ -191,7 +242,7 @@ impl NewsletterDriver for MailerLite {
             // that excludes this group), but a present list that
             // excludes it means the subscribe did not land where
             // it was asked to.
-            self.parse_subscriber(list, email, &object)?
+            self.parse_subscriber(list, email, &object, Membership::AllowMissing)?
                 .ok_or_else(|| self.core.malformed())
         })
     }
@@ -241,7 +292,7 @@ impl NewsletterDriver for MailerLite {
                 return Ok(None);
             }
             let object = data_object(&self.core, &answer)?;
-            self.parse_subscriber(list, email, &object)
+            self.parse_subscriber(list, email, &object, Membership::Require)
         })
     }
 

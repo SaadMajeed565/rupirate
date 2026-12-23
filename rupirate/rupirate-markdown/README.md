@@ -23,7 +23,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["markdown"] }
+rupirate = { version = "0.6.0", features = ["markdown"] }
 ```
 
 ```bash
@@ -35,7 +35,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-markdown = "0.1.1"
+rupirate-markdown = "0.2.0"
 ```
 
 Examples use the facade paths (`rupirate::markdown::...`). If you installed the crate directly, use `rupirate_markdown::...` instead.
@@ -43,7 +43,7 @@ Examples use the facade paths (`rupirate::markdown::...`). If you installed the 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-markdown = "0.1.1"
+rupirate-markdown = "0.2.0"
 ```
 
 

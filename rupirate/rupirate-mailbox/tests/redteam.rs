@@ -109,7 +109,7 @@ async fn stale_mailgun_replay_is_refused() {
 async fn wrong_basic_auth_is_refused() {
     let mailbox = Mailbox::new();
     mailbox.fallback(|_email: &InboundEmail| async move { panic!("handler must not run") });
-    let driver = Postmark::new("hook", "s3cret").unwrap();
+    let driver = Postmark::new("hook", "s3cret-pass").unwrap();
     for headers in [
         vec![],
         vec![(

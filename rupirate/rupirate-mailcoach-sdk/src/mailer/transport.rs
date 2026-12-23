@@ -165,6 +165,21 @@ async fn encode_attachments(email: &Email) -> laravel::Result<Vec<Value>> {
                 "an attachment has no file name; give every attachment a name",
             ));
         }
+        // Filename, MIME type, and content ID become MIME headers
+        // downstream: CR/LF/NUL (or any control) in them is a
+        // header-smuggling attempt, refused before the bytes are
+        // even read. The values are never echoed in the error.
+        let header_safe = |value: &str| !value.chars().any(char::is_control);
+        if !header_safe(attachment.file_name())
+            || !header_safe(attachment.mime_type())
+            || attachment
+                .content_id()
+                .is_some_and(|content_id| !header_safe(content_id))
+        {
+            return Err(refused(
+                "an attachment carries a line break in its file name, content type, or content id",
+            ));
+        }
         let bytes = attachment.bytes().await.map_err(|error| {
             error.context(format!(
                 "couldn't read the attachment `{}`",
@@ -231,6 +246,25 @@ impl Transport for MailcoachTransport {
                 "the email has neither a saved Mailcoach template (mail_name) nor an html or text body",
             ));
         }
+        // Defense in depth: no address or subject carrying CR/LF
+        // reaches the API payload, whatever the framework let
+        // through, so it cannot become a smuggled header or
+        // recipient downstream.
+        let header_safe = |value: &str| !value.contains(['\r', '\n', '\0']);
+        if !header_safe(email.subject())
+            || !header_safe(&format_address(email.from()))
+            || email
+                .to()
+                .iter()
+                .chain(email.cc())
+                .chain(email.bcc())
+                .chain(email.reply_to())
+                .any(|address| !header_safe(&format_address(address)))
+        {
+            return Err(refused(
+                "the email carries a line break in an address or the subject",
+            ));
+        }
         let from = format_address(email.from());
         let to = format_addresses(email.to());
         let cc = format_addresses(email.cc());
@@ -247,6 +281,16 @@ impl Transport for MailcoachTransport {
             text: email.text(),
             options: &options,
         });
+        // The payload builder drops unsafe address entries; if
+        // that left no usable sender or recipient, refuse here
+        // rather than posting a payload that cannot be right.
+        if payload["from"].as_str().is_none_or(str::is_empty)
+            || payload["to"].as_str().is_none_or(str::is_empty)
+        {
+            return Err(refused(
+                "the email carries an address that is not a single mailbox",
+            ));
+        }
         let attachments = encode_attachments(email).await?;
         if !attachments.is_empty() {
             payload["attachments"] = json!(attachments);

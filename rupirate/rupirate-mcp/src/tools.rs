@@ -251,7 +251,7 @@ impl Tools {
     /// Register a [`Tool`] implementation directly.
     pub fn register(&self, tool: Arc<dyn Tool>) -> Result<(), McpError> {
         tool.definition().validate()?;
-        let mut tools = self.tools.write().expect("tools lock");
+        let mut tools = self.tools.write().unwrap_or_else(|e| e.into_inner());
         if tools.contains_key(&tool.definition().name) {
             return Err(McpError::invalid(format!(
                 "tool {} is already registered",
@@ -269,21 +269,24 @@ impl Tools {
     pub fn names(&self) -> Vec<String> {
         self.tools
             .read()
-            .expect("tools lock")
+            .unwrap_or_else(|e| e.into_inner())
             .keys()
             .cloned()
             .collect()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.tools.read().expect("tools lock").is_empty()
+        self.tools
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
     }
 
     /// Definitions the principal may see, sorted by name.
     pub(crate) fn visible(&self, principal: &Principal) -> Vec<ToolDefinition> {
         self.tools
             .read()
-            .expect("tools lock")
+            .unwrap_or_else(|e| e.into_inner())
             .values()
             .filter(|tool| principal.allows(&tool.definition().required_scopes))
             .map(|tool| tool.definition().clone())
@@ -293,7 +296,7 @@ impl Tools {
     /// The tool, only if it exists and the principal may call it.
     /// Missing and forbidden answer identically.
     pub(crate) fn get(&self, principal: &Principal, name: &str) -> Option<Arc<dyn Tool>> {
-        let tools = self.tools.read().expect("tools lock");
+        let tools = self.tools.read().unwrap_or_else(|e| e.into_inner());
         tools
             .get(name)
             .filter(|tool| principal.allows(&tool.definition().required_scopes))

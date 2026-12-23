@@ -44,7 +44,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["mcp"] }
+rupirate = { version = "0.6.0", features = ["mcp"] }
 ```
 
 ```bash
@@ -56,7 +56,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-mcp = "0.1.1"
+rupirate-mcp = "0.2.0"
 ```
 
 Examples use the facade paths (`rupirate::mcp::...`). If you installed the crate directly, use `rupirate_mcp::...` instead.
@@ -64,7 +64,7 @@ Examples use the facade paths (`rupirate::mcp::...`). If you installed the crate
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-mcp = "0.1.1"
+rupirate-mcp = "0.2.0"
 ```
 
 
@@ -278,7 +278,7 @@ Stdout is the protocol channel, so nothing else in your application may print th
 
 ### Streamable HTTP
 
-The provider registers `POST`, `GET`, and `DELETE` on `MCP_PATH` (`/mcp` by default), outside any middleware group, so no CSRF token or session cookie is involved. The framework throttle limits requests per client IP and the body limit refuses oversized bodies while they are read.
+The provider registers `POST`, `GET`, and `DELETE` on `MCP_PATH` (`/mcp` by default), outside any middleware group, so no CSRF token or session cookie is involved. The framework throttle limits requests per client network (IPv4 address, IPv6 /64) and the body limit refuses oversized bodies while they are read.
 
 A request carrying a browser `Origin` header that is not in `MCP_ALLOWED_ORIGINS` is refused with 403 before authentication. That is the DNS-rebinding defence the MCP specification requires of HTTP servers; non-browser clients send no Origin and are unaffected. Serve the endpoint over HTTPS in production, behind your usual TLS termination, because bearer tokens cross it.
 
@@ -347,7 +347,7 @@ Test with a principal that lacks a scope as well as one that holds it. The refus
 | `MCP_MAX_CONCURRENT` | `32` | Most handlers running at once |
 | `MCP_RATE_PER_MINUTE` | `300` | Most requests per principal per minute; `0` disables |
 | `MCP_SESSION_TTL_SECONDS` | `1800` | HTTP session idle lifetime |
-| `MCP_HTTP_THROTTLE_PER_MINUTE` | `120` | HTTP requests per minute per client IP |
+| `MCP_HTTP_THROTTLE_PER_MINUTE` | `120` | HTTP requests per minute per client network (IPv4 address, IPv6 /64) |
 
 Invalid configuration, such as a short token, a malformed path, or an out-of-range limit, fails startup with a clear message instead of serving something unintended.
 

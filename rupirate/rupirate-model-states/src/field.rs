@@ -7,7 +7,7 @@ use laravel::db::{col, Builder, Values};
 use laravel::model::{Changes, Column, Draft, Model};
 
 use crate::config::ModelStatesConfig;
-use crate::error::{truncate, ModelStatesError, ModelStatesResult};
+use crate::error::{clean_message, truncate, ModelStatesError, ModelStatesResult};
 use crate::hooks::{Guard, TransitionFuture, TransitionHook, TransitionHooks};
 use crate::state::{validate_states, State};
 use crate::transitions::Transitions;
@@ -508,6 +508,17 @@ impl<M: Model, S: State> StateField<M, S> {
         if raw == to.name() {
             return Ok(false);
         }
+        // Repair is only for a stored value that is not a declared
+        // state. A known state must move through the transition
+        // map (or `force_transition_to`): repair must not become a
+        // guard/hook bypass for ordinary rows.
+        if S::from_name(&raw).is_some() {
+            return Err(ModelStatesError::InvalidDefinition(format!(
+                "repair_state only repairs an unknown stored state; \
+                 `{}` is a declared state, use transition_to or force_transition_to",
+                truncate(&raw)
+            )));
+        }
         let key = M::META.key.get(model).clone();
         let field = self.clone();
         let raw_for_write = raw.clone();
@@ -601,7 +612,7 @@ impl<M: Model, S: State> StateField<M, S> {
                         ModelStatesError::GuardRejected {
                             from: from.name().to_string(),
                             to: to.name().to_string(),
-                            message,
+                            message: clean_message(&message),
                         }
                     })?;
                 }
@@ -609,7 +620,7 @@ impl<M: Model, S: State> StateField<M, S> {
                     hook(snapshot.clone(), from, to).await.map_err(|message| {
                         ModelStatesError::HookFailed {
                             phase: "before",
-                            message,
+                            message: clean_message(&message),
                         }
                     })?;
                 }
@@ -624,7 +635,7 @@ impl<M: Model, S: State> StateField<M, S> {
                         .await
                         .map_err(|message| ModelStatesError::HookFailed {
                             phase: "after",
-                            message,
+                            message: clean_message(&message),
                         })?;
                 }
                 // A hook must not move, rewrite, or delete the row
@@ -777,7 +788,9 @@ where
                         tx.after_commit(async move || {
                             for hook in &hooks {
                                 if let Err(message) = hook(hook_model.clone(), from, to).await {
-                                    let error = ModelStatesError::CommittedHookFailed { message };
+                                    let error = ModelStatesError::CommittedHookFailed {
+                                        message: clean_message(&message),
+                                    };
                                     if let Ok(mut guard) = hook_slot.lock() {
                                         *guard = Some(error.clone());
                                     }

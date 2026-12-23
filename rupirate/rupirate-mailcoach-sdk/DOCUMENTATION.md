@@ -54,7 +54,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["mailcoach_sdk"] }
+rupirate = { version = "0.6.0", features = ["mailcoach_sdk"] }
 ```
 
 ```bash
@@ -68,10 +68,10 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-mailcoach-sdk = "0.4.1"
+rupirate-mailcoach-sdk = "0.5.0"
 ```
 
-With the mail transport, the direct install is `rupirate-mailcoach-sdk = { version = "0.4.1", features = ["mailer"] }`. A plain install is the API client only and compiles no mail-transport code.
+With the mail transport, the direct install is `rupirate-mailcoach-sdk = { version = "0.5.0", features = ["mailer"] }`. A plain install is the API client only and compiles no mail-transport code.
 
 Examples use the facade paths (`rupirate::mailcoach_sdk::...`). If you installed the crate directly, use `rupirate::mailcoach_sdk::...` instead.
 
@@ -79,7 +79,7 @@ Examples use the facade paths (`rupirate::mailcoach_sdk::...`). If you installed
 # Or install the crate directly. The `mailer` feature adds the
 # `mailcoach` mail transport; omit it for the API client only.
 [dependencies]
-rupirate-mailcoach-sdk = { version = "0.4.1", features = ["mailer"] }
+rupirate-mailcoach-sdk = { version = "0.5.0", features = ["mailer"] }
 ```
 
 
@@ -644,7 +644,7 @@ The section lives in `src/config.rs` (`MailcoachConfig`). One section serves the
 | `MAILCOACH_DOMAIN` | _(empty)_ | Deprecated legacy form: bare Mailcoach domain, e.g. `my-app.mailcoach.app`, without a scheme. |
 | `MAILCOACH_API_BASE_URL` | _(empty)_ | Deprecated legacy form: full base URL of a self-hosted Mailcoach, e.g. `http://mailcoach-service:8080`. A path prefix is kept. |
 
-Endpoint precedence is `MAILCOACH_API_BASE_URL` over `MAILCOACH_URL` over `MAILCOACH_DOMAIN`, so an existing deployment keeps working unchanged. A domain with a scheme prefix, such as `https://my-app.mailcoach.app`, still works: the scheme and any path are stripped and the host is served over HTTPS, punycoded when needed, with its port kept. A base URL must be an absolute http(s) URL with a host and no credentials, query, or fragment; `/api` is appended only when missing, so a base URL already ending in `/api` is no longer doubled. A misconfigured endpoint value is never echoed back in an error, so it cannot leak credentials into logs. The legacy `MAILCOACH_DOMAIN` and `MAILCOACH_API_BASE_URL` forms are deprecated and will be removed in 0.5.0, leaving `MAILCOACH_URL` as the one endpoint setting.
+Endpoint precedence is `MAILCOACH_API_BASE_URL` over `MAILCOACH_URL` over `MAILCOACH_DOMAIN`, so an existing deployment keeps working unchanged. A domain with a scheme prefix, such as `https://my-app.mailcoach.app`, still works: the scheme and any path are stripped and the host is served over HTTPS, punycoded when needed, with its port kept. A base URL must be an absolute http(s) URL with a host and no credentials, query, or fragment; `/api` is appended only when missing, so a base URL already ending in `/api` is no longer doubled. A misconfigured endpoint value is never echoed back in an error, so it cannot leak credentials into logs. The legacy `MAILCOACH_DOMAIN` and `MAILCOACH_API_BASE_URL` forms are deprecated and will be removed in a future release, leaving `MAILCOACH_URL` as the one endpoint setting.
 
 You can also build a client with a custom timeout in code:
 
@@ -682,7 +682,7 @@ Requests and sends have a 30-second total timeout by default (`DEFAULT_TIMEOUT`;
 
 Construction, `endpoint`, `timeout`, the custom-endpoint verbs, and pagination stay on `Mailcoach` unchanged.
 
-**Config and provider are renamed.** `MailcoachSdkConfig` is now `MailcoachConfig` and `MailcoachSdkServiceProvider` is now `MailcoachServiceProvider`. The old names remain as deprecated aliases for this release and are removed in 0.5.0. Environment variables are unchanged, and the legacy mailer forms (`MAILCOACH_DOMAIN`, `MAILCOACH_API_BASE_URL`) are now read by the same section.
+**Config and provider are renamed.** `MailcoachSdkConfig` is now `MailcoachConfig` and `MailcoachSdkServiceProvider` is now `MailcoachServiceProvider`. The old names remain as deprecated aliases and will be removed in a future release. Environment variables are unchanged, and the legacy mailer forms (`MAILCOACH_DOMAIN`, `MAILCOACH_API_BASE_URL`) are now read by the same section.
 
 **From `rupirate-mailcoach-mailer`:** replace the dependency with this crate plus `features = ["mailer"]`, register `MailcoachServiceProvider` instead of `MailcoachMailerServiceProvider`, and import `MailcoachOptions`, `MailcoachTransport`, `PayloadParts`, `build_payload_from`, and `format_address` from `rupirate_mailcoach_sdk` (or `rupirate::mailcoach_sdk::mailer`). `MailcoachMailerConfig` is gone; the unified `MailcoachConfig` reads the same environment variables, so no deployment change is needed. The `mailcoach` mailer name, the `mailcoach-mailer:send-test` command name, `MailcoachTransport::new(domain, token, api_base_url)`, and all send semantics are unchanged. Two deliberate differences: the deprecated nine-argument `build_payload` is not carried over (use `build_payload_from` with `PayloadParts`), and an `api_base_url` already ending in `/api` is no longer doubled to `/api/api`.
 
@@ -732,7 +732,7 @@ Construction, `endpoint`, `timeout`, the custom-endpoint verbs, and pagination s
 - Webhooks, segments, suppressions, and subscriber imports have no typed methods. Use the custom endpoints for them.
 - The crate has never run against a real Mailcoach install. Its proofs are the framework HTTP fake and a local mock server.
 - The mail transport rejects custom headers and tags instead of dropping them silently; Mailcoach's transactional endpoint has no fields for them.
-- `Rejection` and `Refused`, the framework's permanent-failure markers, are not publicly exported by `laravel-rust` 0.4, so a third-party transport cannot construct them. API failures still get permanent treatment through the HTTP error in the error chain; validation failures surface as plain errors instead.
+- `Rejection` and `Refused`, the framework's permanent-failure markers, are not publicly exported by `laravel-rust` 0.5, so a third-party transport cannot construct them. API failures still get permanent treatment through the HTTP error in the error chain; validation failures surface as plain errors instead.
 
 - Whether the real API wraps created resources in `{"data": ...}` or returns them bare. The client accepts both shapes, and the local mock returns them bare.
 - Whether confirm, unsubscribe, resubscribe, and tag changes return an empty body or the updated subscriber. The client ignores the body either way.

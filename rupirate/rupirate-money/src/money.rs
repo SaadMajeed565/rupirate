@@ -102,25 +102,64 @@ impl Money {
             return Err(MoneyError::InvalidAmount);
         }
         let exponent = currency.exponent() as usize;
-        // Exact rational: value = mantissa / 10^fraction_len major
-        // units, so minor = mantissa * 10^exponent / 10^fraction_len.
-        // Bounded by the 64-byte input cap, mantissa fits in i128
-        // only up to 38 digits; longer inputs overflow cleanly.
+        if fraction.len() > exponent {
+            let Some(mode) = rounding else {
+                return Err(MoneyError::ExcessPrecision);
+            };
+            // Round from the excess digits directly: forming
+            // 10^(fraction-exponent) overflows i128 at ~39 excess
+            // digits (a 61-digit fraction of zeros panicked), and
+            // the full mantissa need not fit either. Only the kept
+            // minor magnitude, the first excess digit, and whether
+            // any later excess digit is nonzero (sticky) matter.
+            let kept_text = format!("{whole}{}", &fraction[..exponent]);
+            let kept: i128 = kept_text
+                .trim_start_matches('0')
+                .parse()
+                .unwrap_or_else(|_| {
+                    if kept_text.bytes().all(|b| b == b'0') {
+                        0
+                    } else {
+                        i128::MAX
+                    }
+                });
+            if kept == i128::MAX {
+                return Err(MoneyError::Overflow);
+            }
+            let excess = &fraction[exponent..];
+            let first = excess.as_bytes()[0] - b'0';
+            let sticky = excess[1..].bytes().any(|b| b != b'0');
+            let any_nonzero = first != 0 || sticky;
+            // Excess compared with one half of a minor unit.
+            let cmp_half = match first {
+                0..=4 => -1,
+                5 if sticky => 1,
+                5 => 0,
+                _ => 1,
+            };
+            let away = any_nonzero
+                && match mode {
+                    RoundingMode::Down => false,
+                    RoundingMode::Up => true,
+                    RoundingMode::Ceiling => !negative,
+                    RoundingMode::Floor => negative,
+                    RoundingMode::HalfUp => cmp_half >= 0,
+                    RoundingMode::HalfDown => cmp_half > 0,
+                    RoundingMode::HalfEven => cmp_half > 0 || (cmp_half == 0 && kept % 2 != 0),
+                };
+            let magnitude = kept
+                .checked_add(i128::from(away))
+                .ok_or(MoneyError::Overflow)?;
+            let minor = if negative { -magnitude } else { magnitude };
+            let minor = i64::try_from(minor).map_err(|_| MoneyError::Overflow)?;
+            return Ok(Self::from_minor(minor, currency));
+        }
         let mantissa_text = format!("{whole}{fraction}");
         let mantissa: i128 = mantissa_text.parse().map_err(|_| MoneyError::Overflow)?;
         let signed = if negative { -mantissa } else { mantissa };
-        let minor = if fraction.len() <= exponent {
+        let minor = {
             let scale = 10_i128.pow((exponent - fraction.len()) as u32);
             signed.checked_mul(scale).ok_or(MoneyError::Overflow)?
-        } else {
-            match rounding {
-                None => return Err(MoneyError::ExcessPrecision),
-                Some(mode) => {
-                    let divisor = 10_i128.pow((fraction.len() - exponent) as u32);
-                    let rounded = round_ratio(signed, divisor, mode).ok_or(MoneyError::Overflow)?;
-                    return Ok(Self::from_minor(rounded, currency));
-                }
-            }
         };
         let minor = i64::try_from(minor).map_err(|_| MoneyError::Overflow)?;
         Ok(Self::from_minor(minor, currency))
@@ -325,7 +364,10 @@ impl Money {
     ///
     /// [`MoneyError::InvalidAllocation`] when `parts` is zero.
     pub fn split(&self, parts: u32) -> Result<Vec<Self>, MoneyError> {
-        if parts == 0 {
+        // A share count is often client-supplied; without a cap one
+        // call allocates a Vec proportional to it (u32::MAX parts is
+        // tens of gigabytes and aborts the process).
+        if parts == 0 || parts > 1_000_000 {
             return Err(MoneyError::InvalidAllocation);
         }
         self.allocate(&vec![1_u64; parts as usize])
@@ -344,7 +386,7 @@ impl Money {
     /// [`MoneyError::InvalidAllocation`] when `ratios` is empty or
     /// every ratio is zero.
     pub fn allocate(&self, ratios: &[u64]) -> Result<Vec<Self>, MoneyError> {
-        if ratios.is_empty() || ratios.iter().all(|r| *r == 0) {
+        if ratios.is_empty() || ratios.len() > 1_000_000 || ratios.iter().all(|r| *r == 0) {
             return Err(MoneyError::InvalidAllocation);
         }
         let total: u128 = ratios.iter().map(|r| u128::from(*r)).sum();

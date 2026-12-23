@@ -44,6 +44,8 @@
 //! resource or prompt can be read as instruction; the
 //! documentation covers that responsibility plainly.
 
+#![forbid(unsafe_code)]
+
 pub mod auth;
 pub mod commands;
 pub mod config;

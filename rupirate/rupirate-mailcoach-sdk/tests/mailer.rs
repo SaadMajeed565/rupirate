@@ -489,3 +489,31 @@ async fn send_works_with_url_only_config(_app: Application) {
         request.url() == "https://my-app.mailcoach.app/api/transactional-mails/send"
     });
 }
+
+/// A line break in an attachment's file name, content type, or
+/// content ID is refused before anything is posted: those values
+/// become MIME headers downstream.
+#[laravel::test(app = create)]
+async fn attachment_header_injection_is_refused(_app: Application) {
+    let _http = client::fake().prevent_stray_requests();
+    for message in [
+        Message::new().subject("Hi").text("x").attach(
+            Attachment::from_bytes(b"bytes".to_vec(), "invoice.pdf\r\nX-Injected: 1")
+                .content_type("application/pdf"),
+        ),
+        Message::new().subject("Hi").text("x").attach(
+            Attachment::from_bytes(b"bytes".to_vec(), "invoice.pdf")
+                .content_type("application/pdf\r\nX-Injected: 1"),
+        ),
+        Message::new().subject("Hi").html("<p>x</p>").embed(
+            "logo\r\nX-Injected: 1",
+            Attachment::from_bytes(b"bytes".to_vec(), "logo.png").content_type("image/png"),
+        ),
+    ] {
+        let result = mail::mailer("mailcoach")
+            .to("john@example.com")
+            .send(message)
+            .await;
+        assert!(result.is_err(), "attachment injection was sent");
+    }
+}

@@ -3,7 +3,7 @@ name = "rupirate-opening-hours"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
@@ -29,7 +29,7 @@ thiserror = "2"
 # Optional: close on public holidays from the sibling rupirate-holidays
 # crate. Off by default so the base crate stays
 # light; enable with `features = ["holidays"]`.
-rupirate-holidays = { version = "0.2", path = "../rupirate-holidays", optional = true }
+rupirate-holidays = { version = "0.3", path = "../rupirate-holidays", optional = true }
 
 [features]
 default = []
@@ -38,4 +38,4 @@ holidays = ["dep:rupirate-holidays"]
 [dev-dependencies]
 proptest = "1"
 # Dev-only: the holidays filter is exercised in tests with all features.
-rupirate-holidays = { version = "0.2", path = "../rupirate-holidays" }
+rupirate-holidays = { version = "0.3", path = "../rupirate-holidays" }

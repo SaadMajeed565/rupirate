@@ -411,6 +411,98 @@ pub fn sanitize_file_name(file_name: &str) -> String {
     }
 }
 
+/// Refuse a stored file name a web server could execute or serve
+/// as active content under a mismatched type. The disk root is
+/// commonly served statically by extension, whatever the stored
+/// MIME row says: PNG bytes named `shell.php` are a shell to a PHP
+/// server, and PNG bytes named `page.html` are a page. Server-
+/// executable and server-config names are refused outright
+/// (including a dangerous middle segment — Apache walks
+/// `shell.php.xxx` back to the PHP handler — trailing dots/spaces
+/// Windows strips, and `:` alternate-data-stream names).
+/// Active-content extensions (`.html`, `.svg`, `.js`, ...) are
+/// allowed only when the detected MIME actually is that type, so
+/// real HTML/SVG/JS assets still store.
+pub(crate) fn validate_stored_file_name(file_name: &str, mime: Option<&str>) -> Result<(), String> {
+    const EXECUTABLE: &[&str] = &[
+        "php", "php3", "php4", "php5", "php6", "php7", "php8", "phps", "phtml", "phar", "asp",
+        "aspx", "asax", "ascx", "ashx", "asmx", "axd", "asa", "cer", "cdx", "jsp", "jspx", "jhtml",
+        "jspa", "jsw", "jsv", "jspf", "cfm", "cgi", "fcgi", "shtml", "shtm", "stm", "cfc", "pl",
+        "perl", "py", "pyc", "rb", "rhtml", "erb", "sh", "bash", "zsh", "ksh", "exe", "dll", "com",
+        "bat", "cmd", "ps1", "vbs", "vbe", "jse", "wsf", "wsh", "msi", "jar", "war", "swf",
+        "htaccess",
+    ];
+    if file_name.contains(':') {
+        return Err(format!(
+            "media file_name `{file_name}` must not contain ':'"
+        ));
+    }
+    let lower = file_name.trim_end_matches(['.', ' ']).to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        ".htaccess" | "web.config" | ".user.ini" | "php.ini" | ".htpasswd"
+    ) {
+        return Err(format!(
+            "media file_name `{file_name}` is a server configuration name"
+        ));
+    }
+    // ';' is a path-parameter separator to some servers:
+    // `shell.php;.jpg` and `shell.php;foo` reach the PHP handler,
+    // so it separates extension segments exactly like '.'.
+    let normalized = lower.replace(';', ".");
+    let mut segments = normalized.split('.');
+    let _stem = segments.next();
+    let extensions: Vec<&str> = segments.collect();
+    if extensions.iter().any(|ext| EXECUTABLE.contains(ext)) {
+        return Err(format!(
+            "media file_name `{file_name}` has a server-executable extension"
+        ));
+    }
+    // Active content in ANY non-final segment (`page.html.jpg`,
+    // `x.svg.png`, `x.js.txt`): servers that walk extensions, and
+    // content sniffers, can still serve it as the active type.
+    const ACTIVE: &[&str] = &[
+        "html", "htm", "xhtml", "hta", "svg", "xml", "xsl", "xslt", "js", "mjs",
+    ];
+    if extensions.len() > 1
+        && extensions[..extensions.len() - 1]
+            .iter()
+            .any(|ext| ACTIVE.contains(ext))
+    {
+        return Err(format!(
+            "media file_name `{file_name}` has an active-content extension in a non-final segment"
+        ));
+    }
+    let Some(final_ext) = extensions.last() else {
+        return Ok(());
+    };
+    let mime_base = mime
+        .map(|m| {
+            m.split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase()
+        })
+        .unwrap_or_default();
+    let active_ok = match *final_ext {
+        "html" | "htm" | "xhtml" | "hta" => {
+            mime_base == "text/html" || mime_base == "application/xhtml+xml"
+        }
+        "svg" => mime_base == "image/svg+xml",
+        "xml" | "xsl" | "xslt" => mime_base == "application/xml" || mime_base == "text/xml",
+        "js" | "mjs" => mime_base == "text/javascript" || mime_base == "application/javascript",
+        _ => return Ok(()),
+    };
+    if active_ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "media file_name `{file_name}` extension does not match its content type"
+        ))
+    }
+}
+
 /// Percent-encode one URL path segment, mirroring the framework's
 /// `encode_segment` (alphanumerics and `-._~` pass through, every
 /// other byte becomes `%XX`). Used by `MediaLibrary::url` (L1) so a
@@ -495,6 +587,214 @@ fn is_plain_text(bytes: &[u8]) -> bool {
         .unwrap_or(false)
 }
 
+/// Opening tags a browser's content sniffing treats as HTML.
+/// A file opening with any of these (after BOM/whitespace) is
+/// HTML, whatever it is claimed or named as.
+const HTML_OPENING_TAGS: &[&str] = &[
+    "html",
+    "head",
+    "body",
+    "title",
+    "base",
+    "link",
+    "meta",
+    "style",
+    "script",
+    "noscript",
+    "template",
+    "slot",
+    "div",
+    "span",
+    "p",
+    "a",
+    "img",
+    "picture",
+    "source",
+    "iframe",
+    "embed",
+    "object",
+    "param",
+    "video",
+    "audio",
+    "track",
+    "canvas",
+    "map",
+    "area",
+    "svg",
+    "math",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "table",
+    "caption",
+    "colgroup",
+    "thead",
+    "tbody",
+    "tfoot",
+    "tr",
+    "td",
+    "th",
+    "form",
+    "button",
+    "input",
+    "label",
+    "select",
+    "textarea",
+    "option",
+    "fieldset",
+    "legend",
+    "header",
+    "footer",
+    "nav",
+    "main",
+    "aside",
+    "section",
+    "article",
+    "address",
+    "ul",
+    "ol",
+    "li",
+    "dl",
+    "dt",
+    "dd",
+    "pre",
+    "code",
+    "blockquote",
+    "figure",
+    "figcaption",
+    "details",
+    "summary",
+    "em",
+    "strong",
+    "small",
+    "sub",
+    "sup",
+    "i",
+    "b",
+    "u",
+    "s",
+    "br",
+    "hr",
+    "wbr",
+];
+
+/// Whether lowercased text opens with HTML markup: a doctype, a
+/// comment, or a known tag followed by a tag boundary (so
+/// `<division>` in prose is not a `<div>`).
+fn opens_with_html(lower: &str) -> bool {
+    if lower.starts_with("<!doctype html") || lower.starts_with("<!--") {
+        return true;
+    }
+    HTML_OPENING_TAGS.iter().any(|tag| {
+        lower
+            .strip_prefix('<')
+            .and_then(|rest| rest.strip_prefix(tag))
+            .is_some_and(|rest| {
+                rest.is_empty()
+                    || rest.starts_with(|c: char| c.is_whitespace() || c == '>' || c == '/')
+            })
+    })
+}
+
+/// Whether lowercased text contains active markup anywhere
+/// (for the image-claim recheck over plain-text detections).
+fn contains_active_markup(lower: &str) -> bool {
+    if lower.contains("<!--") || lower.contains("<!doctype html") || lower.contains("<?xml") {
+        return true;
+    }
+    HTML_OPENING_TAGS.iter().any(|tag| {
+        let needle = format!("<{tag}");
+        lower.match_indices(&needle).any(|(index, _)| {
+            let rest = &lower[index + needle.len()..];
+            rest.is_empty() || rest.starts_with(|c: char| c.is_whitespace() || c == '>' || c == '/')
+        })
+    })
+}
+
+/// Whether bytes look like no-BOM UTF-16 text whose first
+/// non-whitespace unit is `<` (bounded scan). Every unit must be
+/// ASCII in the given endianness, so binary data does not match.
+fn wide_markup_prefix(bytes: &[u8], big_endian: bool) -> bool {
+    let mut index = 0;
+    while index + 1 < bytes.len().min(128) {
+        let (lo, hi) = if big_endian {
+            (bytes[index + 1], bytes[index])
+        } else {
+            (bytes[index], bytes[index + 1])
+        };
+        if hi != 0 || lo == 0 {
+            return false;
+        }
+        if lo == b'<' {
+            return index > 0;
+        }
+        if !lo.is_ascii_whitespace() {
+            return false;
+        }
+        index += 2;
+    }
+    false
+}
+
+/// Decode the prefix of UTF-16/32 text (BOM-marked, or the
+/// `<\0` / `\0<` no-BOM patterns browsers also sniff) to a
+/// String for markup detection. `None` when the bytes are not
+/// wide-encoded text.
+fn decode_wide_prefix(bytes: &[u8]) -> Option<String> {
+    let (unit, big_endian, skip): (usize, bool, usize) =
+        if bytes.starts_with(&[0xFF, 0xFE, 0x00, 0x00]) {
+            (4, false, 4)
+        } else if bytes.starts_with(&[0x00, 0x00, 0xFE, 0xFF]) {
+            (4, true, 4)
+        } else if bytes.starts_with(&[0xFF, 0xFE]) {
+            (2, false, 2)
+        } else if bytes.starts_with(&[0xFE, 0xFF]) {
+            (2, true, 2)
+        } else if bytes.len() >= 4 && bytes[0] == b'<' && bytes[1] == 0 && bytes[3] == 0 {
+            (2, false, 0)
+        } else if bytes.len() >= 4 && bytes[0] == 0 && bytes[1] == b'<' && bytes[2] == 0 {
+            (2, true, 0)
+        } else if wide_markup_prefix(bytes, false) {
+            // No BOM, leading whitespace/comment units before '<':
+            // browsers still sniff UTF-16 markup here.
+            (2, false, 0)
+        } else if wide_markup_prefix(bytes, true) {
+            (2, true, 0)
+        } else {
+            return None;
+        };
+    let body = &bytes[skip..bytes.len().min(skip + unit * 2048)];
+    let mut out = String::new();
+    if unit == 2 {
+        let units: Vec<u16> = body
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| {
+                if big_endian {
+                    u16::from_be_bytes([c[0], c[1]])
+                } else {
+                    u16::from_le_bytes([c[0], c[1]])
+                }
+            })
+            .collect();
+        out = String::from_utf16_lossy(&units);
+    } else {
+        for c in body.as_chunks::<4>().0 {
+            let code = if big_endian {
+                u32::from_be_bytes([c[0], c[1], c[2], c[3]])
+            } else {
+                u32::from_le_bytes([c[0], c[1], c[2], c[3]])
+            };
+            out.push(char::from_u32(code).unwrap_or('\u{fffd}'));
+        }
+    }
+    Some(out)
+}
+
 /// Sniff a MIME type from the bytes themselves. Returns `None` when
 /// the bytes match no known signature (opaque binary) — the caller's
 /// claim is then trusted as-is. Raster images are detected by magic
@@ -539,6 +839,25 @@ pub fn detect_mime(bytes: &[u8]) -> Option<String> {
     if bytes.starts_with(&[0x1F, 0x8B]) {
         return Some("application/gzip".to_string());
     }
+    // UTF-16/32 markup: NUL bytes defeat the ASCII sniff below,
+    // but browsers recognise the BOM/pattern and sniff it back to
+    // active HTML/SVG. Decode the prefix and judge it as text.
+    if let Some(decoded) = decode_wide_prefix(bytes) {
+        let lower = decoded.trim_start().to_ascii_lowercase();
+        if lower.starts_with("<svg")
+            || (lower.starts_with("<?xml") && lower[..lower.len().min(1024)].contains("<svg"))
+        {
+            return Some("image/svg+xml".to_string());
+        }
+        if lower.starts_with("<?xml") {
+            return Some("application/xml".to_string());
+        }
+        if opens_with_html(&lower) {
+            return Some("text/html".to_string());
+        }
+        // Wide-encoded non-markup text is still text.
+        return Some("text/plain".to_string());
+    }
     // Text-based formats: strip a UTF-8 BOM and leading whitespace.
     let mut text = bytes;
     if text.starts_with(&[0xEF, 0xBB, 0xBF]) {
@@ -558,23 +877,8 @@ pub fn detect_mime(bytes: &[u8]) -> Option<String> {
     if lower.starts_with("<?xml") {
         return Some("application/xml".to_string());
     }
-    for tag in [
-        "<!doctype html",
-        "<html",
-        "<head",
-        "<body",
-        "<script",
-        "<style",
-        "<title",
-        "<meta",
-        "<link",
-        "<base",
-        "<noscript",
-        "<template",
-    ] {
-        if lower.starts_with(tag) {
-            return Some("text/html".to_string());
-        }
+    if opens_with_html(&lower) {
+        return Some("text/html".to_string());
     }
     if is_plain_text(bytes) {
         return Some("text/plain".to_string());
@@ -636,10 +940,11 @@ pub fn resolve_mime_type(claimed: Option<&str>, bytes: &[u8]) -> Result<Option<S
         // refused; the same bytes claimed as text stay text.
         if mime_family(claimed) == MimeFamily::Image {
             let head = &bytes[..bytes.len().min(4096)];
-            if ascii_contains_ci(head, "<svg")
-                || ascii_contains_ci(head, "<script")
-                || ascii_contains_ci(head, "<html")
-            {
+            let head_lower = ascii_lowercase_prefix(head, head.len());
+            let wide_lower = decode_wide_prefix(head)
+                .map(|decoded| decoded.to_ascii_lowercase())
+                .unwrap_or_default();
+            if contains_active_markup(&head_lower) || contains_active_markup(&wide_lower) {
                 return Err(format!(
                     "media content does not match the claimed MIME type: claimed `{claimed}`, detected `{detected}`"
                 ));
@@ -651,6 +956,15 @@ pub fn resolve_mime_type(claimed: Option<&str>, bytes: &[u8]) -> Result<Option<S
             ));
         }
         return Ok(Some(claimed.to_string()));
+    }
+    // SVG is active markup, not a raster image: sharing the image
+    // family must not let it hide behind a PNG/JPEG claim (a
+    // browser sniffing it back to SVG runs its script).
+    if detected == "image/svg+xml" && claimed_base != "image/svg+xml" && claimed_base != "image/svg"
+    {
+        return Err(format!(
+            "media content does not match the claimed MIME type: claimed `{claimed}`, detected `{detected}`"
+        ));
     }
     if mime_family(claimed) == mime_family(detected) {
         Ok(Some(claimed.to_string()))
@@ -1378,5 +1692,96 @@ mod tests {
         assert!(media.responsive_file(999).is_none());
         media.responsive_images = None;
         assert!(media.responsive_widths().is_empty());
+    }
+
+    #[test]
+    fn security_active_double_extensions_and_semicolons_refused() {
+        for name in [
+            "page.html.jpg",
+            "x.svg.png",
+            "x.js.txt",
+            "x.xml.jpg",
+            "x.htm.png",
+            "x.xhtml.jpg",
+            "shell.php;.jpg",
+            "shell.php;foo",
+            "shell.php6.jpg",
+            "x.jspx",
+            "x.jhtml",
+            "x.cgi",
+            "x.fcgi",
+            "x.asax",
+            "x.ascx",
+            "x.shtml",
+            "x.shtm",
+            "x.stm",
+        ] {
+            assert!(
+                validate_stored_file_name(name, Some("image/jpeg")).is_err(),
+                "accepted {name}"
+            );
+        }
+        // Final active extension with matching type still stores;
+        // shtml never does, even claimed as HTML.
+        assert!(validate_stored_file_name("page.html", Some("text/html")).is_ok());
+        assert!(validate_stored_file_name("icon.svg", Some("image/svg+xml")).is_ok());
+        assert!(validate_stored_file_name("page.shtml", Some("text/html")).is_err());
+        assert!(validate_stored_file_name("photo.jpg", Some("image/jpeg")).is_ok());
+    }
+
+    #[test]
+    fn security_html_sniffing_covers_fragment_tags_and_utf16() {
+        for bytes in [
+            b"<div onclick=x>hi".as_slice(),
+            b"<a href=x>hi".as_slice(),
+            b"<iframe src=x>".as_slice(),
+            b"<h1>hi".as_slice(),
+            b"<!-- c --><script>alert(1)</script>".as_slice(),
+            b"  <table><tr><td>x".as_slice(),
+            b"<form action=x>".as_slice(),
+            b"<svg onload=alert(1)>".as_slice(),
+        ] {
+            assert_eq!(
+                detect_mime(bytes).as_deref(),
+                Some(if bytes.starts_with(b"<svg") {
+                    "image/svg+xml"
+                } else {
+                    "text/html"
+                }),
+                "{bytes:?}"
+            );
+            assert!(resolve_mime_type(Some("image/png"), bytes).is_err());
+        }
+        // UTF-16LE/BE, BOM and no-BOM, whitespace and comment forms.
+        let utf16 = |text: &str, be: bool, bom: bool| -> Vec<u8> {
+            let mut out = Vec::new();
+            if bom {
+                out.extend_from_slice(if be { &[0xFE, 0xFF] } else { &[0xFF, 0xFE] });
+            }
+            for unit in text.encode_utf16() {
+                out.extend_from_slice(&if be {
+                    unit.to_be_bytes()
+                } else {
+                    unit.to_le_bytes()
+                });
+            }
+            out
+        };
+        for bytes in [
+            utf16("  <!--c--><div>x", false, false),
+            utf16("\n<div>x", true, false),
+            utf16("<!--c--><p>x", false, true),
+            utf16(" <iframe src=x>", true, true),
+        ] {
+            assert_eq!(
+                detect_mime(&bytes).as_deref(),
+                Some("text/html"),
+                "{bytes:?}"
+            );
+            assert!(resolve_mime_type(Some("image/png"), &bytes).is_err());
+        }
+        // Markup later in text claimed as an image is refused too.
+        assert!(resolve_mime_type(Some("image/png"), b"hello <div>x</div>").is_err());
+        assert!(resolve_mime_type(Some("image/png"), b"hello <a href=x>y</a>").is_err());
     }
 }

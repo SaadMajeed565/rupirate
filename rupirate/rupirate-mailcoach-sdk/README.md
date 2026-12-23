@@ -23,7 +23,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["mailcoach_sdk"] }
+rupirate = { version = "0.6.0", features = ["mailcoach_sdk"] }
 ```
 
 ```bash
@@ -37,10 +37,10 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-mailcoach-sdk = "0.4.1"
+rupirate-mailcoach-sdk = "0.5.0"
 ```
 
-With the mail transport, the direct install is `rupirate-mailcoach-sdk = { version = "0.4.1", features = ["mailer"] }`. A plain install is the API client only and compiles no mail-transport code.
+With the mail transport, the direct install is `rupirate-mailcoach-sdk = { version = "0.5.0", features = ["mailer"] }`. A plain install is the API client only and compiles no mail-transport code.
 
 Examples use the facade paths (`rupirate::mailcoach_sdk::...`). If you installed the crate directly, use `rupirate_mailcoach_sdk::...` instead.
 
@@ -118,7 +118,7 @@ One section (`MailcoachConfig`) serves the API client and the mail transport.
 | `MAILCOACH_DOMAIN` | _(empty)_ | Deprecated legacy form: bare domain, e.g. `my-app.mailcoach.app` |
 | `MAILCOACH_API_BASE_URL` | _(empty)_ | Deprecated legacy form: full base URL of a self-hosted Mailcoach |
 
-Endpoint precedence is `MAILCOACH_API_BASE_URL` over `MAILCOACH_URL` over `MAILCOACH_DOMAIN`, so existing SDK and mailer deployments keep working unchanged. The two legacy forms are removed in 0.5.0; prefer `MAILCOACH_URL`.
+Endpoint precedence is `MAILCOACH_API_BASE_URL` over `MAILCOACH_URL` over `MAILCOACH_DOMAIN`, so existing SDK and mailer deployments keep working unchanged. The two legacy forms are deprecated and will be removed in a future release; prefer `MAILCOACH_URL`.
 
 ## Migrating from 0.3.0
 

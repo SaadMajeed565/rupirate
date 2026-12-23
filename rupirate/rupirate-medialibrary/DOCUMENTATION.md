@@ -78,7 +78,7 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["medialibrary"] }
+rupirate = { version = "0.6.0", features = ["medialibrary"] }
 ```
 
 ```bash
@@ -92,7 +92,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-medialibrary = "0.4.1"
+rupirate-medialibrary = "0.5.0"
 ```
 
 Register the provider:
@@ -887,6 +887,7 @@ Events are `MediaAdded`, `MediaDeleted`, and `MediaConversionsRegenerated`. The 
 - Rows created before the 2026-12-06 migration keep `uuid` as `None`. There is no backfill, so old media stays addressable by id only.
 - Conversion decoding rejects images larger than 8192 pixels on a side or expanding past 64 MiB in memory. Conversion dimensions and effect sigmas are clamped to the same spirit, and custom properties are capped at 64 KiB of JSON.
 - `read` returns the whole file as bytes. There is no streaming read, so serve large originals from `files().original_path(...)` instead of loading them.
+- There is no typed validation error. Invalid input (a bad path, collection name, custom-property key, or data URI, for example) surfaces as the framework's generic error, so a handler that propagates one with `?` answers `500`, never a `422`. Validate uploads and user input in your handler first when you need a `422`.
 
 ## License
 

@@ -91,15 +91,30 @@ pub(crate) fn to_text(input: &str, options: &MarkdownOptions) -> String {
         }
     }
     let mut lines: Vec<&str> = out.lines().map(str::trim_end).collect();
-    while lines.first() == Some(&"") {
-        lines.remove(0);
-    }
+    // remove(0) in a loop is quadratic on leading blank lines.
+    let first = lines
+        .iter()
+        .position(|line| !line.is_empty())
+        .unwrap_or(lines.len());
+    lines.drain(..first);
     while lines.last() == Some(&"") {
         lines.pop();
     }
-    let mut text = lines.join("\n");
-    while text.contains("\n\n\n") {
-        text = text.replace("\n\n\n", "\n\n");
+    // Collapse 3+ newlines to 2 in one pass (the replace loop was
+    // quadratic on newline-heavy input).
+    let joined = lines.join("\n");
+    let mut text = String::with_capacity(joined.len());
+    let mut newlines = 0usize;
+    for c in joined.chars() {
+        if c == '\n' {
+            newlines += 1;
+            if newlines <= 2 {
+                text.push(c);
+            }
+        } else {
+            newlines = 0;
+            text.push(c);
+        }
     }
     text
 }

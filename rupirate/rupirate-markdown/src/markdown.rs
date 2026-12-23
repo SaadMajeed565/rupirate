@@ -100,7 +100,13 @@ impl Markdown {
     pub fn render(&self, input: &str) -> String {
         match self.render_document(input) {
             Ok(document) => document.html,
-            Err(_) => format!("<pre>{}</pre>\n", render::escape_text(input)),
+            Err(_) => {
+                let mut end = input.len().min(self.options.input_byte_cap());
+                while end > 0 && !input.is_char_boundary(end) {
+                    end -= 1;
+                }
+                format!("<pre>{}</pre>\n", render::escape_text(&input[..end]))
+            }
         }
     }
 
@@ -145,6 +151,13 @@ impl Markdown {
     /// indexes, and meta descriptions.
     #[must_use]
     pub fn to_text(&self, input: &str) -> String {
+        // Same input cap as render_document: to_text must not be the
+        // unbounded side door around it.
+        let mut end = input.len().min(self.options.input_byte_cap());
+        while end > 0 && !input.is_char_boundary(end) {
+            end -= 1;
+        }
+        let input = &input[..end];
         let body = if self.options.front_matter_enabled() {
             match front_matter::split(input) {
                 Some(Ok((_, rest))) => rest,

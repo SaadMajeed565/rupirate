@@ -82,21 +82,42 @@ fn link_end(tail: &str) -> usize {
     let mut end = tail
         .find(|c: char| c.is_whitespace() || c == '<')
         .unwrap_or(tail.len());
+    // Bracket balances counted once and decremented as closers are
+    // trimmed. Recounting per trimmed closer is quadratic: a URL
+    // followed by 200k `)` took over a minute.
+    let candidate = &tail[..end];
+    let mut balance = [0isize; 3];
+    for byte in candidate.bytes() {
+        match byte {
+            b'(' => balance[0] -= 1,
+            b')' => balance[0] += 1,
+            b'[' => balance[1] -= 1,
+            b']' => balance[1] += 1,
+            b'{' => balance[2] -= 1,
+            b'}' => balance[2] += 1,
+            _ => {}
+        }
+    }
     loop {
         if end == 0 {
             return 0;
         }
-        let candidate = &tail[..end];
-        let last = candidate.chars().next_back().unwrap();
+        let last = tail[..end].chars().next_back().unwrap();
         let trim = match last {
             '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '"' => true,
-            ')' => candidate.matches(')').count() > candidate.matches('(').count(),
-            ']' => candidate.matches(']').count() > candidate.matches('[').count(),
-            '}' => candidate.matches('}').count() > candidate.matches('{').count(),
+            ')' => balance[0] > 0,
+            ']' => balance[1] > 0,
+            '}' => balance[2] > 0,
             _ => false,
         };
         if !trim {
             return end;
+        }
+        match last {
+            ')' => balance[0] -= 1,
+            ']' => balance[1] -= 1,
+            '}' => balance[2] -= 1,
+            _ => {}
         }
         end -= last.len_utf8();
     }
@@ -119,6 +140,14 @@ fn valid_www(label: &str) -> bool {
 }
 
 fn email_end(tail: &str) -> Option<usize> {
+    // Bound the scan: an email address is at most ~320 bytes, and
+    // searching the whole tail for '@' at every word boundary is
+    // quadratic on text with no '@' at all.
+    let mut window_end = tail.len().min(320);
+    while window_end > 0 && !tail.is_char_boundary(window_end) {
+        window_end -= 1;
+    }
+    let tail = &tail[..window_end];
     let at = tail.find('@')?;
     if at == 0 {
         return None;
@@ -181,5 +210,9 @@ mod tests {
             ["https://example.com/a_(b)"]
         );
         assert!(links("not a link: www. or a@b or example.com").is_empty());
+        // Over-long candidate: bounded scan must not linkify it.
+        let long = format!("{}@example.com", "a".repeat(400));
+        assert!(links(&long).is_empty());
+        assert_eq!(links("ada@example.com"), ["mailto:ada@example.com"]);
     }
 }

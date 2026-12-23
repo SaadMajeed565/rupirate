@@ -401,3 +401,21 @@ fn broken_options_fail_validation() {
         Err(NestedSetError::InvalidOptions(_))
     ));
 }
+
+// --- Security audit 2026-12-23 (group G) ---
+
+#[laravel::test(app = create_app)]
+async fn audit_scope_column_change_is_refused(app: Application) {
+    create_tables().await;
+    let _ = app;
+    let (a, _b, _c, _e) = sample().await;
+    let mut moved = reload(a.id).await;
+    // Hopping tenant by direct assignment would strand the subtree
+    // in the other tree with colliding left/right values.
+    let result = laravel::model::update!(moved {
+        shop: "other".to_string()
+    })
+    .await;
+    assert!(result.is_err(), "scope hop was allowed");
+    assert_eq!(reload(a.id).await.shop, "main");
+}

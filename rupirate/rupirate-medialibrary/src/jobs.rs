@@ -9,6 +9,13 @@
 //! was configured at dispatch time even if the application later
 //! changes its conversion set. It carries only the media id and the
 //! definitions, never file bytes.
+//!
+//! **Tenancy:** the job carries no tenant and does not re-enter a
+//! tenant context; it runs against the worker's default database
+//! connection. In a per-tenant-database app, dispatch conversions
+//! synchronously (not queued), or ensure the worker's default
+//! connection is the tenant's — otherwise a same-id media row in
+//! another tenant's database could be regenerated.
 
 use laravel::container::Inject;
 use laravel::queue::{job, Queueable};

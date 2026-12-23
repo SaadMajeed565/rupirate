@@ -119,6 +119,17 @@ impl ModelStatesError {
     }
 }
 
+/// Bound a guard/hook message before it reaches an error (and
+/// from there a log or response): controls stripped, capped.
+pub(crate) fn clean_message(message: &str) -> String {
+    let cleaned: String = message
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(512)
+        .collect();
+    cleaned.trim().to_owned()
+}
+
 /// Bound how much of an untrusted value an error carries.
 pub(crate) fn truncate(value: &str) -> String {
     const MAX: usize = 128;

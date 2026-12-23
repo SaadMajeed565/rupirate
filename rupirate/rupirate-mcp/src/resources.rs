@@ -199,7 +199,7 @@ impl Resources {
         Fut: Future<Output = Result<ResourceContents, McpError>> + Send + 'static,
     {
         definition.validate(template)?;
-        let mut entries = self.entries.write().expect("resources lock");
+        let mut entries = self.entries.write().unwrap_or_else(|e| e.into_inner());
         if entries
             .iter()
             .any(|entry| entry.definition.uri == definition.uri)
@@ -221,13 +221,16 @@ impl Resources {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.read().expect("resources lock").is_empty()
+        self.entries
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
     }
 
     pub fn uris(&self) -> Vec<String> {
         self.entries
             .read()
-            .expect("resources lock")
+            .unwrap_or_else(|e| e.into_inner())
             .iter()
             .map(|entry| entry.definition.uri.clone())
             .collect()
@@ -237,7 +240,7 @@ impl Resources {
     pub(crate) fn visible(&self, principal: &Principal) -> Vec<ResourceDefinition> {
         self.entries
             .read()
-            .expect("resources lock")
+            .unwrap_or_else(|e| e.into_inner())
             .iter()
             .filter(|entry| !entry.template)
             .filter(|entry| principal.allows(&entry.definition.required_scopes))
@@ -249,7 +252,7 @@ impl Resources {
     pub(crate) fn visible_templates(&self, principal: &Principal) -> Vec<ResourceDefinition> {
         self.entries
             .read()
-            .expect("resources lock")
+            .unwrap_or_else(|e| e.into_inner())
             .iter()
             .filter(|entry| entry.template)
             .filter(|entry| principal.allows(&entry.definition.required_scopes))
@@ -267,7 +270,7 @@ impl Resources {
         if uri.len() > 512 || uri.chars().any(|c| c.is_whitespace() || c.is_control()) {
             return None;
         }
-        let entries = self.entries.read().expect("resources lock");
+        let entries = self.entries.read().unwrap_or_else(|e| e.into_inner());
         // Exact match wins over any template.
         for entry in entries.iter().filter(|entry| !entry.template) {
             if entry.definition.uri == uri && principal.allows(&entry.definition.required_scopes) {
@@ -303,6 +306,8 @@ fn match_template(template: &str, uri: &str) -> Option<BTreeMap<String, String>>
                 || *actual == "."
                 || *actual == ".."
                 || actual.contains('\\')
+                || actual.contains(['?', '#', ';'])
+                || encoded_traversal(actual)
             {
                 return None;
             }
@@ -312,4 +317,77 @@ fn match_template(template: &str, uri: &str) -> Option<BTreeMap<String, String>>
         }
     }
     Some(vars)
+}
+
+/// Whether a template variable carries an encoded path
+/// separator, dot, backslash, NUL, or URI delimiter, at any
+/// encoding depth: `%2e`, `%2e%2e%2f`, `..%2f`, `%5c`, `%00`,
+/// double-encoded `%252f` / `%252e`, overlong UTF-8 `%c0%af`
+/// (a `/` some decoders still accept), and legacy `%u2215`.
+/// A handler that decodes the variable before splicing it into a
+/// path must not receive a traversal the literal checks waved
+/// through, so percent-decoding is repeated (bounded) and any
+/// dangerous byte produced by decoding rejects the variable.
+/// Literal dots stay allowed (`readme.txt`); an *encoded* dot
+/// does not, because only a decoder downstream would see it.
+fn encoded_traversal(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    if lower.contains("%u") {
+        return true;
+    }
+    let mut current: Vec<u8> = value.bytes().collect();
+    for _ in 0..4 {
+        // Overlong UTF-8 encodings of `/`, `\\`, and `.`.
+        if current.windows(2).any(|pair| {
+            matches!(
+                pair,
+                [0xc0, 0xaf] | [0xc1, 0x9c] | [0xc0, 0x9c] | [0xc0, 0xae]
+            )
+        }) {
+            return true;
+        }
+        let mut decoded: Vec<u8> = Vec::with_capacity(current.len());
+        let mut changed = false;
+        let mut i = 0;
+        while i < current.len() {
+            if current[i] == b'%'
+                && i + 2 < current.len()
+                && current[i + 1].is_ascii_hexdigit()
+                && current[i + 2].is_ascii_hexdigit()
+            {
+                let hex = |b: u8| -> u8 {
+                    match b {
+                        b'0'..=b'9' => b - b'0',
+                        b'a'..=b'f' => b - b'a' + 10,
+                        _ => b - b'A' + 10,
+                    }
+                };
+                let byte = hex(current[i + 1]) * 16 + hex(current[i + 2]);
+                if matches!(byte, b'/' | b'\\' | b'.' | 0 | b'?' | b'#' | b';')
+                    || byte.is_ascii_control()
+                {
+                    return true;
+                }
+                decoded.push(byte);
+                i += 3;
+                changed = true;
+            } else {
+                decoded.push(current[i]);
+                i += 1;
+            }
+        }
+        if !changed {
+            return false;
+        }
+        // A further decoding layer must not reveal a separator
+        // or dot segment either (`%252f` -> `%2f` -> `/`); the
+        // next loop iteration checks the bytes it produces.
+        if decoded.windows(2).any(|pair| matches!(pair, [b'.', b'.'])) {
+            return true;
+        }
+        current = decoded;
+    }
+    // Still changing after the bound: encoding depth itself is
+    // the attack, refuse rather than guess.
+    current.contains(&b'%')
 }

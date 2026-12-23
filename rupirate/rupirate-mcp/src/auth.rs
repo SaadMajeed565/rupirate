@@ -67,12 +67,26 @@ impl Principal {
 }
 
 /// Credentials presented by a transport, before verification.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct Credentials {
     /// The bearer token from `Authorization: Bearer ...`, if any.
     pub bearer_token: Option<String>,
     /// The client IP as text, when the transport knows it.
     pub client_ip: Option<String>,
+}
+
+impl std::fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Never print the bearer token: Debug output ends up in
+        // logs and panic messages.
+        f.debug_struct("Credentials")
+            .field(
+                "bearer_token",
+                &self.bearer_token.as_ref().map(|_| "[redacted]"),
+            )
+            .field("client_ip", &self.client_ip)
+            .finish()
+    }
 }
 
 /// Turns credentials into a principal. Return `Ok(None)` for
@@ -129,7 +143,7 @@ impl BearerTokens {
         for scope in principal.scopes() {
             validate_scope(scope)?;
         }
-        let mut tokens = self.tokens.write().expect("token lock");
+        let mut tokens = self.tokens.write().unwrap_or_else(|e| e.into_inner());
         if tokens.iter().any(|(existing, _)| existing == &token) {
             return Err(McpError::invalid("bearer token is already registered"));
         }
@@ -141,12 +155,15 @@ impl BearerTokens {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.tokens.read().expect("token lock").is_empty()
+        self.tokens
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
     }
 
     /// Verify a presented token without early exit on mismatch.
     pub fn verify(&self, presented: &str) -> Option<Principal> {
-        let tokens = self.tokens.read().expect("token lock");
+        let tokens = self.tokens.read().unwrap_or_else(|e| e.into_inner());
         let mut found = None;
         for (token, principal) in tokens.iter() {
             if constant_time_eq(token.as_bytes(), presented.as_bytes()) {
@@ -202,12 +219,32 @@ where
 /// through timing of the loop bound, which is the standard
 /// accepted trade for token comparison.
 pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    let mut diff = (a.len() ^ b.len()) as u8;
+    let mut diff = (a.len() ^ b.len()) as u64;
     let len = a.len().max(b.len());
     for i in 0..len {
         let x = a.get(i).copied().unwrap_or(0);
         let y = b.get(i).copied().unwrap_or(0);
-        diff |= x ^ y;
+        diff |= u64::from(x ^ y);
     }
     diff == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn poisoned_token_lock_recovers_instead_of_panicking() {
+        let tokens = BearerTokens::new();
+        tokens
+            .add("0123456789abcdef0123456789abcdef", "admin", ["admin"])
+            .unwrap();
+        // Poison the RwLock by panicking while holding the write guard.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = tokens.tokens.write().unwrap();
+            panic!("poison the lock");
+        }));
+        assert!(tokens.verify("0123456789abcdef0123456789abcdef").is_some());
+        assert!(!tokens.is_empty());
+    }
 }

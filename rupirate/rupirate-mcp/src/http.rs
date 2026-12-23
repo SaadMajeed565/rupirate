@@ -27,7 +27,7 @@ use crate::server::{ConnectionState, McpServer, SUPPORTED_PROTOCOL_VERSIONS};
 
 /// A transport-level HTTP request, framework-free so the rules
 /// are testable without booting an application.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct HttpRequest {
     pub method: String,
     pub authorization: Option<String>,
@@ -36,6 +36,28 @@ pub struct HttpRequest {
     pub protocol_version: Option<String>,
     pub client_ip: Option<String>,
     pub body: Vec<u8>,
+}
+
+impl std::fmt::Debug for HttpRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Authorization, the session id (itself a credential), and
+        // the body (tool arguments) must never reach logs via Debug.
+        f.debug_struct("HttpRequest")
+            .field("method", &self.method)
+            .field(
+                "authorization",
+                &self.authorization.as_ref().map(|_| "[redacted]"),
+            )
+            .field("origin", &self.origin)
+            .field(
+                "session_id",
+                &self.session_id.as_ref().map(|_| "[redacted]"),
+            )
+            .field("protocol_version", &self.protocol_version)
+            .field("client_ip", &self.client_ip)
+            .field("body", &format_args!("[{} bytes]", self.body.len()))
+            .finish()
+    }
 }
 
 /// A transport-level HTTP response.

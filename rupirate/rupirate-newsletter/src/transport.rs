@@ -48,9 +48,18 @@ impl fmt::Debug for ProviderCall {
                 }
             })
             .collect();
+        // The URL path can carry a subscriber email; Debug
+        // shows scheme and host only.
+        let origin = self
+            .url
+            .split("://")
+            .collect::<Vec<_>>()
+            .get(1)
+            .map(|rest| rest.split('/').next().unwrap_or_default())
+            .unwrap_or_default();
         f.debug_struct("ProviderCall")
             .field("method", &self.method)
-            .field("url", &self.url)
+            .field("host", &origin)
             .field("headers", &headers)
             .field("body", &self.body.as_ref().map(|_| "[redacted]"))
             .field("timeout", &self.timeout)
@@ -197,7 +206,7 @@ impl NewsletterTransport for FrameworkTransport {
             let response = request
                 .timeout(call.timeout)
                 .redact_url()
-                .send()
+                .stream()
                 .await
                 .map_err(|_| NewsletterError::Unavailable {
                     provider: "newsletter",
@@ -207,15 +216,24 @@ impl NewsletterTransport for FrameworkTransport {
                 .header("retry-after")
                 .and_then(|value| value.trim().parse::<u64>().ok())
                 .map(|seconds| seconds.min(86_400));
-            let body = response.bytes();
-            if body.len() > MAX_RESPONSE_BYTES {
-                return Err(NewsletterError::MalformedResponse {
+            // Stream with the cap enforced as bytes arrive.
+            use laravel::stream::StreamExt as _;
+            let mut body = Vec::new();
+            let mut chunks = response.chunks();
+            while let Some(chunk) = chunks.next().await {
+                let chunk = chunk.map_err(|_| NewsletterError::Unavailable {
                     provider: "newsletter",
-                });
+                })?;
+                if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
+                    return Err(NewsletterError::MalformedResponse {
+                        provider: "newsletter",
+                    });
+                }
+                body.extend_from_slice(&chunk);
             }
             Ok(ProviderAnswer {
                 status,
-                body: body.to_vec(),
+                body,
                 retry_after_seconds,
             })
         })

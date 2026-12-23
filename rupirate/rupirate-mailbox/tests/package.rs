@@ -169,11 +169,11 @@ async fn postmark_json_delivery() {
             Ok(())
         }
     });
-    let driver = Postmark::new("hook", "s3cret").unwrap();
+    let driver = Postmark::new("hook", "s3cret-pass").unwrap();
     let receipt = mailbox
         .receive(
             &driver,
-            WebhookRequest::raw(vec![basic_auth("hook", "s3cret")], body.into_bytes()),
+            WebhookRequest::raw(vec![basic_auth("hook", "s3cret-pass")], body.into_bytes()),
         )
         .await
         .unwrap();
@@ -193,9 +193,9 @@ async fn sendgrid_form_delivery_with_verdicts() {
             Ok(())
         }
     });
-    let driver = SendGrid::new("hook", "s3cret").unwrap();
+    let driver = SendGrid::new("hook", "s3cret-pass").unwrap();
     let request = WebhookRequest::form(
-        vec![basic_auth("hook", "s3cret")],
+        vec![basic_auth("hook", "s3cret-pass")],
         vec![
             ("from".into(), "Ada <ada@sender.example.org>".into()),
             ("to".into(), "support@example.com".into()),
@@ -276,13 +276,37 @@ async fn resend_svix_delivery_and_ignored_events() {
     assert_eq!(error.http_status(), 200);
 }
 
+/// Now as an SNS RFC 3339 timestamp (civil-from-days).
+fn rfc3339_now() -> String {
+    let secs = now();
+    let days = secs.div_euclid(86_400);
+    let tod = secs.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { y + 1 } else { y };
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.000Z",
+        tod / 3600,
+        (tod % 3600) / 60,
+        tod % 60
+    )
+}
+
 fn ses_delivery(message: &str, topic: &str) -> Vec<u8> {
     let key_der = base64::engine::general_purpose::STANDARD
         .decode(ses_fixture::SES_TEST_KEY_PKCS8_B64)
         .unwrap();
     let key_pair = ring::signature::RsaKeyPair::from_pkcs8(&key_der).unwrap();
+    let timestamp = rfc3339_now();
     let canonical = format!(
-        "Message\n{message}\nMessageId\nsns-1\nTimestamp\n2026-12-15T00:00:00.000Z\nTopicArn\n{topic}\nType\nNotification\n"
+        "Message\n{message}\nMessageId\nsns-1\nTimestamp\n{timestamp}\nTopicArn\n{topic}\nType\nNotification\n"
     );
     let mut signature = vec![0u8; key_pair.public().modulus_len()];
     key_pair
@@ -298,7 +322,7 @@ fn ses_delivery(message: &str, topic: &str) -> Vec<u8> {
         "MessageId": "sns-1",
         "TopicArn": topic,
         "Message": message,
-        "Timestamp": "2026-12-15T00:00:00.000Z",
+        "Timestamp": timestamp,
         "SignatureVersion": "2",
         "Signature": base64::engine::general_purpose::STANDARD.encode(signature),
         "SigningCertURL": "https://sns.us-east-1.amazonaws.com/SimpleNotificationService-test.pem"

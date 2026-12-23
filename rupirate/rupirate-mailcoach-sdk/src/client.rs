@@ -353,7 +353,12 @@ impl Mailcoach {
             .accept_json()
             .total_timeout(self.timeout_span())
             .configure_transport(|transport| {
-                transport.redirect(client::reqwest::redirect::Policy::none())
+                transport
+                    .redirect(client::reqwest::redirect::Policy::none())
+                    // No protocol-level retry: a transactional send
+                    // carries no idempotency key, so a NACK retry
+                    // could double-send mail.
+                    .retry(client::reqwest::retry::never())
             });
         request.send().await.map_err(Error::Transport)
     }

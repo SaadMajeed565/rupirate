@@ -23,7 +23,7 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["medialibrary"] }
+rupirate = { version = "0.6.0", features = ["medialibrary"] }
 ```
 
 ```bash
@@ -37,7 +37,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-medialibrary = "0.4.1"
+rupirate-medialibrary = "0.5.0"
 ```
 
 Register the provider:
@@ -109,6 +109,7 @@ See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupir
 - WebP output is lossless in the `image` crate, so `quality()` is ignored for WebP. AVIF output is not supported and the conversion fails instead of producing corrupt bytes.
 - Queued conversions need a running queue worker with the framework queue configured. Without one they never run.
 - Database behaviour is proven against SQLite only.
+- There is no typed validation error: invalid input surfaces as the framework's generic error, so a handler propagating it answers `500`, not `422`. Validate user input first when you need a `422`.
 
 ## License
 

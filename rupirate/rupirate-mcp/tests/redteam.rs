@@ -6,9 +6,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rupirate_mcp::{
-    BearerTokens, HttpRequest, HttpTransport, InputSchema, Limits, McpClient, McpError, McpServer,
-    Principal, PromptArgument, PromptDefinition, PromptMessage, PromptResult, Property,
-    ResourceContents, ResourceDefinition, StdioTransport, ToolDefinition, ToolResult,
+    BearerTokens, Credentials, HttpRequest, HttpTransport, InputSchema, Limits, McpClient,
+    McpError, McpServer, Principal, PromptArgument, PromptDefinition, PromptMessage, PromptResult,
+    Property, ResourceContents, ResourceDefinition, StdioTransport, ToolDefinition, ToolResult,
 };
 use serde_json::{json, Value};
 
@@ -479,4 +479,246 @@ async fn registration_rejects_bad_names_and_duplicates() {
     // Short tokens are refused at registration.
     let tokens = BearerTokens::new();
     assert!(tokens.add("short", "p", ["*"]).is_err());
+}
+
+// --- Security audit 2026-12-23 (group G) ---
+
+#[test]
+fn audit_bearer_token_length_truncation_bypass() {
+    let tokens = BearerTokens::new();
+    tokens
+        .add("0123456789abcdef0123456789abcdef", "admin", ["admin"])
+        .unwrap();
+    // Length differs by exactly 256: (len ^ len) as u8 truncates to 0
+    // and the extra NUL bytes compare 0 == 0.
+    let forged = format!("0123456789abcdef0123456789abcdef{}", "\0".repeat(256));
+    assert!(tokens.verify(&forged).is_none(), "forged token verified");
+    assert!(tokens.verify("0123456789abcdef0123456789abcdef").is_some());
+}
+
+#[test]
+fn audit_schema_type_array_and_additional_properties_fail_open() {
+    // type as array: only string/null allowed, a number must not pass.
+    let schema = InputSchema::from_json(json!({
+        "type": "object",
+        "properties": {"v": {"type": ["string", "null"], "maxLength": 4}},
+        "additionalProperties": false
+    }))
+    .unwrap();
+    assert!(schema.validate(&json!({"v": 12345})).is_err());
+    assert!(schema.validate(&json!({"v": "toolongvalue"})).is_err());
+    assert!(schema.validate(&json!({"v": null})).is_ok());
+    // Unknown type name must not silently accept everything.
+    let schema = InputSchema::from_json(json!({
+        "type": "object",
+        "properties": {"v": {"type": "strnig"}},
+        "additionalProperties": false
+    }))
+    .unwrap();
+    assert!(schema.validate(&json!({"v": {"nested": true}})).is_err());
+    // additionalProperties as a schema: extra props must be checked.
+    let schema = InputSchema::from_json(json!({
+        "type": "object",
+        "properties": {},
+        "additionalProperties": {"type": "string", "maxLength": 2}
+    }))
+    .unwrap();
+    assert!(schema.validate(&json!({"x": 42})).is_err());
+    assert!(schema.validate(&json!({"x": "toolong"})).is_err());
+    assert!(schema.validate(&json!({"x": "ok"})).is_ok());
+}
+
+// --- Security reattack wave 2 ---
+
+#[test]
+fn reattack_schema_malformed_keyword_shapes_fail_closed() {
+    // Each schema means to restrict `v` (or the object), but a
+    // keyword has the wrong shape; validation must fail, never
+    // read past the keyword and wave the value through.
+    let malformed = [
+        json!({"type": "object", "properties": {"v": {"enum": "fast"}}}),
+        json!({"type": "object", "properties": {"v": {"enum": []}}}),
+        json!({"type": "object", "required": "v"}),
+        json!({"type": "object", "required": [42]}),
+        json!({"type": "object", "properties": ["v"]}),
+        json!({"type": "object", "properties": {}, "additionalProperties": "false"}),
+        json!({"type": "object", "properties": {}, "additionalProperties": 0}),
+        json!({"type": "object", "properties": {"v": {"type": "integer", "minimum": "5"}}}),
+        json!({"type": "object", "properties": {"v": {"type": "integer", "maximum": null}}}),
+        json!({"type": "object", "properties": {"v": {"type": "string", "maxLength": -1}}}),
+        json!({"type": "object", "properties": {"v": {"type": "string", "minLength": 1.5}}}),
+        json!({"type": "object", "properties": {"v": {"type": "array", "maxItems": "3"}}}),
+        // Malformed nested schema for a property not even sent.
+        json!({"type": "object", "properties": {"v": {"type": "integer", "minimum": true}}}),
+    ];
+    for schema in malformed {
+        // Rejected at construction or at validation: either way
+        // it must never accept a value.
+        let Ok(schema) = InputSchema::from_json(schema) else {
+            continue;
+        };
+        assert!(
+            schema.validate(&json!({"v": 1, "extra": true})).is_err(),
+            "malformed schema must fail closed: {}",
+            schema.to_json()
+        );
+        assert!(schema.validate(&json!({})).is_err(), "{}", schema.to_json());
+    }
+    // Bounds without a `type` still bind.
+    let schema = InputSchema::from_json(json!({
+        "type": "object",
+        "properties": {"v": {"minimum": 5}, "w": {"maxLength": 2}},
+        "additionalProperties": false
+    }))
+    .unwrap();
+    assert!(schema.validate(&json!({"v": 1})).is_err());
+    assert!(schema.validate(&json!({"w": "toolong"})).is_err());
+    assert!(schema.validate(&json!({"v": 9, "w": "ok"})).is_ok());
+}
+
+#[test]
+fn reattack_schema_non_finite_bounds_and_integer_precision() {
+    // NaN/inf bounds fail closed and never serialize to null.
+    for property in [
+        Property::integer().minimum(f64::NAN),
+        Property::integer().maximum(f64::NAN),
+        Property::integer().minimum(f64::INFINITY),
+        Property::integer().maximum(f64::NEG_INFINITY),
+    ] {
+        let schema = InputSchema::object().required("v", property);
+        assert!(schema.validate(&json!({"v": 5})).is_err());
+        let advertised = schema.to_json();
+        let bound = &advertised["properties"]["v"];
+        for key in ["minimum", "maximum"] {
+            if !bound[key].is_null() {
+                assert!(bound[key].is_number(), "{key} must stay a number: {bound}");
+            }
+        }
+    }
+    // Exact integer comparison past f64 precision: 2^53 and
+    // 2^53 + 1 are the same f64 but different integers.
+    let schema = InputSchema::from_json(json!({
+        "type": "object",
+        "properties": {"v": {"type": "integer", "minimum": 9007199254740993u64}},
+        "additionalProperties": false
+    }))
+    .unwrap();
+    assert!(schema.validate(&json!({"v": 9007199254740992u64})).is_err());
+    assert!(schema.validate(&json!({"v": 9007199254740993u64})).is_ok());
+    let schema = InputSchema::from_json(json!({
+        "type": "object",
+        "properties": {"v": {"type": "integer", "maximum": 9007199254740992u64}},
+        "additionalProperties": false
+    }))
+    .unwrap();
+    assert!(schema.validate(&json!({"v": 9007199254740993u64})).is_err());
+}
+
+#[tokio::test]
+async fn reattack_resource_traversal_variants_fail() {
+    let server = McpServer::new("files", "0.1.0");
+    server
+        .resources()
+        .add_template(
+            ResourceDefinition::new("docs://{name}", "doc").requires("docs:read"),
+            |_, vars| async move {
+                Ok(ResourceContents::text(
+                    "docs://x",
+                    vars.get("name").cloned().unwrap_or_default(),
+                ))
+            },
+        )
+        .unwrap();
+    let mut reader = McpClient::new(Arc::new(server), Principal::new("r", ["docs:read"]));
+    reader.initialize().await;
+    for uri in [
+        "docs://%2e",
+        "docs://%2e%2e",
+        "docs://a%2eb",
+        "docs://%252f",
+        "docs://%252e%252e%252fsecret",
+        "docs://%25252f",
+        "docs://%c0%af",
+        "docs://%c0%9c",
+        "docs://a?b",
+        "docs://a#b",
+        "docs://a;b",
+        "docs://..;",
+        "docs://%3f",
+        "docs://%u2215",
+    ] {
+        let response = reader.read_resource(uri).await;
+        assert!(response.get("error").is_some(), "{uri} -> {response}");
+    }
+    // A plain dotted name still reads.
+    let ok = reader.read_resource("docs://readme.txt").await;
+    assert!(ok.get("result").is_some(), "{ok}");
+}
+
+#[test]
+fn reattack_credentials_and_http_request_debug_redact_secrets() {
+    let credentials = Credentials {
+        bearer_token: Some("super-secret-token-value".to_owned()),
+        client_ip: Some("127.0.0.1".to_owned()),
+    };
+    let shown = format!("{credentials:?}");
+    assert!(!shown.contains("super-secret-token-value"), "{shown}");
+    assert!(shown.contains("[redacted]"), "{shown}");
+
+    let request = HttpRequest {
+        method: "POST".to_owned(),
+        authorization: Some("Bearer super-secret-token-value".to_owned()),
+        session_id: Some("session-secret-value".to_owned()),
+        body: b"{\"arguments\":\"body-secret-value\"}".to_vec(),
+        ..HttpRequest::default()
+    };
+    let shown = format!("{request:?}");
+    for secret in [
+        "super-secret-token-value",
+        "session-secret-value",
+        "body-secret-value",
+    ] {
+        assert!(!shown.contains(secret), "{secret} leaked: {shown}");
+    }
+    assert!(shown.contains("[redacted]"), "{shown}");
+}
+
+#[tokio::test]
+async fn reattack_session_ids_are_64_hex_and_unique() {
+    let (server, _) = guarded_server();
+    let tokens = BearerTokens::new();
+    tokens
+        .add("token-one-0123456789ab", "one", ["echo:use"])
+        .unwrap();
+    server.set_authenticator(Arc::new(tokens));
+    let transport = HttpTransport::new(server);
+    let initialize = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}
+    });
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let opened = transport
+            .handle(HttpRequest {
+                method: "POST".to_owned(),
+                authorization: Some("Bearer token-one-0123456789ab".to_owned()),
+                body: initialize.to_string().into_bytes(),
+                ..HttpRequest::default()
+            })
+            .await;
+        assert_eq!(opened.status, 200);
+        ids.push(
+            opened
+                .headers
+                .iter()
+                .find(|(name, _)| name == "mcp-session-id")
+                .map(|(_, value)| value.clone())
+                .unwrap(),
+        );
+    }
+    for id in &ids {
+        assert_eq!(id.len(), 64, "{id}");
+        assert!(id.bytes().all(|b| b.is_ascii_hexdigit()), "{id}");
+    }
+    assert_ne!(ids[0], ids[1]);
 }

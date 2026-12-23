@@ -91,10 +91,9 @@ impl Mailcoach {
         email: &EmailAddress,
         object: &serde_json::Map<String, serde_json::Value>,
     ) -> Result<Subscriber, NewsletterError> {
-        if let Some(returned) = text_field(object, "email") {
-            if !returned.eq_ignore_ascii_case(email.as_str()) {
-                return Err(self.core.malformed());
-            }
+        match text_field(object, "email") {
+            Some(returned) if returned.eq_ignore_ascii_case(email.as_str()) => {}
+            _ => return Err(self.core.malformed()),
         }
         let status = match text_field(object, "status").as_deref() {
             Some("subscribed") => SubscriberStatus::Subscribed,
@@ -193,7 +192,7 @@ fn normalize_base_url(raw: &str) -> Result<String, NewsletterError> {
     let url = raw.trim().trim_end_matches('/');
     if url.is_empty()
         || url.len() > 2048
-        || url.contains(['?', '#'])
+        || url.contains(['?', '#', '\\'])
         || url.chars().any(|c| c.is_control() || c.is_whitespace())
     {
         return Err(invalid());
@@ -206,19 +205,31 @@ fn normalize_base_url(raw: &str) -> Result<String, NewsletterError> {
     if authority.is_empty() || authority.contains('@') {
         return Err(invalid());
     }
-    let host = authority
-        .rsplit_once(':')
-        .map(|(host, port)| {
-            if port.bytes().all(|b| b.is_ascii_digit()) && !port.is_empty() {
-                host
-            } else {
-                authority
-            }
-        })
-        .unwrap_or(authority)
-        .trim_matches(['[', ']'])
-        .to_ascii_lowercase();
-    // Cloud metadata endpoints are never a Mailcoach install.
+    // Split host and port properly, brackets included: ad-hoc
+    // trimming is how `[::ffff:127.0.0.1]` smuggled loopback in.
+    let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
+        let (host, tail) = rest.split_once(']').ok_or_else(invalid)?;
+        let port = match tail.strip_prefix(':') {
+            Some(port) => Some(port),
+            None if tail.is_empty() => None,
+            None => return Err(invalid()),
+        };
+        (host.to_ascii_lowercase(), port)
+    } else {
+        match authority.rsplit_once(':') {
+            Some((host, port)) => (host.to_ascii_lowercase(), Some(port)),
+            None => (authority.to_ascii_lowercase(), None),
+        }
+    };
+    if let Some(port) = port {
+        match port.parse::<u32>() {
+            Ok(1..=65535) => {}
+            _ => return Err(invalid()),
+        }
+    }
+    let host = host.trim_end_matches('.').to_string();
+    // Cloud metadata endpoints are never a Mailcoach install,
+    // trailing dot or not.
     if host == "169.254.169.254"
         || host == "metadata.google.internal"
         || host == "metadata"
@@ -232,13 +243,90 @@ fn normalize_base_url(raw: &str) -> Result<String, NewsletterError> {
         "http" if loopback => {}
         _ => return Err(invalid()),
     }
-    if !loopback && !host.contains('.') {
-        return Err(invalid());
+    if !loopback {
+        // IP literals must be public: private, loopback,
+        // link-local, translated/mapped forms, and alternate
+        // IPv4 spellings (127.1, 0x7f.0.0.1) are refused.
+        // Hostnames must be ordinary dotted DNS names. A public
+        // name resolving privately (DNS rebinding) cannot be
+        // pinned by the framework client and stays an egress-
+        // control concern, as documented.
+        if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+            let public = match ip {
+                std::net::IpAddr::V4(v4) => {
+                    !v4.is_private()
+                        && !v4.is_loopback()
+                        && !v4.is_link_local()
+                        && !v4.is_multicast()
+                        && !v4.is_unspecified()
+                        && !v4.is_broadcast()
+                        && !v4.is_documentation()
+                        && v4.octets()[0] != 0
+                        && v4.octets()[0] < 240
+                        && !(v4.octets()[0] == 100 && (64..=127).contains(&v4.octets()[1]))
+                        && !(v4.octets()[0] == 198 && (18..=19).contains(&v4.octets()[1]))
+                }
+                std::net::IpAddr::V6(v6) => {
+                    let seg = v6.segments();
+                    v6.to_ipv4_mapped().is_none()
+                        && !(seg[0..4] == [0, 0, 0, 0] && seg[4] == 0xffff)
+                        && !v6.is_loopback()
+                        && !v6.is_unspecified()
+                        && !v6.is_multicast()
+                        && (seg[0] & 0xfe00) != 0xfc00
+                        && (seg[0] & 0xffc0) != 0xfe80
+                        && (seg[0] & 0xffc0) != 0xfec0
+                        && !(seg[0] == 0x0064 && seg[1] == 0xff9b)
+                        && !(seg[0] == 0x2001 && seg[1] == 0x0db8)
+                        && !(seg[0] == 0x2002)
+                        // IPv4-compatible ::a.b.c.d (judged as
+                        // never-public here: a Mailcoach install
+                        // has a real hostname), Teredo
+                        // 2001::/32, benchmarking 2001:2::/48,
+                        // ORCHID 2001:20::/28, discard-only
+                        // 100::/64, SRv6 SIDs 5f00::/16, and
+                        // documentation 3fff::/20.
+                        && seg[0..6] != [0, 0, 0, 0, 0, 0]
+                        && !(seg[0] == 0x2001 && seg[1] == 0x0000)
+                        && !(seg[0] == 0x2001 && seg[1] == 0x0002)
+                        && !(seg[0] == 0x2001 && (0x0010..=0x003f).contains(&seg[1]))
+                        && !(seg[0] == 0x0100 && seg[1..4] == [0, 0, 0])
+                        && seg[0] != 0x5f00
+                        && !(seg[0] == 0x3fff && seg[1] < 0x1000)
+                }
+            };
+            if !public {
+                return Err(invalid());
+            }
+        } else {
+            // Alternate IPv4 spellings and malformed labels.
+            let labels: Vec<&str> = host.split('.').collect();
+            let numericish = labels.iter().all(|label| {
+                label
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() || b == b'x' || b == b'X')
+            });
+            if !host.contains('.')
+                || numericish
+                || labels.iter().any(|label| {
+                    label.is_empty()
+                        || label.len() > 63
+                        || label.starts_with('-')
+                        || label.ends_with('-')
+                        || !label
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                })
+            {
+                return Err(invalid());
+            }
+        }
     }
-    if path
-        .split('/')
-        .any(|segment| segment == ".." || segment == ".")
-    {
+    // Path segments: no dot segments, encoded or not.
+    if path.split('/').any(|segment| {
+        let decoded = segment.replace("%2e", ".").replace("%2E", ".");
+        decoded == ".." || decoded == "."
+    }) {
         return Err(invalid());
     }
     let base = format!("{scheme}://{authority}{path}");
@@ -272,16 +360,24 @@ impl NewsletterDriver for Mailcoach {
             }
             let mut body = serde_json::Map::new();
             body.insert("email".into(), email.as_str().into());
-            if let Some(first) = &validated.first_name {
-                body.insert("first_name".into(), first.clone().into());
+            // Double opt-in sends no profile data: this endpoint
+            // create-or-updates, so names, tags, and extra
+            // attributes from an unconfirmed submission would
+            // overwrite an existing subscriber's profile. The
+            // caller can set them after confirmation.
+            let profile = !options.is_double_opt_in();
+            if profile {
+                if let Some(first) = &validated.first_name {
+                    body.insert("first_name".into(), first.clone().into());
+                }
+                if let Some(last) = &validated.last_name {
+                    body.insert("last_name".into(), last.clone().into());
+                }
             }
-            if let Some(last) = &validated.last_name {
-                body.insert("last_name".into(), last.clone().into());
-            }
-            if !validated.tags.is_empty() {
+            if profile && !validated.tags.is_empty() {
                 body.insert("tags".into(), serde_json::json!(validated.tags));
             }
-            if !validated.merge_fields.is_empty() {
+            if profile && !validated.merge_fields.is_empty() {
                 let attributes: serde_json::Map<String, serde_json::Value> = validated
                     .merge_fields
                     .iter()
@@ -322,7 +418,7 @@ impl NewsletterDriver for Mailcoach {
                     SubscriberStatus::Subscribed
                 };
             }
-            if subscriber.tags.is_empty() {
+            if subscriber.tags.is_empty() && !options.is_double_opt_in() {
                 subscriber.tags = validated.tags;
             }
             Ok(subscriber)

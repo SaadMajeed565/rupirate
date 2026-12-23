@@ -288,12 +288,33 @@ impl OpeningHoursBuilder {
     /// Requires the `holidays` feature.
     #[cfg(feature = "holidays")]
     pub fn close_on_holidays(mut self, holidays: rupirate_holidays::Holidays) -> Self {
-        self.hours
-            .filters
-            .push(Box::new(move |date| match holidays.is_holiday(date) {
-                Ok(true) => Some(OpeningHoursForDay::new()),
-                _ => None,
-            }));
+        // Cache holiday dates per year: is_holiday regenerates a
+        // year's table per call, and diff/next-open walks call the
+        // filter once per day (millennia = millions of regenerations).
+        let cache = std::sync::Mutex::new(std::collections::HashMap::<
+            i32,
+            std::collections::HashSet<NaiveDate>,
+        >::new());
+        self.hours.filters.push(Box::new(move |date| {
+            let year = date.year();
+            let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+            let dates = cache.entry(year).or_insert_with(|| {
+                let start = NaiveDate::from_ymd_opt(year, 1, 1);
+                let end = NaiveDate::from_ymd_opt(year, 12, 31);
+                match (start, end) {
+                    (Some(start), Some(end)) => holidays
+                        .get_in_range(start, end)
+                        .map(|list| list.into_iter().map(|h| h.date).collect())
+                        .unwrap_or_default(),
+                    _ => Default::default(),
+                }
+            });
+            if dates.contains(&date) {
+                Some(OpeningHoursForDay::new())
+            } else {
+                None
+            }
+        }));
         self
     }
 
@@ -345,6 +366,11 @@ impl OpeningHoursBuilder {
     ) -> Result<Self, OpeningHoursError> {
         if self.hours.exceptions.contains_key(&key) {
             return Err(OpeningHoursError::DuplicateDefinition(key.formatted()));
+        }
+        if self.hours.exceptions.len() >= crate::definition::MAX_EXCEPTIONS {
+            return Err(OpeningHoursError::InvalidDefinition(
+                "too many exceptions".to_string(),
+            ));
         }
         self.hours.exceptions.insert(key, day);
         Ok(self)

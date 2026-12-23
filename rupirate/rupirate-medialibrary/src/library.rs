@@ -21,7 +21,8 @@ use crate::jobs::{GenerateMediaConversions, QueuedConversion};
 use crate::media::{
     decode_image, default_conversions, detect_mime, generate_conversion_from_image_with_mime,
     generate_responsive_variant, is_image_mime, is_renderable_mime, mime_to_image_format,
-    resolve_mime_type, responsive_file_name, sanitize_file_name, Conversion, Media,
+    resolve_mime_type, responsive_file_name, sanitize_file_name, validate_stored_file_name,
+    Conversion, Media,
 };
 use crate::render::{render_preview, scratch_prefix_for};
 
@@ -1037,6 +1038,9 @@ impl MediaLibrary {
         // M4: verify the claimed MIME against the content before
         // anything is stored.
         let mime = resolve_mime_type(mime_type, bytes).map_err(laravel::Error::msg)?;
+        // The stored name must not be executable/active under a
+        // mismatched type when the disk root is served by extension.
+        validate_stored_file_name(file_name, mime.as_deref()).map_err(laravel::Error::msg)?;
         // Collection rules: a registered allow-list rejects other types.
         if let Some(def) = self.collection_def(collection) {
             if !def.accepts(mime.as_deref()) {
@@ -1051,10 +1055,16 @@ impl MediaLibrary {
         let uuid = uuid::Uuid::new_v4().to_string();
         let disk = self.disk_name_for_collection(collection);
         let custom_properties_json = custom_properties.as_ref().map(|v| v.to_string());
-        let id: Option<i64> = db::query!(
-            "INSERT INTO media (uuid, model_type, model_id, collection_name, name, file_name, mime_type, disk, size, conversions, custom_properties, responsive_images, order_column, created_at, updated_at) VALUES ({uuid}, {model_type}, {model_id}, {collection}, {name}, {file_name}, {mime}, {disk}, {size}, '[]', {custom_properties_json}, NULL, 0, {now}, {now}) RETURNING id"
-        )
-        .insert_returning_id()
+        // Transaction-wrapped: uuid is only indexed, so a retry
+        // would duplicate the row with the same uuid.
+        let id: Option<i64> = db::transaction(async |tx| {
+            db::query!(
+                tx,
+                "INSERT INTO media (uuid, model_type, model_id, collection_name, name, file_name, mime_type, disk, size, conversions, custom_properties, responsive_images, order_column, created_at, updated_at) VALUES ({uuid}, {model_type}, {model_id}, {collection}, {name}, {file_name}, {mime}, {disk}, {size}, '[]', {custom_properties_json}, NULL, 0, {now}, {now}) RETURNING id"
+            )
+            .insert_returning_id()
+            .await
+        })
         .await?;
         let id = id.ok_or_else(|| laravel::Error::msg("media insert returned no id"))?;
         let media = self
@@ -1075,6 +1085,10 @@ impl MediaLibrary {
         match async {
             ensure_media_subdirectory(disk_root, &dir)
                 .map_err(|e| laravel::Error::msg(e.to_string()))?;
+            // The generator's name gets the same check as the
+            // caller's: it is the name actually written to disk.
+            validate_stored_file_name(&stored_file_name, mime.as_deref())
+                .map_err(laravel::Error::msg)?;
             write_new_file(&dir.join(&stored_file_name), bytes)
                 .map_err(|e| laravel::Error::msg(e.to_string()))?;
             let original_path = dir.join(&stored_file_name);
@@ -1180,8 +1194,22 @@ impl MediaLibrary {
                 media_id: id,
                 conversions: queued,
             };
-            if let Err(e) = laravel::queue::dispatch(job).await {
-                log::warn!("medialibrary: failed to dispatch conversion job for media {id}: {e}");
+            match laravel::queue::dispatch(job).await {
+                // Laravel Rust 0.5: `None` means a unique job was
+                // skipped. This job is not unique today, so `None`
+                // would mean conversions silently never run — log it
+                // like a dispatch failure rather than ignoring it.
+                Ok(None) => {
+                    log::warn!(
+                        "medialibrary: conversion job for media {id} was skipped (unique-job lock held); regenerate later"
+                    );
+                }
+                Err(e) => {
+                    log::warn!(
+                        "medialibrary: failed to dispatch conversion job for media {id}: {e}"
+                    );
+                }
+                Ok(Some(_)) => {}
             }
         }
 

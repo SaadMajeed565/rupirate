@@ -15,11 +15,27 @@ use crate::error::MoneyError;
 /// currencies are equal only when code and exponent both match, so a
 /// custom `USD` with the wrong exponent can never silently combine
 /// with real dollars.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone)]
 pub struct Currency {
     code: String,
     exponent: u32,
     symbol: String,
+}
+
+// Equality and hashing are by code + exponent only, as documented
+// above: the symbol is display data, so a custom USD with a
+// different symbol is still the same currency.
+impl PartialEq for Currency {
+    fn eq(&self, other: &Self) -> bool {
+        self.code == other.code && self.exponent == other.exponent
+    }
+}
+impl Eq for Currency {}
+impl std::hash::Hash for Currency {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.code.hash(state);
+        self.exponent.hash(state);
+    }
 }
 
 /// The largest subunit exponent this package accepts. ISO 4217 tops

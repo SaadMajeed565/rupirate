@@ -211,7 +211,7 @@ mod postmark {
     fn basic_auth() -> String {
         format!(
             "Basic {}",
-            base64::engine::general_purpose::STANDARD.encode("hook:s3cret")
+            base64::engine::general_purpose::STANDARD.encode("hook:s3cret-pass")
         )
     }
 
@@ -219,7 +219,7 @@ mod postmark {
     async fn receive_request_carries_the_authorization_header() {
         let seen = Arc::new(AtomicUsize::new(0));
         let mailbox = mailbox(Arc::clone(&seen));
-        let driver = Postmark::new("hook", "s3cret").unwrap();
+        let driver = Postmark::new("hook", "s3cret-pass").unwrap();
         let auth = basic_auth();
 
         let mut request =

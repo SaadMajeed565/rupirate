@@ -49,7 +49,7 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["newsletter"] }
+rupirate = { version = "0.6.0", features = ["newsletter"] }
 ```
 
 ```bash
@@ -63,7 +63,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-newsletter = "0.1.1"
+rupirate-newsletter = "0.2.0"
 ```
 
 Register the provider:

@@ -182,7 +182,16 @@ pub(crate) fn validate_tags(tags: &[String]) -> Result<Vec<String>, NewsletterEr
 /// attempt once a provider puts it in an email).
 pub(crate) fn validate_text(raw: &str, what: &'static str) -> Result<String, NewsletterError> {
     let text = raw.trim();
-    if text.len() > 255 || text.chars().any(char::is_control) {
+    // Angle brackets in a name are markup waiting for a provider
+    // template or an admin UI to render them; bidi overrides
+    // spoof display. Neither is a name.
+    if text.len() > 255
+        || text.chars().any(|c| {
+            c.is_control()
+                || matches!(c, '<' | '>')
+                || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+        })
+    {
         return Err(NewsletterError::InvalidInput(what));
     }
     Ok(text.to_string())

@@ -138,22 +138,34 @@ impl McpServer {
     /// explicit unauthenticated opt-in, the HTTP endpoint fails
     /// closed with 503 and serves nothing.
     pub fn set_authenticator(&self, authenticator: Arc<dyn Authenticator>) {
-        *self.authenticator.write().expect("auth lock") = Some(authenticator);
+        *self
+            .authenticator
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(authenticator);
     }
 
     pub(crate) fn authenticator(&self) -> Option<Arc<dyn Authenticator>> {
-        self.authenticator.read().expect("auth lock").clone()
+        self.authenticator
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Explicitly allow anonymous HTTP callers. They see only
     /// items that require no scope. Off by default; turning it on
     /// for a server with state-changing tools is on you.
     pub fn set_allow_unauthenticated_http(&self, allow: bool) {
-        *self.allow_unauthenticated_http.write().expect("auth lock") = allow;
+        *self
+            .allow_unauthenticated_http
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = allow;
     }
 
     pub fn allow_unauthenticated_http(&self) -> bool {
-        *self.allow_unauthenticated_http.read().expect("auth lock")
+        *self
+            .allow_unauthenticated_http
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     /// Browser origins allowed to call the HTTP endpoint. A
@@ -161,13 +173,16 @@ impl McpServer {
     /// the DNS-rebinding defence MCP requires of HTTP servers.
     /// Non-browser clients send no Origin and are unaffected.
     pub fn set_allowed_origins(&self, origins: Vec<String>) {
-        *self.allowed_origins.write().expect("origin lock") = origins;
+        *self
+            .allowed_origins
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = origins;
     }
 
     pub(crate) fn origin_allowed(&self, origin: &str) -> bool {
         self.allowed_origins
             .read()
-            .expect("origin lock")
+            .unwrap_or_else(|e| e.into_inner())
             .iter()
             .any(|allowed| allowed == origin)
     }
@@ -177,24 +192,33 @@ impl McpServer {
     /// deployments. Authentication and per-tool scopes still
     /// apply to every request.
     pub fn set_stateless_http(&self, stateless: bool) {
-        *self.stateless_http.write().expect("stateless lock") = stateless;
+        *self
+            .stateless_http
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = stateless;
     }
 
     pub fn stateless_http(&self) -> bool {
-        *self.stateless_http.read().expect("stateless lock")
+        *self
+            .stateless_http
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     /// Narrow the scopes the local stdio caller holds. The default
     /// is every scope, because the process runs as the user who
     /// launched it.
     pub fn set_stdio_scopes(&self, scopes: Vec<String>) {
-        *self.stdio_scopes.write().expect("stdio lock") = scopes;
+        *self.stdio_scopes.write().unwrap_or_else(|e| e.into_inner()) = scopes;
     }
 
     pub fn stdio_principal(&self) -> Principal {
         Principal::new(
             "stdio",
-            self.stdio_scopes.read().expect("stdio lock").clone(),
+            self.stdio_scopes
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
         )
     }
 
@@ -206,14 +230,35 @@ impl McpServer {
         principal: &Principal,
         state: ConnectionState,
     ) -> Option<String> {
-        let mut sessions = self.sessions.lock().expect("session lock");
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         sessions
             .retain(|_, session| now.duration_since(session.last_seen) < self.limits.session_ttl);
         if sessions.len() >= self.limits.max_sessions {
             return None;
         }
-        let id = random_session_id();
+        // One principal must not exhaust the global session pool
+        // and lock every other caller out.
+        let own = sessions
+            .values()
+            .filter(|session| session.principal_id == principal.id())
+            .count();
+        if own >= 100 {
+            return None;
+        }
+        // Fail closed when OS randomness is unavailable, and never
+        // overwrite a live session on an (astronomically unlikely)
+        // id collision.
+        let mut id = random_session_id()?;
+        for _ in 0..3 {
+            if !sessions.contains_key(&id) {
+                break;
+            }
+            id = random_session_id()?;
+        }
+        if sessions.contains_key(&id) {
+            return None;
+        }
         sessions.insert(
             id.clone(),
             Session {
@@ -228,7 +273,7 @@ impl McpServer {
     /// Load a session's state, only for its owning principal. A
     /// session id presented by anyone else is simply unknown.
     pub(crate) fn session_state(&self, id: &str, principal: &Principal) -> Option<ConnectionState> {
-        let mut sessions = self.sessions.lock().expect("session lock");
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         let session = sessions.get_mut(id)?;
         if session.principal_id != principal.id() {
             return None;
@@ -242,7 +287,7 @@ impl McpServer {
     }
 
     pub(crate) fn save_session_state(&self, id: &str, state: ConnectionState) {
-        let mut sessions = self.sessions.lock().expect("session lock");
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(session) = sessions.get_mut(id) {
             session.state = state;
             session.last_seen = Instant::now();
@@ -250,7 +295,7 @@ impl McpServer {
     }
 
     pub(crate) fn close_session(&self, id: &str, principal: &Principal) -> bool {
-        let mut sessions = self.sessions.lock().expect("session lock");
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         match sessions.get(id) {
             Some(session) if session.principal_id == principal.id() => {
                 sessions.remove(id);
@@ -705,7 +750,7 @@ impl McpServer {
         if limit == 0 {
             return true;
         }
-        let mut rate = self.rate.lock().expect("rate lock");
+        let mut rate = self.rate.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         if rate.len() >= 10_000 && !rate.contains_key(principal.id()) {
             rate.retain(|_, (start, _)| now.duration_since(*start) < Duration::from_secs(60));
@@ -843,37 +888,17 @@ fn count_nodes(value: &Value, cap: usize) -> usize {
     count
 }
 
-fn random_session_id() -> String {
+fn random_session_id() -> Option<String> {
+    // Operating-system randomness on every platform (BCrypt on
+    // Windows, getrandom(2) on Linux, ...). Fail closed: if the
+    // OS source stays unavailable after retries, no session is
+    // opened rather than issuing a predictable time/pid-seeded id.
     let mut bytes = [0u8; 32];
-    // The operating system random source, read directly so the
-    // crate needs no randomness dependency for one identifier.
-    let filled = std::fs::File::open("/dev/urandom")
-        .and_then(|mut file| {
-            use std::io::Read;
-            file.read_exact(&mut bytes)
-        })
-        .is_ok();
-    if !filled {
-        // Fallback if /dev/urandom is unavailable: mix time, pid,
-        // and a counter. Weaker, and sessions are also bound to
-        // their principal, so a guessed id alone gains nothing
-        // without that principal's credentials.
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let seed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(0)
-            ^ (std::process::id() as u64) << 32
-            ^ COUNTER.fetch_add(0x9e37_79b9_7f4a_7c15, Ordering::SeqCst);
-        let mut state = seed;
-        for byte in bytes.iter_mut() {
-            // xorshift64*, adequate only as the fallback above.
-            state ^= state >> 12;
-            state ^= state << 25;
-            state ^= state >> 27;
-            *byte = (state.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 56) as u8;
+    for _ in 0..3 {
+        if getrandom::fill(&mut bytes).is_ok() {
+            return Some(bytes.iter().map(|byte| format!("{byte:02x}")).collect());
         }
     }
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    log::error!("mcp could not obtain OS randomness for a session id; refusing the session");
+    None
 }

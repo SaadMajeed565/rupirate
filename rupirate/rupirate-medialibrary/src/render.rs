@@ -40,9 +40,41 @@ fn read_rendered(png_path: &Path) -> Option<Vec<u8>> {
         let _ = std::fs::remove_file(png_path);
         return None;
     }
-    let bytes = std::fs::read(png_path).ok();
+    // Bounded on the stream too: the file can grow between the
+    // metadata check and the read.
+    let bytes = std::fs::File::open(png_path).ok().and_then(|file| {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        file.take(MAX_RENDER_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() as u64 > MAX_RENDER_BYTES {
+            None
+        } else {
+            Some(bytes)
+        }
+    });
     let _ = std::fs::remove_file(png_path);
     bytes
+}
+
+/// Kill a timed-out renderer and everything it spawned (own
+/// process group on Unix; child only elsewhere).
+fn kill_process_tree(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        const SIGKILL: i32 = 9;
+        // SAFETY: plain syscall with integer arguments; a group
+        // that already exited just returns an error, ignored here.
+        let rc = unsafe { kill(-(child.id() as i32), SIGKILL) };
+        if rc == 0 {
+            return;
+        }
+    }
+    let _ = child.kill();
 }
 
 /// How long a render may run before it is killed.
@@ -62,7 +94,7 @@ fn run_with_timeout(child: &mut Child) -> Option<std::process::ExitStatus> {
             Ok(Some(status)) => return Some(status),
             Ok(None) => {
                 if start.elapsed() > RENDER_TIMEOUT {
-                    let _ = child.kill();
+                    kill_process_tree(child);
                     let _ = child.wait();
                     return None;
                 }
@@ -76,7 +108,13 @@ fn run_with_timeout(child: &mut Child) -> Option<std::process::ExitStatus> {
 /// Render the first page of a PDF file to PNG bytes, or `None` when
 /// `pdftoppm` is missing or the render fails.
 fn render_pdf_first_page(pdf_path: &Path, scratch_prefix: &Path) -> Option<Vec<u8>> {
-    let mut child = Command::new("pdftoppm")
+    let mut command = Command::new("pdftoppm");
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child = command
         .arg("-png")
         .arg("-f")
         .arg("1")
@@ -105,7 +143,13 @@ fn render_pdf_first_page(pdf_path: &Path, scratch_prefix: &Path) -> Option<Vec<u
 /// `ffmpeg` is missing or the render fails.
 fn render_video_frame(video_path: &Path, png_path: &Path) -> Option<Vec<u8>> {
     for seek in ["1", "0"] {
-        let mut child = Command::new("ffmpeg")
+        let mut command = Command::new("ffmpeg");
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        let mut child = command
             // The input is one local file: playlists and segment
             // references inside a crafted container must not turn
             // the renderer into a network or file reader.

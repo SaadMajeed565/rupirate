@@ -181,9 +181,9 @@ impl NewsletterDriver for Brevo {
                 body.insert("includeListIds".into(), serde_json::json!([list_id]));
                 body.insert("templateId".into(), config.template_id.into());
                 body.insert("redirectionUrl".into(), config.redirect_url.clone().into());
-                if !attributes.is_empty() {
-                    body.insert("attributes".into(), attributes.into());
-                }
+                // No attributes on double opt-in: an unconfirmed
+                // submission must not rewrite an existing
+                // contact's profile. Set them after confirmation.
                 self.core
                     .execute(
                         "POST",
@@ -200,8 +200,9 @@ impl NewsletterDriver for Brevo {
                     list_id: list.clone(),
                     status: SubscriberStatus::Pending,
                     provider_id: None,
-                    first_name: validated.first_name,
-                    last_name: validated.last_name,
+                    // Nothing was sent, so nothing is claimed.
+                    first_name: None,
+                    last_name: None,
                     tags: Vec::new(),
                 });
             }
@@ -273,10 +274,9 @@ impl NewsletterDriver for Brevo {
                 return Ok(None);
             }
             let object = self.core.json_object(&answer)?;
-            if let Some(returned) = text_field(&object, "email") {
-                if !returned.eq_ignore_ascii_case(email.as_str()) {
-                    return Err(self.core.malformed());
-                }
+            match text_field(&object, "email") {
+                Some(returned) if returned.eq_ignore_ascii_case(email.as_str()) => {}
+                _ => return Err(self.core.malformed()),
             }
             let list_ids = object
                 .get("listIds")

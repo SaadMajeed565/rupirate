@@ -139,7 +139,14 @@ pub trait NestedSet: Model {
         let value_changed = |column: laravel::model::Column<Self, i64>| {
             changes.has(column) && changes.old(column) != changes.new(column)
         };
+        // A scope column change hops the node (and strands its
+        // subtree) into another tree with colliding values.
+        let scope_changed = options
+            .scope()
+            .columns()
+            .any(|column| changes.columns().any(|name| name == column));
         if parent_changed
+            || scope_changed
             || value_changed(options.left_column())
             || value_changed(options.right_column())
             || value_changed(options.depth_column())
@@ -291,6 +298,7 @@ pub trait NestedSet: Model {
             }
             Ok(query
                 .order_by(col(options.left_column_name()).asc())
+                .limit(crate::tree::MAX_TREE_NODES as u64)
                 .get()
                 .await?)
         }
@@ -314,6 +322,7 @@ pub trait NestedSet: Model {
             }
             Ok(query
                 .order_by(col(options.left_column_name()).asc())
+                .limit(crate::tree::MAX_TREE_NODES as u64)
                 .get()
                 .await?)
         }
@@ -337,6 +346,7 @@ pub trait NestedSet: Model {
             Ok(query
                 .order_by(col(options.left_column_name()).asc())
                 .order_by(col(Self::META.key.name()).asc())
+                .limit(crate::tree::MAX_TREE_NODES as u64)
                 .get()
                 .await?)
         }
@@ -366,6 +376,7 @@ pub trait NestedSet: Model {
             Ok(query
                 .order_by(col(options.left_column_name()).asc())
                 .order_by(col(Self::META.key.name()).asc())
+                .limit(crate::tree::MAX_TREE_NODES as u64)
                 .get()
                 .await?)
         }

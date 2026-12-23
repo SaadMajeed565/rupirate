@@ -211,12 +211,32 @@ impl Property {
         self
     }
 
+    /// A non-finite bound fails closed instead of serializing to
+    /// `null` (what `json!(f64::NAN)` produces) and silently
+    /// dropping the bound: `minimum(NaN)` / `minimum(inf)` become
+    /// the largest finite bound, `maximum(NaN)` / `maximum(-inf)`
+    /// the smallest, so no ordinary value passes. The open-ended
+    /// infinities clamp to the same finite extremes.
     pub fn minimum(mut self, min: f64) -> Self {
+        let min = if min.is_nan() || min == f64::INFINITY {
+            f64::MAX
+        } else if min == f64::NEG_INFINITY {
+            f64::MIN
+        } else {
+            min
+        };
         self.set("minimum", json!(min));
         self
     }
 
     pub fn maximum(mut self, max: f64) -> Self {
+        let max = if max.is_nan() || max == f64::NEG_INFINITY {
+            f64::MIN
+        } else if max == f64::INFINITY {
+            f64::MAX
+        } else {
+            max
+        };
         self.set("maximum", json!(max));
         self
     }
@@ -241,6 +261,146 @@ impl Property {
 
 const MAX_VALIDATE_DEPTH: usize = 32;
 
+/// Fail closed on malformed shapes of the supported keywords,
+/// wherever they sit in the schema — including a property the
+/// caller did not send. A non-array `enum`/`required`, a
+/// non-object `properties`, `additionalProperties: "false"` or
+/// `0`, and non-numeric or negative bounds used to be read past
+/// (`and_then(..)` yielding `None`), waving values through a
+/// schema that meant to restrict them. Returns false (with one
+/// error pushed) when the schema itself is broken.
+fn validate_schema_shape(
+    schema: &Map<String, Value>,
+    path: &str,
+    depth: usize,
+    errors: &mut Vec<String>,
+) -> bool {
+    if depth > MAX_VALIDATE_DEPTH {
+        errors.push(format!("{path} has an invalid schema"));
+        return false;
+    }
+    let bad = |errors: &mut Vec<String>| {
+        errors.push(format!("{path} has an invalid schema"));
+        false
+    };
+    if let Some(kind) = schema.get("type") {
+        let known = |name: &str| {
+            matches!(
+                name,
+                "object" | "array" | "string" | "integer" | "number" | "boolean" | "null"
+            )
+        };
+        let valid = match kind {
+            Value::String(name) => known(name),
+            Value::Array(names) => {
+                !names.is_empty() && names.iter().all(|name| name.as_str().is_some_and(known))
+            }
+            _ => false,
+        };
+        if !valid {
+            return bad(errors);
+        }
+    }
+    if let Some(allowed) = schema.get("enum") {
+        if !allowed.as_array().is_some_and(|values| !values.is_empty()) {
+            return bad(errors);
+        }
+    }
+    if let Some(required) = schema.get("required") {
+        let valid = required
+            .as_array()
+            .is_some_and(|names| names.iter().all(|name| name.is_string()));
+        if !valid {
+            return bad(errors);
+        }
+    }
+    for key in ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"] {
+        if let Some(bound) = schema.get(key) {
+            // JSON numbers are finite by construction; a string,
+            // null (a serialized NaN), bool, or array is malformed.
+            if !bound.as_f64().is_some_and(|number| number.is_finite()) {
+                return bad(errors);
+            }
+        }
+    }
+    for key in [
+        "minLength",
+        "maxLength",
+        "minItems",
+        "maxItems",
+        "minProperties",
+        "maxProperties",
+    ] {
+        if let Some(bound) = schema.get(key) {
+            if bound.as_u64().is_none() {
+                return bad(errors);
+            }
+        }
+    }
+    // Nested schemas: each must itself be a boolean or an object
+    // with a valid shape, even if this call never reaches it.
+    let mut nested: Vec<&Value> = Vec::new();
+    if let Some(properties) = schema.get("properties") {
+        let Some(properties) = properties.as_object() else {
+            return bad(errors);
+        };
+        nested.extend(properties.values());
+    }
+    if let Some(items) = schema.get("items") {
+        nested.push(items);
+    }
+    if let Some(additional) = schema.get("additionalProperties") {
+        nested.push(additional);
+    }
+    for child in nested {
+        match child {
+            Value::Bool(_) => {}
+            Value::Object(child) => {
+                if !validate_schema_shape(child, path, depth + 1, errors) {
+                    return false;
+                }
+            }
+            _ => return bad(errors),
+        }
+    }
+    true
+}
+
+/// Exact numeric comparison without f64 rounding: integers
+/// compare as i128 whenever both sides are integers (or integral
+/// floats inside i128 range), so `9007199254740992` does not
+/// satisfy `minimum: 9007199254740993` just because both round
+/// to the same f64. Returns the ordering of `value` vs `bound`.
+fn compare_number(value: &Value, bound: &Value) -> Option<std::cmp::Ordering> {
+    fn exact(number: &Value) -> Option<i128> {
+        if let Some(int) = number.as_i64() {
+            return Some(i128::from(int));
+        }
+        if let Some(int) = number.as_u64() {
+            return Some(i128::from(int));
+        }
+        let float = number.as_f64()?;
+        // 2^127 is the first f64 outside i128; integral floats
+        // below it convert exactly, the rest stay f64-compared.
+        if float.is_finite() && float.fract() == 0.0 && float.abs() < 1.701_411_834_604_692_3e38 {
+            Some(float as i128)
+        } else {
+            None
+        }
+    }
+    if let (Some(value), Some(bound)) = (exact(value), exact(bound)) {
+        return Some(value.cmp(&bound));
+    }
+    value.as_f64()?.partial_cmp(&bound.as_f64()?)
+}
+
+fn values_equal(candidate: &Value, value: &Value) -> bool {
+    candidate == value
+        || (candidate.is_number()
+            && value.is_number()
+            && compare_number(value, candidate) == Some(std::cmp::Ordering::Equal))
+}
+
 fn validate_value(
     schema: &Value,
     value: &Value,
@@ -255,18 +415,118 @@ fn validate_value(
         errors.push(format!("{path} is nested too deeply"));
         return;
     }
+    // A boolean schema: `true` allows anything, `false` nothing.
+    // Anything else that is not an object is a broken schema and
+    // must fail closed, never wave the value through.
     let Some(schema) = schema.as_object() else {
+        match schema {
+            Value::Bool(true) => {}
+            Value::Bool(false) => errors.push(format!("{path} is not allowed")),
+            _ => errors.push(format!("{path} has an invalid schema")),
+        }
         return;
     };
 
+    if !validate_schema_shape(schema, path, depth, errors) {
+        return;
+    }
     if let Some(allowed) = schema.get("enum").and_then(Value::as_array) {
-        if !allowed.iter().any(|candidate| candidate == value) {
+        if !allowed
+            .iter()
+            .any(|candidate| values_equal(candidate, value))
+        {
             errors.push(format!("{path} is not one of the allowed values"));
             return;
         }
     }
 
+    // `type` may name several kinds (`["string", "null"]`): the
+    // value must match one of them, with that kind's bounds. An
+    // unknown or malformed type fails closed.
+    if let Some(types) = schema.get("type").and_then(Value::as_array) {
+        let mut matched = false;
+        for kind in types {
+            let mut probe = Vec::new();
+            let mut single = schema.clone();
+            single.insert("type".to_owned(), kind.clone());
+            validate_value(&Value::Object(single), value, path, depth, &mut probe);
+            if probe.is_empty() {
+                matched = true;
+                break;
+            }
+        }
+        if !matched {
+            errors.push(format!("{path} does not match any allowed type"));
+        }
+        return;
+    }
+
     let Some(kind) = schema.get("type").and_then(Value::as_str) else {
+        if schema.contains_key("type") {
+            errors.push(format!("{path} has an invalid schema type"));
+            return;
+        }
+        // No type, but object/array keywords still bind: a schema
+        // that restricts properties must not be bypassed by
+        // omitting `type`.
+        if schema.contains_key("properties")
+            || schema.contains_key("required")
+            || schema.contains_key("additionalProperties")
+        {
+            match value.as_object() {
+                Some(object) => validate_object(schema, object, path, depth, errors),
+                None => errors.push(format!("{path} must be an object")),
+            }
+        } else if schema.contains_key("items")
+            || schema.contains_key("minItems")
+            || schema.contains_key("maxItems")
+        {
+            match value.as_array() {
+                Some(items) => {
+                    check_bounds(
+                        schema,
+                        "minItems",
+                        "maxItems",
+                        items.len(),
+                        path,
+                        "items",
+                        errors,
+                    );
+                    if let Some(item_schema) = schema.get("items") {
+                        for (index, item) in items.iter().enumerate() {
+                            validate_value(
+                                item_schema,
+                                item,
+                                &format!("{path}[{index}]"),
+                                depth + 1,
+                                errors,
+                            );
+                        }
+                    }
+                }
+                None => errors.push(format!("{path} must be an array")),
+            }
+        } else if value.is_number()
+            && (schema.contains_key("minimum")
+                || schema.contains_key("maximum")
+                || schema.contains_key("exclusiveMinimum")
+                || schema.contains_key("exclusiveMaximum"))
+        {
+            // Bounds without a `type` still bind numbers.
+            check_number(schema, value, path, errors);
+        } else if let Some(text) = value.as_str() {
+            if schema.contains_key("minLength") || schema.contains_key("maxLength") {
+                check_bounds(
+                    schema,
+                    "minLength",
+                    "maxLength",
+                    text.chars().count(),
+                    path,
+                    "characters",
+                    errors,
+                );
+            }
+        }
         return;
     };
     match kind {
@@ -337,10 +597,14 @@ fn validate_value(
                 errors.push(format!("{path} must be a boolean"));
             }
         }
-        "null" if !value.is_null() => {
-            errors.push(format!("{path} must be null"));
+        "null" => {
+            if !value.is_null() {
+                errors.push(format!("{path} must be null"));
+            }
         }
-        _ => {}
+        _ => {
+            errors.push(format!("{path} has an unknown schema type"));
+        }
     }
 }
 
@@ -351,6 +615,15 @@ fn validate_object(
     depth: usize,
     errors: &mut Vec<String>,
 ) {
+    check_bounds(
+        schema,
+        "minProperties",
+        "maxProperties",
+        object.len(),
+        path,
+        "properties",
+        errors,
+    );
     let properties = schema.get("properties").and_then(Value::as_object);
     if let Some(required) = schema.get("required").and_then(Value::as_array) {
         for name in required.iter().filter_map(Value::as_str) {
@@ -359,10 +632,8 @@ fn validate_object(
             }
         }
     }
-    let additional = schema
-        .get("additionalProperties")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
+    let additional = schema.get("additionalProperties");
+    let additional_allowed = additional.and_then(Value::as_bool).unwrap_or(true);
     for (name, value) in object {
         match properties.and_then(|props| props.get(name)) {
             Some(property_schema) => {
@@ -374,7 +645,12 @@ fn validate_object(
                     errors,
                 );
             }
-            None if !additional => {
+            None if additional.is_some_and(|extra| extra.is_object() || extra.is_boolean()) => {
+                if let Some(extra) = additional {
+                    validate_value(extra, value, &format!("{path}.{name}"), depth + 1, errors);
+                }
+            }
+            None if !additional_allowed => {
                 // Name the field only when it is short and plain;
                 // a hostile key is not echoed back at length.
                 if name.len() <= 64 && name.chars().all(|c| !c.is_control()) {
@@ -410,21 +686,42 @@ fn check_bounds(
 }
 
 fn check_number(schema: &Map<String, Value>, value: &Value, path: &str, errors: &mut Vec<String>) {
+    use std::cmp::Ordering;
     let Some(number) = value.as_f64() else {
+        errors.push(format!("{path} must be a number"));
         return;
     };
     if !number.is_finite() {
         errors.push(format!("{path} must be a finite number"));
         return;
     }
-    if let Some(min) = schema.get("minimum").and_then(Value::as_f64) {
-        if number < min {
-            errors.push(format!("{path} must be at least {min}"));
-        }
-    }
-    if let Some(max) = schema.get("maximum").and_then(Value::as_f64) {
-        if number > max {
-            errors.push(format!("{path} must be at most {max}"));
+    for (key, exclusive) in [
+        ("minimum", false),
+        ("exclusiveMinimum", true),
+        ("maximum", false),
+        ("exclusiveMaximum", true),
+    ] {
+        let Some(bound) = schema.get(key) else {
+            continue;
+        };
+        let Some(ordering) = compare_number(value, bound) else {
+            // Malformed bound (string, null, bool): fail closed.
+            errors.push(format!("{path} has an invalid schema"));
+            return;
+        };
+        let is_minimum = key.contains("inimum");
+        let violated = if is_minimum {
+            ordering == Ordering::Less || (exclusive && ordering == Ordering::Equal)
+        } else {
+            ordering == Ordering::Greater || (exclusive && ordering == Ordering::Equal)
+        };
+        if violated {
+            let bound = bound.as_f64().unwrap_or_default();
+            if is_minimum {
+                errors.push(format!("{path} must be at least {bound}"));
+            } else {
+                errors.push(format!("{path} must be at most {bound}"));
+            }
         }
     }
 }

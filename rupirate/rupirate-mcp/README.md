@@ -23,7 +23,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["mcp"] }
+rupirate = { version = "0.6.0", features = ["mcp"] }
 ```
 
 ```bash
@@ -35,7 +35,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-mcp = "0.1.1"
+rupirate-mcp = "0.2.0"
 ```
 
 Examples use the facade paths (`rupirate::mcp::...`). If you installed the crate directly, use `rupirate_mcp::...` instead.
@@ -43,7 +43,7 @@ Examples use the facade paths (`rupirate::mcp::...`). If you installed the crate
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-mcp = "0.1.1"
+rupirate-mcp = "0.2.0"
 ```
 
 
@@ -111,7 +111,7 @@ Point an HTTP client at `POST /mcp` with `Authorization: Bearer <token>`, or a l
 | `MCP_MAX_CONCURRENT` | `32` | Most handlers running at once |
 | `MCP_RATE_PER_MINUTE` | `300` | Most requests per principal per minute; `0` disables |
 | `MCP_SESSION_TTL_SECONDS` | `1800` | HTTP session idle lifetime |
-| `MCP_HTTP_THROTTLE_PER_MINUTE` | `120` | HTTP requests per minute per client IP |
+| `MCP_HTTP_THROTTLE_PER_MINUTE` | `120` | HTTP requests per minute per client network (IPv4 address, IPv6 /64) |
 
 ## Documentation
 

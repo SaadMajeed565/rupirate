@@ -270,6 +270,16 @@ fn parse_block_scalar(lines: &[&str], folded: bool) -> (String, usize) {
 }
 
 fn parse_scalar(text: &str) -> Result<Value, String> {
+    parse_scalar_depth(text, 0)
+}
+
+fn parse_scalar_depth(text: &str, depth: usize) -> Result<Value, String> {
+    // Nested inline collections recurse; without a depth cap a
+    // `[[[[...]]]]` front-matter value overflows the stack and
+    // aborts the process (confirmed at 50k depth).
+    if depth > 32 {
+        return Err("front matter value is nested too deeply".into());
+    }
     let text = text.trim();
     if text.starts_with(['&', '*', '!', '|', '>', '%', '@', '`']) {
         return Err("anchors, tags, and block scalars in this position are not supported".into());
@@ -280,7 +290,7 @@ fn parse_scalar(text: &str) -> Result<Value, String> {
         }
         let mut items = Vec::new();
         for part in split_inline_list(inner) {
-            items.push(parse_scalar(part.trim())?);
+            items.push(parse_scalar_depth(part.trim(), depth + 1)?);
         }
         return Ok(Value::Array(items));
     }
@@ -290,7 +300,10 @@ fn parse_scalar(text: &str) -> Result<Value, String> {
             for part in split_inline_list(inner) {
                 let (key, rest) =
                     split_key(part.trim()).ok_or("expected `key: value` in inline mapping")?;
-                map.insert(key, parse_scalar(rest.trim())?);
+                if map.contains_key(&key) {
+                    return Err(format!("duplicate key `{key}`"));
+                }
+                map.insert(key, parse_scalar_depth(rest.trim(), depth + 1)?);
             }
         }
         return Ok(Value::Object(map));
@@ -410,6 +423,8 @@ mod tests {
     fn duplicate_keys_and_anchors_are_errors() {
         assert!(split("---\ntitle: A\ntitle: B\n---\nx").unwrap().is_err());
         assert!(split("---\ntitle: &anchor A\n---\nx").unwrap().is_err());
+        // Inline maps reject duplicates like block maps.
+        assert!(split("---\nseo: {a: 1, a: 2}\n---\nx").unwrap().is_err());
     }
 
     #[test]

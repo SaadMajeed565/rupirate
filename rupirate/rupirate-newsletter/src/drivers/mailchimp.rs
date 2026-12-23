@@ -118,10 +118,9 @@ impl Mailchimp {
         // The provider must be talking about the address we asked
         // about. A mismatch is malformed, never a subscriber we
         // hand back as if it were them.
-        if let Some(returned) = text_field(object, "email_address") {
-            if !returned.eq_ignore_ascii_case(email.as_str()) {
-                return Err(self.core.malformed());
-            }
+        match text_field(object, "email_address") {
+            Some(returned) if returned.eq_ignore_ascii_case(email.as_str()) => {}
+            _ => return Err(self.core.malformed()),
         }
         let status = match text_field(object, "status").as_deref() {
             Some("subscribed") => SubscriberStatus::Subscribed,
@@ -196,16 +195,28 @@ impl NewsletterDriver for Mailchimp {
             }
             let mut body = serde_json::Map::new();
             body.insert("email_address".into(), email.as_str().into());
-            if !merge_fields.is_empty() {
+            // Double opt-in sends no profile data: anyone can
+            // submit a victim's address to a public form, and
+            // merge fields (or tags below) would overwrite the
+            // existing member's profile before any confirmation.
+            // The caller can set them after the member confirms.
+            if !merge_fields.is_empty() && !options.is_double_opt_in() {
                 body.insert("merge_fields".into(), merge_fields.into());
             }
-            // With update_existing, PUT upserts and sets the
-            // status explicitly: a double opt-in subscribe of an
-            // existing member goes back to pending, never stays
-            // silently subscribed. Without it, POST creates only
-            // and Mailchimp errors if the member exists.
+            // With update_existing, PUT upserts. Single opt-in
+            // sets the status explicitly (the caller asserts the
+            // address confirmed). Double opt-in must not: anyone
+            // can submit a victim's address to a public form, and
+            // an explicit status=pending would demote an already
+            // subscribed member. status_if_new alone leaves an
+            // existing member untouched and starts confirmation
+            // only for a new one. Without update_existing, POST
+            // creates only and Mailchimp errors if the member
+            // exists.
             let (method, url) = if options.updates_existing() {
-                body.insert("status".into(), status.into());
+                if !options.is_double_opt_in() {
+                    body.insert("status".into(), status.into());
+                }
                 body.insert("status_if_new".into(), status.into());
                 ("PUT", self.member_url(list, email))
             } else {
@@ -221,7 +232,7 @@ impl NewsletterDriver for Mailchimp {
                 .await?;
             let object = self.core.json_object(&answer)?;
             let mut subscriber = self.parse_subscriber(list, email, &object)?;
-            if !validated.tags.is_empty() {
+            if !validated.tags.is_empty() && !options.is_double_opt_in() {
                 self.add_tags(list, email, &validated.tags).await?;
                 subscriber.tags = validated.tags;
             }

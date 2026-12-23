@@ -170,6 +170,13 @@ async fn unknown_stored_value_is_refused_and_repairable(app: Application) {
         .await
         .unwrap();
     assert!(!noop);
+
+    // Repair must not bypass the transition map for a known state.
+    assert!(Order::state_field()
+        .repair_state(&mut broken, OrderState::Paid)
+        .await
+        .is_err());
+    assert_eq!(reload(order.id).await.state, "pending");
 }
 
 #[laravel::test(app = create_app)]

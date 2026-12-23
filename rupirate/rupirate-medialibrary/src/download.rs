@@ -84,9 +84,12 @@ fn is_non_public_ip(ip: IpAddr) -> bool {
             // and 6to4 (2002::/16) embed an IPv4 address; judge the
             // embedded address, or 64:ff9b::a9fe:a9fe reaches the
             // cloud metadata address through a translator.
-            if segments[..6] == [0x0064, 0xff9b, 0, 0, 0, 0]
-                || segments[..3] == [0x0064, 0xff9b, 0x0001]
-            {
+            if segments[..3] == [0x0064, 0xff9b, 0x0001] {
+                // Local-use NAT64 is never a public destination
+                // (its embedding layout differs from the /96 form).
+                return true;
+            }
+            if segments[..6] == [0x0064, 0xff9b, 0, 0, 0, 0] {
                 let v4 = Ipv4Addr::new(
                     (segments[6] >> 8) as u8,
                     (segments[6] & 0xff) as u8,

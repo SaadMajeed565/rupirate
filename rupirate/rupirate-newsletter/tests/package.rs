@@ -44,9 +44,13 @@ async fn mailchimp_double_opt_in_subscribe_is_pending() {
         .starts_with("https://us1.api.mailchimp.com/3.0/lists/a1b2c3d4e5/members/"));
     assert!(!sent[0].url().contains("test-api-key"));
     let body = sent[0].body().unwrap();
-    assert_eq!(body["status"], "pending");
+    // Double opt-in never carries an explicit status: that
+    // would demote an already subscribed member.
+    assert!(body.get("status").is_none());
     assert_eq!(body["status_if_new"], "pending");
-    assert_eq!(body["merge_fields"]["FNAME"], "Ada");
+    // No profile data on double opt-in: it would overwrite an
+    // existing member's merge fields before confirmation.
+    assert!(body.get("merge_fields").is_none());
 }
 
 #[tokio::test]
@@ -85,6 +89,9 @@ async fn mailchimp_get_missing_is_none_and_tags_round_trip() {
 #[tokio::test]
 async fn mailerlite_subscribe_and_unsupported_tags() {
     let fake = Arc::new(NewsletterFake::new());
+    // Double opt-in looks first: only a new address is created
+    // unconfirmed, an existing one is left untouched.
+    fake.queue([Ok(ProviderAnswer::with_status(404, "{}"))]);
     fake.queue_json(
         r#"{"data":{"id":"42","email":"reader@example.com","status":"unconfirmed","fields":{"name":"Ada"},"groups":[{"id":"group1"}]}}"#,
     );
@@ -101,12 +108,13 @@ async fn mailerlite_subscribe_and_unsupported_tags() {
         .unwrap();
     assert_eq!(subscriber.status, SubscriberStatus::Pending);
     let sent = fake.sent();
+    assert_eq!(sent[0].method(), "GET");
     assert_eq!(
-        sent[0].url(),
+        sent[1].url(),
         "https://connect.mailerlite.com/api/subscribers"
     );
-    assert_eq!(sent[0].body().unwrap()["status"], "unconfirmed");
-    assert_eq!(sent[0].header("authorization"), Some("Bearer ml-key"));
+    assert_eq!(sent[1].body().unwrap()["status"], "unconfirmed");
+    assert_eq!(sent[1].header("authorization"), Some("Bearer ml-key"));
 
     let error = newsletter
         .subscribers()
@@ -116,7 +124,7 @@ async fn mailerlite_subscribe_and_unsupported_tags() {
     assert!(matches!(error, NewsletterError::Unsupported { .. }));
     assert_eq!(
         fake.sent_count(),
-        1,
+        2,
         "unsupported tags never reach the network"
     );
 }

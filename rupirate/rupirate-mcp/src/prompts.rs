@@ -209,7 +209,7 @@ impl Prompts {
         Fut: Future<Output = Result<PromptResult, McpError>> + Send + 'static,
     {
         definition.validate()?;
-        let mut entries = self.entries.write().expect("prompts lock");
+        let mut entries = self.entries.write().unwrap_or_else(|e| e.into_inner());
         if entries.contains_key(&definition.name) {
             return Err(McpError::invalid(format!(
                 "prompt {} is already registered",
@@ -230,13 +230,16 @@ impl Prompts {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.read().expect("prompts lock").is_empty()
+        self.entries
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
     }
 
     pub fn names(&self) -> Vec<String> {
         self.entries
             .read()
-            .expect("prompts lock")
+            .unwrap_or_else(|e| e.into_inner())
             .keys()
             .cloned()
             .collect()
@@ -245,7 +248,7 @@ impl Prompts {
     pub(crate) fn visible(&self, principal: &Principal) -> Vec<PromptDefinition> {
         self.entries
             .read()
-            .expect("prompts lock")
+            .unwrap_or_else(|e| e.into_inner())
             .values()
             .filter(|entry| principal.allows(&entry.definition.required_scopes))
             .map(|entry| entry.definition.clone())
@@ -257,7 +260,7 @@ impl Prompts {
         principal: &Principal,
         name: &str,
     ) -> Option<(PromptDefinition, PromptHandler)> {
-        let entries = self.entries.read().expect("prompts lock");
+        let entries = self.entries.read().unwrap_or_else(|e| e.into_inner());
         entries
             .get(name)
             .filter(|entry| principal.allows(&entry.definition.required_scopes))
