@@ -16,6 +16,10 @@
 //! - [`Authentication`] and [`LoginAttempts`]: throttled login with
 //!   a generic refusal, and the two-factor challenge in front of
 //!   the session login.
+//! - [`LoginCodes`]: passwordless login with a one-time code the
+//!   application delivers by email, SMS, or any other channel,
+//!   hashed at rest, single-use, and still behind the two-factor
+//!   challenge for enrolled accounts.
 //! - [`PasswordReset`] and [`Verification`]: the framework token
 //!   and link flows with request throttling, the password policy,
 //!   and enumeration-safe responses.
@@ -40,6 +44,7 @@ pub mod error;
 pub mod event;
 pub mod fortify;
 pub mod login;
+pub mod login_code;
 pub mod password_confirmation;
 pub mod password_policy;
 pub mod password_reset;
@@ -52,11 +57,12 @@ pub mod verification;
 pub use config::FortifyConfig;
 pub use error::FortifyError;
 pub use event::{
-    LoginFailed, LoginSucceeded, PasswordReset as PasswordResetEvent, PasswordUpdated,
-    RecoveryCodeUsed, Registered, TwoFactorDisabled, TwoFactorEnabled,
+    LoginCodeSent, LoginFailed, LoginSucceeded, PasswordReset as PasswordResetEvent,
+    PasswordUpdated, RecoveryCodeUsed, Registered, TwoFactorDisabled, TwoFactorEnabled,
 };
 pub use fortify::Fortify;
 pub use login::{Authentication, LoginAttempts, LoginOutcome, PendingTwoFactor};
+pub use login_code::{LoginCode, LoginCodes, LOGIN_CODE_DIGITS, LOGIN_CODE_SENT};
 pub use password_confirmation::{
     require_password_confirmation, Confirmation, PasswordConfirmation,
 };

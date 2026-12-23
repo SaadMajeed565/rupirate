@@ -47,7 +47,12 @@ impl Check for HeartbeatCheck {
             let modified = std::fs::metadata(&self.path).and_then(|meta| meta.modified());
             match modified {
                 Ok(at) => {
-                    let age = SystemTime::now().duration_since(at).unwrap_or_default();
+                    // A heartbeat stamped in the future is not
+                    // fresh forever: clock skew or a forged touch
+                    // must not mask a dead scheduler.
+                    let Ok(age) = SystemTime::now().duration_since(at) else {
+                        return CheckOutcome::failed("heartbeat timestamp is in the future");
+                    };
                     if age <= self.max_age {
                         CheckOutcome::ok_with("heartbeat is fresh")
                             .meta("age_seconds", age.as_secs())

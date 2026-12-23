@@ -53,7 +53,7 @@ impl GeoIpDriver for IpapiCo {
     ) -> Pin<Box<dyn Future<Output = Result<Location, GeoIpError>> + Send + '_>> {
         Box::pin(async move {
             let url = match &self.key {
-                Some(key) => format!("https://ipapi.co/{ip}/json/?key={}", key.expose()),
+                Some(key) => format!("https://ipapi.co/{ip}/json/?key={}", key.expose_encoded()),
                 None => format!("https://ipapi.co/{ip}/json/"),
             };
             let answer = self.core.get(url, Vec::new()).await?;

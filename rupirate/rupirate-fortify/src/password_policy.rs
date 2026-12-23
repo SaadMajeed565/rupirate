@@ -26,7 +26,10 @@ impl PasswordPolicy {
     #[must_use]
     pub fn from_config(config: &FortifyConfig) -> Self {
         Self {
-            min_length: config.password_min_length,
+            // Clamped at the use site: a directly constructed
+            // config that never passed `validate()` must not
+            // weaken the policy below the safe floor.
+            min_length: config.password_min_length.clamp(8, 72),
             require_mixed_case: config.password_require_mixed_case,
             require_numbers: config.password_require_numbers,
             require_symbols: config.password_require_symbols,
@@ -116,18 +119,30 @@ impl PasswordPolicy {
             return invalid("the password must contain a symbol".to_owned());
         }
         let lowered = password.to_lowercase();
+        // The whole local part and each of its dot/underscore
+        // pieces, and each word of the name: "lovelace1843" must
+        // not pass just because the full name is "Ada Lovelace".
         if let Some(local) = email
             .and_then(|email| email.split('@').next())
             .map(str::trim)
-            .filter(|local| local.chars().count() >= 3)
         {
-            if lowered.contains(&local.to_lowercase()) {
-                return invalid("the password must not contain your email name".to_owned());
+            for piece in std::iter::once(local)
+                .chain(local.split(['.', '_', '-']))
+                .filter(|piece| piece.chars().count() >= 3)
+            {
+                if lowered.contains(&piece.to_lowercase()) {
+                    return invalid("the password must not contain your email name".to_owned());
+                }
             }
         }
-        if let Some(name) = name.map(str::trim).filter(|n| n.chars().count() >= 3) {
-            if lowered.contains(&name.to_lowercase()) {
-                return invalid("the password must not contain your name".to_owned());
+        if let Some(name) = name.map(str::trim) {
+            for piece in std::iter::once(name)
+                .chain(name.split_whitespace())
+                .filter(|piece| piece.chars().count() >= 3)
+            {
+                if lowered.contains(&piece.to_lowercase()) {
+                    return invalid("the password must not contain your name".to_owned());
+                }
             }
         }
         Ok(())
@@ -167,12 +182,23 @@ impl PasswordPolicy {
 /// exactly one `@` with text on both sides and a dot in the domain.
 /// This is a shape check, not deliverability; verification proves
 /// the mailbox.
+/// Whether `c` is a bidi/format character that can make stored
+/// text render as something other than what it is (Trojan-source
+/// style spoofing in names and addresses).
+fn is_spoofing_char(c: char) -> bool {
+    matches!(c,
+        '\u{200b}'..='\u{200f}'
+        | '\u{202a}'..='\u{202e}'
+        | '\u{2066}'..='\u{2069}'
+        | '\u{feff}')
+}
+
 pub fn normalize_email(email: &str) -> Result<String, FortifyError> {
     let invalid = || FortifyError::InvalidInput("the email address is invalid".to_owned());
     // Control characters are refused before trimming, so a header
     // injection attempt is rejected rather than cleaned into a
     // valid-looking address.
-    if email.chars().any(char::is_control) {
+    if email.chars().any(|c| c.is_control() || is_spoofing_char(c)) {
         return Err(invalid());
     }
     let email = email.trim().to_lowercase();
@@ -186,21 +212,53 @@ pub fn normalize_email(email: &str) -> Result<String, FortifyError> {
     let (Some(local), Some(domain), None) = (parts.next(), parts.next(), parts.next()) else {
         return Err(invalid());
     };
-    if local.is_empty()
-        || local.len() > 64
-        || local.starts_with('.')
-        || local.ends_with('.')
-        || local.contains("..")
-        || domain.is_empty()
-        || !domain.contains('.')
-        || domain.starts_with('.')
-        || domain.ends_with('.')
-        || domain.starts_with('-')
-        || domain.contains("..")
-        || !domain
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
-    {
+    // The local part is dot-atom text: letters (including
+    // internationalized), digits, and the usual separators. HTML
+    // and quoting metacharacters (`<`, `>`, `"`, `'`, brackets,
+    // backslash) never normalize into a stored identity that a
+    // page might render unescaped.
+    let local_ok = !local.is_empty()
+        && local.len() <= 64
+        && !local.starts_with('.')
+        && !local.ends_with('.')
+        && !local.contains("..")
+        && local.chars().all(|c| {
+            c.is_alphanumeric()
+                || matches!(
+                    c,
+                    '.' | '!'
+                        | '#'
+                        | '$'
+                        | '%'
+                        | '&'
+                        | '*'
+                        | '+'
+                        | '-'
+                        | '/'
+                        | '='
+                        | '?'
+                        | '^'
+                        | '_'
+                        | '`'
+                        | '{'
+                        | '|'
+                        | '}'
+                        | '~'
+                )
+        });
+    let labels: Vec<&str> = domain.split('.').collect();
+    let domain_ok = labels.len() >= 2
+        && labels.iter().all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
+        && labels
+            .last()
+            .is_some_and(|tld| !tld.bytes().all(|b| b.is_ascii_digit()));
+    if !local_ok || !domain_ok {
         return Err(invalid());
     }
     Ok(email)
@@ -214,7 +272,7 @@ pub fn normalize_email(email: &str) -> Result<String, FortifyError> {
 /// [`FortifyError::InvalidInput`] when the name is empty, longer
 /// than 255 characters, or contains control characters.
 pub fn normalize_name(name: &str) -> Result<String, FortifyError> {
-    if name.chars().any(char::is_control) {
+    if name.chars().any(|c| c.is_control() || is_spoofing_char(c)) {
         return Err(FortifyError::InvalidInput("the name is invalid".to_owned()));
     }
     let normalized = name.split_whitespace().collect::<Vec<_>>().join(" ");

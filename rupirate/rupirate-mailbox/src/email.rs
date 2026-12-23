@@ -42,22 +42,45 @@ impl MailAddress {
     #[must_use]
     pub fn parse(raw: &str) -> Option<Self> {
         let raw = raw.trim();
-        let (name, address) = match (raw.rfind('<'), raw.rfind('>')) {
-            (Some(open), Some(close)) if open < close => {
-                let name = raw[..open].trim().trim_matches('"').trim();
-                let name = sanitize_text(name, 255);
-                (
-                    (!name.is_empty()).then_some(name),
-                    raw[open + 1..close].trim(),
-                )
+        // Exactly one angle pair, closing at the end: a second
+        // `<...>` or trailing text is a parser-differential
+        // attempt, not an address. The display name never keeps
+        // angle brackets or quotes, so it cannot forge a second
+        // address when rendered back.
+        let (name, address) = if raw.contains(['<', '>']) {
+            let open = raw.find('<')?;
+            if !raw.ends_with('>') || raw[open + 1..].contains('<') {
+                return None;
             }
-            _ => (None, raw),
+            let name = raw[..open].trim().trim_matches('"').trim();
+            if name.contains('@') {
+                // `ada@example.com <attacker@evil.example>`:
+                // two addresses, one ambiguous sender.
+                return None;
+            }
+            let name = sanitize_display_name(name);
+            (
+                (!name.is_empty()).then_some(name),
+                raw[open + 1..raw.len() - 1].trim(),
+            )
+        } else {
+            (None, raw)
         };
         let address = address.trim().to_ascii_lowercase();
         if !is_plausible_address(&address) {
             return None;
         }
         Some(Self { name, address })
+    }
+
+    /// An address with a display name supplied separately (the
+    /// provider's structured fields), so the name is never
+    /// reparsed as part of an address string.
+    pub(crate) fn named(email: &str, name: &str) -> Option<Self> {
+        let mut address = Self::parse(email)?;
+        let name = sanitize_display_name(name);
+        address.name = (!name.is_empty()).then_some(name);
+        Some(address)
     }
 
     /// Parse a comma-separated address list. Commas inside quoted
@@ -135,21 +158,47 @@ pub(crate) fn is_plausible_address(address: &str) -> bool {
     };
     !local.is_empty()
         && local.len() <= 64
+        && !local.starts_with('.')
+        && !local.ends_with('.')
+        && !local.contains("..")
+        && local
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-/=?^_`{|}~.".contains(&b))
         && domain.contains('.')
         && domain.split('.').all(|label| {
             !label.is_empty()
                 && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
                 && label
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-')
         })
+        && domain
+            .rsplit('.')
+            .next()
+            .is_some_and(|tld| tld.len() >= 2 && tld.bytes().all(|b| b.is_ascii_alphabetic()))
+}
+
+/// A display name that can never forge another address when
+/// rendered back as `Name <address>`: angle brackets and quotes
+/// would let it close/reopen the address part, `@` would make
+/// the name itself read as an address
+/// (`victim@example.com <attacker@evil.example>`), and a comma
+/// would split one rendered address into two in a list. All are
+/// stripped, in both the parsed and the structured-field paths.
+fn sanitize_display_name(name: &str) -> String {
+    sanitize_text(&name.replace(['<', '>', '"', '@', ','], ""), 255)
 }
 
 /// Strip control characters and cap the length. Provider and
 /// sender text is untrusted input.
 pub(crate) fn sanitize_text(raw: &str, max: usize) -> String {
     raw.chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+        })
         .take(max)
         .collect::<String>()
         .trim()
@@ -254,6 +303,26 @@ impl Attachment {
                 | "cpl"
                 | "gadget"
                 | "application"
+                | "mhtml"
+                | "xhtml"
+                | "xml"
+                | "xsl"
+                | "scf"
+                | "url"
+                | "apk"
+                | "deb"
+                | "rpm"
+                | "psm1"
+                | "vbe"
+                | "jse"
+                | "wsh"
+                | "phtml"
+                | "phar"
+                | "asp"
+                | "aspx"
+                | "jsp"
+                | "swf"
+                | "xaml"
         )
     }
 
@@ -307,10 +376,46 @@ pub(crate) fn sanitize_filename(raw: &str) -> String {
         .collect();
     let cleaned = cleaned.trim().trim_end_matches(['.', ' ']).to_string();
     if cleaned.is_empty() {
-        "attachment".to_string()
-    } else {
-        cleaned
+        return "attachment".to_string();
     }
+    // Windows device names are not files there, with or without
+    // an extension; a leading dash reads as a flag to CLI tools.
+    let stem = cleaned
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    if matches!(
+        stem.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    ) {
+        return format!("_{cleaned}");
+    }
+    if let Some(rest) = cleaned.strip_prefix('-') {
+        return format!("_{rest}");
+    }
+    cleaned
 }
 
 fn sanitize_content_type(raw: &str) -> String {
@@ -356,14 +461,16 @@ pub struct AuthenticationResults {
 }
 
 impl AuthenticationResults {
-    /// Whether every reported verdict passed and at least one
-    /// was reported. `false` covers both "failed" and "nobody
+    /// Whether the sender is authenticated: DMARC passed (the
+    /// only verdict that aligns the visible `From` domain) and
+    /// no reported SPF/DKIM verdict failed. SPF or DKIM passing
+    /// alone proves nothing about the `From` header, so it never
+    /// counts here. `false` covers both "failed" and "nobody
     /// checked".
     #[must_use]
     pub fn all_passed(&self) -> bool {
-        let verdicts = [self.spf, self.dkim, self.dmarc];
-        verdicts.iter().flatten().count() > 0
-            && verdicts
+        self.dmarc == Some(AuthVerdict::Pass)
+            && [self.spf, self.dkim]
                 .iter()
                 .flatten()
                 .all(|verdict| *verdict == AuthVerdict::Pass)
@@ -380,6 +487,11 @@ pub enum AuthVerdict {
     None,
     Temperror,
     Permerror,
+    /// A verdict this crate does not know (a provider's `GRAY`,
+    /// `PROCESSING_FAILED`, or a future value). Present but not
+    /// passed: it must never read as "not checked", or
+    /// `all_passed` would ignore it.
+    Unknown,
 }
 
 impl AuthVerdict {
@@ -392,7 +504,8 @@ impl AuthVerdict {
             "none" => Some(Self::None),
             "temperror" => Some(Self::Temperror),
             "permerror" => Some(Self::Permerror),
-            _ => None,
+            "" => None,
+            _ => Some(Self::Unknown),
         }
     }
 }
@@ -498,6 +611,15 @@ impl InboundEmail {
     }
 }
 
+/// A provider spam score from its string form. `NaN` and the
+/// infinities parse as `f64` but are not scores: a NaN compares
+/// false against every threshold, so it would sail past any
+/// `score > limit` filter. Non-finite is no score at all.
+pub(crate) fn parse_spam_score(raw: Option<&str>) -> Option<f64> {
+    raw.and_then(|value| value.trim().parse::<f64>().ok())
+        .filter(|score| score.is_finite())
+}
+
 /// Clean and cap a header list from a provider.
 pub(crate) fn sanitize_headers(
     headers: impl IntoIterator<Item = (String, String)>,
@@ -516,4 +638,49 @@ pub(crate) fn sanitize_headers(
         })
         .take(MAX_HEADERS)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_structured_display_name_cannot_forge_an_address() {
+        // The provider's separate Name field is attacker-chosen:
+        // `@` would make it read as a second address and a comma
+        // would split the rendered address into two.
+        let from = MailAddress::named("attacker@evil.example", "victim@example.com, CEO").unwrap();
+        let name = from.name.as_deref().unwrap();
+        assert!(!name.contains('@'), "{name}");
+        assert!(!name.contains(','), "{name}");
+        assert_eq!(MailAddress::parse_list(&from.to_string()).len(), 1);
+        // The parsed path strips them too (quoted comma name).
+        let parsed = MailAddress::parse("\"Doe, John\" <john@example.com>").unwrap();
+        assert!(!parsed.name.as_deref().unwrap().contains(','));
+    }
+
+    #[test]
+    fn non_finite_spam_scores_are_no_score() {
+        for raw in ["NaN", "inf", "-inf", "infinity", "garbage", ""] {
+            assert_eq!(parse_spam_score(Some(raw)), None, "{raw}");
+        }
+        assert_eq!(parse_spam_score(Some(" 2.5 ")), Some(2.5));
+        assert_eq!(parse_spam_score(None), None);
+    }
+
+    #[test]
+    fn an_unknown_verdict_is_present_but_not_passed() {
+        assert_eq!(AuthVerdict::parse("GRAY"), Some(AuthVerdict::Unknown));
+        assert_eq!(
+            AuthVerdict::parse("PROCESSING_FAILED"),
+            Some(AuthVerdict::Unknown)
+        );
+        assert_eq!(AuthVerdict::parse(""), None);
+        let results = AuthenticationResults {
+            spf: AuthVerdict::parse("GRAY"),
+            dkim: Some(AuthVerdict::Pass),
+            dmarc: Some(AuthVerdict::Pass),
+        };
+        assert!(!results.all_passed());
+    }
 }

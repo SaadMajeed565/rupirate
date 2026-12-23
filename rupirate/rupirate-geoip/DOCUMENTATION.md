@@ -36,7 +36,7 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["geoip"] }
+rupirate = { version = "0.6.0", features = ["geoip"] }
 ```
 
 ```bash
@@ -48,9 +48,9 @@ Or install the crate directly. Every driver is behind its own Cargo feature, and
 
 ```toml
 [dependencies]
-rupirate-geoip = "0.1.1"
+rupirate-geoip = "0.2.0"
 # Local database only:
-# rupirate-geoip = { version = "0.1.1", default-features = false, features = ["maxmind"] }
+# rupirate-geoip = { version = "0.2.0", default-features = false, features = ["maxmind"] }
 ```
 
 The driver features are `maxmind`, `ip-api`, `ipinfo`, and `ipapi`. Naming a driver in `GEOIP_DRIVER` whose feature is not compiled in fails the boot with a message saying so.

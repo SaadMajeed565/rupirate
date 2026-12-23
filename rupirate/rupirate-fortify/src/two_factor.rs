@@ -64,11 +64,19 @@ impl TotpSecret {
                 "the two-factor secret is invalid".to_owned(),
             ));
         }
+        // ASCII only, checked before case folding: Unicode
+        // uppercase maps look-alikes (e.g. `ſ` to `S`) onto the
+        // base32 alphabet, giving one secret many spellings.
+        if !secret.is_ascii() {
+            return Err(FortifyError::InvalidInput(
+                "the two-factor secret is invalid".to_owned(),
+            ));
+        }
         let cleaned: String = secret
             .chars()
             .filter(|c| !c.is_whitespace() && *c != '-')
             .collect::<String>()
-            .to_uppercase();
+            .to_ascii_uppercase();
         let bytes = base32_decode(&cleaned).ok_or_else(|| {
             FortifyError::InvalidInput("the two-factor secret is invalid".to_owned())
         })?;
@@ -173,6 +181,10 @@ impl RecoveryCodes {
     /// alphabet with no look-alike characters.
     #[must_use]
     pub fn generate(count: usize) -> Vec<String> {
+        // Bounded: an enrollment issues a handful of codes (the
+        // config caps it at 32); a huge count is a bug or an
+        // allocation attack, never a real request.
+        let count = count.min(64);
         let mut rng = rand::rng();
         (0..count)
             .map(|_| {
@@ -191,6 +203,14 @@ impl RecoveryCodes {
     /// when the user types it back.
     #[must_use]
     pub fn hash(code: &str) -> String {
+        // A typed code is a dozen characters. Anything far longer
+        // hashes to a sentinel that matches no issued code,
+        // instead of normalizing an unbounded attacker string
+        // (padding a real code with punctuation must not spend
+        // it).
+        if code.len() > 64 {
+            return hex(&Sha256::digest(b"fortify:oversized-recovery-code"));
+        }
         hex(&Sha256::digest(normalize_recovery_code(code).as_bytes()))
     }
 
@@ -206,6 +226,9 @@ impl RecoveryCodes {
     /// so timing does not reveal which code was close.
     #[must_use]
     pub fn spend(hashes: &[String], code: &str) -> Option<Vec<String>> {
+        if hashes.len() > 64 {
+            return None;
+        }
         let candidate = Self::hash(code);
         let mut found = None;
         for (index, stored) in hashes.iter().enumerate() {
@@ -243,7 +266,7 @@ fn normalize_recovery_code(code: &str) -> String {
 /// is not active until [`confirm`](Self::confirm) succeeds with a
 /// code from the user's authenticator, so a half-finished enrollment
 /// never locks anyone out.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StoredTwoFactor {
     /// The TOTP secret, encrypted with the application key.
     pub encrypted_secret: String,
@@ -253,6 +276,20 @@ pub struct StoredTwoFactor {
     pub confirmed: bool,
     /// The newest TOTP counter already accepted, for replay refusal.
     pub last_counter: Option<u64>,
+}
+
+impl std::fmt::Debug for StoredTwoFactor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Neither the encrypted secret nor the recovery hashes
+        // belong in a log line: the hashes are offline-brute-
+        // forceable at recovery-code entropy.
+        f.debug_struct("StoredTwoFactor")
+            .field("encrypted_secret", &"[redacted]")
+            .field("recovery_hashes", &self.recovery_hashes.len())
+            .field("confirmed", &self.confirmed)
+            .field("last_counter", &self.last_counter)
+            .finish()
+    }
 }
 
 /// A fresh enrollment to show the user once: the URI to scan and the
@@ -336,7 +373,34 @@ impl TwoFactor {
         stored: &StoredTwoFactor,
         code: &str,
     ) -> laravel::Result<StoredTwoFactor> {
+        if !self.config.two_factor_enabled {
+            return Err(FortifyError::TwoFactorDisabled.into_laravel());
+        }
+        // The same per-account budget as the login challenge: a
+        // hijacked session must not brute-force the enrollment
+        // code either.
+        let digest = Sha256::digest(user_id_value(user).to_string().as_bytes());
+        let budget_key = format!(
+            "fortify:two-factor-confirm:{}",
+            digest
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        );
+        let budget = laravel::rate_limit::Limit::per(
+            self.config.two_factor_max_attempts.clamp(1, 20),
+            std::time::Duration::from_secs(
+                self.config.two_factor_challenge_seconds.clamp(30, 3600),
+            ),
+        );
+        if let Err(too_many) = laravel::rate_limit::attempt(&budget_key, budget).await? {
+            return Err(FortifyError::TooManyAttempts {
+                retry_after_seconds: too_many.retry_after().as_secs().max(1),
+            }
+            .into_laravel());
+        }
         let counter = self.verify_totp_inner(stored, code, now(), false)?;
+        let _ = laravel::rate_limit::clear(&budget_key).await;
         let mut confirmed = stored.clone();
         confirmed.confirmed = true;
         confirmed.last_counter = Some(counter);
@@ -467,7 +531,24 @@ impl StoredTwoFactor {
     ///
     /// A framework error when the value is not a stored enrollment.
     pub fn from_json(value: &str) -> laravel::Result<Self> {
-        Ok(serde_json::from_str(value)?)
+        // A real enrollment is a few hundred bytes. Cap the
+        // document and its fields so a corrupt or hostile stored
+        // value cannot make every login parse megabytes.
+        if value.len() > 16 * 1024 {
+            return Err(laravel::Error::msg(
+                "stored two-factor value is too large".to_owned(),
+            ));
+        }
+        let stored: Self = serde_json::from_str(value)?;
+        if stored.encrypted_secret.len() > 4096
+            || stored.recovery_hashes.len() > 64
+            || stored.recovery_hashes.iter().any(|hash| hash.len() > 128)
+        {
+            return Err(laravel::Error::msg(
+                "stored two-factor value is malformed".to_owned(),
+            ));
+        }
+        Ok(stored)
     }
 }
 

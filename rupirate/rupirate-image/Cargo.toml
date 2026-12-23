@@ -3,7 +3,7 @@ name = "rupirate-image"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.5.1"
+version = "0.6.0"
 edition = "2021"
 license = "MIT"
 description = "One image package for Rust: manipulate, optimize, draw text, and render Open Graph images. Framework-free by default; Laravel Rust provider and config behind the laravel feature."
@@ -31,7 +31,7 @@ default = ["manipulate"]
 # Pixel manipulation: decode, transform, effects, watermark, encode.
 # This is the default, and it is the feature that pulls the codec
 # stack (`image`, ~86 crates). Optimizer-only users turn it off:
-#   rupirate-image = { version = "0.5", default-features = false, features = ["optimize"] }
+#   rupirate-image = { version = "0.6", default-features = false, features = ["optimize"] }
 # That install is ~8 crates. Forgetting `default-features = false`
 # silently pulls the codec stack back in.
 manipulate = ["dep:image"]
@@ -57,7 +57,7 @@ laravel = ["dep:laravel-rust", "manipulate"]
 [dependencies]
 ab_glyph = { version = "0.2.33", optional = true }
 image = { version = "0.25", optional = true }
-laravel-rust = { version = "0.4", default-features = false, optional = true }
+laravel-rust = { version = "0.5", default-features = false, optional = true }
 log = { version = "0.4", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }

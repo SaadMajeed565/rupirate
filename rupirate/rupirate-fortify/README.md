@@ -5,12 +5,13 @@
 [![license](https://img.shields.io/crates/l/rupirate-fortify.svg)](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-fortify/LICENSE)
 [![docs.rs](https://docs.rs/rupirate-fortify/badge.svg)](https://docs.rs/rupirate-fortify)
 
-Headless authentication flows for Laravel Rust: registration, throttled login, password reset, email verification, password confirmation, profile update, and TOTP two-factor authentication. The framework gives you the session guard, bcrypt hashing, reset tokens, and verification links. This package is the flows on top that every application otherwise hand-wires, one concept class per flow, on the framework primitives and never around them.
+Headless authentication flows for Laravel Rust: registration, throttled login, one-time login codes, password reset, email verification, password confirmation, profile update, and TOTP two-factor authentication. The framework gives you the session guard, bcrypt hashing, reset tokens, and verification links. This package is the flows on top that every application otherwise hand-wires, one concept class per flow, on the framework primitives and never around them.
 
 ## Features
 
 - Registration with normalized email, a shared password policy, and a generic duplicate refusal that does not confirm an email is taken.
 - Login throttling per login and address through the framework rate limiter, with one generic refusal for unknown logins and wrong passwords alike.
+- One-time login codes for passwordless login: the package generates and hashes the code, your closure delivers it by email, SMS, or any other channel. Single-use, expiring, attempt-limited, and still behind the two-factor challenge for enrolled accounts.
 - Password reset and email verification on the framework token and link primitives, with request throttling and enumeration-safe responses.
 - TOTP two-factor authentication: encrypted secrets, confirmation before activation, replay refusal, and hashed single-use recovery codes.
 - Password confirmation with route middleware for sensitive actions.
@@ -24,7 +25,7 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["fortify"] }
+rupirate = { version = "0.6.0", features = ["fortify"] }
 ```
 
 ```bash
@@ -38,7 +39,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-fortify = "0.1.1"
+rupirate-fortify = "0.2.0"
 ```
 
 Register the provider, and register your session guard with the framework as usual. `Users` here is your application's user provider type:
@@ -108,6 +109,10 @@ In your application the closure inserts the user row from `prepared.name`, `prep
 | `FORTIFY_RECOVERY_CODE_COUNT` | `8` | Recovery codes issued per enrollment |
 | `FORTIFY_TWO_FACTOR_MAX_ATTEMPTS` | `5` | Challenge attempts before the pending login is destroyed |
 | `FORTIFY_TWO_FACTOR_CHALLENGE_SECONDS` | `300` | How long a pending two-factor login stays valid, in seconds |
+| `FORTIFY_LOGIN_CODE_ENABLED` | `true` | Allow one-time login codes to be requested and verified |
+| `FORTIFY_LOGIN_CODE_EXPIRES_SECONDS` | `600` | How long a login code stays valid, in seconds |
+| `FORTIFY_LOGIN_CODE_MAX_ATTEMPTS` | `5` | Failed verifications per issued code before it is destroyed |
+| `FORTIFY_LOGIN_CODE_RESEND_SECONDS` | `60` | Resend cooldown per login, in seconds; a request inside it sends nothing |
 
 ## Documentation
 
@@ -117,7 +122,8 @@ See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupir
 
 - Headless by design: no routes, views, or user table. Your handlers own URLs and responses, and your closure owns storage.
 - Two-factor storage is yours to persist. The package gives you the stored form and the updated form after every spend; persist it in the same write as the login.
-- Login throttling counts through the framework cache, so the cache store must be shared across servers in production, as the framework rate limiter requires.
+- Login throttling counts through the framework cache, so the cache store must be shared across servers in production, as the framework rate limiter requires. Issued login codes live in the same store, hashed, and clearing the cache deletes every outstanding code.
+- Login code delivery is yours: the package hands the code to your closure and never sends mail or SMS itself. Queue the delivery so the response does not wait on a provider.
 - No passkeys, social login, or API tokens. The framework covers social login, and rupirate-sanctum and rupirate-passport cover tokens for the same account.
 
 ## License

@@ -11,8 +11,8 @@ use crate::drivers::{
     check_freshness, enforce_limits, verify_hmac_hex, DriverFuture, MailboxDriver,
 };
 use crate::email::{
-    sanitize_headers, sanitize_text, Attachment, AuthVerdict, AuthenticationResults, InboundEmail,
-    MailAddress, MAX_SUBJECT_BYTES,
+    parse_spam_score, sanitize_headers, sanitize_text, Attachment, AuthVerdict,
+    AuthenticationResults, InboundEmail, MailAddress, MAX_SUBJECT_BYTES,
 };
 use crate::error::MailboxError;
 use crate::request::{Limits, WebhookRequest};
@@ -156,9 +156,7 @@ impl MailboxDriver for Mailgun {
                     dkim: None,
                     dmarc: None,
                 },
-                spam_score: request
-                    .field("X-Mailgun-Sscore")
-                    .and_then(|value| value.trim().parse().ok()),
+                spam_score: parse_spam_score(request.field("X-Mailgun-Sscore")),
             };
             enforce_limits(&email, limits)?;
             Ok(email)

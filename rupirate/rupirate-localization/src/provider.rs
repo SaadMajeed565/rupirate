@@ -41,8 +41,21 @@ impl ServiceProvider for LocalizationServiceProvider {
     }
 
     fn register(&self, app: &mut Registrar) {
-        let config = app.config().section::<LocalizationConfig>();
-        let localization = Localization::from_config(config)
+        // Inherit the framework app locale (Laravel Rust 0.5
+        // APP_LOCALE / APP_FALLBACK_LOCALE) wherever the package
+        // settings are empty, so framework mail/lang and this
+        // package do not split-brain on language.
+        let mut config = app.config().section::<LocalizationConfig>().clone();
+        if config.default.trim().is_empty() {
+            config.default = app.config().app.locale.clone();
+        }
+        if config.supported.trim().is_empty() {
+            config.supported = config.default.clone();
+        }
+        if config.fallback.trim().is_empty() {
+            config.fallback = app.config().app.fallback_locale.clone();
+        }
+        let localization = Localization::from_config(&config)
             .unwrap_or_else(|error| panic!("invalid localization configuration: {error}"));
         app.instance_as::<Localization>(Arc::new(localization));
         #[cfg(feature = "translatable")]

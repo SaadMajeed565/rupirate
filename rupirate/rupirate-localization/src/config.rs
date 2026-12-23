@@ -15,17 +15,21 @@ use laravel::config::Section;
 pub struct LocalizationConfig {
     /// The supported locales, comma-separated, such as
     /// `en,fr,pt-BR`. This list is the allowlist every path
-    /// segment, cookie, and header is checked against.
-    #[env("LOCALIZATION_SUPPORTED", default = "en")]
+    /// segment, cookie, and header is checked against. Empty
+    /// inherits the framework app locale (`APP_LOCALE`, Laravel
+    /// Rust 0.5) as the only supported locale.
+    #[env("LOCALIZATION_SUPPORTED", default = "")]
     pub supported: String,
 
     /// The default locale, used when nothing matches. It must be
-    /// one of the supported locales.
-    #[env("LOCALIZATION_DEFAULT", default = "en")]
+    /// one of the supported locales. Empty inherits the framework
+    /// app locale (`APP_LOCALE`).
+    #[env("LOCALIZATION_DEFAULT", default = "")]
     pub default: String,
 
-    /// The fallback locale for message lookup. Empty means the
-    /// default locale. It does not need to be supported; a
+    /// The fallback locale for message lookup. Empty inherits
+    /// the framework fallback locale (`APP_FALLBACK_LOCALE`),
+    /// then the default locale. It does not need to be supported; a
     /// catalog can exist for a locale no URL serves.
     #[env("LOCALIZATION_FALLBACK", default = "")]
     pub fallback: String,

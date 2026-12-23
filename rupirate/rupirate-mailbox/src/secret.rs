@@ -12,6 +12,8 @@ use crate::error::MailboxError;
 /// value is only reachable through the crate-private accessor the
 /// drivers verify with. An empty secret is refused at
 /// construction: verification fails closed, never unconfigured.
+/// Secrets shorter than 8 bytes are refused too: a one-character
+/// password is a guessable credential, not a secret.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Secret(String);
 
@@ -27,12 +29,12 @@ impl Secret {
     /// overlong, or carries control characters.
     pub fn new(secret: &str) -> Result<Self, MailboxError> {
         let secret = secret.trim();
-        if secret.is_empty()
+        if secret.len() < 8
             || secret.len() > MAX_SECRET_BYTES
             || secret.chars().any(char::is_control)
         {
             return Err(MailboxError::Configuration(
-                "webhook secret is empty, overlong, or malformed",
+                "webhook secret is too short, overlong, or malformed",
             ));
         }
         Ok(Self(secret.to_string()))

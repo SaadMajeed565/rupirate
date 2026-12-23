@@ -143,7 +143,10 @@ impl Holidays {
         date: NaiveDate,
         holiday_type: HolidayType,
     ) -> Self {
-        self.custom.push((name.to_string(), date, holiday_type));
+        if self.custom.len() < 10_000 {
+            self.custom
+                .push((name.chars().take(256).collect(), date, holiday_type));
+        }
         self
     }
 
@@ -170,6 +173,15 @@ impl Holidays {
         to: NaiveDate,
     ) -> Result<Vec<Holiday>, HolidaysError> {
         let (start, end) = if from <= to { (from, to) } else { (to, from) };
+        // Cap the span before collecting: year 1..=9999 materializes
+        // ~100k holidays per query.
+        if end.year() - start.year() > 200 {
+            return Err(HolidaysError::RangeTooLarge(format!(
+                "{} to {} spans more than 200 years",
+                start.year(),
+                end.year()
+            )));
+        }
         let mut out = Vec::new();
         for year in start.year()..=end.year() {
             out.extend(
@@ -244,6 +256,11 @@ impl Holidays {
         date: NaiveDate,
         count: usize,
     ) -> Result<Vec<Holiday>, HolidaysError> {
+        if count > 10_000 {
+            return Err(HolidaysError::RangeTooLarge(format!(
+                "count {count} exceeds 10000"
+            )));
+        }
         let mut out = Vec::new();
         if count == 0 {
             return Ok(out);
@@ -490,15 +507,13 @@ impl Holidays {
         }
         raw.sort_by_key(|h| h.date);
         let mut out: Vec<Holiday> = Vec::new();
+        let mut seen: HashSet<(NaiveDate, String)> = HashSet::new();
         for r in raw {
             let name = match i18n::translate(self.country, r.key, &self.locale) {
                 Some(t) => t.to_string(),
                 None => r.name.clone(),
             };
-            if out
-                .iter()
-                .any(|h: &Holiday| h.date == r.date && h.name == name)
-            {
+            if !seen.insert((r.date, name.clone())) {
                 continue;
             }
             out.push(Holiday::from_raw(&r, name));

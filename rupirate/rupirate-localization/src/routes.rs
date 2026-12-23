@@ -213,6 +213,51 @@ fn percent_decode(segment: &str) -> String {
     String::from_utf8_lossy(&decoded).into_owned()
 }
 
+/// Host[:port] validation for a base URL: a DNS name or bracketed
+/// IPv6 literal, with a numeric port in range. Quotes, angles, and
+/// other attribute-breakout characters never reach an href.
+fn valid_host_port(host: &str) -> bool {
+    let (name, port) = if let Some(rest) = host.strip_prefix('[') {
+        match rest.split_once(']') {
+            Some((name, "")) => (name, None),
+            Some((name, rest)) => match rest.strip_prefix(':') {
+                Some(port) => (name, Some(port)),
+                None => return false,
+            },
+            None => return false,
+        }
+    } else {
+        match host.rsplit_once(':') {
+            Some((name, port)) => (name, Some(port)),
+            None => (host, None),
+        }
+    };
+    if let Some(port) = port {
+        if port.is_empty()
+            || !port.bytes().all(|b| b.is_ascii_digit())
+            || port.parse::<u32>().map_or(true, |p| p == 0 || p > 65_535)
+        {
+            return false;
+        }
+    }
+    if host.starts_with('[') {
+        return name.parse::<std::net::Ipv6Addr>().is_ok();
+    }
+    !name.is_empty()
+        && name.len() <= 253
+        && !name.starts_with(['.', '-'])
+        && !name.ends_with(['.', '-'])
+        && name.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+}
+
 /// An origin such as `https://example.com` or
 /// `https://example.com:8443`, returned without a trailing slash.
 /// A path prefix is allowed (`https://example.com/app`) and kept.
@@ -223,9 +268,14 @@ fn validate_base_url(base_url: &str) -> LocalizationResult<String> {
         .or_else(|| base_url.strip_prefix("http://"))
         .ok_or_else(invalid)?;
     if rest.is_empty()
-        || rest
-            .chars()
-            .any(|c| c.is_control() || c == ' ' || c == '\\')
+        || rest.chars().any(|c| {
+            c.is_control()
+                || c.is_whitespace()
+                || matches!(
+                    c,
+                    '\\' | '"' | '\'' | '<' | '>' | '`' | '^' | '{' | '}' | '|'
+                )
+        })
         || rest.contains(['?', '#', '@'])
     {
         return Err(invalid());
@@ -234,7 +284,7 @@ fn validate_base_url(base_url: &str) -> LocalizationResult<String> {
         Some((host, path)) => (host, format!("/{path}")),
         None => (rest, String::new()),
     };
-    if host.is_empty() {
+    if host.is_empty() || !valid_host_port(host) {
         return Err(invalid());
     }
     // A path prefix gets the same traversal check as a page path.

@@ -3,7 +3,7 @@ name = "rupirate-geoip"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
@@ -39,7 +39,7 @@ ipapi = []
 # No features: the HTTP client and request IP handling (including
 # trusted proxies) are always available in the framework, and this
 # package builds on them instead of reimplementing either.
-laravel-rust = { version = "0.4", default-features = false }
+laravel-rust = { version = "0.5", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The MaxMind DB reader, plus archive handling for the database

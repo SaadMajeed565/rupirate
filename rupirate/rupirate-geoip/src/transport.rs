@@ -183,20 +183,30 @@ impl GeoIpTransport for FrameworkTransport {
             for (name, value) in &call.headers {
                 request = request.header(name, value);
             }
-            let response = request.send().await.map_err(|_| GeoIpError::Unavailable)?;
+            let response = request
+                .stream()
+                .await
+                .map_err(|_| GeoIpError::Unavailable)?;
             let status = response.status().as_u16();
             let retry_after_seconds = response
                 .header("retry-after")
                 .and_then(|value| value.trim().parse::<u64>().ok())
                 .map(|seconds| seconds.min(86_400));
-            let body = response.bytes();
-            if body.len() > call.max_response_bytes {
-                return Err(GeoIpError::MalformedResponse);
+            // Cap enforced as bytes arrive, not after buffering.
+            use laravel::stream::StreamExt as _;
+            let mut body: Vec<u8> = Vec::new();
+            let mut chunks = response.chunks();
+            while let Some(chunk) = chunks.next().await {
+                let chunk = chunk.map_err(|_| GeoIpError::Unavailable)?;
+                if body.len() + chunk.len() > call.max_response_bytes {
+                    return Err(GeoIpError::MalformedResponse);
+                }
+                body.extend_from_slice(&chunk);
             }
             Ok(ProviderAnswer {
                 status,
                 retry_after_seconds,
-                body: body.to_vec(),
+                body,
             })
         })
     }

@@ -22,7 +22,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["mailbox"] }
+rupirate = { version = "0.6.0", features = ["mailbox"] }
 ```
 
 ```bash
@@ -34,7 +34,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-mailbox = "0.1.1"
+rupirate-mailbox = "0.2.0"
 ```
 
 All five provider drivers are compiled in by default. On a direct install, turn the ones you do not use off with the crate features `mailgun`, `postmark`, `sendgrid`, `ses`, and `resend` (for example `default-features = false, features = ["postmark"]`).
@@ -44,7 +44,7 @@ Examples use the facade paths (`rupirate::mailbox::...`). If you installed the c
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-mailbox = "0.1.1"
+rupirate-mailbox = "0.2.0"
 ```
 
 

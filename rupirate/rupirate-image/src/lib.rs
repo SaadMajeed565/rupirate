@@ -37,7 +37,7 @@
 //!   separate provider is registered.
 //!
 //! ```toml
-//! rupirate-image = { version = "0.5", features = ["laravel", "og", "optimize"] }
+//! rupirate-image = { version = "0.6", features = ["laravel", "og", "optimize"] }
 //! ```
 //!
 //! There is one [`Format`] (including `Svg` and `Avif`), one

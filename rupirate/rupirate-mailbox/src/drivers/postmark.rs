@@ -73,11 +73,7 @@ fn address_list(
             let entry = entry.as_object()?;
             let email = json_text(entry, "Email")?;
             let name = json_text(entry, "Name").unwrap_or_default();
-            if name.trim().is_empty() {
-                MailAddress::parse(email)
-            } else {
-                MailAddress::parse(&format!("{name} <{email}>"))
-            }
+            MailAddress::named(email, name)
         })
         .collect()
 }
@@ -98,11 +94,7 @@ impl MailboxDriver for Postmark {
                 .and_then(|full| {
                     let email = json_text(full, "Email")?;
                     let name = json_text(full, "Name").unwrap_or_default();
-                    if name.trim().is_empty() {
-                        MailAddress::parse(email)
-                    } else {
-                        MailAddress::parse(&format!("{name} <{email}>"))
-                    }
+                    MailAddress::named(email, name)
                 })
                 .or_else(|| json_text(&object, "From").and_then(MailAddress::parse))
                 .ok_or(MailboxError::MalformedPayload("missing sender"))?;

@@ -79,6 +79,28 @@ pub struct FortifyConfig {
     /// How long a pending two-factor login stays valid, in seconds.
     #[env("FORTIFY_TWO_FACTOR_CHALLENGE_SECONDS", default = 300)]
     pub two_factor_challenge_seconds: u64,
+
+    /// Whether one-time login codes may be requested and verified.
+    /// Turning it off refuses new requests and, fail closed, refuses
+    /// codes issued before it was turned off.
+    #[env("FORTIFY_LOGIN_CODE_ENABLED", default = true)]
+    pub login_code_enabled: bool,
+
+    /// How long a one-time login code stays valid, in seconds.
+    #[env("FORTIFY_LOGIN_CODE_EXPIRES_SECONDS", default = 600)]
+    pub login_code_expires_seconds: u64,
+
+    /// Failed verifications allowed per issued login code before
+    /// the code is destroyed and a new one must be requested.
+    #[env("FORTIFY_LOGIN_CODE_MAX_ATTEMPTS", default = 5)]
+    pub login_code_max_attempts: u32,
+
+    /// How long after a login code is issued another request for
+    /// the same login sends nothing and leaves the issued code
+    /// valid, in seconds. Zero allows an immediate resend, which
+    /// replaces the issued code.
+    #[env("FORTIFY_LOGIN_CODE_RESEND_SECONDS", default = 60)]
+    pub login_code_resend_seconds: u64,
 }
 
 impl FortifyConfig {
@@ -124,6 +146,15 @@ impl FortifyConfig {
         }
         if !(30..=3600).contains(&self.two_factor_challenge_seconds) {
             return bad("FORTIFY_TWO_FACTOR_CHALLENGE_SECONDS must be between 30 and 3600");
+        }
+        if !(60..=3600).contains(&self.login_code_expires_seconds) {
+            return bad("FORTIFY_LOGIN_CODE_EXPIRES_SECONDS must be between 60 and 3600");
+        }
+        if self.login_code_max_attempts == 0 || self.login_code_max_attempts > 20 {
+            return bad("FORTIFY_LOGIN_CODE_MAX_ATTEMPTS must be between 1 and 20");
+        }
+        if self.login_code_resend_seconds > 3600 {
+            return bad("FORTIFY_LOGIN_CODE_RESEND_SECONDS must be between 0 and 3600");
         }
         if self.issuer.chars().any(char::is_control) || self.issuer.len() > 128 {
             return bad("FORTIFY_ISSUER must be at most 128 bytes with no control characters");

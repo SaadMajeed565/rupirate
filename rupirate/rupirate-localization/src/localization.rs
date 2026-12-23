@@ -48,11 +48,23 @@ impl Localization {
     /// list, a default outside the list, or a bad fallback is a
     /// configuration error here, at startup.
     pub fn from_config(config: &LocalizationConfig) -> LocalizationResult<Self> {
-        let supported = parse_locale_list(&config.supported)?;
-        let default = Locale::parse(config.default.trim()).map_err(|_| {
+        // Empty default/supported inherit the framework app
+        // locale in the provider; a direct caller passing empties
+        // gets `en`, the framework default.
+        let default_raw = if config.default.trim().is_empty() {
+            "en"
+        } else {
+            config.default.trim()
+        };
+        let supported = if config.supported.trim().is_empty() {
+            parse_locale_list(default_raw)?
+        } else {
+            parse_locale_list(&config.supported)?
+        };
+        let default = Locale::parse(default_raw).map_err(|_| {
             LocalizationError::InvalidConfiguration(format!(
                 "`{}` is not a valid default locale",
-                truncate(config.default.trim())
+                truncate(default_raw)
             ))
         })?;
         let fallback = if config.fallback.trim().is_empty() {
@@ -106,7 +118,16 @@ impl Localization {
 
     /// Set or disable the locale cookie.
     pub fn cookie(mut self, name: Option<String>) -> Self {
-        self.cookie = name;
+        // Same validation as the config path: the name is written
+        // into a Set-Cookie header, so an unvalidated name is a
+        // header-injection primitive. Invalid disables the cookie.
+        self.cookie = name.filter(|name| {
+            !name.is_empty()
+                && name.len() <= 64
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        });
         self
     }
 

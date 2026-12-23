@@ -46,6 +46,22 @@ impl ApiKey {
     pub(crate) fn expose(&self) -> &str {
         &self.0
     }
+
+    /// The key percent-encoded for a query value, so a key carrying
+    /// `&`, `#`, or `=` cannot smuggle extra query parameters into
+    /// the provider request.
+    #[cfg(any(feature = "ip-api", feature = "ipapi", feature = "maxmind"))]
+    pub(crate) fn expose_encoded(&self) -> String {
+        let mut out = String::with_capacity(self.0.len());
+        for byte in self.0.bytes() {
+            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+                out.push(byte as char);
+            } else {
+                out.push_str(&format!("%{byte:02X}"));
+            }
+        }
+        out
+    }
 }
 
 impl fmt::Debug for ApiKey {

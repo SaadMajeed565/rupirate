@@ -142,6 +142,9 @@ pub(crate) fn verify_basic_auth(
         .strip_prefix("Basic ")
         .or_else(|| header.strip_prefix("basic "))
         .ok_or(MailboxError::VerificationFailed)?;
+    if encoded.len() > 4096 {
+        return Err(MailboxError::VerificationFailed);
+    }
     let decoded = base64::engine::general_purpose::STANDARD
         .decode(encoded.trim())
         .map_err(|_| MailboxError::VerificationFailed)?;
@@ -165,7 +168,7 @@ pub(crate) fn check_freshness(
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
         .unwrap_or(0);
-    if (now - timestamp_seconds).abs() > tolerance_seconds {
+    if (i128::from(now) - i128::from(timestamp_seconds)).abs() > i128::from(tolerance_seconds) {
         return Err(MailboxError::VerificationFailed);
     }
     Ok(())

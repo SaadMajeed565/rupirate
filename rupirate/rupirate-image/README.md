@@ -25,13 +25,13 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["image"] }
+rupirate = { version = "0.6.0", features = ["image"] }
 # Text rendering as well:
-# rupirate = { version = "0.5.1", features = ["image_text"] }
+# rupirate = { version = "0.6.0", features = ["image_text"] }
 # Open Graph preset as well (implies text):
-# rupirate = { version = "0.5.1", features = ["image_og"] }
+# rupirate = { version = "0.6.0", features = ["image_og"] }
 # Optimizer only, light: no manipulation, no Laravel Rust:
-# rupirate = { version = "0.5.1", features = ["image_optimize"] }
+# rupirate = { version = "0.6.0", features = ["image_optimize"] }
 ```
 
 ```bash
@@ -45,7 +45,7 @@ Or install the crate directly. A plain install is framework-free manipulation:
 
 ```toml
 [dependencies]
-rupirate-image = "0.5.1"
+rupirate-image = "0.6.0"
 ```
 
 Each capability is a feature, and the feature choice sets the size of your dependency tree:
@@ -65,7 +65,7 @@ Crate counts are unique crate names in `cargo tree`, including this crate. `opti
 ```toml
 [dependencies]
 # Optimizer only: ~8 crates, no codec stack.
-rupirate-image = { version = "0.5.1", default-features = false, features = ["optimize"] }
+rupirate-image = { version = "0.6.0", default-features = false, features = ["optimize"] }
 ```
 
 **Warning:** `features = ["optimize"]` without `default-features = false` also enables the default `manipulate` feature and silently grows the tree from ~8 to ~87 crates. Cargo features are additive; nothing in the crate can prevent that combination, so check the spelling. Through the facade, `image_optimize` is already the light spelling.
@@ -74,7 +74,7 @@ Everything in a Laravel Rust application, direct install:
 
 ```toml
 [dependencies]
-rupirate-image = { version = "0.5.1", features = ["laravel", "og", "optimize"] }
+rupirate-image = { version = "0.6.0", features = ["laravel", "og", "optimize"] }
 ```
 
 With the `laravel` feature, register the providers you want:

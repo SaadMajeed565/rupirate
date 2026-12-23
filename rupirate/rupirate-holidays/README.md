@@ -24,7 +24,7 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["holidays"] }
+rupirate = { version = "0.6.0", features = ["holidays"] }
 ```
 
 ```bash
@@ -38,7 +38,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-holidays = "0.2.1"
+rupirate-holidays = "0.3.0"
 ```
 
 There is no service provider, no migration, and no configuration file. The crate is framework-free and works in any Rust application. Dates are `chrono::NaiveDate` values, so add `chrono = "0.4"` when your code constructs dates to ask about.

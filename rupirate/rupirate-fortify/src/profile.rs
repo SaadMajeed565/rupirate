@@ -9,7 +9,7 @@ use laravel::session::Session;
 use crate::config::FortifyConfig;
 use crate::error::FortifyError;
 use crate::event::PasswordUpdated;
-use crate::password_confirmation::PasswordConfirmation;
+use crate::password_confirmation::{check_password_throttled, PasswordConfirmation};
 use crate::password_policy::{normalize_email, normalize_name, PasswordPolicy};
 use crate::two_factor::user_id_value;
 
@@ -121,7 +121,7 @@ impl Profile {
             .user()
             .await?
             .ok_or_else(|| FortifyError::PasswordConfirmationFailed.into_laravel())?;
-        if !auth.check_password(current_password).await? {
+        if !check_password_throttled(auth, &user_id_value(&user), current_password).await? {
             return Err(FortifyError::PasswordConfirmationFailed.into_laravel());
         }
         if new_password == current_password.as_str() {

@@ -32,7 +32,7 @@ impl Verification {
     }
 
     /// Send a fresh verification link to the logged-in user, at most
-    /// five times an hour per account and address. A throttled
+    /// five times an hour per account (and per account-and-address pair). A throttled
     /// resend answers the same message and sends nothing. A user who
     /// already verified gets the same message and no mail, as the
     /// framework does.
@@ -55,9 +55,20 @@ impl Verification {
             "fortify:verify:{}",
             LoginAttempts::key(&user.email_for_verification().to_lowercase(), ip)
         );
-        let allowed = rate_limit::attempt(&key, Limit::per(5, Duration::from_secs(3600)))
+        // Pair budget plus a per-account budget: rotating
+        // addresses must not mint unlimited resends to one mailbox.
+        let account_key = format!(
+            "fortify:verify-account:{}",
+            LoginAttempts::account_key(&user.email_for_verification())
+        );
+        let pair_allowed = rate_limit::attempt(&key, Limit::per(5, Duration::from_secs(3600)))
             .await?
             .is_ok();
+        let account_allowed =
+            rate_limit::attempt(&account_key, Limit::per(5, Duration::from_secs(3600)))
+                .await?
+                .is_ok();
+        let allowed = pair_allowed && account_allowed;
         if allowed {
             verification.send_link(user).await?;
         }

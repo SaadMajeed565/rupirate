@@ -24,7 +24,7 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["health"] }
+rupirate = { version = "0.6.0", features = ["health"] }
 ```
 
 ```bash
@@ -38,7 +38,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-health = "0.1.1"
+rupirate-health = "0.2.0"
 ```
 
 Register the provider, then run `migrate` once for the `health_check_results` table:

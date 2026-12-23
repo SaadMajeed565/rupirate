@@ -12,7 +12,7 @@
 //! ```
 //!
 //! Events carry identifiers and the login as typed, never a password,
-//! a two-factor secret, a recovery code, or a reset token.
+//! a two-factor secret, a recovery code, a login code, or a reset token.
 
 /// A new account was registered.
 #[derive(Debug, Clone, PartialEq)]
@@ -80,4 +80,16 @@ pub struct PasswordUpdated {
 pub struct PasswordReset {
     /// The user's ID, in its JSON form.
     pub user_id: serde_json::Value,
+}
+
+/// A one-time login code was issued and handed to the application's
+/// delivery closure. Dispatched only when a code was actually sent,
+/// never for an unknown login or a throttled or cooling-down
+/// request, and it never carries the code itself.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoginCodeSent {
+    /// The user's ID, in its JSON form.
+    pub user_id: serde_json::Value,
+    /// The login as typed, normalized.
+    pub login: String,
 }

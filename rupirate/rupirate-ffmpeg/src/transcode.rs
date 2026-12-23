@@ -454,6 +454,10 @@ impl Transcoder {
             args.push("-ss".into());
             args.push(format_seconds(start));
         }
+        // Decoder pixel cap: a crafted header claiming gigapixels
+        // must fail before allocation, not inside it.
+        args.push("-max_pixels".into());
+        args.push("268435456".into());
         args.push("-i".into());
         args.push(input.argument());
         if let Some(duration) = self.duration_seconds {
@@ -553,8 +557,14 @@ impl Transcoder {
     fn scale_filter(&self) -> Option<String> {
         match (self.width, self.height) {
             (Some(width), Some(height)) => Some(format!("scale={width}:{height}")),
-            (Some(width), None) => Some(format!("scale={width}:-2")),
-            (None, Some(height)) => Some(format!("scale=-2:{height}")),
+            (Some(width), None) => Some(format!(
+                "scale={width}:'trunc(min({},ih*{width}/iw)/2)*2'",
+                (100_000_000u64 / u64::from(width.max(1))).min(16_384)
+            )),
+            (None, Some(height)) => Some(format!(
+                "scale='trunc(min({},iw*{height}/ih)/2)*2':{height}",
+                (100_000_000u64 / u64::from(height.max(1))).min(16_384)
+            )),
             (None, None) => None,
         }
     }
@@ -629,6 +639,11 @@ impl Transcoder {
                 if dimension % 2 != 0 {
                     return Err(bad(&format!("{name} must be even")));
                 }
+            }
+        }
+        if let (Some(width), Some(height)) = (self.width, self.height) {
+            if u64::from(width) * u64::from(height) > 100_000_000 {
+                return Err(bad("width*height must not exceed 100000000 pixels"));
             }
         }
         if self.video_codec == VideoCodec::Copy
@@ -801,24 +816,415 @@ pub(crate) fn validate_extra_args(args: &[String]) -> Result<()> {
         "-nostdin",
         "-attach",
         "-dump_attachment",
+        // Second outputs / file writers / guard overrides by name.
+        "-report",
+        "-passlogfile",
+        "-pass",
+        "-stats_file",
+        "-stats",
+        "-map_metadata",
+        "-stdin",
+        "-map",
+        "-threads",
+        "-max_pixels",
+        "-max_alloc",
+        "-init_hw_device",
+        "-filter_hw_device",
+        "-hwaccel",
+        "-vaapi_device",
+        "-qphist",
+        "-benchmark",
+        "-benchmark_all",
+        "-debug",
+        "-dump",
+        "-hex",
+        "-copyts",
+        "-start_at_zero",
+        // Muxer / segmenter file-writing options: each names a
+        // second file FFmpeg would write outside the typed output.
+        "-hls_segment_filename",
+        "-hls_key_info_file",
+        "-hls_fmp4_init_filename",
+        "-segment_filename",
+        "-segment_list",
+        "-key_info_file",
+        "-vstats_file",
+        "-vstats",
+        "-sdp_file",
+        "-streamid",
+        "-dump_attachment",
+        "-attach",
+        "-filename",
+        "-output_file",
+        "-logfile",
+        "-err_detect",
+        "-stream_loop",
+        "-reconnect",
+        "-headers",
+        "-user_agent",
+        "-cookies",
+        "-http_proxy",
+        "-tls_verify",
+        "-cert_file",
+        "-key_file",
+        "-ca_file",
+        "-passphrase",
+        "-decryption_key",
+        "-encryption_key",
+        "-encryption_iv",
+        "-encryption_scheme",
+        "-encryption_kid",
     ];
+    // Raw filter graphs (-vf/-af/-filter_complex) are scanned
+    // below after unescaping, since movie=/subtitles= can be
+    // spelled with backslash escapes.
     // Filters that read files named inside the filter graph. The
     // typed API scales; anything that opens a path is a second
     // input by another name.
     const FILE_FILTERS: &[&str] = &[
-        "movie=",
-        "amovie=",
-        "subtitles=",
-        "ass=",
-        "textfile=",
-        "lut3d=",
+        "movie",
+        "amovie",
+        "subtitles",
+        "ass",
+        "textfile",
+        "lut3d",
         "haldclut",
-        "sendcmd=",
-        "zmq=",
+        "sendcmd",
+        "zmq",
         "dnn_",
-        "sr=",
-        "ocr=",
+        "sr",
+        "ocr",
+        "drawtext",
+        "filename",
+        "file=",
+        "f=",
+        "fontfile",
+        "textfile",
     ];
+    // Flags known to consume the following token as their value.
+    // A bare token is allowed ONLY as such a value: boolean flags
+    // (-vn/-an/-sn/-dn/-shortest/...) consume nothing, so
+    // ["-vn", "evil.mp4"] is a second output, not a value. Unknown
+    // flags likewise do not consume a following bare token.
+    const VALUE_FLAGS: &[&str] = &[
+        "-crf",
+        "-preset",
+        "-movflags",
+        "-tune",
+        "-profile",
+        "-level",
+        "-pix_fmt",
+        "-vf",
+        "-af",
+        "-filter_complex",
+        "-filter",
+        "-s",
+        "-aspect",
+        "-r",
+        "-fpsmax",
+        "-g",
+        "-keyint_min",
+        "-sc_threshold",
+        "-force_key_frames",
+        "-x264-params",
+        "-x265-params",
+        "-x264opts",
+        "-x265opts",
+        "-svtav1-params",
+        "-aom-params",
+        "-rav1e-params",
+        "-ar",
+        "-ac",
+        "-channel_layout",
+        "-sample_fmt",
+        "-aframes",
+        "-vframes",
+        "-frames",
+        "-ss",
+        "-t",
+        "-to",
+        "-fs",
+        "-timestamp",
+        "-metadata",
+        "-disposition",
+        "-tag",
+        "-vtag",
+        "-atag",
+        "-stag",
+        "-codec",
+        "-acodec",
+        "-vcodec",
+        "-scodec",
+        "-dcodec",
+        "-c",
+        "-b",
+        "-minrate",
+        "-maxrate",
+        "-bufsize",
+        "-q",
+        "-qscale",
+        "-compression_level",
+        "-quality",
+        "-lossless",
+        "-preset:v",
+        "-crf:v",
+        "-b:v",
+        "-b:a",
+        "-b:s",
+        "-c:v",
+        "-c:a",
+        "-c:s",
+        "-c:d",
+        "-q:v",
+        "-q:a",
+        "-profile:v",
+        "-profile:a",
+        "-level:v",
+        "-filter:v",
+        "-filter:a",
+        "-filter:s",
+        "-tag:v",
+        "-tag:a",
+        "-disposition:v",
+        "-disposition:a",
+        "-disposition:s",
+        "-metadata:v",
+        "-metadata:a",
+        "-metadata:s",
+        "-maxrate:v",
+        "-maxrate:a",
+        "-bufsize:v",
+        "-bufsize:a",
+        "-minrate:v",
+        "-minrate:a",
+        "-r:v",
+        "-s:v",
+        "-aspect:v",
+        "-g:v",
+        "-keyint_min:v",
+        "-sc_threshold:v",
+        "-tune:v",
+        "-pix_fmt:v",
+        "-frames:v",
+        "-frames:a",
+        "-frames:s",
+        "-qscale:v",
+        "-qscale:a",
+        "-bf",
+        "-b_strategy",
+        "-b_sensitivity",
+        "-refs",
+        "-me_method",
+        "-me_range",
+        "-subq",
+        "-trellis",
+        "-aq-mode",
+        "-aq-strength",
+        "-psy-rd",
+        "-psy-rdoq",
+        "-rc-lookahead",
+        "-mbtree",
+        "-weightb",
+        "-weightp",
+        "-deblock",
+        "-slices",
+        "-slice-max-size",
+        "-intra-refresh",
+        "-constrained-intra",
+        "-coder",
+        "-direct-pred",
+        "-partitions",
+        "-nal-hrd",
+        "-aud",
+        "-pic-struct",
+        "-filler",
+        "-sei",
+        "-vui",
+        "-color_primaries",
+        "-color_trc",
+        "-colorspace",
+        "-color_range",
+        "-chroma_sample_location",
+        "-field_order",
+        "-sar",
+        "-dar",
+        "-display_rotation",
+        "-display_hflip",
+        "-display_vflip",
+        "-autorotate",
+        "-apply_cropping",
+        "-crop",
+        "-pad",
+        "-scale",
+        "-setsar",
+        "-setdar",
+        "-fps",
+        "-vsync",
+        "-fps_mode",
+        "-enc_time_base",
+        "-video_track_timescale",
+        "-movie_timescale",
+        "-frag_duration",
+        "-frag_size",
+        "-min_frag_duration",
+        "-max_frag_duration",
+        "-movflags2",
+        "-use_editlist",
+        "-write_tmcd",
+        "-timecode",
+        "-fflags",
+        "-flags",
+        "-flags2",
+        "-err_detect",
+        "-max_muxing_queue_size",
+        "-muxing_queue_data_threshold",
+        "-shortest_buf_duration",
+        "-audio_preload",
+        "-chunk_duration",
+        "-chunk_size",
+        "-dts_delta_threshold",
+        "-dts_error_threshold",
+        "-fix_sub_duration",
+        "-avoid_negative_ts",
+        "-start_time",
+        "-recording_time",
+        "-input_ts_offset",
+        "-output_ts_offset",
+        "-muxdelay",
+        "-muxpreload",
+        "-preload",
+        "-itsoffset",
+        "-itsscale",
+        "-seek_timestamp",
+        "-accurate_seek",
+        "-indexmem",
+        "-streamid",
+        "-program",
+        "-stream_group",
+        "-target",
+        "-aresample",
+        "-atempo",
+        "-loudnorm",
+        "-dynaudnorm",
+        "-volume",
+        "-pan",
+        "-channelsplit",
+        "-channelmap",
+        "-amerge",
+        "-amix",
+        "-sidechaingate",
+        "-sidechaincompress",
+        "-acompressor",
+        "-alimiter",
+        "-agate",
+        "-afftdn",
+        "-anlmdn",
+        "-arnndn",
+        "-bandpass",
+        "-bass",
+        "-treble",
+        "-equalizer",
+        "-firequalizer",
+        "-highpass",
+        "-lowpass",
+        "-dcshift",
+        "-deesser",
+        "-silenceremove",
+        "-silencedetect",
+        "-astats",
+        "-showinfo",
+        "-showvolume",
+        "-ebur128",
+        "-astats",
+        "-volumedetect",
+        "-blackdetect",
+        "-cropdetect",
+        "-edgedetect",
+        "-freezedetect",
+        "-scdet",
+        "-select",
+        "-thumbnail",
+        "-tile",
+        "-hstack",
+        "-vstack",
+        "-xstack",
+        "-overlay",
+        "-blend",
+        "-geq",
+        "-lut",
+        "-hue",
+        "-eq",
+        "-curves",
+        "-levels",
+        "-colorbalance",
+        "-colorchannelmixer",
+        "-colorkey",
+        "-chromakey",
+        "-despill",
+        "-erosion",
+        "-dilation",
+        "-boxblur",
+        "-avgblur",
+        "-gblur",
+        "-unsharp",
+        "-cas",
+        "-deband",
+        "-derain",
+        "-deshake",
+        "-deflicker",
+        "-dejudder",
+        "-deinterlace",
+        "-yadif",
+        "-w3fdif",
+        "-bwdif",
+        "-nnedi",
+        "-hqdn3d",
+        "-nlmeans",
+        "-atadenoise",
+        "-owdenoise",
+        "-vaguedenoiser",
+        "-bm3d",
+        "-fftdenoiz",
+        "-dctdnoiz",
+        "-gradfun",
+        "-hqx",
+        "-scale2ref",
+        "-zscale",
+        "-tonemap",
+        "-colorspace",
+        "-colormatrix",
+        "-vibrance",
+        "-normalize",
+        "-histogram",
+        "-waveform",
+        "-vectorscope",
+        "-datascope",
+        "-oscilloscope",
+        "-pixscope",
+        "-showcqt",
+        "-showspectrum",
+        "-showwaves",
+        "-showfreqs",
+        "-showspatial",
+        "-avectorscope",
+        "-ahistogram",
+        "-aphasemeter",
+        "-showcwt",
+        "-showspectrumpic",
+    ];
+    let is_value_flag = |flag: &str| -> bool {
+        if VALUE_FLAGS.contains(&flag) {
+            return true;
+        }
+        // Stream-specifier forms of value flags: -b:v, -c:0, -filter:a:0
+        if let Some((base, spec)) = flag.split_once(':') {
+            return !spec.is_empty()
+                && spec.chars().all(|c| c.is_ascii_alphanumeric() || c == ':')
+                && VALUE_FLAGS.contains(&base);
+        }
+        false
+    };
+    let mut expecting_value = false;
     for arg in args {
         if arg.chars().any(char::is_control) {
             return Err(FfmpegError::config(
@@ -830,25 +1236,57 @@ pub(crate) fn validate_extra_args(args: &[String]) -> Result<()> {
                 "extra_args must not contain URLs; remote media goes through MediaInput::remote",
             ));
         }
-        // A bare path argument is a second output file as far as
-        // FFmpeg is concerned, outside the validated output and its
-        // size cap.
         if arg.starts_with('/') || arg.starts_with("./") || arg.starts_with("../") {
             return Err(FfmpegError::config(
                 "extra_args must not contain file paths; the output is the typed argument",
             ));
         }
-        if FILE_FILTERS.iter().any(|filter| arg.contains(filter)) {
+        let unescaped: String = arg.chars().filter(|c| *c != '\\').collect();
+        let lower_unescaped = unescaped.to_ascii_lowercase();
+        if FILE_FILTERS
+            .iter()
+            .any(|filter| lower_unescaped.contains(filter))
+        {
             return Err(FfmpegError::config(
                 "extra_args must not use filters that read files",
             ));
         }
-        let flag = arg.split('=').next().unwrap_or("");
-        if REFUSED.contains(&flag) {
+        if expecting_value {
+            // Consumed as the previous known value-flag's value,
+            // even if it looks like a flag (e.g. -1, +faststart).
+            expecting_value = false;
+            continue;
+        }
+        if !arg.starts_with('-') || arg == "-" {
+            return Err(FfmpegError::config(
+                "extra_args must not contain bare values; a bare token is a second output file to FFmpeg",
+            ));
+        }
+        if arg == "--" {
+            return Err(FfmpegError::config("extra_args must not contain '--'"));
+        }
+        let (flag, inline_value) = match arg.split_once('=') {
+            Some((flag, _)) => (flag, true),
+            None => (arg.as_str(), false),
+        };
+        let refused = REFUSED.contains(&flag)
+            || REFUSED.iter().any(|r| {
+                flag.strip_prefix(r)
+                    .is_some_and(|rest| rest.starts_with(':'))
+            });
+        if refused {
             return Err(FfmpegError::config(format!(
                 "extra_args must not contain {flag}; it would undo this package's input, protocol, or overwrite guarantees"
             )));
         }
+        if !inline_value && is_value_flag(flag) {
+            expecting_value = true;
+        }
+    }
+    if expecting_value {
+        return Err(FfmpegError::config(
+            "extra_args ends with a flag that needs a value",
+        ));
     }
     Ok(())
 }
@@ -862,5 +1300,54 @@ pub(crate) fn format_seconds(seconds: f64) -> String {
         "0".to_string()
     } else {
         text.to_string()
+    }
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::validate_extra_args;
+
+    #[test]
+    fn security_extra_args_cannot_create_second_output_or_read_files() {
+        for args in [
+            vec!["evil.mp4"],
+            vec!["--"],
+            vec!["pipe:1"],
+            vec!["-report"],
+            vec!["-passlogfile", "evil"],
+            vec!["-stats_file", "evil"],
+            vec!["-map_metadata", "0"],
+            vec!["-stdin"],
+            vec!["-vf", r"movie\=secret.mp4"],
+            vec!["-vf", r"drawtext=textfile\=/etc/passwd"],
+            vec!["-vf", r"subtitles\=secret.srt"],
+            vec!["-vf", "sendcmd=f=cmds.txt"],
+            vec!["-vf", "lut3d=file=evil.cube"],
+            vec!["-vn", "evil.mp4"],
+            vec!["-an", "evil.mp4"],
+            vec!["-sn", "evil.mp4"],
+            vec!["-dn", "evil.mp4"],
+            vec!["-shortest", "evil.mp4"],
+            vec!["-unknownflag", "evil.mp4"],
+            vec!["-crf=20", "evil.mp4"],
+            vec!["-hls_segment_filename", "seg%03d.ts"],
+            vec!["-segment_filename", "seg%03d.ts"],
+            vec!["-key_info_file", "keyinfo"],
+            vec!["-hls_key_info_file", "keyinfo"],
+            vec!["-vstats_file", "stats"],
+            vec!["-dump_attachment", "evil"],
+            vec!["-dump_attachment:s:0", "evil"],
+            vec!["-sdp_file", "evil.sdp"],
+            vec!["-segment_list", "list.txt"],
+        ] {
+            let args: Vec<String> = args.into_iter().map(str::to_string).collect();
+            assert!(validate_extra_args(&args).is_err(), "accepted {args:?}");
+        }
+        // Legitimate encoder tuning still passes.
+        let ok: Vec<String> = ["-crf", "20", "-preset", "slow", "-movflags", "+faststart"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        assert!(validate_extra_args(&ok).is_ok());
     }
 }

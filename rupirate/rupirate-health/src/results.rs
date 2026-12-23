@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use laravel::db;
 
 use crate::config::HealthConfig;
-use crate::report::{now, CheckResult, HealthReport, Status};
+use crate::report::{now, HealthReport, Status};
 use crate::sanitize::sanitize_message;
 
 /// One stored result row.
@@ -58,25 +58,37 @@ impl Results {
         if !self.config.store_results {
             return Ok(());
         }
-        for result in &report.results {
-            self.record_result(report.checked_at, result).await?;
-        }
-        Ok(())
-    }
-
-    async fn record_result(&self, checked_at: i64, result: &CheckResult) -> laravel::Result<()> {
-        let name = &result.name;
-        let status = result.status.as_str();
-        // Sanitize again at storage: a hand-built report must not
-        // smuggle an unsanitized message into history.
-        let message = result.message.as_deref().map(sanitize_message);
-        let duration_ms = result.duration_ms;
-        db::query!(
-            "INSERT INTO health_check_results (checked_at, name, status, message, duration_ms, created_at, updated_at) VALUES ({checked_at}, {name}, {status}, {message}, {duration_ms}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
-        )
-        .insert()
-        .await?;
-        Ok(())
+        // One transaction for the whole report: atomic, and a
+        // lost-connection retry cannot duplicate result rows
+        // (which would skew failure counts and uptime ratios).
+        let checked_at = report.checked_at;
+        let rows: Vec<(String, &'static str, Option<String>, i64)> = report
+            .results
+            .iter()
+            .map(|result| {
+                (
+                    result.name.clone(),
+                    result.status.as_str(),
+                    // Sanitize again at storage: a hand-built
+                    // report must not smuggle an unsanitized
+                    // message into history.
+                    result.message.as_deref().map(sanitize_message),
+                    result.duration_ms,
+                )
+            })
+            .collect();
+        db::transaction(async move |tx| {
+            for (name, status, message, duration_ms) in rows {
+                db::query!(
+                    tx,
+                    "INSERT INTO health_check_results (checked_at, name, status, message, duration_ms, created_at, updated_at) VALUES ({checked_at}, {name}, {status}, {message}, {duration_ms}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+                )
+                .insert()
+                .await?;
+            }
+            Ok(())
+        })
+        .await
     }
 
     /// The most recent stored result per check name.

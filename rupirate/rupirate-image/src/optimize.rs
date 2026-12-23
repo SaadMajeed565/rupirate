@@ -289,41 +289,59 @@ impl Optimizer {
         } else {
             Some(Instant::now() + timeout)
         };
-        if !binary_exists(&self.binary) {
+        // Resolve bare names against PATH ourselves (skipping
+        // empty entries, which execvp reads as the current
+        // directory) and run the resolved path, so a planted
+        // ./avifenc is never the tool that executes.
+        let Some(binary) = resolve_binary(&self.binary) else {
             log::info!(
                 "skipping optimizer {}: binary {} not found",
                 self.name,
                 self.binary.display()
             );
             return Ok(RunOutcome::Skipped);
-        }
-        if let Some(decode_binary) = &self.decode_binary {
-            if !binary_exists(decode_binary) {
-                log::info!(
-                    "skipping optimizer {}: decoder binary {} not found",
-                    self.name,
-                    decode_binary.display()
-                );
-                return Ok(RunOutcome::Skipped);
-            }
-        }
+        };
+        let decode_binary = match &self.decode_binary {
+            Some(decode_binary) => match resolve_binary(decode_binary) {
+                Some(resolved) => Some(resolved),
+                None => {
+                    log::info!(
+                        "skipping optimizer {}: decoder binary {} not found",
+                        self.name,
+                        decode_binary.display()
+                    );
+                    return Ok(RunOutcome::Skipped);
+                }
+            },
+            None => None,
+        };
         if self.placement == PathPlacement::DecodeEncode {
-            return self.run_decode_encode(path, deadline, timeout);
+            return self.run_decode_encode(
+                path,
+                deadline,
+                timeout,
+                &binary,
+                decode_binary.as_deref(),
+            );
         }
-        let mut command = Command::new(&self.binary);
+        let mut command = Command::new(&binary);
         command.args(&self.args);
-        let path_arg = path.display().to_string();
+        // Pass the path as an OsStr (display() is lossy for
+        // non-UTF-8 names and would target the wrong file), and
+        // never let a bare relative name starting with '-' reach
+        // the tool, where it would be parsed as an option.
+        let path_arg = safe_path_arg(path);
         match self.placement {
             PathPlacement::Append => {
                 command.arg(&path_arg);
             }
             PathPlacement::OutputSameAsInput => {
-                command.arg(format!("--output={path_arg}"));
+                command.arg(prefixed_arg("--output=", &path_arg));
                 command.arg(&path_arg);
             }
             PathPlacement::InputOutput => {
-                command.arg(format!("--input={path_arg}"));
-                command.arg(format!("--output={path_arg}"));
+                command.arg(prefixed_arg("--input=", &path_arg));
+                command.arg(prefixed_arg("--output=", &path_arg));
             }
             PathPlacement::OutputAfter => {
                 command.arg(&path_arg);
@@ -350,11 +368,10 @@ impl Optimizer {
         path: &Path,
         deadline: Option<Instant>,
         timeout: Duration,
+        binary: &Path,
+        decode_binary: Option<&Path>,
     ) -> Result<RunOutcome, ImageError> {
-        let decode_binary = self
-            .decode_binary
-            .as_ref()
-            .expect("DecodeEncode placement always has a decoder");
+        let decode_binary = decode_binary.expect("DecodeEncode placement always has a decoder");
         let parent = path.parent().unwrap_or_else(|| Path::new("."));
         let tmp = TempFile::create(
             parent,
@@ -363,7 +380,9 @@ impl Optimizer {
         )?;
         let tmp_path = tmp.path().to_path_buf();
         let mut decode = Command::new(decode_binary);
-        decode.arg(path).arg(&tmp_path);
+        decode
+            .arg(safe_path_arg(path))
+            .arg(safe_path_arg(&tmp_path));
         log::debug!("running optimizer {} (decode): {:?}", self.name, decode);
         run_command(
             &mut decode,
@@ -371,8 +390,11 @@ impl Optimizer {
             timeout,
             &decode_binary.display().to_string(),
         )?;
-        let mut encode = Command::new(&self.binary);
-        encode.args(&self.args).arg(&tmp_path).arg(path);
+        let mut encode = Command::new(binary);
+        encode
+            .args(&self.args)
+            .arg(safe_path_arg(&tmp_path))
+            .arg(safe_path_arg(path));
         log::debug!("running optimizer {} (encode): {:?}", self.name, encode);
         run_command(
             &mut encode,
@@ -384,16 +406,53 @@ impl Optimizer {
     }
 }
 
-fn binary_exists(binary: &Path) -> bool {
-    if binary.components().count() > 1 {
-        // An explicit path: check it directly.
-        is_executable_file(binary)
+/// The path as a single argv entry that cannot be mistaken for an
+/// option: a relative path whose first component starts with '-'
+/// gets a `./` prefix.
+fn safe_path_arg(path: &Path) -> std::ffi::OsString {
+    let option_like = path.is_relative()
+        && path
+            .components()
+            .next()
+            .is_some_and(|c| c.as_os_str().to_string_lossy().starts_with('-'));
+    if option_like {
+        Path::new(".").join(path).into_os_string()
     } else {
-        // A bare name: search PATH.
-        std::env::var_os("PATH").is_some_and(|paths| {
-            std::env::split_paths(&paths).any(|dir| is_executable_file(&dir.join(binary)))
-        })
+        path.as_os_str().to_os_string()
     }
+}
+
+/// `--flag=<path>` as one argv entry, preserving non-UTF-8 paths.
+fn prefixed_arg(prefix: &str, path: &std::ffi::OsStr) -> std::ffi::OsString {
+    let mut arg = std::ffi::OsString::from(prefix);
+    arg.push(path);
+    arg
+}
+
+fn binary_exists(binary: &Path) -> bool {
+    resolve_binary(binary).is_some()
+}
+
+/// Resolve a binary to the path that will actually execute: an
+/// explicit path as-is, a bare name searched in PATH with empty
+/// entries skipped (an empty entry means the current directory
+/// to execvp, where a planted tool must not be picked up).
+fn resolve_binary(binary: &Path) -> Option<PathBuf> {
+    if binary.components().count() > 1 {
+        return is_executable_file(binary).then(|| binary.to_path_buf());
+    }
+    resolve_binary_in(binary, std::env::var_os("PATH").as_deref())
+}
+
+fn resolve_binary_in(binary: &Path, paths: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    if binary.components().count() > 1 {
+        return is_executable_file(binary).then(|| binary.to_path_buf());
+    }
+    let paths = paths?;
+    std::env::split_paths(paths)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| dir.join(binary))
+        .find(|candidate| is_executable_file(candidate))
 }
 
 /// A regular file with at least one execute bit set. Checking the bit
@@ -425,6 +484,13 @@ fn run_command(
     timeout: Duration,
     binary: &str,
 ) -> Result<std::process::Output, ImageError> {
+    // Own process group on Unix, so a timeout can kill the tool
+    // and everything it spawned, not just the direct child.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -463,7 +529,7 @@ fn run_command(
             Ok(None) => {
                 if let Some(deadline) = deadline {
                     if Instant::now() >= deadline {
-                        let _ = child.kill();
+                        kill_process_tree(&mut child);
                         let _ = child.wait();
                         // Do not join the reader threads here: a
                         // grandchild holding a pipe open would block the
@@ -482,10 +548,52 @@ fn run_command(
     }
 }
 
+/// Kill a timed-out tool and everything it spawned. On Unix the
+/// child runs in its own process group (group id = child pid), so
+/// one SIGKILL to the negative pid takes the whole tree down; a
+/// surviving grandchild could otherwise hold the pipes and files
+/// and keep running past the deadline. Other platforms kill only
+/// the child.
+fn kill_process_tree(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        // Declared directly instead of pulling in the `libc` crate
+        // for one call. SIGKILL is 9 on every Unix.
+        extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        const SIGKILL: i32 = 9;
+        // SAFETY: plain syscall with integer arguments; a group
+        // that already exited just returns an error, ignored here.
+        let rc = unsafe { kill(-(child.id() as i32), SIGKILL) };
+        if rc == 0 {
+            return;
+        }
+    }
+    let _ = child.kill();
+}
+
+/// How much optimizer stdout/stderr is retained. The rest is
+/// drained and discarded: a chatty or malicious tool must not
+/// exhaust memory (or flood the report and logs) by printing
+/// gigabytes before the timeout fires.
+const MAX_RETAINED_OUTPUT_BYTES: usize = 64 * 1024;
+
 fn read_pipe_to_end(pipe: Option<impl Read>) -> Vec<u8> {
     let mut out = Vec::new();
     if let Some(mut pipe) = pipe {
-        let _ = pipe.read_to_end(&mut out);
+        let mut chunk = [0u8; 8192];
+        loop {
+            match pipe.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if out.len() < MAX_RETAINED_OUTPUT_BYTES {
+                        let keep = (MAX_RETAINED_OUTPUT_BYTES - out.len()).min(n);
+                        out.extend_from_slice(&chunk[..keep]);
+                    }
+                }
+            }
+        }
     }
     out
 }
@@ -1122,11 +1230,22 @@ impl OptimizerChain {
     }
 }
 
-/// Whether two paths name the same file (by spelling, or by canonical
-/// path when both exist).
+/// Whether two paths name the same file (by spelling, by canonical
+/// path, or — hardlinks share neither — by device+inode on Unix).
+/// Copying a file onto a hardlink of itself truncates the source
+/// before it is read, destroying the input.
 fn same_file(a: &Path, b: &Path) -> bool {
     if a == b {
         return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(a), Ok(b)) = (fs::metadata(a), fs::metadata(b)) {
+            if a.dev() == b.dev() && a.ino() == b.ino() {
+                return true;
+            }
+        }
     }
     match (fs::canonicalize(a), fs::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
@@ -1888,5 +2007,25 @@ mod tests {
         assert_eq!(report.output_path, path);
         assert!(report.optimized);
         remove(&path);
+    }
+
+    #[test]
+    fn security_safe_path_arg_and_empty_path_entry() {
+        assert_eq!(
+            safe_path_arg(Path::new("-evil.avif")),
+            std::ffi::OsString::from("./-evil.avif")
+        );
+        assert_eq!(
+            safe_path_arg(Path::new("photo.avif")),
+            std::ffi::OsString::from("photo.avif")
+        );
+        // Empty PATH entries (cwd) never resolve a bare binary.
+        assert_eq!(
+            resolve_binary_in(
+                Path::new("definitely-not-a-real-tool-xyz"),
+                Some(std::ffi::OsStr::new(":/nonexistent-dir-xyz:"))
+            ),
+            None
+        );
     }
 }

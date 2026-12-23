@@ -191,6 +191,10 @@ fn codec_container_mismatches_and_bad_numbers_fail_fast() {
             .args(),
         Ffmpeg::new()
             .transcoder(&input, dir.join("out.mp4"))
+            .resize(16384, 16384)
+            .args(),
+        Ffmpeg::new()
+            .transcoder(&input, dir.join("out.mp4"))
             .crf(99)
             .args(),
         Ffmpeg::new()

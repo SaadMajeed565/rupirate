@@ -1,10 +1,14 @@
 //! Confirming the password before a sensitive action.
 
+use std::time::Duration;
+
 use laravel::auth::{Auth, Authenticatable};
 use laravel::container::Inject;
 use laravel::hash::Password;
 use laravel::http::{middleware, Next, Request, Response};
+use laravel::rate_limit::{self, Limit};
 use laravel::session::Session;
+use sha2::{Digest, Sha256};
 
 use crate::config::FortifyConfig;
 use crate::error::FortifyError;
@@ -56,7 +60,7 @@ impl PasswordConfirmation {
         let Some(user) = auth.user().await? else {
             return Err(FortifyError::PasswordConfirmationFailed.into_laravel());
         };
-        if !auth.check_password(password).await? {
+        if !check_password_throttled(auth, &user_id_value(&user), password).await? {
             return Err(FortifyError::PasswordConfirmationFailed.into_laravel());
         }
         session.put(
@@ -76,8 +80,10 @@ impl PasswordConfirmation {
             return false;
         };
         confirmation.user_id == user_id_value(user)
-            && now().saturating_sub(confirmation.confirmed_at)
-                <= self.config.confirmation_timeout_seconds
+            && confirmation_is_fresh(
+                confirmation.confirmed_at,
+                self.config.confirmation_timeout_seconds,
+            )
     }
 
     /// Refuse unless `user` confirmed recently. Call at the top of a
@@ -130,9 +136,60 @@ pub async fn require_password_confirmation(
     let timeout = fortify.config().confirmation_timeout_seconds;
     let fresh = session
         .get::<Confirmation>(CONFIRMED_KEY)
-        .is_some_and(|confirmation| now().saturating_sub(confirmation.confirmed_at) <= timeout);
+        .is_some_and(|confirmation| confirmation_is_fresh(confirmation.confirmed_at, timeout));
     if !fresh {
         return Err(FortifyError::PasswordConfirmationRequired.into_laravel());
     }
     Ok(next.run(request).await)
+}
+
+/// Whether a confirmation timestamp is fresh: confirmed within
+/// the timeout, and not dated in the future beyond a minute of
+/// clock skew. A far-future timestamp is corrupted session state;
+/// `saturating_sub` alone would call it fresh forever.
+fn confirmation_is_fresh(confirmed_at: u64, timeout_seconds: u64) -> bool {
+    let now = now();
+    confirmed_at <= now.saturating_add(60)
+        && now.saturating_sub(confirmed_at) <= timeout_seconds.clamp(1, 86_400)
+}
+
+/// Check the logged-in user's password under a per-account
+/// failure budget shared by every current-password check
+/// (confirmation and password update), so a hijacked session
+/// cannot brute-force the password online by alternating
+/// endpoints. Each try is counted before it is checked; a
+/// success clears the budget.
+///
+/// # Errors
+///
+/// [`FortifyError::TooManyAttempts`] when the budget is spent, or
+/// a framework error when the cache cannot be read (fail closed).
+pub(crate) async fn check_password_throttled<U: Authenticatable>(
+    auth: &Auth<U>,
+    user_id: &serde_json::Value,
+    password: &Password,
+) -> laravel::Result<bool> {
+    let digest = Sha256::digest(user_id.to_string().as_bytes());
+    let key = format!(
+        "fortify:password-check:{}",
+        digest
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    );
+    if let Err(too_many) = rate_limit::attempt(&key, Limit::per(5, Duration::from_secs(60))).await?
+    {
+        return Err(FortifyError::TooManyAttempts {
+            retry_after_seconds: too_many.retry_after().as_secs().max(1),
+        }
+        .into_laravel());
+    }
+    // Past bcrypt's 72-byte ceiling a password cannot be the
+    // account's (the policy refuses longer ones), and handing it
+    // to the checker risks truncation comparison.
+    let ok = password.as_str().len() <= 72 && auth.check_password(password).await?;
+    if ok {
+        let _ = rate_limit::clear(&key).await;
+    }
+    Ok(ok)
 }

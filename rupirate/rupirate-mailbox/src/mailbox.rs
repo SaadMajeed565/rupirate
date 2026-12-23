@@ -267,16 +267,30 @@ impl Mailbox {
             }
         }
         let handler = {
-            let routes = self
-                .routes
-                .read()
-                .map_err(|_| MailboxError::Handler("mailbox routes unavailable"))?;
+            let routes = match self.routes.read() {
+                Ok(routes) => routes,
+                Err(_) => {
+                    // The claim must not outlive a delivery that
+                    // never ran: release it so a retry is not
+                    // deduplicated away.
+                    if let Some(key) = &dedup_key {
+                        self.dedup.release(key);
+                    }
+                    return Err(MailboxError::Handler("mailbox routes unavailable"));
+                }
+            };
             routes
                 .iter()
                 .find(|route| route_matches(&route.kind, &email))
                 .map(|route| route.handler.clone())
         };
         let Some(handler) = handler else {
+            // No route ran it, so nothing was handled: release
+            // the claim. Keeping it would deduplicate away the
+            // provider's retry even after a route is registered.
+            if let Some(key) = &dedup_key {
+                self.dedup.release(key);
+            }
             log::info!(
                 "mailbox: no route matched provider={} id={}",
                 email.provider,
@@ -289,18 +303,38 @@ impl Mailbox {
                 handled: false,
             });
         };
-        match handler.handle(&email).await {
-            Ok(()) => Ok(Receipt {
+        // A panicking handler is a handler error, not a crashed
+        // request: the claim is released so the provider retry
+        // re-runs it instead of being deduplicated away.
+        let mut handler_future = Box::pin(handler.handle(&email));
+        let outcome = std::future::poll_fn(|cx| {
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                handler_future.as_mut().poll(cx)
+            })) {
+                Ok(std::task::Poll::Ready(result)) => std::task::Poll::Ready(Some(result)),
+                Ok(std::task::Poll::Pending) => std::task::Poll::Pending,
+                Err(_) => std::task::Poll::Ready(None),
+            }
+        })
+        .await;
+        match outcome {
+            Some(Ok(())) => Ok(Receipt {
                 id: email.id.clone(),
                 provider: email.provider,
                 duplicate: false,
                 handled: true,
             }),
-            Err(error) => {
+            Some(Err(error)) => {
                 if let Some(key) = &dedup_key {
                     self.dedup.release(key);
                 }
                 Err(error)
+            }
+            None => {
+                if let Some(key) = &dedup_key {
+                    self.dedup.release(key);
+                }
+                Err(MailboxError::Handler("mail handler panicked"))
             }
         }
     }

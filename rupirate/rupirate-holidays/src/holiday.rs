@@ -20,6 +20,10 @@ pub enum HolidaysError {
     /// A date string could not be parsed.
     #[error("invalid date: {0}")]
     InvalidDate(String),
+    /// A range or count asks for more holidays than one query may
+    /// collect.
+    #[error("range too large: {0}")]
+    RangeTooLarge(String),
 }
 
 /// What kind of holiday this is. The variants match upstream

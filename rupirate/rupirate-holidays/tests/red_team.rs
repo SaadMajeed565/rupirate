@@ -124,11 +124,14 @@ fn hostile_date_strings() {
 #[test]
 fn huge_range_completes() {
     let cal = Holidays::for_country("US", 2026).unwrap();
-    let all = cal.get_in_range(d("0001-01-01"), d("9999-12-31")).unwrap();
-    assert!(all.len() > 100_000, "got {}", all.len());
+    // Spans over 200 years are refused before collecting.
+    assert!(cal.get_in_range(d("0001-01-01"), d("9999-12-31")).is_err());
+    let all = cal.get_in_range(d("1900-01-01"), d("2100-12-31")).unwrap();
+    assert!(all.len() > 1000, "got {}", all.len());
     let mut sorted = all.clone();
     sorted.sort_by_key(|h| h.date);
     assert_eq!(all, sorted);
+    assert!(cal.get_upcoming_from(d("2026-01-01"), 10_001).is_err());
 }
 
 #[test]

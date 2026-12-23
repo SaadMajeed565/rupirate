@@ -118,8 +118,10 @@ impl Thumbnails {
 
     fn scale_filter(&self) -> String {
         match self.width {
-            Some(width) => format!("scale={width}:-2"),
-            None => "scale='min(1920,iw)':-2".to_string(),
+            // Cap the proportional side too: an extreme aspect
+            // ratio must not allocate an unbounded frame.
+            Some(width) => format!("scale={width}:'trunc(min(16384,ih*{width}/iw)/2)*2'"),
+            None => "scale='min(1920,iw)':'trunc(min(16384,ih*min(1920,iw)/iw)/2)*2'".to_string(),
         }
     }
 
@@ -169,6 +171,8 @@ impl Thumbnails {
             "-nostdin".into(),
             "-protocol_whitelist".into(),
             input.protocol_whitelist().into(),
+            "-max_pixels".into(),
+            "268435456".into(),
             "-ss".into(),
             format_seconds(at_seconds),
             "-i".into(),
@@ -288,6 +292,8 @@ impl Thumbnails {
             "-nostdin".into(),
             "-protocol_whitelist".into(),
             input.protocol_whitelist().into(),
+            "-max_pixels".into(),
+            "268435456".into(),
             "-i".into(),
             input.argument(),
             "-vf".into(),

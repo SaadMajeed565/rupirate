@@ -17,6 +17,18 @@ use crate::{Image, ImageError};
 /// Font files larger than this are not read (crafted TTF DoS).
 pub(crate) const MAX_FONT_BYTES: usize = 16 * 1024 * 1024;
 
+/// Read at most `cap + 1` bytes of `path`, so an oversized,
+/// growing, or FIFO file is refused by the caller's length check
+/// without being loaded whole first.
+pub(crate) fn read_capped(path: &Path, cap: usize) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    file.take((cap as u64).saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 /// Horizontal text alignment inside a canvas.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TextAlign {
@@ -75,7 +87,9 @@ impl Font {
     pub fn load(path: impl AsRef<Path>) -> Result<Self, ImageError> {
         let path = path.as_ref();
         validate_user_path(path)?;
-        let bytes = std::fs::read(path).map_err(|e| ImageError::FontUnreadable {
+        // Enforce the cap while reading: fs::read first would load
+        // a huge/growing/FIFO font whole before from_bytes refused.
+        let bytes = read_capped(path, MAX_FONT_BYTES).map_err(|e| ImageError::FontUnreadable {
             path: path.to_path_buf(),
             message: e.to_string(),
         })?;
@@ -98,7 +112,7 @@ impl Font {
     /// [`ImageError::FontNotFound`] when none works.
     pub fn system() -> Result<Self, ImageError> {
         for path in Self::system_candidates() {
-            let Ok(bytes) = std::fs::read(&path) else {
+            let Ok(bytes) = read_capped(&path, MAX_FONT_BYTES) else {
                 continue;
             };
             if bytes.len() > MAX_FONT_BYTES {

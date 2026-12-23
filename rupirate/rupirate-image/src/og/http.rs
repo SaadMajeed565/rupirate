@@ -21,6 +21,29 @@ use crate::Format;
 /// produced by this package.
 const MAX_SERVED_BYTES: u64 = 64 * 1024 * 1024;
 
+/// Largest spec sidecar the route will read (1 MiB; a real spec is
+/// a few hundred bytes).
+const MAX_SPEC_BYTES: u64 = 1024 * 1024;
+
+/// Read a cache file bounded at `cap` bytes, refusing symlinks and
+/// non-regular files. `None` on any refusal or error.
+fn read_cache_file(path: &std::path::Path, cap: u64) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > cap {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(cap.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > cap {
+        return None;
+    }
+    Some(bytes)
+}
+
 /// Serve a cached OG image, regenerating it from its spec when the image
 /// file itself is gone. Responses carry a one-year immutable cache header:
 /// the filename is a content hash, so new content always gets a new URL.
@@ -34,20 +57,20 @@ pub async fn show_og_image(
     let dir = std::path::Path::new(&config.cache_path);
     let path = dir.join(&file);
 
-    // A planted oversized file in the cache dir must not be read into
-    // memory: a real render is bounded by the 4096px canvas cap.
-    if let Ok(meta) = std::fs::metadata(&path) {
-        if meta.len() > MAX_SERVED_BYTES {
-            laravel::abort!(404, "OG image not found.");
-        }
-    }
-
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(_) => {
+    // A planted oversized file or symlink in the cache dir must
+    // not be read into memory or served: a real render is bounded
+    // by the 4096px canvas cap, and a symlink could point anywhere
+    // on disk. The cap is enforced on the read stream itself, not
+    // only on a metadata check the file can outgrow.
+    let bytes = match read_cache_file(&path, MAX_SERVED_BYTES) {
+        Some(bytes) => bytes,
+        None => {
             // Regenerate from the spec, if one was cached alongside.
             let spec_path = dir.join(format!("{hash}.json"));
-            let Ok(spec_json) = std::fs::read_to_string(&spec_path) else {
+            let Some(spec_bytes) = read_cache_file(&spec_path, MAX_SPEC_BYTES) else {
+                laravel::abort!(404, "OG image not found.");
+            };
+            let Ok(spec_json) = String::from_utf8(spec_bytes) else {
                 laravel::abort!(404, "OG image not found.");
             };
             let Ok(spec) = serde_json::from_str::<OgImageSpec>(&spec_json) else {
@@ -56,8 +79,14 @@ pub async fn show_og_image(
             let Ok(image) = OgImage::from_spec(&spec).and_then(|og| og.render()) else {
                 laravel::abort!(404, "OG image not found.");
             };
-            // Best effort: a later request re-renders from the spec anyway.
-            let _ = std::fs::write(&path, &image);
+            // Best effort: a later request re-renders from the spec
+            // anyway. Never write through a planted symlink.
+            if std::fs::symlink_metadata(&path)
+                .map(|m| !m.file_type().is_symlink())
+                .unwrap_or(true)
+            {
+                let _ = std::fs::write(&path, &image);
+            }
             image
         }
     };

@@ -103,12 +103,16 @@ impl MailboxConfig {
             )?),
             #[cfg(feature = "ses")]
             "ses" => {
-                let mut driver = crate::drivers::Ses::new()
-                    .with_auto_confirm_subscription(self.auto_confirm_subscription);
-                if !self.topic_arn.trim().is_empty() {
-                    driver = driver.with_topic_arn(&self.topic_arn);
+                if self.topic_arn.trim().is_empty() {
+                    return Err(MailboxError::Configuration(
+                        "MAILBOX_TOPIC_ARN is required for the ses provider",
+                    ));
                 }
-                Arc::new(driver)
+                Arc::new(
+                    crate::drivers::Ses::new()
+                        .with_auto_confirm_subscription(self.auto_confirm_subscription)
+                        .with_topic_arn(&self.topic_arn),
+                )
             }
             #[cfg(feature = "resend")]
             "resend" => {

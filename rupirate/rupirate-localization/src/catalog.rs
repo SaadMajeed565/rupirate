@@ -332,10 +332,19 @@ impl Translator {
             return key.to_owned();
         };
         let category = Plurals::category(&answered_in, count);
-        let mut all: Vec<(&str, String)> = replacements
-            .iter()
-            .map(|(k, v)| (*k, (*v).to_owned()))
-            .collect();
+        // Cap cloned replacement bytes before cloning: substitute
+        // truncates output at MAX_SUBSTITUTED_BYTES, so cloning a
+        // multi-megabyte value (times 64) first is pure waste.
+        let mut budget = MAX_SUBSTITUTED_BYTES;
+        let mut all: Vec<(&str, String)> = Vec::new();
+        for (k, v) in replacements.iter().take(MAX_REPLACEMENTS) {
+            let mut cut = v.len().min(budget);
+            while cut > 0 && !v.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            budget -= cut;
+            all.push((*k, v[..cut].to_owned()));
+        }
         if !all.iter().any(|(name, _)| *name == "count") {
             all.push(("count", count.to_string()));
         }
@@ -362,6 +371,12 @@ impl Translator {
 /// never re-expanded, so user input cannot reach another
 /// placeholder. A placeholder with no replacement stays as
 /// written, visible instead of blank.
+/// Most bytes one substituted message may produce. The template is
+/// capped at catalog insert, but a replacement value is user input
+/// and one placeholder may repeat thousands of times: without an
+/// output cap that is a memory-amplification primitive.
+pub const MAX_SUBSTITUTED_BYTES: usize = 100_000;
+
 fn substitute(template: &str, replacements: &[(&str, &str)]) -> String {
     let replacements = &replacements[..replacements.len().min(MAX_REPLACEMENTS)];
     let mut output = String::with_capacity(template.len());
@@ -385,11 +400,31 @@ fn substitute(template: &str, replacements: &[(&str, &str)]) -> String {
             continue;
         }
         match replacements.iter().find(|(key, _)| *key == name) {
-            Some((_, value)) => output.push_str(value),
+            Some((_, value)) => {
+                let room = MAX_SUBSTITUTED_BYTES.saturating_sub(output.len());
+                if value.len() <= room {
+                    output.push_str(value);
+                } else {
+                    let mut cut = room.min(value.len());
+                    while cut > 0 && !value.is_char_boundary(cut) {
+                        cut -= 1;
+                    }
+                    output.push_str(&value[..cut]);
+                    return output;
+                }
+            }
             None => {
                 output.push(':');
                 output.push_str(&name);
             }
+        }
+        if output.len() >= MAX_SUBSTITUTED_BYTES {
+            let mut cut = MAX_SUBSTITUTED_BYTES;
+            while cut > 0 && !output.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            output.truncate(cut);
+            return output;
         }
     }
     output

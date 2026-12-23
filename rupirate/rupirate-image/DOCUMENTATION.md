@@ -52,13 +52,13 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["image"] }
+rupirate = { version = "0.6.0", features = ["image"] }
 # Text rendering as well:
-# rupirate = { version = "0.5.1", features = ["image_text"] }
+# rupirate = { version = "0.6.0", features = ["image_text"] }
 # Open Graph preset as well (implies text):
-# rupirate = { version = "0.5.1", features = ["image_og"] }
+# rupirate = { version = "0.6.0", features = ["image_og"] }
 # Optimizer only, light: no manipulation, no Laravel Rust:
-# rupirate = { version = "0.5.1", features = ["image_optimize"] }
+# rupirate = { version = "0.6.0", features = ["image_optimize"] }
 ```
 
 ```bash
@@ -70,7 +70,7 @@ Or install the crate directly. A plain install is framework-free manipulation:
 
 ```toml
 [dependencies]
-rupirate-image = "0.5.1"
+rupirate-image = "0.6.0"
 ```
 
 Each capability is a Cargo feature, and the feature choice sets the size of your dependency tree:
@@ -92,7 +92,7 @@ Crate counts are unique crate names in `cargo tree --edges normal`, including th
 ```toml
 [dependencies]
 # Optimizer only: ~8 crates, no codec stack.
-rupirate-image = { version = "0.5.1", default-features = false, features = ["optimize"] }
+rupirate-image = { version = "0.6.0", default-features = false, features = ["optimize"] }
 ```
 
 **Warning:** `features = ["optimize"]` without `default-features = false` also enables the default `manipulate` feature and silently grows the tree from ~8 to ~87 crates. Cargo features are additive; nothing in the crate can prevent that combination, so check the spelling when you migrate. Adding `optimize` to an existing manipulation install, by contrast, adds zero crates. Through the facade, `image_optimize` is already the light spelling: it does not imply the `image` feature, so it carries no manipulation and no Laravel Rust.
@@ -103,7 +103,7 @@ Everything in a Laravel Rust application, direct install:
 
 ```toml
 [dependencies]
-rupirate-image = { version = "0.5.1", features = ["laravel", "og", "optimize"] }
+rupirate-image = { version = "0.6.0", features = ["laravel", "og", "optimize"] }
 ```
 
 With the `laravel` feature, register the providers you want. There are no migrations:
@@ -539,7 +539,7 @@ Open Graph (`OgImageConfig`, in `src/og/config.rs`, under the `og` feature):
 
 ## Migration from rupirate-image 0.4
 
-The alias vocabulary died; every operation has one name. `rupirate-image = "0.5.1"`, same features (`laravel` still opt-in, never default).
+The alias vocabulary died; every operation has one name. `rupirate-image = "0.6.0"`, same features (`laravel` still opt-in, never default).
 
 ### Construction and Inspection
 
@@ -616,7 +616,7 @@ Quality, format, and background are no longer chain state; they are named where 
 rupirate-image-optimizer = "0.1"
 # After (optimizer only; default-features = false is load-bearing,
 # see the trap under Installation):
-rupirate-image = { version = "0.5.1", default-features = false, features = ["optimize"] }
+rupirate-image = { version = "0.6.0", default-features = false, features = ["optimize"] }
 ```
 
 | Before | After |
@@ -641,9 +641,9 @@ Everything else is unchanged: tool set and default options, `empty`/`add_optimiz
 # Before:
 rupirate-og-image = "0.3"
 # After (preset only, framework-free):
-rupirate-image = { version = "0.5.1", features = ["og"] }
+rupirate-image = { version = "0.6.0", features = ["og"] }
 # After (with the route and commands):
-rupirate-image = { version = "0.5.1", features = ["og", "laravel"] }
+rupirate-image = { version = "0.6.0", features = ["og", "laravel"] }
 ```
 
 Environment names, route, command names, cache directory default, spec JSON, and `cache_key()` are unchanged; cached files and URLs keep working.

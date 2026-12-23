@@ -42,7 +42,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["localization"] }
+rupirate = { version = "0.6.0", features = ["localization"] }
 ```
 
 ```bash
@@ -56,19 +56,19 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-localization = "0.2.1"
+rupirate-localization = "0.3.0"
 ```
 
-With per-locale model attributes, the direct install is `rupirate-localization = { version = "0.2.1", features = ["translatable"] }`. A plain install touches no database.
+With per-locale model attributes, the direct install is `rupirate-localization = { version = "0.3.0", features = ["translatable"] }`. A plain install touches no database.
 
 Examples use the facade paths (`rupirate::localization::...`). If you installed the crate directly, use `rupirate_localization::...` instead.
 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-localization = "0.2.1"
+rupirate-localization = "0.3.0"
 # With per-locale model attributes:
-# rupirate-localization = { version = "0.2.1", features = ["translatable"] }
+# rupirate-localization = { version = "0.3.0", features = ["translatable"] }
 ```
 
 
@@ -500,7 +500,7 @@ Configuration names locales; it does not carry translations. Catalogs are added 
 
 | Before | After |
 | --- | --- |
-| `rupirate-translatable = "0.1"` | `rupirate-localization = { version = "0.2", features = ["translatable"] }` |
+| `rupirate-translatable = "0.1"` | `rupirate-localization = { version = "0.3", features = ["translatable"] }` |
 | `rupirate_translatable::` imports | `rupirate_localization::` |
 | `TranslatableError` / `TranslatableResult` | `LocalizationError` / `LocalizationResult` |
 | `InvalidOptions(..)` | `InvalidConfiguration(..)` |

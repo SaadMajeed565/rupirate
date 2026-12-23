@@ -2,6 +2,7 @@
 
 use crate::config::FortifyConfig;
 use crate::login::{Authentication, LoginAttempts};
+use crate::login_code::LoginCodes;
 use crate::password_confirmation::PasswordConfirmation;
 use crate::password_policy::PasswordPolicy;
 use crate::password_reset::PasswordReset;
@@ -62,6 +63,12 @@ impl Fortify {
     #[must_use]
     pub fn login_attempts(&self) -> LoginAttempts {
         LoginAttempts::new(self.config.clone())
+    }
+
+    /// One-time login codes: request, delivery, and verification.
+    #[must_use]
+    pub fn login_codes(&self) -> LoginCodes {
+        LoginCodes::new(self.config.clone())
     }
 
     /// Password reset requests and completions.

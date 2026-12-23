@@ -6,8 +6,9 @@
 //! signing certificate. The certificate URL is held to
 //! `https://sns.<region>.amazonaws.com/...pem` before anything
 //! is fetched, the fetch follows no redirects and is
-//! size-capped and cached, and an optional topic ARN allowlist
-//! pins deliveries to your topic. Anything else is refused
+//! size-capped and cached, a required topic ARN pins deliveries
+//! to your topic, and the signed timestamp must be fresh, so a
+//! captured delivery cannot replay. Anything else is refused
 //! before parsing.
 
 use std::future::Future;
@@ -76,10 +77,11 @@ impl Ses {
         }
     }
 
-    /// Pin deliveries to one SNS topic. Strongly recommended:
-    /// without it, any AWS account's SNS topic can deliver
-    /// correctly signed mail to your endpoint, because the
-    /// signature proves SNS sent it, not that you asked for it.
+    /// Pin deliveries to one SNS topic. Required: without it
+    /// every delivery is refused, because any AWS account's SNS
+    /// topic can deliver correctly signed mail to your endpoint
+    /// — the signature proves SNS sent it, not that you asked
+    /// for it.
     #[must_use]
     pub fn with_topic_arn(mut self, topic_arn: &str) -> Self {
         self.topic_arn = Some(topic_arn.trim().to_string());
@@ -132,11 +134,28 @@ impl Ses {
         let cert_url =
             json_text(object, "SigningCertURL").ok_or(MailboxError::VerificationFailed)?;
         validate_sns_url(cert_url, true)?;
-        if let Some(expected) = &self.topic_arn {
-            let topic = json_text(object, "TopicArn").ok_or(MailboxError::VerificationFailed)?;
-            if topic != expected {
-                return Err(MailboxError::VerificationFailed);
-            }
+        // The topic pin is required, not optional: an unpinned
+        // endpoint accepts any AWS account's correctly signed
+        // topic, including its subscription confirmation.
+        let expected = self
+            .topic_arn
+            .as_deref()
+            .filter(|arn| !arn.is_empty())
+            .ok_or(MailboxError::VerificationFailed)?;
+        let topic = json_text(object, "TopicArn").ok_or(MailboxError::VerificationFailed)?;
+        if topic != expected {
+            return Err(MailboxError::VerificationFailed);
+        }
+        // Freshness: the timestamp is inside the signature, so
+        // a captured delivery older than an hour is a replay.
+        let timestamp = json_text(object, "Timestamp").ok_or(MailboxError::VerificationFailed)?;
+        let sent = parse_sns_timestamp(timestamp).ok_or(MailboxError::VerificationFailed)?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        if (i128::from(now) - i128::from(sent)).abs() > 3600 {
+            return Err(MailboxError::VerificationFailed);
         }
         let signature = json_text(object, "Signature").ok_or(MailboxError::VerificationFailed)?;
         let signature = base64::engine::general_purpose::STANDARD
@@ -214,21 +233,73 @@ fn validate_sns_url(url: &str, certificate: bool) -> Result<(), MailboxError> {
         return Err(refused());
     }
     let host = host.to_ascii_lowercase();
+    let region = host
+        .strip_prefix("sns.")
+        .and_then(|rest| rest.strip_suffix(".amazonaws.com"));
     let valid_host = host == "sns.amazonaws.com"
-        || (host.starts_with("sns.")
-            && host.ends_with(".amazonaws.com")
-            && host
-                .trim_start_matches("sns.")
-                .trim_end_matches(".amazonaws.com")
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-'));
+        || region.is_some_and(|region| {
+            !region.is_empty()
+                && region.len() <= 32
+                && !region.starts_with('-')
+                && !region.ends_with('-')
+                && region
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        });
     if !valid_host {
+        return Err(refused());
+    }
+    if path.contains("\\")
+        || path.split('/').any(|segment| {
+            let decoded = segment.replace("%2e", ".").replace("%2E", ".");
+            decoded == ".." || decoded == "."
+        })
+    {
         return Err(refused());
     }
     if certificate && (!path.ends_with(".pem") || path.contains(['?', '#'])) {
         return Err(refused());
     }
     Ok(())
+}
+
+/// An SNS timestamp (`2026-12-15T00:00:00.000Z`) as Unix
+/// seconds, bounded and checked like any provider input.
+fn parse_sns_timestamp(value: &str) -> Option<i64> {
+    if value.len() > 64 {
+        return None;
+    }
+    let (date, time) = value.split_once('T')?;
+    let mut parts = date.split('-');
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: i64 = parts.next()?.parse().ok()?;
+    let day: i64 = parts.next()?.parse().ok()?;
+    if parts.next().is_some()
+        || !(1970..=9999).contains(&year)
+        || !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+    {
+        return None;
+    }
+    let time = time.strip_suffix('Z').unwrap_or(time);
+    let mut parts = time.split(':');
+    let hour: i64 = parts.next()?.parse().ok()?;
+    let minute: i64 = parts.next()?.parse().ok()?;
+    let second: f64 = parts.next()?.parse().ok()?;
+    if !(0..24).contains(&hour) || !(0..60).contains(&minute) || !(0.0..60.0).contains(&second) {
+        return None;
+    }
+    let year_adj = if month <= 2 { year - 1 } else { year };
+    let era = year_adj.div_euclid(400);
+    let year_of_era = year_adj - era * 400;
+    let month_prime = (month + 9) % 12;
+    let day_of_year = (153 * month_prime + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days = era
+        .checked_mul(146_097)?
+        .checked_add(day_of_era - 719_468)?;
+    days.checked_mul(86_400)?
+        .checked_add(hour * 3600 + minute * 60 + second as i64)
 }
 
 async fn fetch_certificate(url: String) -> Result<Vec<u8>, MailboxError> {
@@ -243,17 +314,25 @@ async fn fetch_certificate(url: String) -> Result<Vec<u8>, MailboxError> {
         .get(url)
         .timeout(Duration::from_secs(5))
         .redact_url()
-        .send()
+        .stream()
         .await
         .map_err(|_| MailboxError::VerificationFailed)?;
     if response.status().as_u16() != 200 {
         return Err(MailboxError::VerificationFailed);
     }
-    let body = response.bytes();
-    if body.len() > MAX_CERT_BYTES {
-        return Err(MailboxError::VerificationFailed);
+    // Stream with the cap enforced as bytes arrive: buffering
+    // the whole body first would make the cap meaningless.
+    use laravel::stream::StreamExt as _;
+    let mut body = Vec::new();
+    let mut chunks = response.chunks();
+    while let Some(chunk) = chunks.next().await {
+        let chunk = chunk.map_err(|_| MailboxError::VerificationFailed)?;
+        if body.len() + chunk.len() > MAX_CERT_BYTES {
+            return Err(MailboxError::VerificationFailed);
+        }
+        body.extend_from_slice(&chunk);
     }
-    Ok(body.to_vec())
+    Ok(body)
 }
 
 /// Extract the RSA public key from an X.509 certificate (PEM or

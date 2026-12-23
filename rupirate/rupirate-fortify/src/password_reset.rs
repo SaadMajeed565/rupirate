@@ -65,9 +65,18 @@ impl PasswordReset {
             return Ok(RESET_LINK_SENT);
         }
         let key = format!("fortify:reset:{}", LoginAttempts::key(&normalized, ip));
+        // Per email-and-address, and per email across addresses,
+        // so rotating addresses cannot flood one mailbox. (No
+        // user is resolved in this layer — the framework's
+        // `Passwords` owns the account lookup and its resend
+        // window — so the normalized email is the account key.)
+        let account_key = format!("fortify:reset:{}", LoginAttempts::account_key(&normalized));
         let allowed = rate_limit::attempt(&key, Limit::per(5, Duration::from_secs(3600)))
             .await?
-            .is_ok();
+            .is_ok()
+            && rate_limit::attempt(&account_key, Limit::per(5, Duration::from_secs(3600)))
+                .await?
+                .is_ok();
         if allowed {
             passwords.send_reset_link(&normalized).await?;
         }

@@ -59,9 +59,9 @@ impl Resend {
                 })?,
             None => secret.expose_bytes().to_vec(),
         };
-        if key.is_empty() {
+        if key.len() < 16 {
             return Err(MailboxError::Configuration(
-                "resend signing secret is empty",
+                "resend signing secret is too short",
             ));
         }
         Ok(Self {
@@ -93,7 +93,13 @@ impl MailboxDriver for Resend {
                 return Err(MailboxError::VerificationFailed);
             }
             // The header carries space-separated `v1,<signature>`
-            // entries (key rotation); any one may match.
+            // entries (key rotation); any one may match. The
+            // entry count is capped first: each candidate costs
+            // an HMAC over the body, so an unbounded header is a
+            // CPU amplifier.
+            if signatures.len() > 1024 || signatures.split_whitespace().count() > 4 {
+                return Err(MailboxError::VerificationFailed);
+            }
             let verified = signatures.split_whitespace().any(|entry| {
                 entry.strip_prefix("v1,").is_some_and(|signature| {
                     verify_hmac_base64(

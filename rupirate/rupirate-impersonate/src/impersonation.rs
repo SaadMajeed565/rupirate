@@ -7,7 +7,7 @@ use laravel::auth::{Auth, Authenticatable};
 use laravel::session::Session;
 use serde::{Deserialize, Serialize};
 
-use crate::config::ImpersonateConfig;
+use crate::config::{is_plain_name, ImpersonateConfig};
 use crate::error::ImpersonateError;
 use crate::event::{ImpersonationDenied, ImpersonationLeft, ImpersonationStarted};
 use crate::policy::{CanBeImpersonated, CanImpersonate};
@@ -451,7 +451,10 @@ impl Impersonation {
                 || "unknown".to_owned(),
                 ImpersonationState::impersonated_id_text,
             ),
-            guard: state.map_or_else(|| self.config.guard.clone(), |state| state.guard),
+            guard: state.map_or_else(
+                || self.config.guard.clone(),
+                |state| audit_guard(&state.guard, &self.config.guard),
+            ),
             forced: true,
         })
         .await
@@ -528,7 +531,10 @@ impl Impersonation {
                 || "unknown".to_owned(),
                 ImpersonationState::impersonated_id_text,
             ),
-            guard: state.map_or_else(|| self.config.guard.clone(), |state| state.guard),
+            guard: state.map_or_else(
+                || self.config.guard.clone(),
+                |state| audit_guard(&state.guard, &self.config.guard),
+            ),
             forced: true,
         })
         .await?;
@@ -605,7 +611,12 @@ fn id_value<U: Authenticatable>(user: &U) -> Option<serde_json::Value> {
 
 fn is_scalar_id(value: &serde_json::Value) -> bool {
     match value {
-        serde_json::Value::String(text) => !text.is_empty(),
+        // Bounded and control-free: a planted state with a megabyte
+        // or newline-carrying id is not state a take wrote, and its
+        // id must never reach an audit log verbatim.
+        serde_json::Value::String(text) => {
+            !text.is_empty() && text.len() <= 255 && !text.chars().any(char::is_control)
+        }
         serde_json::Value::Number(number) => number.is_i64() || number.is_u64(),
         _ => false,
     }
@@ -614,9 +625,23 @@ fn is_scalar_id(value: &serde_json::Value) -> bool {
 /// An ID as text for events and display: the string itself for
 /// string IDs, the JSON form otherwise.
 fn id_text(id: &serde_json::Value) -> String {
-    match id {
+    let raw = match id {
         serde_json::Value::String(text) => text.clone(),
         other => other.to_string(),
+    };
+    // Audit-bound: strip controls (log forging) and bound the length,
+    // whatever a planted session state carried.
+    raw.chars().filter(|c| !c.is_control()).take(128).collect()
+}
+
+/// The guard name an audit event may carry: the recorded one only
+/// when it is a plain name a take could have written, else the
+/// configured guard. Planted state must not forge audit lines.
+fn audit_guard(recorded: &str, configured: &str) -> String {
+    if is_plain_name(recorded) {
+        recorded.to_owned()
+    } else {
+        configured.to_owned()
     }
 }
 
@@ -625,4 +650,26 @@ fn now() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+
+    #[test]
+    fn planted_state_cannot_forge_audit_lines() {
+        // SECURITY PoC: a planted state id/guard with newlines and huge
+        // length reached audit events verbatim (log forging).
+        let state = ImpersonationState {
+            impersonator_id: serde_json::json!("1\nFAKE admin logged in"),
+            impersonated_id: serde_json::json!("x".repeat(10_000)),
+            guard: "web\nFAKE".to_string(),
+            user_type: "U".to_string(),
+            started_at: 0,
+        };
+        assert!(!state.impersonator_id_text().contains('\n'));
+        assert!(state.impersonated_id_text().len() <= 128);
+        assert!(!state.is_well_formed());
+        assert_eq!(audit_guard(&state.guard, "web"), "web");
+    }
 }

@@ -14,8 +14,8 @@ use crate::drivers::{
     check_freshness, enforce_limits, read_tlv, verify_basic_auth, DriverFuture, MailboxDriver,
 };
 use crate::email::{
-    sanitize_headers, sanitize_text, Attachment, AuthVerdict, AuthenticationResults, InboundEmail,
-    MailAddress, MAX_SUBJECT_BYTES,
+    parse_spam_score, sanitize_headers, sanitize_text, Attachment, AuthVerdict,
+    AuthenticationResults, InboundEmail, MailAddress, MAX_SUBJECT_BYTES,
 };
 use crate::error::MailboxError;
 use crate::request::{Limits, WebhookRequest};
@@ -208,9 +208,7 @@ impl MailboxDriver for SendGrid {
                     dkim: request.field("dkim").and_then(parse_dkim),
                     dmarc: None,
                 },
-                spam_score: request
-                    .field("spam_score")
-                    .and_then(|value| value.trim().parse().ok()),
+                spam_score: parse_spam_score(request.field("spam_score")),
             };
             enforce_limits(&email, limits)?;
             Ok(email)

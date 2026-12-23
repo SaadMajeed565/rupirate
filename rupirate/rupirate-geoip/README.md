@@ -24,7 +24,7 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["geoip"] }
+rupirate = { version = "0.6.0", features = ["geoip"] }
 ```
 
 ```bash
@@ -38,9 +38,9 @@ Or install the crate directly. All four drivers are on by default:
 
 ```toml
 [dependencies]
-rupirate-geoip = "0.1.1"
+rupirate-geoip = "0.2.0"
 # Local database only, no API driver code:
-# rupirate-geoip = { version = "0.1.1", default-features = false, features = ["maxmind"] }
+# rupirate-geoip = { version = "0.2.0", default-features = false, features = ["maxmind"] }
 ```
 
 Register the provider:

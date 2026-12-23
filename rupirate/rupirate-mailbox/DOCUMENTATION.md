@@ -45,7 +45,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["mailbox"] }
+rupirate = { version = "0.6.0", features = ["mailbox"] }
 ```
 
 ```bash
@@ -57,7 +57,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-mailbox = "0.1.1"
+rupirate-mailbox = "0.2.0"
 ```
 
 All five provider drivers are compiled in by default. On a direct install, turn the ones you do not use off with the crate features `mailgun`, `postmark`, `sendgrid`, `ses`, and `resend` (for example `default-features = false, features = ["postmark"]`).
@@ -67,7 +67,7 @@ Examples use the facade paths (`rupirate::mailbox::...`). If you installed the c
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-mailbox = "0.1.1"
+rupirate-mailbox = "0.2.0"
 ```
 
 
@@ -207,11 +207,11 @@ Did the named sender really send it? The webhook cannot answer that. Anyone can 
 
 ```rust
 if email.authentication.all_passed() {
-    // Every reported SPF/DKIM/DMARC verdict passed.
+    // DMARC passed and no reported SPF/DKIM verdict failed.
 }
 ```
 
-`all_passed()` is false when a verdict failed and when nobody checked. Treat a missing verdict as unknown, never as passed. Postmark and Resend do not report verdicts in their payloads; Mailgun reports SPF, SendGrid reports SPF and DKIM, and SES reports all three.
+`all_passed()` requires a DMARC pass — the only verdict that aligns the visible `From` domain — with no reported SPF/DKIM failure. SPF or DKIM passing alone never counts: an attacker's own domain passes SPF while spoofing your `From`. Postmark and Resend do not report verdicts in their payloads; Mailgun reports SPF only and SendGrid SPF and DKIM, so `all_passed()` is false for them by construction; SES reports all three. Authorize on the individual verdicts only when you know which alignment you are accepting.
 
 ## Your Own Endpoint
 
@@ -284,7 +284,7 @@ When you enable SendGrid's signed webhooks, also configure the verification key 
 
 Create a receipt rule with an SNS action publishing to a topic, and subscribe your endpoint (`POST /mailbox/inbound`) to the topic. Verification is SNS's RSA signature over the canonical message fields. The signing certificate is fetched only from a host-validated `https://sns.<region>.amazonaws.com/...pem` URL, with no redirects, a size cap, and caching, so a delivery cannot point the fetch at an internal address.
 
-Set `MAILBOX_TOPIC_ARN` to your topic. Without it, any AWS account's SNS topic can deliver correctly signed mail to your endpoint, because the signature proves SNS sent it, not that you asked for it.
+Set `MAILBOX_TOPIC_ARN` to your topic; it is required. Without a pin, any AWS account's SNS topic could deliver correctly signed mail to your endpoint, because the signature proves SNS sent it, not that you asked for it — so an unpinned driver refuses every delivery. The signed timestamp must also be within an hour, so a captured delivery cannot be replayed later.
 
 Subscription confirmations are answered successfully without confirming, unless you set `MAILBOX_AUTO_CONFIRM_SUBSCRIPTION=true`, which visits the host-validated subscribe URL. Confirm in the AWS console or turn it on deliberately.
 
@@ -327,7 +327,7 @@ A delivery with no provider identifier is never deduplicated. Guessing a key fro
 | `MAILBOX_SECRET` | _(empty)_ | Mailgun webhook signing key or Resend `whsec_` secret |
 | `MAILBOX_USERNAME` | _(empty)_ | Basic-auth username from the webhook URL (Postmark, SendGrid) |
 | `MAILBOX_PASSWORD` | _(empty)_ | Basic-auth password from the webhook URL (Postmark, SendGrid) |
-| `MAILBOX_TOPIC_ARN` | _(empty)_ | SNS topic ARN deliveries must come from (SES) |
+| `MAILBOX_TOPIC_ARN` | _(required for SES)_ | SNS topic ARN deliveries must come from (SES) |
 | `MAILBOX_AUTO_CONFIRM_SUBSCRIPTION` | `false` | Confirm SNS subscriptions automatically (SES) |
 | `MAILBOX_PATH` | `/mailbox/inbound` | Built-in endpoint path |
 | `MAILBOX_ROUTE_ENABLED` | `true` | Register the built-in endpoint route |

@@ -15,9 +15,11 @@ use laravel::testing::MakesHttpRequests;
 use laravel::time::Timestamp;
 use laravel::validation::{ValidRequest, Validate};
 use laravel::Application;
+use rupirate_fortify::login::{PendingTwoFactor, PENDING_TWO_FACTOR_KEY};
+use rupirate_fortify::password_confirmation::{Confirmation, CONFIRMED_KEY};
 use rupirate_fortify::{
-    require_password_confirmation, CreateUserError, Fortify, FortifyServiceProvider, LoginOutcome,
-    RegistrationInput, StoredTwoFactor, TotpSecret,
+    require_password_confirmation, CreateUserError, Fortify, FortifyServiceProvider, LoginCodes,
+    LoginOutcome, RegistrationInput, StoredTwoFactor, TotpSecret,
 };
 
 #[derive(Clone, Debug, Authenticatable, MustVerifyEmail)]
@@ -152,6 +154,38 @@ struct UpdatePasswordForm {
 struct EmailForm {
     #[validate(required)]
     email: String,
+}
+
+#[derive(serde::Deserialize, Validate)]
+#[validate(anyone)]
+struct LoginCodeForm {
+    #[validate(required)]
+    email: String,
+    #[validate(required)]
+    code: String,
+}
+
+/// Codes the delivery closure was handed, as (email, code). The
+/// delivery closure is the only place a plaintext code exists, so
+/// the tests read it from here the way a mailbox would.
+static DELIVERED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+fn delivered_codes(email: &str) -> Vec<String> {
+    DELIVERED
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(to, _)| to == email)
+        .map(|(_, code)| code.clone())
+        .collect()
+}
+
+fn wrong_code(actual: &str) -> &'static str {
+    if actual == "000000" {
+        "111111"
+    } else {
+        "000000"
+    }
 }
 
 async fn register(
@@ -327,6 +361,39 @@ async fn sensitive(_session: Session) -> laravel::Result<Response> {
     Ok(Response::new("sensitive ok"))
 }
 
+/// Test-only: plant a password confirmation dated in the far
+/// future, as a corrupted or clock-skewed session could hold.
+async fn plant_future_confirmation(
+    auth: Auth<User>,
+    session: Session,
+) -> laravel::Result<Response> {
+    let user = auth.user().await?.ok_or_else(|| laravel::abort(403))?;
+    session.put(
+        CONFIRMED_KEY,
+        Confirmation {
+            user_id: serde_json::json!(user.id),
+            confirmed_at: u64::MAX,
+        },
+    );
+    Ok(Response::new("planted"))
+}
+
+/// Test-only: plant a pending two-factor login that never expires.
+async fn plant_future_pending(auth: Auth<User>, session: Session) -> laravel::Result<Response> {
+    let user = auth.user().await?.ok_or_else(|| laravel::abort(403))?;
+    session.put(
+        PENDING_TWO_FACTOR_KEY,
+        PendingTwoFactor {
+            user_id: serde_json::json!(user.id),
+            login: user.email.clone(),
+            remember: false,
+            expires_at: u64::MAX,
+            attempts_left: 5,
+        },
+    );
+    Ok(Response::new("planted"))
+}
+
 async fn update_password(
     fortify: Inject<Fortify>,
     auth: Auth<User>,
@@ -369,12 +436,113 @@ async fn forgot(
     Ok(Response::new(message))
 }
 
+async fn login_code_request(
+    fortify: Inject<Fortify>,
+    input: ValidRequest<EmailForm>,
+) -> laravel::Result<Response> {
+    let message = fortify
+        .login_codes()
+        .request(
+            &input.email,
+            &input.request().ip().to_string(),
+            |login| async move { Ok(find_by_email(&login)) },
+            |user, code| async move {
+                if user.email.starts_with("fail@") {
+                    return Err(laravel::Error::msg("delivery failed".to_owned()));
+                }
+                DELIVERED
+                    .lock()
+                    .unwrap()
+                    .push((user.email.clone(), code.expose().to_owned()));
+                Ok(())
+            },
+        )
+        .await?;
+    Ok(Response::new(message))
+}
+
+async fn login_code_verify(
+    fortify: Inject<Fortify>,
+    auth: Auth<User>,
+    session: Session,
+    input: ValidRequest<LoginCodeForm>,
+) -> laravel::Result<Response> {
+    let outcome = fortify
+        .login_codes()
+        .verify(
+            &auth,
+            &session,
+            &input.email,
+            &input.code,
+            &input.request().ip().to_string(),
+            false,
+            |login| async move { Ok(find_by_email(&login)) },
+            |user| {
+                let id = user.id;
+                async move {
+                    Ok(STORE
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .find(|r| r.user.id == id)
+                        .and_then(|r| r.two_factor.clone()))
+                }
+            },
+        )
+        .await?;
+    Ok(Response::new(match outcome {
+        LoginOutcome::Authenticated(user) => format!("logged in {}", user.id),
+        LoginOutcome::TwoFactorRequired { .. } => "two-factor required".to_owned(),
+    }))
+}
+
+/// Test-only: what the cache holds for a login's issued code.
+async fn login_code_stored(input: ValidRequest<EmailForm>) -> laravel::Result<Response> {
+    let stored = laravel::cache::get::<serde_json::Value>(&LoginCodes::key(&input.email)).await?;
+    Ok(Response::new(match stored {
+        Some(value) => value.to_string(),
+        None => "none".to_owned(),
+    }))
+}
+
+/// Test-only: backdate an issued code past its expiry.
+async fn login_code_expire(input: ValidRequest<EmailForm>) -> laravel::Result<Response> {
+    let key = LoginCodes::key(&input.email);
+    if let Some(mut value) = laravel::cache::get::<serde_json::Value>(&key).await? {
+        value["expires_at"] = serde_json::json!(1);
+        laravel::cache::put(&key, &value, std::time::Duration::from_secs(60)).await?;
+    }
+    Ok(Response::new("expired"))
+}
+
 fn create() -> Application {
-    Application::configure()
+    build(&[])
+}
+
+fn create_login_code() -> Application {
+    // A small code attempt budget, with the password login
+    // throttle raised out of the way so the code limit is what
+    // refuses.
+    build(&[
+        ("FORTIFY_LOGIN_MAX_ATTEMPTS", "100"),
+        ("FORTIFY_LOGIN_CODE_MAX_ATTEMPTS", "3"),
+    ])
+}
+
+fn create_login_code_disabled() -> Application {
+    build(&[("FORTIFY_LOGIN_CODE_ENABLED", "false")])
+}
+
+fn build(extra_env: &[(&str, &str)]) -> Application {
+    let mut builder = Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_env("DATABASE_URL", "sqlite::memory:")
         .with_env("SESSION_DRIVER", "memory")
-        .with_env("BCRYPT_ROUNDS", "4")
+        .with_env("BCRYPT_ROUNDS", "4");
+    for (key, value) in extra_env {
+        builder = builder.with_env(*key, *value);
+    }
+    builder
         .refresh_database()
         .with_providers(|providers| {
             providers.add(FortifyServiceProvider);
@@ -396,11 +564,17 @@ fn create() -> Application {
                 routes.post("/two-factor/begin", two_factor_begin);
                 routes.post("/two-factor/confirm", two_factor_confirm);
                 routes.post("/confirm-password", confirm_password);
+                routes.post("/plant-future-confirmation", plant_future_confirmation);
+                routes.post("/plant-future-pending", plant_future_pending);
                 routes
                     .post("/sensitive", sensitive)
                     .middleware(require_password_confirmation);
                 routes.post("/password", update_password);
                 routes.post("/forgot-password", forgot);
+                routes.post("/login-code/request", login_code_request);
+                routes.post("/login-code/verify", login_code_verify);
+                routes.post("/login-code/stored", login_code_stored);
+                routes.post("/login-code/expire", login_code_expire);
                 routes.get("/reset-password/{token}", reset_page);
                 routes.get("/verify-email/{id}/{hash}", verify_page);
             });
@@ -743,4 +917,509 @@ async fn forgot_password_answers_identically(app: Application) {
     malformed.assert_ok();
     assert_eq!(known.text(), unknown.text());
     assert_eq!(known.text(), malformed.text());
+}
+
+#[laravel::test(app = create)]
+async fn login_code_full_flow_and_reuse_refused(app: Application) {
+    register_user(&app, "code@example.com").await;
+    let requested = app
+        .post("/login-code/request")
+        .form([("email", "CODE@example.com")])
+        .await;
+    requested.assert_ok().assert_see("sent it a login code");
+    let codes = delivered_codes("code@example.com");
+    assert_eq!(codes.len(), 1);
+    let code = &codes[0];
+    assert_eq!(code.len(), 6);
+
+    // Hashed at rest: the cache holds a bcrypt hash bound to the
+    // login, an attempt budget, and an expiry, never the code.
+    let stored = app
+        .post("/login-code/stored")
+        .form([("email", "code@example.com")])
+        .await;
+    stored.assert_ok();
+    let entry: serde_json::Value = serde_json::from_str(&stored.text()).unwrap();
+    let code_hash = entry["code_hash"].as_str().unwrap();
+    assert!(code_hash.starts_with("$2"), "{code_hash}");
+    assert_ne!(code_hash, code.as_str());
+    assert_eq!(entry["attempts_left"], 5);
+    assert!(entry["expires_at"].as_u64().unwrap() > now());
+
+    let wrong = app
+        .post("/login-code/verify")
+        .form([("email", "code@example.com"), ("code", wrong_code(code))])
+        .await;
+    wrong.assert_status(422);
+
+    // Grouped as users type it, the code logs in and the session
+    // is the framework guard's.
+    let grouped = format!("{} {}", &code[..3], &code[3..]);
+    let verified = app
+        .post("/login-code/verify")
+        .form([("email", "code@example.com"), ("code", grouped.as_str())])
+        .await;
+    verified.assert_ok().assert_see("logged in");
+    let whoami = app.get("/whoami").with_cookies_from(&verified).await;
+    whoami.assert_ok();
+    assert!(!whoami.text().contains("user 0"), "{}", whoami.text());
+
+    // Single use: the same code never works again.
+    let logout = app
+        .post("/logout")
+        .with_cookies_from(&verified)
+        .form([("x", "y")])
+        .await;
+    logout.assert_ok();
+    let reused = app
+        .post("/login-code/verify")
+        .form([("email", "code@example.com"), ("code", code.as_str())])
+        .await;
+    reused.assert_status(422);
+}
+
+#[laravel::test(app = create)]
+async fn login_code_request_is_enumeration_safe_and_cools_down(app: Application) {
+    register_user(&app, "quiet@example.com").await;
+    let known = app
+        .post("/login-code/request")
+        .form([("email", "quiet@example.com")])
+        .await;
+    known.assert_ok();
+    // Inside the resend cooldown a second request sends nothing
+    // and answers the same.
+    let again = app
+        .post("/login-code/request")
+        .form([("email", "quiet@example.com")])
+        .await;
+    again.assert_ok();
+    assert_eq!(known.text(), again.text());
+    assert_eq!(delivered_codes("quiet@example.com").len(), 1);
+
+    let unknown = app
+        .post("/login-code/request")
+        .form([("email", "ghost-code@example.com")])
+        .await;
+    unknown.assert_ok();
+    assert_eq!(known.text(), unknown.text());
+    assert!(delivered_codes("ghost-code@example.com").is_empty());
+
+    // Unknown login and wrong code refuse identically.
+    let code = delivered_codes("quiet@example.com")[0].clone();
+    let unknown_verify = app
+        .post("/login-code/verify")
+        .form([("email", "ghost-code@example.com"), ("code", "123456")])
+        .await;
+    unknown_verify.assert_status(422);
+    let wrong_verify = app
+        .post("/login-code/verify")
+        .form([("email", "quiet@example.com"), ("code", wrong_code(&code))])
+        .await;
+    wrong_verify.assert_status(422);
+    assert_eq!(unknown_verify.text(), wrong_verify.text());
+
+    // The code issued before the cooldown request is still the
+    // valid one.
+    let verified = app
+        .post("/login-code/verify")
+        .form([("email", "quiet@example.com"), ("code", code.as_str())])
+        .await;
+    verified.assert_ok().assert_see("logged in");
+}
+
+#[laravel::test(app = create_login_code)]
+async fn login_code_attempt_limit_destroys_the_code(app: Application) {
+    register_user(&app, "attempts@example.com").await;
+    app.post("/login-code/request")
+        .form([("email", "attempts@example.com")])
+        .await
+        .assert_ok();
+    let code = delivered_codes("attempts@example.com")[0].clone();
+    for _ in 0..3 {
+        app.post("/login-code/verify")
+            .form([
+                ("email", "attempts@example.com"),
+                ("code", wrong_code(&code)),
+            ])
+            .await
+            .assert_status(422);
+    }
+    // The budget is spent: even the right code is refused.
+    app.post("/login-code/verify")
+        .form([("email", "attempts@example.com"), ("code", code.as_str())])
+        .await
+        .assert_status(422);
+
+    // A destroyed code does not hold the resend cooldown: a fresh
+    // request delivers a fresh code that works.
+    app.post("/login-code/request")
+        .form([("email", "attempts@example.com")])
+        .await
+        .assert_ok();
+    let codes = delivered_codes("attempts@example.com");
+    assert_eq!(codes.len(), 2);
+    app.post("/login-code/verify")
+        .form([
+            ("email", "attempts@example.com"),
+            ("code", codes[1].as_str()),
+        ])
+        .await
+        .assert_ok()
+        .assert_see("logged in");
+}
+
+#[laravel::test(app = create)]
+async fn login_code_expired_is_refused(app: Application) {
+    register_user(&app, "expiry@example.com").await;
+    app.post("/login-code/request")
+        .form([("email", "expiry@example.com")])
+        .await
+        .assert_ok();
+    let code = delivered_codes("expiry@example.com")[0].clone();
+    app.post("/login-code/expire")
+        .form([("email", "expiry@example.com")])
+        .await
+        .assert_ok();
+    app.post("/login-code/verify")
+        .form([("email", "expiry@example.com"), ("code", code.as_str())])
+        .await
+        .assert_status(422);
+    // The dead entry is cleaned up, so a fresh code can be asked
+    // for right away.
+    let stored = app
+        .post("/login-code/stored")
+        .form([("email", "expiry@example.com")])
+        .await;
+    stored.assert_ok().assert_see("none");
+    app.post("/login-code/request")
+        .form([("email", "expiry@example.com")])
+        .await
+        .assert_ok();
+    let codes = delivered_codes("expiry@example.com");
+    assert_eq!(codes.len(), 2);
+    app.post("/login-code/verify")
+        .form([("email", "expiry@example.com"), ("code", codes[1].as_str())])
+        .await
+        .assert_ok()
+        .assert_see("logged in");
+}
+
+#[laravel::test(app = create)]
+async fn login_code_failures_count_toward_the_login_throttle(app: Application) {
+    register_user(&app, "codethrottle@example.com").await;
+    app.post("/login-code/request")
+        .form([("email", "codethrottle@example.com")])
+        .await
+        .assert_ok();
+    let code = delivered_codes("codethrottle@example.com")[0].clone();
+    for _ in 0..5 {
+        app.post("/login-code/verify")
+            .form([
+                ("email", "codethrottle@example.com"),
+                ("code", wrong_code(&code)),
+            ])
+            .await
+            .assert_status(422);
+    }
+    // The same bucket as failed passwords: the right password and
+    // the right code are both refused until it decays.
+    app.post("/login")
+        .form([
+            ("email", "codethrottle@example.com"),
+            ("password", "correct horse battery"),
+        ])
+        .await
+        .assert_status(429);
+    app.post("/login-code/verify")
+        .form([
+            ("email", "codethrottle@example.com"),
+            ("code", code.as_str()),
+        ])
+        .await
+        .assert_status(429);
+}
+
+#[laravel::test(app = create)]
+async fn login_code_does_not_bypass_two_factor(app: Application) {
+    let r1 = register_user(&app, "code2fa@example.com").await;
+    let begin = app
+        .post("/two-factor/begin")
+        .with_cookies_from(&r1)
+        .form([("x", "y")])
+        .await;
+    begin.assert_ok();
+    let body = begin.text().to_owned();
+    let secret = body
+        .split("secret=")
+        .nth(1)
+        .and_then(|rest| rest.split('&').next())
+        .expect("secret in uri")
+        .to_owned();
+    let recovery = body
+        .split("codes:")
+        .nth(1)
+        .expect("recovery codes")
+        .split(',')
+        .next()
+        .expect("first recovery code")
+        .trim()
+        .to_owned();
+    let totp = TotpSecret::parse(&secret).unwrap();
+    app.post("/two-factor/confirm")
+        .with_cookies_from(&r1)
+        .form([("code", totp.code_at(now()).as_str())])
+        .await
+        .assert_ok();
+
+    app.post("/login-code/request")
+        .form([("email", "code2fa@example.com")])
+        .await
+        .assert_ok();
+    let code = delivered_codes("code2fa@example.com")[0].clone();
+    let verified = app
+        .post("/login-code/verify")
+        .form([("email", "code2fa@example.com"), ("code", code.as_str())])
+        .await;
+    verified.assert_ok().assert_see("two-factor required");
+    let whoami = app.get("/whoami").with_cookies_from(&verified).await;
+    whoami.assert_ok().assert_see("user 0");
+
+    let done = app
+        .post("/login/two-factor")
+        .with_cookies_from(&verified)
+        .form([("code", recovery.as_str())])
+        .await;
+    done.assert_ok().assert_see("logged in");
+}
+
+#[laravel::test(app = create)]
+async fn login_code_delivery_failure_deletes_the_code(app: Application) {
+    register_user(&app, "fail@example.com").await;
+    app.post("/login-code/request")
+        .form([("email", "fail@example.com")])
+        .await
+        .assert_status(500);
+    assert!(delivered_codes("fail@example.com").is_empty());
+    let stored = app
+        .post("/login-code/stored")
+        .form([("email", "fail@example.com")])
+        .await;
+    stored.assert_ok().assert_see("none");
+    // No cooldown for a code that never arrived: the retry reaches
+    // delivery again instead of answering the generic message.
+    app.post("/login-code/request")
+        .form([("email", "fail@example.com")])
+        .await
+        .assert_status(500);
+}
+
+#[laravel::test(app = create_login_code_disabled)]
+async fn login_code_disabled_refuses_request_and_verify(app: Application) {
+    register_user(&app, "disabled@example.com").await;
+    app.post("/login-code/request")
+        .form([("email", "disabled@example.com")])
+        .await
+        .assert_status(403);
+    assert!(delivered_codes("disabled@example.com").is_empty());
+    app.post("/login-code/verify")
+        .form([("email", "disabled@example.com"), ("code", "123456")])
+        .await
+        .assert_status(403);
+}
+
+#[laravel::test(app = create)]
+async fn login_code_works_for_long_logins(app: Application) {
+    // A login long enough that binding it raw into the bcrypt
+    // input would exceed bcrypt's 72-byte ceiling.
+    let email = format!("{}@example.com", "a".repeat(64));
+    register_user(&app, &email).await;
+    app.post("/login-code/request")
+        .form([("email", email.as_str())])
+        .await
+        .assert_ok()
+        .assert_see("sent it a login code");
+    let codes = delivered_codes(&email);
+    assert_eq!(codes.len(), 1);
+    app.post("/login-code/verify")
+        .form([("email", email.as_str()), ("code", codes[0].as_str())])
+        .await
+        .assert_ok()
+        .assert_see("logged in");
+}
+
+/// Enroll `email` in two-factor and return (register response,
+/// secret, first recovery code).
+async fn enroll_two_factor(
+    app: &Application,
+    email: &str,
+) -> (laravel::testing::TestResponse, TotpSecret, String) {
+    let r1 = register_user(app, email).await;
+    let begin = app
+        .post("/two-factor/begin")
+        .with_cookies_from(&r1)
+        .form([("x", "y")])
+        .await;
+    begin.assert_ok();
+    let body = begin.text().to_owned();
+    let secret = body
+        .split("secret=")
+        .nth(1)
+        .and_then(|rest| rest.split('&').next())
+        .expect("secret in uri")
+        .to_owned();
+    let recovery = body
+        .split("codes:")
+        .nth(1)
+        .expect("recovery codes")
+        .split(',')
+        .next()
+        .expect("first recovery code")
+        .trim()
+        .to_owned();
+    let totp = TotpSecret::parse(&secret).unwrap();
+    app.post("/two-factor/confirm")
+        .with_cookies_from(&r1)
+        .form([("code", totp.code_at(now()).as_str())])
+        .await
+        .assert_ok();
+    (r1, totp, recovery)
+}
+
+fn wrong_totp(totp: &TotpSecret) -> &'static str {
+    let valid = [
+        totp.code_at(now().saturating_sub(30)),
+        totp.code_at(now()),
+        totp.code_at(now() + 30),
+    ];
+    ["000000", "111111", "222222", "333333"]
+        .into_iter()
+        .find(|code| !valid.iter().any(|held| held == code))
+        .unwrap()
+}
+
+/// Security audit 2026-12-23: the two-factor attempt budget must
+/// not reset when the attacker simply logs in with the password
+/// again. Five wrong codes burn the budget for the window, across
+/// sessions, not five per pending login forever.
+#[laravel::test(app = create)]
+async fn two_factor_attempt_budget_survives_new_password_logins(app: Application) {
+    let (_r1, totp, _recovery) = enroll_two_factor(&app, "audit2fa@example.com").await;
+    let wrong = wrong_totp(&totp);
+
+    // First pending login: five wrong codes, each refused.
+    let login = app
+        .post("/login")
+        .form([
+            ("email", "audit2fa@example.com"),
+            ("password", "correct horse battery"),
+        ])
+        .await;
+    login.assert_ok().assert_see("two-factor required");
+    let mut cookies = login;
+    for _ in 0..5 {
+        let attempt = app
+            .post("/login/two-factor")
+            .with_cookies_from(&cookies)
+            .form([("code", wrong)])
+            .await;
+        attempt.assert_status(422);
+        cookies = attempt;
+    }
+
+    // A fresh password login must not mint five more guesses:
+    // the next challenge answer is throttled.
+    let login2 = app
+        .post("/login")
+        .form([
+            ("email", "audit2fa@example.com"),
+            ("password", "correct horse battery"),
+        ])
+        .await;
+    login2.assert_ok().assert_see("two-factor required");
+    let throttled = app
+        .post("/login/two-factor")
+        .with_cookies_from(&login2)
+        .form([("code", wrong)])
+        .await;
+    throttled.assert_status(429);
+}
+
+/// Security audit 2026-12-23: password confirmation and the
+/// current-password check share one per-account failure budget,
+/// so a hijacked session cannot brute-force the password online
+/// by alternating endpoints.
+#[laravel::test(app = create)]
+async fn password_checks_are_throttled_per_account(app: Application) {
+    let r1 = register_user(&app, "auditconfirm@example.com").await;
+    for _ in 0..5 {
+        app.post("/confirm-password")
+            .with_cookies_from(&r1)
+            .form([("password", "wrong horse battery")])
+            .await
+            .assert_status(422);
+    }
+    app.post("/confirm-password")
+        .with_cookies_from(&r1)
+        .form([("password", "wrong horse battery")])
+        .await
+        .assert_status(429);
+
+    // Alternating endpoints does not double the budget.
+    let r2 = register_user(&app, "auditconfirm2@example.com").await;
+    for _ in 0..3 {
+        app.post("/confirm-password")
+            .with_cookies_from(&r2)
+            .form([("password", "wrong horse battery")])
+            .await
+            .assert_status(422);
+    }
+    for _ in 0..2 {
+        app.post("/password")
+            .with_cookies_from(&r2)
+            .form([
+                ("current_password", "wrong horse battery"),
+                ("password", "new correct horse battery"),
+                ("password_confirmation", "new correct horse battery"),
+            ])
+            .await
+            .assert_status(422);
+    }
+    app.post("/confirm-password")
+        .with_cookies_from(&r2)
+        .form([("password", "correct horse battery")])
+        .await
+        .assert_status(429);
+}
+
+/// Security audit 2026-12-23: a confirmation dated in the future
+/// is not fresh forever, and a pending challenge with a far-future
+/// expiry is not valid forever.
+#[laravel::test(app = create)]
+async fn future_dated_session_state_is_refused(app: Application) {
+    let (r1, _totp, recovery) = enroll_two_factor(&app, "auditfuture@example.com").await;
+
+    let planted = app
+        .post("/plant-future-confirmation")
+        .with_cookies_from(&r1)
+        .form([("x", "y")])
+        .await;
+    planted.assert_ok();
+    app.post("/sensitive")
+        .with_cookies_from(&r1)
+        .with_cookies_from(&planted)
+        .form([("x", "y")])
+        .await
+        .assert_status(403);
+
+    let planted = app
+        .post("/plant-future-pending")
+        .with_cookies_from(&r1)
+        .form([("x", "y")])
+        .await;
+    planted.assert_ok();
+    app.post("/login/two-factor")
+        .with_cookies_from(&planted)
+        .form([("code", recovery.as_str())])
+        .await
+        .assert_status(403);
 }

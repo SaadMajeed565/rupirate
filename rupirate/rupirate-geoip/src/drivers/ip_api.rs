@@ -71,7 +71,7 @@ impl GeoIpDriver for IpApi {
             let url = match &self.key {
                 Some(key) => format!(
                     "https://pro.ip-api.com/json/{ip}?fields={fields}&key={}",
-                    key.expose()
+                    key.expose_encoded()
                 ),
                 None => format!("http://ip-api.com/json/{ip}?fields={fields}"),
             };

@@ -131,3 +131,22 @@ async fn http_check_refuses_before_any_network_use() {
         .unwrap()
         .contains("refused"));
 }
+
+// --- Security audit 2026-12-23 (group G) ---
+
+#[test]
+fn audit_sanitize_redacts_basic_cookie_and_tab_bearer() {
+    use rupirate_health::sanitize::sanitize_message;
+    for (input, secret) in [
+        ("Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
+        ("Authorization: Bearer\tabc.def.ghi", "abc.def.ghi"),
+        ("Cookie: session=supersecretvalue", "supersecretvalue"),
+        ("cookie=supersecretvalue; theme=dark", "supersecretvalue"),
+        ("jwt=supersecretvalue", "supersecretvalue"),
+        ("private-key: supersecretvalue", "supersecretvalue"),
+        ("auth: supersecretvalue", "supersecretvalue"),
+    ] {
+        let out = sanitize_message(input);
+        assert!(!out.contains(secret), "{input} -> {out}");
+    }
+}

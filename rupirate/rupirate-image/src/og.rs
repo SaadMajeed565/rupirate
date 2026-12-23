@@ -37,10 +37,14 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
 
+use crate::encode::write_atomically;
 #[cfg(test)]
 use crate::text::MAX_FONT_BYTES;
 use crate::text::{sanitize_font_size, validate_user_path};
 use crate::{Font, Format, Image, ImageError, Limits, TextAlign};
+
+/// Largest background file `cache_key` hashes in full (64 MiB).
+const MAX_BACKGROUND_HASH_BYTES: usize = 64 * 1024 * 1024;
 
 #[cfg(feature = "laravel")]
 pub mod commands;
@@ -238,6 +242,14 @@ pub struct OgImage {
 impl Default for OgImage {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Remove `path` when it is a symlink (never its target), so cache
+/// writes cannot be redirected outside the cache directory.
+fn remove_symlink(path: &Path) {
+    if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -585,7 +597,7 @@ impl OgImage {
                 std::fs::create_dir_all(parent)?;
             }
         }
-        std::fs::write(path, bytes)?;
+        write_atomically(path, &bytes)?;
         Ok(path.to_path_buf())
     }
 
@@ -598,8 +610,27 @@ impl OgImage {
         let mut hasher = sha2::Sha256::new();
         hasher.update(spec_json.as_bytes());
         if let Some(path) = &self.background_image {
-            match std::fs::read(path) {
-                Ok(bytes) => hasher.update(sha2::Sha256::digest(&bytes)),
+            // Validate and cap the read: cache_key runs before
+            // render's own validation, and an unbounded fs::read
+            // of a huge/growing/FIFO background would exhaust
+            // memory just to compute a hash. Files within the cap
+            // hash exactly as before; past it, the capped prefix
+            // plus a marker stands in.
+            let read = if validate_user_path(path).is_ok() {
+                crate::text::read_capped(path, MAX_BACKGROUND_HASH_BYTES)
+            } else {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "invalid background path",
+                ))
+            };
+            match read {
+                Ok(bytes) => {
+                    hasher.update(sha2::Sha256::digest(&bytes));
+                    if bytes.len() > MAX_BACKGROUND_HASH_BYTES {
+                        hasher.update(b"rupirate:background-over-hash-cap");
+                    }
+                }
                 Err(_) => {
                     hasher.update(path.to_string_lossy().as_bytes());
                 }
@@ -624,16 +655,21 @@ impl OgImage {
         std::fs::create_dir_all(cache_dir)?;
         let file_name = self.cache_file_name();
         let image_path = cache_dir.join(&file_name);
+        // A planted symlink in the cache dir must never be served
+        // as the cached image or written through to its target.
+        remove_symlink(&image_path);
         if image_path.is_file() {
             return Ok(image_path);
         }
         let spec_path = cache_dir.join(format!("{}.json", self.cache_key()));
         let spec_json = serde_json::to_string_pretty(&self.spec())
             .map_err(|e| ImageError::InvalidCacheEntry(e.to_string()))?;
-        std::fs::write(&spec_path, spec_json)?;
+        remove_symlink(&spec_path);
+        write_atomically(&spec_path, spec_json.as_bytes())?;
         match self.render() {
             Ok(bytes) => {
-                std::fs::write(&image_path, bytes)?;
+                remove_symlink(&image_path);
+                write_atomically(&image_path, &bytes)?;
                 Ok(image_path)
             }
             Err(e) => {
@@ -1588,6 +1624,26 @@ mod tests {
             .to_svg()
             .unwrap_err();
         assert!(matches!(err, ImageError::TooLarge { .. }), "{err:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn security_save_replaces_symlink_instead_of_following() {
+        if !Font::system_candidates().iter().any(|p| p.exists()) {
+            return;
+        }
+        let dir = test_dir("save-symlink");
+        let victim = dir.join("victim.txt");
+        std::fs::write(&victim, b"keep me").unwrap();
+        let target = dir.join("og.png");
+        std::os::unix::fs::symlink(&victim, &target).unwrap();
+        OgImage::new().title("Hi").save(&target).unwrap();
+        assert_eq!(std::fs::read(&victim).unwrap(), b"keep me");
+        assert!(!std::fs::symlink_metadata(&target)
+            .unwrap()
+            .file_type()
+            .is_symlink());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

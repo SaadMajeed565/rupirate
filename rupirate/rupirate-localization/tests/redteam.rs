@@ -123,6 +123,14 @@ fn hostile_base_urls_are_refused() {
         "https:///posts",
         "https://example.com/../secret",
         "https://exa mple.com",
+        "https://exa\"mple.com",
+        "https://<example.com>",
+        "https://example.com:99999",
+        "https://example.com:abc",
+        "https://example.com:0",
+        "https://-example.com",
+        "https://exam_ple.com",
+        "https://example..com",
     ] {
         assert!(
             matches!(

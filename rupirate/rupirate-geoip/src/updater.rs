@@ -85,7 +85,7 @@ impl MaxMindUpdater {
         let url = format!(
             "https://download.maxmind.com/app/geoip_download?edition_id={}&license_key={}&suffix=tar.gz",
             self.edition,
-            self.license_key.expose()
+            self.license_key.expose_encoded()
         );
         let answer = self
             .transport
@@ -128,9 +128,28 @@ pub(crate) fn extract_database(archive: &[u8]) -> Result<Vec<u8>, GeoIpError> {
         GeoIpError::Database("download is not a readable tar.gz archive".to_owned())
     })?;
     let mut found: Option<Vec<u8>> = None;
+    // Expanded-size caps: skipping entries still decompresses
+    // them, so entry count and total declared expanded bytes
+    // (including skipped entries) are bounded, not just the
+    // database entry itself.
+    const MAX_ENTRIES: usize = 64;
+    let mut entry_count = 0usize;
+    let mut expanded_bytes: u64 = 0;
     for entry in entries {
+        entry_count += 1;
+        if entry_count > MAX_ENTRIES {
+            return Err(GeoIpError::Database(
+                "archive contains too many entries".to_owned(),
+            ));
+        }
         let mut entry = entry
             .map_err(|_| GeoIpError::Database("archive entry could not be read".to_owned()))?;
+        expanded_bytes = expanded_bytes.saturating_add(entry.size());
+        if expanded_bytes > MAX_DATABASE_BYTES {
+            return Err(GeoIpError::Database(
+                "archive expanded size is implausibly large".to_owned(),
+            ));
+        }
         let entry_path: PathBuf = entry
             .path()
             .map_err(|_| GeoIpError::Database("archive entry has a bad path".to_owned()))?
@@ -216,13 +235,35 @@ fn install_atomically(path: &Path, bytes: &[u8]) -> Result<(), GeoIpError> {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "geoip.mmdb".to_owned());
-    let temporary = directory.join(format!(".{file_name}.tmp-{}", std::process::id()));
+    // Unpredictable name + create_new: a pre-planted symlink at a
+    // predictable path must never be followed and truncated.
+    let mut temporary = directory.join(format!(".{file_name}.tmp-{}", std::process::id()));
     let write = (|| -> std::io::Result<()> {
         use std::io::Write;
-        let mut file = std::fs::File::create(&temporary)?;
-        file.write_all(bytes)?;
-        // Flush before the rename so the new file is durable.
-        file.sync_all()
+        let mut last_error = None;
+        for _ in 0..16 {
+            temporary = directory.join(format!(
+                ".{file_name}.tmp-{}-{:016x}",
+                std::process::id(),
+                random_suffix()
+            ));
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temporary)
+            {
+                Ok(mut file) => {
+                    file.write_all(bytes)?;
+                    // Flush before the rename so the new file is durable.
+                    return file.sync_all();
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    last_error = Some(error);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Err(last_error.unwrap_or_else(|| std::io::Error::other("cannot create temporary file")))
     })();
     if let Err(error) = write {
         let _ = std::fs::remove_file(&temporary);
@@ -238,4 +279,83 @@ fn install_atomically(path: &Path, bytes: &[u8]) -> Result<(), GeoIpError> {
             path.display()
         ))
     })
+}
+
+/// Random suffix for temporary names, from the OS where available.
+fn random_suffix() -> u64 {
+    use std::io::Read;
+    let mut buf = [0u8; 8];
+    if let Ok(mut urandom) = std::fs::File::open("/dev/urandom") {
+        if urandom.read_exact(&mut buf).is_ok() {
+            return u64::from_le_bytes(buf);
+        }
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    nanos ^ (u64::from(std::process::id()) << 32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn archive(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut tar_bytes = Vec::new();
+        {
+            let mut builder = tar::Builder::new(&mut tar_bytes);
+            for (name, data) in entries {
+                let mut header = tar::Header::new_gnu();
+                header.set_size(data.len() as u64);
+                header.set_mode(0o644);
+                builder.append_data(&mut header, name, *data).unwrap();
+            }
+            builder.finish().unwrap();
+        }
+        let mut gz = Vec::new();
+        {
+            let mut encoder = flate2::write::GzEncoder::new(&mut gz, flate2::Compression::fast());
+            use std::io::Write;
+            encoder.write_all(&tar_bytes).unwrap();
+            encoder.finish().unwrap();
+        }
+        gz
+    }
+
+    #[test]
+    fn archive_entry_count_is_capped() {
+        let mut entries: Vec<(String, Vec<u8>)> = (0..100)
+            .map(|i| (format!("f{i}.txt"), b"x".to_vec()))
+            .collect();
+        entries.push(("db.mmdb".to_string(), b"db".to_vec()));
+        let refs: Vec<(&str, &[u8])> = entries
+            .iter()
+            .map(|(n, d)| (n.as_str(), d.as_slice()))
+            .collect();
+        assert!(extract_database(&archive(&refs)).is_err());
+        let ok = archive(&[("LICENSE.txt", b"x"), ("db.mmdb", b"db")]);
+        assert_eq!(extract_database(&ok).unwrap(), b"db");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn install_does_not_follow_preplanted_symlink() {
+        let dir = std::env::temp_dir().join(format!(
+            "rupirate-geoip-test-{}-{:016x}",
+            std::process::id(),
+            random_suffix()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let victim = dir.join("victim.txt");
+        std::fs::write(&victim, "keep me").unwrap();
+        // The old predictable temporary name.
+        let predictable = dir.join(format!(".db.mmdb.tmp-{}", std::process::id()));
+        std::os::unix::fs::symlink(&victim, &predictable).unwrap();
+        let target = dir.join("db.mmdb");
+        install_atomically(&target, b"new database").unwrap();
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep me");
+        assert_eq!(std::fs::read(&target).unwrap(), b"new database");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

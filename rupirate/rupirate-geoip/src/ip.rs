@@ -121,7 +121,7 @@ fn classify_v4(ip: Ipv4Addr) -> IpClass {
         || a == 0
         || (a == 192 && b == 0 && c == 0)
         || (a == 198 && (b == 18 || b == 19))
-        || (a == 240)
+        || a >= 240
     {
         // 0.0.0.0/8 "this host", 192.0.0.0/24 protocol assignments,
         // 198.18.0.0/15 benchmarking, 240.0.0.0/4 reserved.
@@ -143,11 +143,32 @@ fn classify_v6(ip: Ipv6Addr) -> IpClass {
         IpClass::LinkLocal
     } else if ip.is_multicast() {
         IpClass::Multicast
-    } else if (segments[0] == 0x2001 && (segments[1] == 0x0db8 || segments[1] == 0x0002))
+    } else if segments[0] == 0x2002 {
+        // 6to4 embeds an IPv4 address: judge the embedded one.
+        let embedded = Ipv4Addr::new(
+            (segments[1] >> 8) as u8,
+            segments[1] as u8,
+            (segments[2] >> 8) as u8,
+            segments[2] as u8,
+        );
+        let class = classify_v4(embedded);
+        if class == IpClass::Public {
+            IpClass::Reserved
+        } else {
+            class
+        }
+    } else if (segments[0] == 0x2001
+        && (segments[1] == 0x0db8
+            || segments[1] == 0x0002
+            || segments[1] == 0x0000
+            || (segments[1] & 0xfff0) == 0x0010
+            || (segments[1] & 0xfff0) == 0x0020))
         || (segments[0] == 0x0100 && segments[1] == 0 && segments[2] == 0 && segments[3] == 0)
+        || (segments[0] == 0x3fff && (segments[1] & 0xf000) == 0)
     {
         // 2001:db8::/32 documentation, 2001:2::/48 benchmarking,
-        // 100::/64 discard-only.
+        // Teredo 2001::/32, ORCHID/ORCHIDv2, 100::/64 discard-only,
+        // documentation 3fff::/20.
         IpClass::Reserved
     } else if segments[0] & 0xe000 != 0x2000 {
         // Outside 2000::/3 global unicast, nothing is a public

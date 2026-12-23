@@ -186,7 +186,11 @@ fn args_preview_shows_the_safety_flags() {
     let joined = args.join(" ");
     assert!(joined.contains("-protocol_whitelist file"), "{joined}");
     assert!(joined.contains("-map_metadata -1"), "{joined}");
-    assert!(joined.contains("scale=-2:720"), "{joined}");
+    assert!(
+        joined.contains("scale='trunc(min(16384,iw*720/ih)/2)*2':720"),
+        "{joined}"
+    );
+    assert!(joined.contains("-max_pixels 268435456"), "{joined}");
     assert!(joined.contains("-movflags +faststart"), "{joined}");
     assert!(joined.contains(" -n "), "{joined}");
 }

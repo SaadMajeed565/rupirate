@@ -7,7 +7,7 @@
 //! fine for geography and keeps no shared state to poison.
 
 use std::collections::{HashMap, VecDeque};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -41,7 +41,24 @@ struct Inner {
     misses: u64,
 }
 
-/// A bounded TTL cache keyed by normalized IP address.
+/// Cache key for an address: IPv6 by /64 network (geography is
+/// coarser than /64, and host-bit rotation must not bust the
+/// cache into provider quota burn), IPv4-mapped as IPv4, IPv4
+/// exact.
+fn cache_key(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V4(_) => ip,
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => {
+                let s = v6.segments();
+                IpAddr::V6(Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+            }
+        },
+    }
+}
+
+/// A bounded TTL cache keyed by normalized IP address (IPv6 by /64).
 pub struct LocationCache {
     capacity: usize,
     ttl: Duration,
@@ -53,10 +70,12 @@ impl LocationCache {
     /// A capacity of zero disables caching.
     #[must_use]
     pub fn new(capacity: usize, ttl: Duration, negative_ttl: Duration) -> Self {
+        // Clamp: Instant + Duration::MAX panics on insert.
+        let cap = Duration::from_secs(30 * 86_400);
         Self {
             capacity,
-            ttl,
-            negative_ttl,
+            ttl: ttl.min(cap),
+            negative_ttl: negative_ttl.min(cap),
             inner: Mutex::new(Inner {
                 entries: HashMap::new(),
                 order: VecDeque::new(),
@@ -70,6 +89,7 @@ impl LocationCache {
     /// `None` on a miss or an expired entry. A cached negative
     /// answer returns `Some(None)`.
     pub fn get(&self, ip: IpAddr) -> Option<Option<Location>> {
+        let ip = cache_key(ip);
         if self.capacity == 0 {
             return None;
         }
@@ -106,6 +126,7 @@ impl LocationCache {
     }
 
     fn insert(&self, ip: IpAddr, value: Cached, ttl: Duration) {
+        let ip = cache_key(ip);
         if self.capacity == 0 || ttl.is_zero() {
             return;
         }
@@ -117,7 +138,7 @@ impl LocationCache {
             ip,
             Entry {
                 value,
-                expires_at: Instant::now() + ttl,
+                expires_at: Instant::now().checked_add(ttl).unwrap_or_else(Instant::now),
             },
         );
         // Evict oldest first until within capacity. The order queue

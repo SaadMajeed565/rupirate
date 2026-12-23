@@ -89,7 +89,7 @@ impl ImpersonateConfig {
 /// auth record), no leading `_` (framework keys such as `_token`,
 /// the CSRF token, live there), no whitespace or control
 /// characters (a guard name lands in audit logs).
-fn is_plain_name(value: &str) -> bool {
+pub(crate) fn is_plain_name(value: &str) -> bool {
     let mut chars = value.chars();
     match chars.next() {
         Some(first) if first.is_ascii_alphabetic() => {}

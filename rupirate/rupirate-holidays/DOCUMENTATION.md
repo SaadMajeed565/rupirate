@@ -53,7 +53,7 @@ Examples use the facade paths (`rupirate::holidays::`). If you installed the cra
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["holidays"] }
+rupirate = { version = "0.6.0", features = ["holidays"] }
 ```
 
 ```bash
@@ -65,7 +65,7 @@ Examples use the facade paths (`rupirate::holidays::`). If you installed the cra
 
 ```toml
 [dependencies]
-rupirate-holidays = "0.2.1"
+rupirate-holidays = "0.3.0"
 ```
 
 The crate needs no network, no database, and no service provider, and there is nothing to migrate. You depend on it from any Rust application. Dates are `chrono::NaiveDate` values, so add `chrono = "0.4"` when your code constructs dates to ask about, as several examples below do.
