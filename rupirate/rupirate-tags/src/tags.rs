@@ -117,15 +117,34 @@ impl Tags {
         for (name, slug) in &wanted {
             tags.push(store::find_or_create(name, slug, &tag_type).await?);
         }
-        let fresh: Vec<&Tag> = tags
-            .iter()
-            .filter(|tag| !current.iter().any(|held| held.id == tag.id))
-            .collect();
-
         let (kind, subject_id) = (subject.kind(), subject.id());
         let now = laravel::now().timestamp();
-        let fresh_ids: Vec<i64> = fresh.iter().map(|tag| tag.id).collect();
+        let wanted_ids: Vec<i64> = tags.iter().map(|tag| tag.id).collect();
+        let max_tags = self.max_tags_per_subject;
         db::transaction(async |tx| {
+            // Re-read what the subject holds inside the
+            // transaction: the cap check above raced with other
+            // attaches, and a tag attached concurrently is a
+            // no-op here, not a unique-index error.
+            let held: Vec<(i64,)> = db::query!(
+                tx,
+                "SELECT p.tag_id FROM taggables p JOIN tags t ON t.id = p.tag_id WHERE p.taggable_type = {kind} AND p.taggable_id = {subject_id} AND t.tag_type = {tag_type}"
+            )
+            .select_as::<(i64,)>()
+            .await?;
+            let held_ids: std::collections::HashSet<i64> =
+                held.iter().map(|row| row.0).collect();
+            let fresh_ids: Vec<i64> = wanted_ids
+                .iter()
+                .copied()
+                .filter(|id| !held_ids.contains(id))
+                .collect();
+            if held_ids.len() + fresh_ids.len() > max_tags {
+                return Err(laravel::Error::msg(format!(
+                    "the subject would hold {} tags of this type; at most {max_tags} are allowed",
+                    held_ids.len() + fresh_ids.len()
+                )));
+            }
             let rows: Vec<(Option<i64>,)> = db::query!(
                 tx,
                 "SELECT MAX(p.position) FROM taggables p JOIN tags t ON t.id = p.tag_id WHERE p.taggable_type = {kind} AND p.taggable_id = {subject_id} AND t.tag_type = {tag_type}"
@@ -134,7 +153,9 @@ impl Tags {
             .await?;
             let mut position = rows.first().and_then(|row| row.0).unwrap_or(0);
             for tag_id in &fresh_ids {
-                position += 1;
+                position = position.checked_add(1).ok_or_else(|| {
+                    laravel::Error::msg("tag positions are exhausted for this subject")
+                })?;
                 // The unique index settles racing attaches of the
                 // same tag: a duplicate pivot is refused by the
                 // database rather than stored twice. Position is

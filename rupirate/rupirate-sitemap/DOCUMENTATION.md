@@ -59,7 +59,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["sitemap"] }
+rupirate = { version = "0.6.0", features = ["sitemap"] }
 ```
 
 ```bash
@@ -70,7 +70,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-sitemap = "0.3.1"
+rupirate-sitemap = "0.4.0"
 ```
 
 Examples use the facade paths (`rupirate::sitemap::`). If you installed the crate directly, use `rupirate_sitemap::` instead.

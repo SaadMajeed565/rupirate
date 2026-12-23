@@ -67,7 +67,7 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["tenancy"] }
+rupirate = { version = "0.6.0", features = ["tenancy"] }
 ```
 
 ```bash
@@ -81,7 +81,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-tenancy = "0.6.1"
+rupirate-tenancy = "0.7.0"
 ```
 
 
@@ -403,10 +403,10 @@ The call errors when no tenant is current, and it errors when the tenant no long
 The class lives in `src/dispatch.rs` (`TenantQueue::dispatch`). It sends a job to the current tenant's queue, so jobs dispatched while a tenant is active land on the tenant's queue without the caller naming it:
 
 ```rust
-let job_id = tenancy.queue().dispatch(job).await?;
+let job_id = tenancy.queue().dispatch(job).await?; // Option<JobId>
 ```
 
-While tenant `acme` is current, the job goes to `tenant-acme` (the configured queue prefix plus the tenant id). When no tenant is current, the job goes to the app's default queue. Dispatch uses the tenant queue when a tenant is current, and the framework default otherwise. An explicit `.on_queue(...)` on the dispatch still wins over this helper, so use that when a job belongs on a named queue rather than the tenant's. A job dispatched this way still only carries the tenant id in its context: dispatch never switches a database, so a job that needs the tenant's database must call `run_as_current` itself.
+While tenant `acme` is current, the job goes to `tenant-acme` (the configured queue prefix plus the tenant id). When no tenant is current, the job goes to the app's default queue. Dispatch uses the tenant queue when a tenant is current, and the framework default otherwise. An explicit `.on_queue(...)` on the dispatch still wins over this helper, so use that when a job belongs on a named queue rather than the tenant's. The return is `Option<JobId>` (Laravel Rust 0.5 semantics): `None` means a unique job was skipped because its lock is already held — that is not an error. A job dispatched this way still only carries the tenant id in its context: dispatch never switches a database, so a job that needs the tenant's database must call `run_as_current` itself.
 
 ## Central Lookups
 
@@ -509,9 +509,9 @@ With this crate's `redis` feature enabled, `TenantRedis` also runs commands, pre
 
 ```toml
 # Direct install:
-rupirate-tenancy = { version = "0.6.1", features = ["redis"] }
+rupirate-tenancy = { version = "0.7.0", features = ["redis"] }
 # Or through the facade:
-rupirate = { version = "0.5.1", features = ["tenancy_redis"] }
+rupirate = { version = "0.6.0", features = ["tenancy_redis"] }
 ```
 
 ```rust

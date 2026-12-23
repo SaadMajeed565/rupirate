@@ -170,7 +170,7 @@ impl ReservedWords {
     /// slug, not the source text.
     #[must_use]
     pub fn contains(&self, slug: &str) -> bool {
-        self.words.contains(&slug.to_lowercase())
+        self.words.contains(&slug.trim().to_lowercase())
     }
 
     /// How many words are reserved.

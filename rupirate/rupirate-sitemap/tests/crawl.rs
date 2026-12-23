@@ -289,9 +289,11 @@ async fn crawl_redirect_targets_must_pass_the_same_checks(_app: Application) {
 
 #[laravel::test(app = create)]
 async fn crawl_continues_past_dead_links(_app: Application) {
-    // Port 9 on localhost refuses connections. The dead link is
-    // first in the document; the good page after it must still be
-    // found, and the crawl must not error.
+    // Port 9 on localhost is a different origin: the default
+    // same-origin profile refuses it without fetching (security
+    // audit E-SITEMAP-4), so it is not a fetch failure. The good
+    // page after it must still be found, and the crawl must not
+    // error.
     let (port, _hits) = serve(
         routes(&[
             (
@@ -304,8 +306,9 @@ async fn crawl_continues_past_dead_links(_app: Application) {
     );
     let sitemap = Sitemap::new(base(port));
     let report = crawl(&sitemap, 10).await;
-    assert_eq!(report.failed, 1);
+    assert_eq!(report.failed, 0);
     assert_eq!(report.found, 2);
+    assert!(!sitemap.has_url("http://127.0.0.1:9/dead"));
     assert!(sitemap.has_url(&format!("{}/good", base(port))));
 }
 

@@ -63,7 +63,17 @@ impl TenantQueue {
     /// Dispatch a job to the current tenant's queue
     /// (`{queue_prefix}{tenant}`, `tenant-acme` by default), or to the
     /// application's default queue when no tenant is current. Returns
-    /// the job's id.
+    /// the job's id, or `None` when the framework skipped dispatch
+    /// because a unique job's lock is already held (Laravel Rust 0.5
+    /// `Option<JobId>` semantics, mirrored here: a skipped unique
+    /// job is not an error).
+    ///
+    /// **Unique jobs:** the framework's unique lock key contains
+    /// neither tenant nor queue, so the same unique job dispatched
+    /// by two tenants collides — the second dispatch returns
+    /// `Ok(None)` and never reaches that tenant's queue. Give
+    /// unique jobs a tenant-scoped `unique_id` (include the tenant
+    /// id) when dispatching per tenant.
     ///
     /// The tenant is read from the request context at dispatch time,
     /// so a job dispatched inside `run_as` — or from a request the
@@ -72,7 +82,7 @@ impl TenantQueue {
     /// [`laravel::queue::PendingDispatch`] still wins over this
     /// helper: use that when a job belongs on a named queue rather
     /// than the tenant's.
-    pub async fn dispatch<J: Job>(&self, job: J) -> laravel::Result<JobId> {
+    pub async fn dispatch<J: Job>(&self, job: J) -> laravel::Result<Option<JobId>> {
         match TenantContext::current_id() {
             Some(id) => {
                 let queue = format!("{}{}", self.tenancy.config().queue_prefix, id);

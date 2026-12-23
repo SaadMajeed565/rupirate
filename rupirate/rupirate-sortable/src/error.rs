@@ -121,11 +121,24 @@ impl fmt::Display for SortableError {
                 write!(formatter, "the reorder names row `{key}` more than once")
             }
             Self::UnknownIds { keys } => {
-                write!(
-                    formatter,
-                    "the reorder names unknown rows: {}",
-                    keys.join(", ")
-                )
+                // Cap the echo: a hostile reorder must not turn the
+                // error into an unbounded reflection of its input.
+                const MAX_ECHOED: usize = 10;
+                if keys.len() > MAX_ECHOED {
+                    write!(
+                        formatter,
+                        "the reorder names {} unknown rows: {}, and {} more",
+                        keys.len(),
+                        keys[..MAX_ECHOED].join(", "),
+                        keys.len() - MAX_ECHOED
+                    )
+                } else {
+                    write!(
+                        formatter,
+                        "the reorder names unknown rows: {}",
+                        keys.join(", ")
+                    )
+                }
             }
             Self::IncompleteOrder { expected, given } => write!(
                 formatter,
@@ -165,3 +178,18 @@ impl From<laravel::Error> for SortableError {
 
 /// The result of an ordering operation.
 pub type SortableResult<T> = Result<T, SortableError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_ids_echo_is_capped() {
+        let keys: Vec<String> = (0..25).map(|n| format!("id-{n}")).collect();
+        let message = SortableError::UnknownIds { keys }.to_string();
+        assert!(message.contains("25 unknown rows"), "{message}");
+        assert!(message.contains("id-9"), "{message}");
+        assert!(!message.contains("id-10"), "{message}");
+        assert!(message.contains("and 15 more"), "{message}");
+    }
+}

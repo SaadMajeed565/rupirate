@@ -15,7 +15,7 @@ Socialite gives your Laravel Rust application OAuth login: send users to a provi
 - The verified profile as JSON, with the access token left out of the response.
 - A per-login nonce, checked in constant time, on top of the framework state and S256 PKCE.
 - Extra scopes and authorization parameters on any login.
-- Login routes throttled at 60 requests a minute per client IP.
+- Login routes throttled at 60 requests a minute per client network (IPv4 address, IPv6 /64).
 - Audit logging of logins, denials, and failed callbacks, never of secrets.
 - Honest email verification: an address is marked verified only when the provider states it verified it, so account linking by `verified_email` stays safe. Facebook and Spotify emails arrive unverified.
 - Access tokens travel in the `Authorization` header, never in a URL, and profile errors name the provider and HTTP status without echoing the response body. Profile responses are capped at 1 MiB.
@@ -26,7 +26,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["socialite", "socialite_discord", "socialite_gitlab"] }
+rupirate = { version = "0.6.0", features = ["socialite", "socialite_discord", "socialite_gitlab"] }
 ```
 
 ```bash
@@ -37,14 +37,14 @@ Or install the crate directly. The default features are the routes and the Faceb
 
 ```toml
 [dependencies]
-rupirate-socialite = { version = "0.4.1", features = ["discord", "gitlab"] }
+rupirate-socialite = { version = "0.5.0", features = ["discord", "gitlab"] }
 ```
 
 A driver-only install compiles no package routes:
 
 ```toml
 [dependencies]
-rupirate-socialite = { version = "0.4.1", default-features = false, features = ["discord"] }
+rupirate-socialite = { version = "0.5.0", default-features = false, features = ["discord"] }
 ```
 
 Examples use the facade paths (`rupirate::socialite::`). If you installed the crate directly, use `rupirate_socialite::` instead.

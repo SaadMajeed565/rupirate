@@ -31,7 +31,7 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["suspicious_login"] }
+rupirate = { version = "0.6.0", features = ["suspicious_login"] }
 ```
 
 ```bash
@@ -45,7 +45,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-suspicious-login = "0.3.1"
+rupirate-suspicious-login = "0.4.0"
 ```
 
 Register the provider:

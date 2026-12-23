@@ -31,6 +31,23 @@ use crate::suspicious_login::{parse_device, LoginContext};
 /// cannot bloat the attempts table with a megabyte-long login name.
 pub const MAX_IDENTIFIER_CHARS: usize = 255;
 
+/// Bound an identifier to `MAX_IDENTIFIER_CHARS` without collisions:
+/// plain truncation made two identifiers differing only past the cap
+/// identical, mixing their failed-attempt history (and, for user ids,
+/// their whole history). Overlong values keep a readable prefix plus
+/// a SHA-256 digest of the full value, so distinct inputs stay
+/// distinct and the stored form stays within the cap.
+pub fn bound_identifier(value: &str) -> String {
+    if value.chars().count() <= MAX_IDENTIFIER_CHARS {
+        return value.to_string();
+    }
+    use sha2::Digest as _;
+    let digest = sha2::Sha256::digest(value.as_bytes());
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    let prefix: String = value.chars().take(MAX_IDENTIFIER_CHARS - 65).collect();
+    format!("{prefix}#{hex}")
+}
+
 /// Bound a string to a character count, on a boundary.
 pub fn bound_chars(value: &str, max: usize) -> String {
     if value.chars().count() <= max {
@@ -132,17 +149,15 @@ pub struct SuspiciousLoginMonitor {
     device_cookie_key: Option<Vec<u8>>,
 }
 
-/// Normalize a login identifier for storage and matching: trimmed, and
-/// lowercased when it looks like an email address, so failures typed
-/// as `USER@example.com` match the success recorded as
-/// `user@example.com` instead of evading the failed-attempts check.
+/// Normalize a login identifier for storage and matching: trimmed
+/// and lowercased, always — not only when it looks like an email
+/// address. Login names are matched case-insensitively by the
+/// guard in practice, so failures typed as `ADMIN` or
+/// `USER@example.com` must match the success recorded as `admin`
+/// / `user@example.com` instead of evading the failed-attempts
+/// and credential-stuffing checks by varying case.
 pub fn normalize_identifier(identifier: &str) -> String {
-    let trimmed = identifier.trim();
-    if trimmed.contains('@') {
-        trimmed.to_ascii_lowercase()
-    } else {
-        trimmed.to_string()
-    }
+    identifier.trim().to_ascii_lowercase()
 }
 
 /// Bound caller-supplied JSON properties: anything whose serialized
@@ -232,17 +247,19 @@ impl SuspiciousLoginMonitor {
         context: &LoginContext,
         options: LoginOptions,
     ) -> laravel::Result<Assessment> {
-        let user_id_owned = bound_chars(user_id, MAX_IDENTIFIER_CHARS);
+        let user_id_owned = bound_identifier(user_id);
         let user_id = user_id_owned.as_str();
-        let identifier = bound_chars(
-            &normalize_identifier(options.identifier.as_deref().unwrap_or(user_id)),
-            MAX_IDENTIFIER_CHARS,
-        );
+        let identifier = bound_identifier(&normalize_identifier(
+            options.identifier.as_deref().unwrap_or(user_id),
+        ));
         let email = options
             .email
             .as_deref()
-            .map(|email| bound_chars(email.trim(), MAX_IDENTIFIER_CHARS))
-            .filter(|email| crate::attempt::is_valid_email(email));
+            .map(|email| email.trim().to_string())
+            .filter(|email| {
+                email.chars().count() <= MAX_IDENTIFIER_CHARS
+                    && crate::attempt::is_valid_email(email)
+            });
         let properties = if options.properties.is_empty() && options.guard.is_none() {
             None
         } else {
@@ -457,16 +474,16 @@ impl SuspiciousLoginMonitor {
         let stored = self
             .store
             .record(NewAttempt {
-                user_id: options
-                    .user_id
-                    .as_deref()
-                    .map(|id| bound_chars(id, MAX_IDENTIFIER_CHARS)),
-                identifier: bound_chars(&normalize_identifier(identifier), MAX_IDENTIFIER_CHARS),
+                user_id: options.user_id.as_deref().map(|id| bound_identifier(id)),
+                identifier: bound_identifier(&normalize_identifier(identifier)),
                 email: options
                     .email
                     .as_deref()
-                    .map(|email| bound_chars(email.trim(), MAX_IDENTIFIER_CHARS))
-                    .filter(|email| crate::attempt::is_valid_email(email)),
+                    .map(|email| email.trim().to_string())
+                    .filter(|email| {
+                        email.chars().count() <= MAX_IDENTIFIER_CHARS
+                            && crate::attempt::is_valid_email(email)
+                    }),
                 ip: ip.to_string(),
                 user_agent: user_agent.clone(),
                 device: context.device(),
@@ -534,15 +551,13 @@ impl SuspiciousLoginMonitor {
         limit: i64,
     ) -> laravel::Result<Vec<LoginAttempt>> {
         self.store
-            .history_for_user(&bound_chars(user_id, MAX_IDENTIFIER_CHARS), limit)
+            .history_for_user(&bound_identifier(user_id), limit)
             .await
     }
 
     /// Forget everything known about a user. Returns attempts deleted.
     pub async fn forget_user(&self, user_id: &str) -> laravel::Result<u64> {
-        self.store
-            .forget_user(&bound_chars(user_id, MAX_IDENTIFIER_CHARS))
-            .await
+        self.store.forget_user(&bound_identifier(user_id)).await
     }
 
     /// Forget attempts recorded under an identifier, including
@@ -550,10 +565,7 @@ impl SuspiciousLoginMonitor {
     /// [`SuspiciousLoginMonitor::forget_user`] for a full erasure.
     pub async fn forget_identifier(&self, identifier: &str) -> laravel::Result<u64> {
         self.store
-            .forget_identifier(&bound_chars(
-                &normalize_identifier(identifier),
-                MAX_IDENTIFIER_CHARS,
-            ))
+            .forget_identifier(&bound_identifier(&normalize_identifier(identifier)))
             .await
     }
 

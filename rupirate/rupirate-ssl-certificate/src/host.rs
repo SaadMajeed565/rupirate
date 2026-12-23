@@ -12,6 +12,9 @@ use crate::Error;
 pub(crate) fn parse_host_port(input: &str) -> Result<(String, u16), Error> {
     let invalid = |why: &str| Error::InvalidUrl(input.to_string(), why.to_string());
     let input = input.trim();
+    if input.len() > 2048 {
+        return Err(invalid("URL is too long"));
+    }
     if input.is_empty() {
         return Err(invalid("empty URL"));
     }
@@ -35,8 +38,12 @@ pub(crate) fn parse_host_port(input: &str) -> Result<(String, u16), Error> {
         None => input,
     };
     let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
-    // Strip userinfo if present.
-    let authority = authority.rsplit('@').next().unwrap_or(authority);
+    // Userinfo is rejected, not stripped: silently connecting to
+    // the part after '@' is how `https://expected@evil/` tricks
+    // a caller about which host was checked.
+    if authority.contains('@') {
+        return Err(invalid("URL must not contain userinfo"));
+    }
     if authority.is_empty() {
         return Err(invalid("missing host"));
     }
@@ -109,10 +116,14 @@ pub(crate) fn is_non_public(addr: IpAddr) -> bool {
             // Transition forms embed an IPv4 address: judge the
             // embedded address, so NAT64/6to4/Teredo/compatible forms
             // of a private address cannot slip past.
-            let embedded = if seg[..6] == [0x0064, 0xff9b, 0, 0, 0, 0] {
+            let embedded = if seg[..6] == [0x0064, 0xff9b, 0x0001, 0, 0, 0] {
+                Some([seg[6], seg[7]]) // local-use NAT64 64:ff9b:1::/48
+            } else if seg[..6] == [0x0064, 0xff9b, 0, 0, 0, 0] {
                 Some([seg[6], seg[7]]) // NAT64 64:ff9b::/96
             } else if seg[0] == 0x2002 {
                 Some([seg[1], seg[2]]) // 6to4 2002::/16
+            } else if seg[..4] == [0; 4] && seg[4] == 0xffff && seg[5] == 0 {
+                Some([seg[6], seg[7]]) // IPv4-translated ::ffff:0:a.b.c.d
             } else if seg[..6] == [0; 6] {
                 Some([seg[6], seg[7]]) // IPv4-compatible ::a.b.c.d
             } else {
@@ -131,8 +142,43 @@ pub(crate) fn is_non_public(addr: IpAddr) -> bool {
                 || (seg[0] & 0xfe00) == 0xfc00 // unique local fc00::/7
                 || (seg[0] & 0xffc0) == 0xfe80 // link local fe80::/10
                 || (seg[0] == 0x2001 && seg[1] == 0x0db8) // documentation
+                || (seg[0] == 0x2001 && seg[1] == 0x0000) // Teredo 2001::/32 (embeds IPv4)
+                || (seg[0] == 0x2001 && seg[1] == 0x0002) // benchmarking 2001:2::/48
+                || (seg[0] == 0x2001 && (seg[1] & 0xfff0) == 0x0010) // ORCHID 2001:10::/28
+                || (seg[0] == 0x2001 && (seg[1] & 0xfff0) == 0x0020) // ORCHIDv2 2001:20::/28
+                || (seg[0] & 0xffc0) == 0xfec0 // site-local fec0::/10
                 || (seg[0] == 0x0100 && seg[1] == 0 && seg[2] == 0 && seg[3] == 0) // discard 100::/64
+                || (seg[0] == 0x3fff && (seg[1] & 0xf000) == 0) // documentation 3fff::/20
+                || seg[0] == 0x5f00 // SRv6 SIDs 5f00::/16
                 || (seg[0] & 0xff00) == 0xff00
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn special_ipv6_ranges_are_non_public() {
+        for text in [
+            "::ffff:0:127.0.0.1",
+            "::ffff:0:10.0.0.5",
+            "3fff::1",
+            "5f00::1",
+        ] {
+            assert!(is_non_public(text.parse().unwrap()), "{text}");
+        }
+        assert!(!is_non_public("2606:4700:4700::1111".parse().unwrap()));
+    }
+
+    #[test]
+    fn userinfo_is_rejected_not_stripped() {
+        assert!(parse_host_port("https://example.com@evil.example/").is_err());
+        assert!(parse_host_port("user@example.com").is_err());
+        assert_eq!(
+            parse_host_port("https://example.com:8443/").unwrap(),
+            ("example.com".to_string(), 8443)
+        );
     }
 }

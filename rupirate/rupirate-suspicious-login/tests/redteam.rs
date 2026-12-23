@@ -590,3 +590,80 @@ async fn detected_event_carries_score_reasons_and_attempt_id(app: Application) {
     assert_eq!(detected[0].device, "Safari on macOS");
     assert_eq!(detected[0].ip, "1.1.1.1");
 }
+
+#[laravel::test(app = create)]
+async fn overlong_identifiers_do_not_collide_by_truncation(_app: Application) {
+    // SECURITY PoC: identifiers differing only past char 255 truncated
+    // to the same stored value, mixing failed-attempt history.
+    let monitor = SuspiciousLoginMonitor::with_in_memory_store(&SuspiciousLoginConfig::default());
+    let prefix = "a".repeat(255);
+    let first = monitor
+        .record_failed(
+            &format!("{prefix}1@example.com"),
+            &ctx("8.8.8.8", CHROME_MAC),
+            LoginOptions::new(),
+        )
+        .await
+        .unwrap();
+    let second = monitor
+        .record_failed(
+            &format!("{prefix}2@example.com"),
+            &ctx("8.8.8.8", CHROME_MAC),
+            LoginOptions::new(),
+        )
+        .await
+        .unwrap();
+    assert_ne!(first.identifier, second.identifier);
+    assert!(first.identifier.chars().count() <= 255);
+}
+
+#[laravel::test(app = create)]
+async fn stuffing_across_ipv6_64_rotation_still_flags(app: Application) {
+    let monitor = app.resolve::<SuspiciousLoginMonitor>().await;
+    monitor
+        .record_success(
+            "user-1",
+            &ctx("2001:db8:1:2::1", CHROME_MAC),
+            LoginOptions::new(),
+        )
+        .await
+        .unwrap();
+    // Privacy-address rotation inside one /64 is the same network:
+    // not a new IP.
+    let assessment = monitor
+        .record_success(
+            "user-1",
+            &ctx("2001:db8:1:2::9999", CHROME_MAC),
+            LoginOptions::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(assessment.score, 0);
+    // Five accounts failed from five addresses in one /64: stuffing.
+    for i in 0..5 {
+        monitor
+            .record_failed(
+                &format!("victim{i}@example.com"),
+                &ctx(&format!("2001:db8:9:9::{i:x}"), CHROME_MAC),
+                LoginOptions::new(),
+            )
+            .await
+            .unwrap();
+    }
+    let assessment = monitor
+        .record_success(
+            "user-1",
+            &ctx("2001:db8:9:9::ffff", CHROME_MAC),
+            LoginOptions::new(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        assessment
+            .reasons
+            .iter()
+            .any(|reason| reason.name == "credential_stuffing"),
+        "reasons: {:?}",
+        assessment.reasons
+    );
+}

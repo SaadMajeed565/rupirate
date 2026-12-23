@@ -46,7 +46,7 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["sortable"] }
+rupirate = { version = "0.6.0", features = ["sortable"] }
 ```
 
 ```bash
@@ -60,7 +60,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-sortable = "0.1.1"
+rupirate-sortable = "0.2.0"
 ```
 
 

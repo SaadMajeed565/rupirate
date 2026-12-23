@@ -3,7 +3,7 @@ name = "rupirate-socialite"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.4.1"
+version = "0.5.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
@@ -48,14 +48,14 @@ bitbucket = []
 # client, and the config Section machinery are always available.
 # Profile responses are read as JSON values, so serde_json is always
 # needed; the routes' own dependencies are optional behind `routes`.
-laravel-rust = { version = "0.4", default-features = false }
+laravel-rust = { version = "0.5", default-features = false }
 serde_json = "1"
 log = { version = "0.4", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 subtle = { version = "2", optional = true }
 
 [dev-dependencies]
-laravel-rust = { version = "0.4", default-features = false }
+laravel-rust = { version = "0.5", default-features = false }
 serde_json = "1"
 sha2 = "0.11"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "time"] }

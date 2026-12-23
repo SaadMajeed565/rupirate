@@ -44,6 +44,18 @@ fn escape_segment(value: &str) -> String {
     value.replace('%', "%25").replace(':', "%3A")
 }
 
+/// The flush-index key is reserved: a caller value under it would
+/// overwrite the index, letting a later `flush` be aimed at chosen
+/// keys (or lose track of real ones). Refuse it outright.
+fn reject_reserved(key: &str) -> laravel::Result<()> {
+    if key == "__keys" {
+        return Err(laravel::Error::msg(
+            "tenancy: cache key `__keys` is reserved for the flush index",
+        ));
+    }
+    Ok(())
+}
+
 /// A cache that scopes its keys to the current tenant.
 pub struct TenantCache {
     prefix: String,
@@ -85,6 +97,7 @@ impl TenantCache {
 
     /// Read a value, or `None` on a miss.
     pub async fn get<T: for<'de> Deserialize<'de>>(&self, key: &str) -> laravel::Result<Option<T>> {
+        reject_reserved(key)?;
         cache::get(&self.key(key)).await
     }
 
@@ -100,6 +113,7 @@ impl TenantCache {
         value: &T,
         ttl: impl Into<ZonedDateTimeArithmetic>,
     ) -> laravel::Result<()> {
+        reject_reserved(key)?;
         cache::put(&self.key(key), value, ttl).await?;
         if let Err(error) = self.index_add(key).await {
             log::warn!("tenancy: could not record cache key `{key}` in the flush index: {error}");
@@ -109,11 +123,13 @@ impl TenantCache {
 
     /// Whether a key exists.
     pub async fn has(&self, key: &str) -> laravel::Result<bool> {
+        reject_reserved(key)?;
         cache::has(&self.key(key)).await
     }
 
     /// Remove a key, and drop it from the per-tenant index.
     pub async fn forget(&self, key: &str) -> laravel::Result<()> {
+        reject_reserved(key)?;
         cache::forget(&self.key(key)).await?;
         if let Err(error) = self.index_remove(key).await {
             log::warn!("tenancy: could not remove cache key `{key}` from the flush index: {error}");

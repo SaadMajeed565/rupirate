@@ -166,7 +166,8 @@ impl Downloader {
     /// [`Error::Timeout`]. Values under 1 ms are clamped to 1 ms,
     /// because a zero timeout cannot connect.
     pub fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout.max(Duration::from_millis(1));
+        // Clamp both ends: Instant + Duration::MAX panics in the worker.
+        self.timeout = timeout.clamp(Duration::from_millis(1), Duration::from_secs(600));
         self
     }
 

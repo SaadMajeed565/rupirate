@@ -146,7 +146,14 @@ pub(crate) fn validate_base_url(raw: &str) -> Result<String, String> {
         || url.contains('?')
         || url.contains('#')
         || url.contains('\\')
-        || path.split('/').any(|segment| matches!(segment, "." | ".."))
+        || path.split('/').any(|segment| {
+            let decoded = segment
+                .replace("%2e", ".")
+                .replace("%2E", ".")
+                .replace("%2f", "/")
+                .replace("%2F", "/");
+            decoded.split('/').any(|part| matches!(part, "." | ".."))
+        })
     {
         return Err(invalid());
     }
@@ -171,16 +178,30 @@ pub(crate) fn validate_base_url(raw: &str) -> Result<String, String> {
     if let Some(port) = port {
         if port.is_empty()
             || !port.bytes().all(|b| b.is_ascii_digit())
-            || port.parse::<u32>().is_ok_and(|port| port > 65535)
+            || !matches!(port.parse::<u32>(), Ok(1..=65535))
         {
             return Err(invalid());
         }
     }
-    if host.is_empty()
-        || !host
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b':'))
-    {
+    // Host labels are ordinary DNS labels (or an IPv6 literal):
+    // no underscores, empty labels, or hyphen edges for a token
+    // endpoint.
+    let host_ok = if host.contains(':') {
+        host.parse::<std::net::Ipv6Addr>().is_ok()
+    } else {
+        !host.is_empty()
+            && host.len() <= 253
+            && host.split('.').all(|label| {
+                !label.is_empty()
+                    && label.len() <= 63
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && label
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+    };
+    if !host_ok {
         return Err(invalid());
     }
     let loopback = matches!(host, "localhost" | "127.0.0.1" | "::1");

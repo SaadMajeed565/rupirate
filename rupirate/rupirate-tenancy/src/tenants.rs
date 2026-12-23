@@ -159,11 +159,17 @@ impl Tenants {
         self.validate_tenant_database_url(database, options.allow_outside_directory)
             .await?;
         let central = self.tenancy.central_connection_name();
+        // Transaction-wrapped: a retry hitting the PK/unique
+        // domain would report failure for a created tenant and
+        // TenantCreated would never fire.
         let tenant = db::using_connection(central, async {
-            create!(Tenant {
-                id: id.to_owned(),
-                domain,
-                database: database.to_owned(),
+            db::transaction(async |_tx| {
+                create!(Tenant {
+                    id: id.to_owned(),
+                    domain,
+                    database: database.to_owned(),
+                })
+                .await
             })
             .await
         })

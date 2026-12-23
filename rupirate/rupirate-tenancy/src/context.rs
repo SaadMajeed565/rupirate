@@ -59,6 +59,14 @@ impl TenantContext {
     /// [`TenantContext::run_as`] (or the `IdentifyTenant` middleware)
     /// for that.
     pub async fn initialize(&self, tenant: &Tenant) -> laravel::Result<()> {
+        if self.tenancy.databases().connection_name(tenant)
+            == self.tenancy.central_connection_name()
+        {
+            return Err(laravel::Error::msg(format!(
+                "tenancy: tenant `{}` would shadow the central connection; change TENANCY_CONNECTION_PREFIX",
+                tenant.id
+            )));
+        }
         self.tenancy.databases().register(tenant).await;
         context::add(TENANT_CONTEXT_KEY, tenant.id.clone());
         log::debug!("tenancy: tenant `{}` initialized", tenant.id);

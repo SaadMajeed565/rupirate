@@ -339,8 +339,8 @@ impl Certificate {
                     for desc in aia.iter() {
                         if let GeneralName::URI(uri) = desc.access_location {
                             match desc.access_method.to_string().as_str() {
-                                "1.3.6.1.5.5.7.48.1" => ocsp_responders.push(uri.to_string()),
-                                "1.3.6.1.5.5.7.48.2" => ca_issuer_urls.push(uri.to_string()),
+                                "1.3.6.1.5.5.7.48.1" => ocsp_responders.push(strip_controls(uri)),
+                                "1.3.6.1.5.5.7.48.2" => ca_issuer_urls.push(strip_controls(uri)),
                                 _ => {}
                             }
                         }
@@ -353,7 +353,7 @@ impl Certificate {
                         {
                             for name in names {
                                 if let GeneralName::URI(uri) = name {
-                                    crl_distribution_points.push(uri.to_string());
+                                    crl_distribution_points.push(strip_controls(uri));
                                 }
                             }
                         }

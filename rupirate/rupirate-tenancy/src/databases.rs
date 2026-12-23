@@ -90,6 +90,16 @@ impl TenantDatabases {
     /// connection is already registered is a no-op.
     pub async fn register(&self, tenant: &Tenant) {
         let name = self.connection_name(tenant);
+        if name == self.tenancy.central_connection_name() {
+            // Registering would replace the central connection with
+            // this tenant's database: every central lookup (the
+            // tenant registry itself) would hit tenant data.
+            log::error!(
+                "tenancy: refusing to register tenant `{}` over the central connection `{name}`; change TENANCY_CONNECTION_PREFIX",
+                tenant.id
+            );
+            return;
+        }
         let url = self.url(tenant);
         let mut registered = self
             .tenancy
@@ -119,6 +129,10 @@ impl TenantDatabases {
     /// [`TenantContext::forget`](crate::TenantContext::forget).
     pub fn unregister(&self, tenant: &Tenant) {
         let name = self.connection_name(tenant);
+        if name == self.tenancy.central_connection_name() {
+            // Never remove the central connection under a tenant's name.
+            return;
+        }
         // Hold the lock across the removal, as `register` does across
         // the addition: otherwise a concurrent register could see the
         // name still in the set, skip re-adding a connection this call

@@ -403,7 +403,7 @@ impl Tenancy {
     pub async fn dispatch<J: laravel::queue::Job>(
         &self,
         job: J,
-    ) -> laravel::Result<laravel::queue::JobId> {
+    ) -> laravel::Result<Option<laravel::queue::JobId>> {
         self.queue().dispatch(job).await
     }
 

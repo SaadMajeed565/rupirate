@@ -21,7 +21,7 @@ pub mod sortable;
 pub use config::SortableConfig;
 pub use error::{SortableError, SortableResult};
 pub use options::SortableOptions;
-pub use ordering::{Ordering, MAX_REORDER_IDS};
+pub use ordering::{Ordering, MAX_REORDER_IDS, MAX_SCOPE_ROWS};
 pub use provider::SortableServiceProvider;
 pub use scope::{OrderScope, ScopeColumnValue, ScopeValue};
 pub use sortable::Sortable;

@@ -433,10 +433,8 @@ mod tests {
             parse_host_port("https://[::1]:8443/").unwrap(),
             ("::1".to_string(), 8443)
         );
-        assert_eq!(
-            parse_host_port("https://user@example.com/").unwrap(),
-            ("example.com".to_string(), 443)
-        );
+        // Userinfo is refused, not silently stripped (reattack).
+        assert!(parse_host_port("https://user@example.com/").is_err());
         assert!(parse_host_port("https://example.com:notaport/").is_err());
         assert!(parse_host_port("https://[::1/").is_err());
         assert!(parse_host_port("").is_err());

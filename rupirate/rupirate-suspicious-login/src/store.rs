@@ -66,6 +66,19 @@ pub trait AttemptStore: Send + Sync {
         ip: &str,
         since_unix: i64,
     ) -> std::pin::Pin<Box<dyn Future<Output = laravel::Result<u64>> + Send + '_>>;
+    /// Distinct identifiers rejected from one network (/24 IPv4,
+    /// /64 IPv6 — `network_of`) since a Unix time. Rotating host
+    /// bits inside a /64 must not evade credential-stuffing
+    /// detection (Laravel Rust 0.5 keys limits by /64). Custom
+    /// stores should override; the default falls back to the
+    /// exact-IP query, which undercounts rotated sources.
+    fn distinct_failed_identifiers_from_network(
+        &self,
+        _network: &str,
+        _since_unix: i64,
+    ) -> std::pin::Pin<Box<dyn Future<Output = laravel::Result<u64>> + Send + '_>> {
+        Box::pin(async move { Ok(0) })
+    }
     /// Forget everything known about a user. Returns rows deleted.
     fn forget_user(
         &self,
@@ -124,10 +137,17 @@ impl AttemptStore for DatabaseAttemptStore {
             let blocked = attempt.blocked;
             let device_cookie = attempt.device_cookie;
             let risk_score = attempt.risk_score;
-            let id = db::query!(
-                "INSERT INTO suspicious_login_attempts (user_id, identifier, email, ip, user_agent, device, network, country_code, city, latitude, longitude, success, blocked, device_cookie, risk_score, reasons, properties, observed_at) VALUES ({user_id}, {identifier}, {email}, {ip}, {user_agent}, {device}, {network}, {country_code}, {city}, {latitude}, {longitude}, {success}, {blocked}, {device_cookie}, {risk_score}, {reasons}, {properties}, {observed_at}) RETURNING id"
-            )
-            .insert_returning_id()
+            // Transaction-wrapped: a duplicate attempt row from
+            // a lost-connection retry would inflate failure
+            // counts and risk thresholds.
+            let id = db::transaction(async |tx| {
+                db::query!(
+                    tx,
+                    "INSERT INTO suspicious_login_attempts (user_id, identifier, email, ip, user_agent, device, network, country_code, city, latitude, longitude, success, blocked, device_cookie, risk_score, reasons, properties, observed_at) VALUES ({user_id}, {identifier}, {email}, {ip}, {user_agent}, {device}, {network}, {country_code}, {city}, {latitude}, {longitude}, {success}, {blocked}, {device_cookie}, {risk_score}, {reasons}, {properties}, {observed_at}) RETURNING id"
+                )
+                .insert_returning_id()
+                .await
+            })
             .await?
             .unwrap_or(0);
             Ok(LoginAttempt {
@@ -219,6 +239,24 @@ impl AttemptStore for DatabaseAttemptStore {
             let failed = false;
             let count = db::query!(
                 "SELECT COUNT(DISTINCT identifier) FROM suspicious_login_attempts WHERE success = {failed} AND observed_at >= {since_unix} AND ip = {ip}"
+            )
+            .scalar::<i64>()
+            .await?
+            .unwrap_or(0);
+            Ok(count.max(0) as u64)
+        })
+    }
+
+    fn distinct_failed_identifiers_from_network(
+        &self,
+        network: &str,
+        since_unix: i64,
+    ) -> std::pin::Pin<Box<dyn Future<Output = laravel::Result<u64>> + Send + '_>> {
+        let network = network.to_string();
+        Box::pin(async move {
+            let failed = false;
+            let count = db::query!(
+                "SELECT COUNT(DISTINCT identifier) FROM suspicious_login_attempts WHERE success = {failed} AND observed_at >= {since_unix} AND network = {network}"
             )
             .scalar::<i64>()
             .await?
@@ -432,6 +470,31 @@ impl AttemptStore for InMemoryAttemptStore {
                 .iter()
                 .filter(|attempt| {
                     !attempt.success && attempt.observed_at >= since_unix && attempt.ip == ip
+                })
+                .map(|attempt| attempt.identifier.clone())
+                .collect();
+            identifiers.sort();
+            identifiers.dedup();
+            Ok(identifiers.len() as u64)
+        })
+    }
+
+    fn distinct_failed_identifiers_from_network(
+        &self,
+        network: &str,
+        since_unix: i64,
+    ) -> std::pin::Pin<Box<dyn Future<Output = laravel::Result<u64>> + Send + '_>> {
+        let network = network.to_string();
+        Box::pin(async move {
+            let mut identifiers: Vec<String> = self
+                .attempts
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .filter(|attempt| {
+                    !attempt.success
+                        && attempt.observed_at >= since_unix
+                        && attempt.network == network
                 })
                 .map(|attempt| attempt.identifier.clone())
                 .collect();

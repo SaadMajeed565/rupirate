@@ -67,7 +67,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["socialite", "socialite_discord", "socialite_gitlab"] }
+rupirate = { version = "0.6.0", features = ["socialite", "socialite_discord", "socialite_gitlab"] }
 ```
 
 ```bash
@@ -78,14 +78,14 @@ Or install the crate directly. The default features are the routes and the Faceb
 
 ```toml
 [dependencies]
-rupirate-socialite = { version = "0.4.1", features = ["discord", "gitlab"] }
+rupirate-socialite = { version = "0.5.0", features = ["discord", "gitlab"] }
 ```
 
 A driver-only install compiles no package routes:
 
 ```toml
 [dependencies]
-rupirate-socialite = { version = "0.4.1", default-features = false, features = ["discord"] }
+rupirate-socialite = { version = "0.5.0", default-features = false, features = ["discord"] }
 ```
 
 Examples use the facade paths (`rupirate::socialite::`). If you installed the crate directly, use `rupirate_socialite::` instead.
@@ -302,7 +302,7 @@ pub fn graph_version() -> &'static str {
 }
 ```
 
-This returns `"v27.0"`. The value must look like `v26.0`: a `v`, a major, a dot, and a minor. Anything else fails startup when the `facebook` feature is enabled, even when the package routes are off, because the driver is registered either way and the version is interpolated into its URLs. In code, `FacebookDriver::new().with_version("v25.0")` pins a version for a driver you register yourself and returns a `Result`, `with_scopes` replaces the default scopes, and `FacebookDriver::from_config` is what the service provider registers. The pre-0.4.0 name `Facebook` remains as a deprecated alias for one minor release.
+This returns `"v27.0"`. The value must look like `v26.0`: a `v`, a major, a dot, and a minor. Anything else fails startup when the `facebook` feature is enabled, even when the package routes are off, because the driver is registered either way and the version is interpolated into its URLs. In code, `FacebookDriver::new().with_version("v25.0")` pins a version for a driver you register yourself and returns a `Result`, `with_scopes` replaces the default scopes, and `FacebookDriver::from_config` is what the service provider registers. The pre-0.4.0 name `Facebook` remains as a deprecated alias.
 
 Meta retires old versions on a public clock: v19.0 was removed in May 2026. When the default's sunset is announced, move first by setting `FACEBOOK_GRAPH_VERSION`; the test suite asserts the default constant, so a stale default breaks a test, not a login.
 
@@ -467,7 +467,7 @@ The check is skipped when the session holds no nonce. That covers a login starte
 
 ### Throttling
 
-The login routes are throttled at 60 requests a minute per client IP, in their own bucket, `socialite-login`. The 61st login in a minute gets a 429. The throttle lives in `src/provider.rs`.
+The login routes are throttled at 60 requests a minute per client network (IPv4 address, IPv6 /64), in their own bucket, `socialite-login`. The 61st login in a minute gets a 429. The throttle lives in `src/provider.rs`.
 
 ### Audit logging
 
@@ -575,9 +575,9 @@ The six extra drivers moved into this crate in 0.4.0, and `rupirate-socialite-pr
 # before
 rupirate-socialite-providers = { version = "0.1", features = ["discord"] }
 # after (driver-only, no package routes)
-rupirate-socialite = { version = "0.4.1", default-features = false, features = ["discord"] }
+rupirate-socialite = { version = "0.5.0", default-features = false, features = ["discord"] }
 # or keep the defaults and gain the routes covering discord too:
-rupirate-socialite = { version = "0.4.1", features = ["discord"] }
+rupirate-socialite = { version = "0.5.0", features = ["discord"] }
 ```
 
 `DiscordDriver`, `GitLabDriver`, `LinkedInDriver`, `SpotifyDriver`, `TwitchDriver`, and `BitbucketDriver` keep their names, now at `rupirate_socialite::DiscordDriver` and so on. `SocialiteProvidersServiceProvider` becomes `SocialiteServiceProvider`, `SocialiteProvidersConfig` becomes `SocialiteConfig` (its `gitlab_url` field and `gitlab_base_url()` method move with it), and `Providers::names()` becomes `Socialite::drivers()`, which also lists the framework built-ins and Facebook. `Providers::register` is gone: the one service provider registers every enabled driver, and manual registration stays possible per driver with `app.social().extend(name, ...)`. `GITLAB_URL` and the `{PROVIDER}_CLIENT_ID` variables are unchanged. If you had both crates, delete one dependency and one provider registration, and the package routes cover the extra drivers for free.

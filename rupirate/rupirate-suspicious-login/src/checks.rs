@@ -14,6 +14,18 @@ use crate::attempt::{LoginAttempt, Reason};
 use crate::location::Location;
 use crate::reputation::Reputation;
 use crate::store::AttemptStore;
+use crate::suspicious_login::{canonical_ip, network_of};
+
+/// Network derived from the attempt's IP, not the stored column:
+/// a stale or app-forged `network` value must not decide
+/// familiarity or stuffing scope. Falls back to the stored
+/// column only when the IP does not parse.
+fn attempt_network(attempt: &LoginAttempt) -> String {
+    match attempt.ip.parse::<std::net::IpAddr>() {
+        Ok(ip) => network_of(&canonical_ip(ip)),
+        Err(_) => attempt.network.clone(),
+    }
+}
 
 /// What a check sees: the attempt being scored, the user's history
 /// (successful and failed, oldest first), the store for windowed
@@ -212,9 +224,9 @@ impl Check for NewDeviceCheck {
     }
 }
 
-/// An exact IP address the user has never logged in from. (The
-/// network check lives in the lightweight sync service; the scored
-/// path compares exact IPs.)
+/// An address on a network (/24 IPv4, /64 IPv6) the user has
+/// never logged in from. Network-level, so IPv6 privacy-address
+/// rotation inside one /64 does not flag every login as new.
 #[derive(Clone, Debug)]
 pub struct NewIpCheck {
     pub score: u32,
@@ -258,7 +270,7 @@ impl Check for NewIpCheck {
             let known = ctx
                 .known_history()
                 .iter()
-                .any(|attempt| attempt.ip == ctx.attempt.ip);
+                .any(|attempt| attempt_network(attempt) == attempt_network(ctx.attempt));
             if known {
                 None
             } else {
@@ -599,17 +611,26 @@ impl Check for CredentialStuffingCheck {
         let window = i64::from(self.window_minutes) * 60;
         Box::pin(async move {
             let since = ctx.now_unix.saturating_sub(window);
-            let distinct = ctx
+            // Exact IP and whole network: rotating host bits
+            // inside a /64 (or a /24) must not keep every source
+            // under the threshold.
+            let from_ip = ctx
                 .store
                 .distinct_failed_identifiers_from_ip(&ctx.attempt.ip, since)
                 .await
                 .ok()?;
+            let from_network = ctx
+                .store
+                .distinct_failed_identifiers_from_network(&attempt_network(ctx.attempt), since)
+                .await
+                .ok()?;
+            let distinct = from_ip.max(from_network);
             if u64::from(threshold.max(1)) <= distinct {
                 flag(
                     "credential_stuffing",
                     score,
                     format!(
-                        "{distinct} different accounts failed from this IP in the last {} minutes",
+                        "{distinct} different accounts failed from this network in the last {} minutes",
                         window / 60
                     ),
                 )

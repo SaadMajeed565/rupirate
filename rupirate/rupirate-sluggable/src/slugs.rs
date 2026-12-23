@@ -181,6 +181,7 @@ pub(crate) async fn unique_slug<M: Model>(
              or set a fallback slug",
         ));
     }
+    validate_custom_slug(base)?;
     let separator = slugifier.separator();
     for attempt in 1..=MAX_UNIQUE_ATTEMPTS {
         let candidate = if attempt == 1 {
@@ -212,8 +213,40 @@ pub(crate) async fn unique_slug<M: Model>(
         }
     }
     Err(laravel::Error::msg(format!(
-        "no unique slug found for `{base}` after {MAX_UNIQUE_ATTEMPTS} attempts"
+        "no unique slug found after {MAX_UNIQUE_ATTEMPTS} attempts"
     )))
+}
+
+/// Refuse a hand-typed slug that cannot safely live in a URL or
+/// a path: whitespace, separators, dot segments, markup, query
+/// and fragment punctuation, quotes, bidi/zero-width formatting,
+/// and control characters. Typed slugs keep their case; they may
+/// not traverse, inject, or spoof another slug.
+pub(crate) fn validate_custom_slug(base: &str) -> laravel::Result<()> {
+    let trimmed = base.trim();
+    if trimmed.is_empty()
+        || trimmed != base
+        || trimmed.starts_with('.')
+        || trimmed.ends_with('.')
+        || trimmed.contains("..")
+        || base.chars().count() > 1024
+        || base.chars().any(|c| {
+            c.is_control()
+                || c.is_whitespace()
+                || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}' | '\u{061c}')
+                || matches!(
+                    c,
+                    '/' | '\\' | '<' | '>' | '"' | '\'' | '`' | '?' | '#' | '%'
+                        | '&' | '=' | '+' | ';' | ':' | '@' | '[' | ']' | '{' | '}'
+                        | '|' | '^' | '~'
+                )
+        })
+    {
+        return Err(laravel::Error::msg(
+            "the slug contains characters that cannot live in a URL slug",
+        ));
+    }
+    Ok(())
 }
 
 /// Whether any row in scope already holds `candidate`, ignoring the

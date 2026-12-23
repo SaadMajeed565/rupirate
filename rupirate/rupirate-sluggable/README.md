@@ -23,7 +23,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["sluggable"] }
+rupirate = { version = "0.6.0", features = ["sluggable"] }
 ```
 
 ```bash
@@ -34,7 +34,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-sluggable = "0.1.1"
+rupirate-sluggable = "0.2.0"
 ```
 
 Examples use the facade paths (`rupirate::sluggable::`). If you installed the crate directly, use `rupirate_sluggable::` instead.
@@ -94,7 +94,7 @@ These settings build the injected `Slugs` service. A model's `SlugOptions` carry
 | Env var | Default | Description |
 |---|---|---|
 | `SLUGGABLE_SEPARATOR` | `-` | Separator joining slug words: `-`, `_`, or `.`. |
-| `SLUGGABLE_MAX_LENGTH` | `250` | Maximum slug length in characters. `0` means no cap. |
+| `SLUGGABLE_MAX_LENGTH` | `250` | Maximum slug length in characters. `0` means the default cap (250), never unlimited. |
 | `SLUGGABLE_TRANSLITERATE` | `true` | Transliterate accents to ASCII. |
 | `SLUGGABLE_RESERVED_DEFAULTS` | `true` | Refuse the default reserved route words. |
 | `SLUGGABLE_RESERVED` | empty | Extra reserved words, comma-separated. |

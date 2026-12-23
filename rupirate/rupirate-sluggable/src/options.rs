@@ -9,7 +9,7 @@ use laravel::model::{Changes, Column, Draft, Model};
 use crate::reserved::ReservedWords;
 use crate::scope::SlugScope;
 use crate::slugifier::Slugifier;
-use crate::slugs::{unique_slug, validate_model_column};
+use crate::slugs::{unique_slug, validate_custom_slug, validate_model_column};
 
 /// The column a slug is saved to: a `String` column, or an
 /// `Option<String>` column when a missing slug must differ from an
@@ -333,7 +333,7 @@ impl<M: Model, D: SlugDestination<M>> SlugOptions<M, D> {
     }
 
     /// Cap slugs at `max_length` characters, suffix included. The
-    /// default is 250. `0` means no cap.
+    /// default is 250. `0` means the default cap, never unlimited.
     #[must_use]
     pub fn slugs_should_be_no_longer_than(mut self, max_length: usize) -> Self {
         self.slugifier = self.slugifier.with_max_length(max_length);
@@ -710,6 +710,7 @@ impl<M: Model, D: SlugDestination<M>> SlugOptions<M, D> {
         exclude_key: Option<&M::Key>,
         scope: &[Condition],
     ) -> laravel::Result<String> {
+        validate_custom_slug(base)?;
         let reserved = self.effective_reserved()?;
         if self.allow_duplicates {
             let separator = self.slugifier.separator();
@@ -730,9 +731,7 @@ impl<M: Model, D: SlugDestination<M>> SlugOptions<M, D> {
                 candidate = format!("{}{suffix}", self.slugifier.truncate(base, room));
                 attempt += 1;
                 if attempt > crate::slugs::MAX_UNIQUE_ATTEMPTS {
-                    return Err(laravel::Error::msg(format!(
-                        "no unreserved slug found for `{base}`"
-                    )));
+                    return Err(laravel::Error::msg(format!("no unreserved slug found")));
                 }
             }
             return Ok(candidate);

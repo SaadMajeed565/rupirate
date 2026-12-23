@@ -29,7 +29,19 @@ impl RobotsRules {
     /// directives and malformed lines are ignored, `#` comments are
     /// stripped.
     pub fn parse(text: &str) -> Self {
+        // Bound hostile robots.txt: parse at most 512 KiB and
+        // 10,000 rules, so is_allowed stays cheap per URL.
+        let text = if text.len() > 512 * 1024 {
+            let mut end = 512 * 1024;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            &text[..end]
+        } else {
+            text
+        };
         let mut robots = RobotsRules::default();
+        let mut rule_count = 0usize;
         let mut current: Option<usize> = None;
         let mut saw_rule_in_group = false;
 
@@ -74,14 +86,26 @@ impl RobotsRules {
                         saw_rule_in_group = true;
                         continue;
                     }
+                    if rule_count >= 10_000 {
+                        continue;
+                    }
+                    rule_count += 1;
                     robots.groups[idx].rules.push((key == "allow", value));
                     saw_rule_in_group = true;
                 }
                 "crawl-delay" => {
                     if let Some(idx) = current {
+                        // Hostile robots.txt must not panic the
+                        // crawler (Duration::from_secs_f64 panics on
+                        // negative/infinite/huge) or park it for
+                        // geological time: finite, non-negative,
+                        // capped at 1h.
                         if let Ok(delay) = value.parse::<f64>() {
-                            robots.groups[idx].crawl_delay = Some(delay);
+                            if delay.is_finite() && delay >= 0.0 {
+                                robots.groups[idx].crawl_delay = Some(delay.min(3600.0));
+                            }
                         }
+                        saw_rule_in_group = true;
                     }
                 }
                 _ => {}
@@ -93,6 +117,7 @@ impl RobotsRules {
     /// Is `user_agent` allowed to fetch `path` (the path + query
     /// part of a URL, e.g. `/search?q=x`)?
     pub fn is_allowed(&self, user_agent: &str, path: &str) -> bool {
+        let path = &normalize_robots_path(path);
         let mut best_len: Option<usize> = None;
         let mut best_allow = true;
         for group in self.matching_groups(user_agent) {
@@ -100,7 +125,7 @@ impl RobotsRules {
                 if pattern.is_empty() {
                     continue;
                 }
-                if robots_pattern_matches(pattern, path) {
+                if robots_pattern_matches(&normalize_robots_path(pattern), path) {
                     let len = pattern.len();
                     match best_len {
                         None => {
@@ -129,7 +154,7 @@ impl RobotsRules {
         self.matching_groups(user_agent)
             .into_iter()
             .find_map(|g| g.crawl_delay)
-            .map(Duration::from_secs_f64)
+            .map(|secs| Duration::from_secs_f64(secs.clamp(0.0, 3600.0)))
     }
 
     /// Groups that apply to `user_agent`: groups whose agent token
@@ -164,6 +189,72 @@ impl RobotsRules {
     }
 }
 
+/// Normalize a robots path/pattern before matching: percent-decode
+/// unreserved characters and `/` (`/%70rivate/` is `/private/` to
+/// the origin server), collapse repeated slashes, and resolve dot
+/// segments. Without this, encoded or doubled-slash spellings of a
+/// disallowed path bypass the rule. `*`/`$` pattern characters and
+/// other percent-encodings are left intact.
+fn normalize_robots_path(path: &str) -> String {
+    // Browsers treat backslash as a path separator and strip
+    // tab/CR/LF from URLs; match on that form or `/\private` and
+    // `/pri\tvate` evade `Disallow: /private`.
+    let cleaned: String = path
+        .chars()
+        .filter(|c| !matches!(c, '\t' | '\r' | '\n'))
+        .map(|c| if c == '\\' { '/' } else { c })
+        .collect();
+    let path = cleaned.as_str();
+    let bytes = path.as_bytes();
+    let mut decoded = String::with_capacity(path.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(byte) = u8::from_str_radix(hex, 16) {
+                    if byte.is_ascii_alphanumeric()
+                        || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/')
+                    {
+                        decoded.push(byte as char);
+                        i += 3;
+                        continue;
+                    }
+                }
+            }
+        }
+        // Copy one UTF-8 char.
+        let ch_len = path[i..].chars().next().map_or(1, char::len_utf8);
+        decoded.push_str(&path[i..i + ch_len]);
+        i += ch_len;
+    }
+    // Collapse slashes and resolve `.`/`..` segments (query kept).
+    let (path_part, query) = match decoded.split_once('?') {
+        Some((p, q)) => (p.to_string(), Some(q.to_string())),
+        None => (decoded, None),
+    };
+    let trailing_slash = path_part.ends_with('/');
+    let mut segments: Vec<&str> = Vec::new();
+    for segment in path_part.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                segments.pop();
+            }
+            other => segments.push(other),
+        }
+    }
+    let mut out = String::from("/");
+    out.push_str(&segments.join("/"));
+    if trailing_slash && !segments.is_empty() {
+        out.push('/');
+    }
+    if let Some(query) = query {
+        out.push('?');
+        out.push_str(&query);
+    }
+    out
+}
+
 /// Match a robots.txt path pattern against a path. `*` matches any
 /// run of characters, a trailing `$` anchors the end.
 fn robots_pattern_matches(pattern: &str, path: &str) -> bool {
@@ -183,11 +274,14 @@ fn robots_pattern_matches(pattern: &str, path: &str) -> bool {
         if seg.is_empty() {
             continue;
         }
+        if last && anchored {
+            // Final segment must end the path; an earlier
+            // occurrence does not count (`/*.pdf$` matches
+            // `/x.pdf.pdf` via its second `.pdf`).
+            return rest.ends_with(seg);
+        }
         match rest.find(seg) {
             Some(idx) => {
-                if last && anchored && idx + seg.len() != rest.len() {
-                    return false;
-                }
                 rest = &rest[idx + seg.len()..];
             }
             None => return false,
@@ -285,7 +379,8 @@ pub fn attr_value(tag: &str, name: &str) -> Option<String> {
     let lower = tag.to_ascii_lowercase();
     let mut i = 0;
     while i + name.len() <= lower.len() {
-        if lower[i..].starts_with(&name.to_ascii_lowercase())
+        if lower.is_char_boundary(i)
+            && lower[i..].starts_with(&name.to_ascii_lowercase())
             && (i == 0
                 || (!bytes[i - 1].is_ascii_alphanumeric()
                     && bytes[i - 1] != b'-'

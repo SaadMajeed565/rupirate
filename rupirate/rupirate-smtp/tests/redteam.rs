@@ -221,3 +221,27 @@ async fn transient_data_refusal_is_marked_transient() {
     assert!(error.is_transient());
     assert_eq!(error.status(), 503);
 }
+
+// --- Security audit 2026-12-23 (group G) ---
+
+#[tokio::test]
+async fn audit_multibyte_reply_separator_does_not_panic() {
+    // "220" + a two-byte char where the separator belongs: slicing
+    // the reply text at byte 4 lands inside the character.
+    let server = FakeSmtp::start(ServerConfig {
+        raw_greeting: Some("220é evil\r\n".as_bytes().to_vec()),
+        ..Default::default()
+    })
+    .await;
+    let transport = SmtpTransport::new(settings(server.port)).unwrap();
+    let result = transport.send_raw(&envelope(), MIME).await;
+    assert!(result.is_err(), "malformed greeting must fail, not panic");
+}
+
+#[test]
+fn audit_envelope_recipient_flood_is_capped_early() {
+    // 200k duplicates of one address: dedupe must not chew through
+    // an unbounded iterator before the recipient cap applies.
+    let flood = std::iter::repeat_n("rcpt@example.com".to_string(), 200_000);
+    assert!(Envelope::new("sender@example.com", flood).is_err());
+}

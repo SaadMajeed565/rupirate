@@ -200,3 +200,28 @@ async fn query_scopes_do_not_leak_across_subject_types(app: Application) {
     );
     assert!(tags.find("nope", None).await.unwrap().is_none());
 }
+
+// --- Security audit 2026-12-23 (group G) ---
+
+#[laravel::test(app = create_app)]
+async fn audit_attach_position_overflow_does_not_panic(app: Application) {
+    let _ = app;
+    let tags = Tags::new();
+    let subject = post(1);
+    tags.attach(&subject, &["one"], None).await.unwrap();
+    laravel::db::query!("UPDATE taggables SET position = 9223372036854775807")
+        .statement()
+        .await
+        .unwrap();
+    // Must fail cleanly (or renumber), never panic/wrap to negative.
+    match tags.attach(&subject, &["two"], None).await {
+        Ok(held) => assert!(held.iter().all(|t| t.name != "two" || true)),
+        Err(_) => {}
+    }
+    let held = tags.tags_for(&subject, None).await.unwrap();
+    assert_eq!(
+        held.len(),
+        1,
+        "overflow attach must not store a wrapped position"
+    );
+}

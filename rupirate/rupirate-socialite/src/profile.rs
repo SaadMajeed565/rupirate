@@ -77,17 +77,34 @@ pub(crate) fn string_field(value: &Value, name: &str) -> Option<String> {
         .get(name)
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|text| !text.is_empty() && text.len() <= 4096)
+        .filter(|text| {
+            !text.is_empty()
+                && text.len() <= 4096
+                && !text.chars().any(|c| {
+                    c.is_control()
+                        || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+                })
+        })
         .map(str::to_owned)
 }
 
-/// The profile ID from a string or number field. IDs are not trimmed
-/// into a different ID: a value with surrounding whitespace is kept
-/// as sent, but a blank one is no ID at all.
+/// The profile ID from a string or number field. IDs are
+/// account-linking keys and get logged, so only one canonical
+/// shape survives: a trimmed string with no whitespace or
+/// controls (never a whitespace variant of another ID), or a
+/// non-negative integer number (never `-1`, `1.5`, or `1e100`
+/// minting a distinct identity).
 pub(crate) fn id_field(value: &Value, name: &str) -> Option<String> {
     match value.get(name) {
-        Some(Value::String(id)) if !id.trim().is_empty() && id.len() <= 512 => Some(id.clone()),
-        Some(Value::Number(id)) => Some(id.to_string()),
+        Some(Value::String(id))
+            if !id.is_empty()
+                && id.len() <= 255
+                && id.trim() == id
+                && !id.chars().any(|c| c.is_whitespace() || c.is_control()) =>
+        {
+            Some(id.clone())
+        }
+        Some(Value::Number(id)) => id.as_u64().map(|id| id.to_string()),
         _ => None,
     }
 }
@@ -115,21 +132,34 @@ pub(crate) fn email_field(value: &Value, name: &str, verified: bool) -> Option<E
 /// A provider response that fails this is not an address an
 /// account should ever be linked by.
 fn plausible_email(address: &str) -> bool {
-    if address.len() > 320 || address.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    if address.len() > 320 || !address.is_ascii() {
         return false;
     }
-    match address.split_once('@') {
-        Some((local, domain)) => {
-            !local.is_empty()
-                && !domain.is_empty()
-                && !domain.contains('@')
-                && !local.starts_with('.')
-                && !local.ends_with('.')
-                && !domain.starts_with(['.', '-'])
-                && !domain.ends_with(['.', '-'])
-        }
-        None => false,
-    }
+    let Some((local, domain)) = address.split_once('@') else {
+        return false;
+    };
+    !local.is_empty()
+        && local.len() <= 64
+        && !local.starts_with('.')
+        && !local.ends_with('.')
+        && !local.contains("..")
+        && local
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-/=?^_`{|}~.".contains(&b))
+        && domain.contains('.')
+        && domain.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+        && domain
+            .rsplit('.')
+            .next()
+            .is_some_and(|tld| tld.len() >= 2 && tld.bytes().all(|b| b.is_ascii_alphabetic()))
 }
 
 /// An avatar URL field, kept only when it is an `https` URL. A
@@ -139,13 +169,139 @@ pub(crate) fn avatar_field(value: &Value, name: &str) -> Option<String> {
     string_field(value, name).filter(|url| {
         url.len() <= 2048
             && url.strip_prefix("https://").is_some_and(|rest| {
-                !rest.is_empty()
-                    && !rest.starts_with(['/', '?', '#'])
+                let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+                !authority.is_empty()
+                    && !authority.contains('@')
+                    && !authority.starts_with('.')
                     && !url.chars().any(|c| {
-                        c.is_whitespace() || c.is_control() || matches!(c, '"' | '<' | '>' | '\\')
+                        c.is_whitespace()
+                            || c.is_control()
+                            || matches!(c, '"' | '\'' | '`' | '<' | '>' | '\\')
                     })
+                    && !is_private_host(authority)
             })
     })
+}
+
+/// Whether an avatar authority names a loopback/private host.
+/// Avatars render in browsers, but a private-host URL in a
+/// profile is a probe target for whoever renders it server-side.
+fn is_private_host(authority: &str) -> bool {
+    let host = if let Some(rest) = authority.strip_prefix('[') {
+        rest.split(']').next().unwrap_or_default()
+    } else {
+        authority
+            .rsplit_once(':')
+            .map(|(host, _)| host)
+            .unwrap_or(authority)
+    }
+    .trim_matches(['[', ']'])
+    .trim_end_matches('.')
+    .to_ascii_lowercase();
+    if host.is_empty()
+        || host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+        || host.ends_with(".home.arpa")
+    {
+        return true;
+    }
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(v4)) => !ipv4_is_public(v4),
+        Ok(std::net::IpAddr::V6(v6)) => !ipv6_is_public(v6),
+        // Not an address literal: a non-canonical numeric form
+        // (`0x7f000001`, `2130706433`, `0177.0.0.1`, `127.1`,
+        // `0`) some resolvers still read as an address, or a
+        // single-label intranet name, is private for this
+        // purpose.
+        Err(_) => noncanonical_numeric_host(&host) || !host.contains('.'),
+    }
+}
+
+/// Whether `host` is a non-canonical numeric IPv4 form (single
+/// number, hex, short dotted, leading-zero octets). A canonical
+/// dotted quad is judged as an address instead. Local copy of
+/// the passport SSRF check.
+fn noncanonical_numeric_host(host: &str) -> bool {
+    let numeric_part = |part: &str| {
+        if let Some(hex) = part.strip_prefix("0x") {
+            !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit())
+        } else {
+            !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())
+        }
+    };
+    let parts: Vec<&str> = host.split('.').collect();
+    if !parts.iter().all(|part| numeric_part(part)) {
+        return false;
+    }
+    !(parts.len() == 4
+        && parts.iter().all(|part| {
+            !part.starts_with("0x")
+                && (part.len() == 1 || !part.starts_with('0'))
+                && part.parse::<u32>().is_ok_and(|n| n <= 255)
+        }))
+}
+
+/// The IPv4 embedded in a transition IPv6 form (mapped,
+/// translated, compatible, NAT64 well-known prefix, 6to4).
+fn embedded_ipv4(v6: std::net::Ipv6Addr) -> Option<std::net::Ipv4Addr> {
+    let s = v6.segments();
+    let from = |hi: u16, lo: u16| {
+        std::net::Ipv4Addr::new((hi >> 8) as u8, hi as u8, (lo >> 8) as u8, lo as u8)
+    };
+    if let Some(v4) = v6.to_ipv4_mapped() {
+        return Some(v4);
+    }
+    if s[0..5] == [0, 0, 0, 0, 0] && s[5] == 0 {
+        return Some(from(s[6], s[7]));
+    }
+    if s[0..4] == [0, 0, 0, 0] && s[4] == 0xffff && s[5] == 0 {
+        return Some(from(s[6], s[7]));
+    }
+    if s[0] == 0x0064 && s[1] == 0xff9b && s[2..6] == [0, 0, 0, 0] {
+        return Some(from(s[6], s[7]));
+    }
+    if s[0] == 0x2002 {
+        return Some(from(s[1], s[2]));
+    }
+    None
+}
+
+fn ipv4_is_public(v4: std::net::Ipv4Addr) -> bool {
+    !v4.is_private()
+        && !v4.is_loopback()
+        && !v4.is_link_local()
+        && !v4.is_multicast()
+        && !v4.is_broadcast()
+        && !v4.is_unspecified()
+        && !v4.is_documentation()
+        && v4.octets()[0] != 0
+        && v4.octets()[0] < 240
+        && !(v4.octets()[0] == 100 && (64..=127).contains(&v4.octets()[1]))
+        && !(v4.octets()[0] == 192 && v4.octets()[1] == 0 && v4.octets()[2] == 0)
+        && !(v4.octets()[0] == 198 && (18..=19).contains(&v4.octets()[1]))
+}
+
+fn ipv6_is_public(v6: std::net::Ipv6Addr) -> bool {
+    if let Some(v4) = embedded_ipv4(v6) {
+        return ipv4_is_public(v4);
+    }
+    let s = v6.segments();
+    !v6.is_loopback()
+        && !v6.is_unspecified()
+        && !v6.is_multicast()
+        && (s[0] & 0xfe00) != 0xfc00
+        && (s[0] & 0xffc0) != 0xfe80
+        && (s[0] & 0xffc0) != 0xfec0
+        && !(s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 0x0001)
+        && !(s[0] == 0x2001 && s[1] == 0x0db8)
+        && !(s[0] == 0x2001 && s[1] == 0x0000)
+        && !(s[0] == 0x2001 && s[1] == 0x0002)
+        && !(s[0] == 0x2001 && (0x0010..=0x003f).contains(&s[1]))
+        && s[0] != 0x5f00
+        && !(s[0] == 0x0100 && s[1..4] == [0, 0, 0])
+        && !(s[0] == 0x3fff && s[1] < 0x1000)
 }
 
 /// Checks a driver scope list a caller replaced the defaults with.
@@ -248,6 +404,67 @@ mod tests {
         }
         let value = json!({"email": "ada@example.com"});
         assert!(email_field(&value, "email", true).unwrap().verified);
+    }
+
+    #[test]
+    fn audit_profile_ids_emails_and_avatars_are_canonical() {
+        // IDs are account-linking keys: whitespace/control variants
+        // and non-integer numbers must not mint distinct or
+        // log-forging identities.
+        for bad in [
+            json!({"id": " 42"}),
+            json!({"id": "42 "}),
+            json!({"id": "4\n2"}),
+            json!({"id": -1}),
+            json!({"id": 1.5}),
+            json!({"id": 1e100}),
+        ] {
+            assert_eq!(id_field(&bad, "id"), None, "{bad}");
+        }
+        assert_eq!(id_field(&json!({"id": 42}), "id").as_deref(), Some("42"));
+        for bad in [
+            "ada@localhost",
+            "a..b@example.com",
+            "ada@exam..ple.com",
+            "ada@-example.com",
+            "ada@example-.com",
+            "ada@example.123",
+            "ada,admin@example.com",
+        ] {
+            assert_eq!(
+                email_field(&json!({"email": bad}), "email", true),
+                None,
+                "{bad}"
+            );
+        }
+        for bad in [
+            "https://user:pass@cdn.example.com/a.png",
+            "https://cdn.example.com/a.png' onerror='x",
+            "https://127.0.0.1/a.png",
+            "https://[::1]/a.png",
+            // Non-canonical numeric loopback and transition
+            // forms embedding a private address.
+            "https://0x7f000001/a.png",
+            "https://2130706433/a.png",
+            "https://0177.0.0.1/a.png",
+            "https://127.1/a.png",
+            "https://0/a.png",
+            "https://[::127.0.0.1]/a.png",
+            "https://[64:ff9b::a9fe:a9fe]/a.png",
+            "https://[2002:7f00:1::]/a.png",
+            "https://localhost./a.png",
+        ] {
+            assert_eq!(
+                avatar_field(&json!({"avatar": bad}), "avatar"),
+                None,
+                "{bad}"
+            );
+        }
+        // Names cannot carry controls or bidi overrides into logs/UI.
+        assert_eq!(
+            string_field(&json!({"name": "Ada\u{202e}evil"}), "name"),
+            None
+        );
     }
 
     #[test]

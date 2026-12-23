@@ -147,9 +147,12 @@ impl TenantDomains {
             )));
         }
         let row = db::using_connection(central, async {
-            create!(TenantDomain {
-                tenant_id: tenant_id.to_owned(),
-                domain,
+            db::transaction(async |_tx| {
+                create!(TenantDomain {
+                    tenant_id: tenant_id.to_owned(),
+                    domain,
+                })
+                .await
             })
             .await
         })

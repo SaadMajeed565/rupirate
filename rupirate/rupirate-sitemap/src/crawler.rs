@@ -132,9 +132,9 @@ impl CrawlOptions {
         self
     }
 
-    /// Concurrent requests (at least 1).
+    /// Concurrent requests (clamped to 1..=64).
     pub fn concurrency(mut self, concurrency: usize) -> Self {
-        self.concurrency = concurrency.max(1);
+        self.concurrency = concurrency.clamp(1, 64);
         self
     }
 
@@ -220,7 +220,9 @@ pub async fn crawl_with_options(sitemap: &Sitemap, options: &CrawlOptions) -> Cr
     let base = sitemap.base_url().to_string();
     let origin = origin_of(&base);
     let mut visited: HashSet<String> = HashSet::new();
+    let mut queued: HashSet<String> = HashSet::new();
     let mut queue: VecDeque<(String, usize)> = VecDeque::new();
+    queued.insert(base.clone());
     queue.push_back((base.clone(), 0));
     let mut report = CrawlReport::default();
 
@@ -236,6 +238,7 @@ pub async fn crawl_with_options(sitemap: &Sitemap, options: &CrawlOptions) -> Cr
         // stays breadth-first.
         let mut wave: Vec<(String, usize)> = Vec::new();
         while let Some((url, depth)) = queue.pop_front() {
+            queued.remove(&url);
             if visited.contains(&url) {
                 continue;
             }
@@ -266,7 +269,7 @@ pub async fn crawl_with_options(sitemap: &Sitemap, options: &CrawlOptions) -> Cr
         if wave.is_empty() {
             continue;
         }
-        let outcomes = laravel::task::map(wave.clone(), options.concurrency.max(1), |item| {
+        let outcomes = laravel::task::map(wave.clone(), options.concurrency.clamp(1, 64), |item| {
             let (url, _) = item;
             let options = options.clone();
             async move { Ok::<_, SitemapError>(fetch_page(&url, &options).await) }
@@ -337,7 +340,13 @@ pub async fn crawl_with_options(sitemap: &Sitemap, options: &CrawlOptions) -> Cr
                         .unwrap_or_else(|| final_url.clone());
                     for link in extract_links(&page.body) {
                         if let Some(absolute) = resolve(&origin, &resolve_base, &link) {
-                            if !visited.contains(&absolute) {
+                            // Bound discovered URLs and never queue
+                            // duplicates: one page of links must not
+                            // grow the queue without limit.
+                            if visited.len() + queue.len() >= 100_000 {
+                                break;
+                            }
+                            if !visited.contains(&absolute) && queued.insert(absolute.clone()) {
                                 queue.push_back((absolute, depth + 1));
                             }
                         }
@@ -353,19 +362,56 @@ pub async fn crawl_with_options(sitemap: &Sitemap, options: &CrawlOptions) -> Cr
 fn profile_allows(options: &CrawlOptions, origin: &str, url: &str) -> bool {
     match &options.profile {
         Some(profile) => profile.should_crawl(url),
-        None => same_host(origin, url),
+        // Same origin, not just same hostname: another port on the
+        // same host is another service (internal admin ports), an
+        // https->http downgrade leaves the origin, and embedded
+        // credentials must never be fetched or published.
+        None => same_origin(origin, url),
     }
 }
 
-/// The `scheme://host` part of a URL.
+/// Scheme + host + effective port equality, no userinfo.
+fn same_origin(a: &str, b: &str) -> bool {
+    fn parts(url: &str) -> Option<(String, String, u16)> {
+        let (scheme, rest) = url.split_once("://")?;
+        let scheme = scheme.to_ascii_lowercase();
+        if scheme != "http" && scheme != "https" {
+            return None;
+        }
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        if authority.contains('@') {
+            return None;
+        }
+        let host = host_of(url)?;
+        let port = if let Some(bracketed) = authority.strip_prefix('[') {
+            bracketed
+                .split_once(']')
+                .and_then(|(_, after)| after.strip_prefix(':'))
+                .and_then(|p| p.parse::<u16>().ok())
+        } else {
+            authority
+                .rsplit_once(':')
+                .and_then(|(_, p)| p.parse::<u16>().ok())
+        }
+        .unwrap_or(if scheme == "https" { 443 } else { 80 });
+        Some((scheme, host, port))
+    }
+    match (parts(a), parts(b)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// The `scheme://host[:port]` part of a URL, userinfo stripped so
+/// credentials in a seed URL are never sent or published.
 fn origin_of(url: &str) -> String {
     match url.find("://") {
         Some(pos) => {
             let rest = &url[pos + 3..];
-            match rest.find('/') {
-                Some(slash) => url[..pos + 3 + slash].to_string(),
-                None => url.to_string(),
-            }
+            let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+            let authority = &rest[..authority_end];
+            let authority = authority.rsplit('@').next().unwrap_or(authority);
+            format!("{}://{authority}", &url[..pos])
         }
         None => url.to_string(),
     }
@@ -431,21 +477,90 @@ fn url_path_and_query(url: &str) -> String {
     path.split('#').next().unwrap_or(path).to_string()
 }
 
+/// Fetch `url`, following redirects manually and only within the
+/// same origin (scheme + authority). The framework client follows
+/// up to 10 redirects by default, so a page on the seed host
+/// redirecting to an internal address would be fetched before
+/// any final-URL check could refuse it — a blind SSRF. Here a
+/// cross-origin or https-to-http redirect is never requested.
+enum SameOriginFetch {
+    Response(laravel::http::client::StreamedResponse),
+    /// Redirect refused (cross-origin/downgrade/loop): not a
+    /// transport failure, the target is simply not fetched.
+    Refused,
+    Failed,
+}
+
+async fn fetch_same_origin(url: &str, options: &CrawlOptions, accept: &str) -> SameOriginFetch {
+    use laravel::http::client;
+    let http = client::Client::new().configure_transport(|transport| {
+        transport
+            .redirect(client::reqwest::redirect::Policy::none())
+            .retry(client::reqwest::retry::never())
+    });
+    let mut current = url.to_string();
+    for _ in 0..=5 {
+        let response = http
+            .get(&current)
+            .user_agent(&options.user_agent)
+            .header("Accept", accept)
+            .timeout(options.timeout)
+            .stream()
+            .await;
+        let Ok(response) = response else {
+            return SameOriginFetch::Failed;
+        };
+        if !response.redirect() {
+            return SameOriginFetch::Response(response);
+        }
+        let Some(location) = response.header("location").map(str::to_string) else {
+            return SameOriginFetch::Refused;
+        };
+        let origin = origin_of(&current);
+        let Some(next) = resolve(&origin, &current, &location) else {
+            return SameOriginFetch::Refused;
+        };
+        // Same origin only, and never downgrade https to http
+        // (resolve preserves the target scheme for absolute URLs).
+        let https_upgrade = origin.starts_with("http://")
+            && next.starts_with("https://")
+            && host_of(&next) == host_of(&current)
+            && matches!(
+                origin_of(&next).rsplit(':').next(),
+                Some(port) if port == "443" || !port.chars().all(|c| c.is_ascii_digit())
+            );
+        if origin_of(&next) != origin && !https_upgrade {
+            return SameOriginFetch::Refused;
+        }
+        current = next;
+    }
+    SameOriginFetch::Refused
+}
+
 /// Fetch and parse the seed host's `robots.txt`. Any failure (missing
 /// file, non-200 status, timeout) means no restrictions: crawlers fail
 /// open on robots.txt.
 async fn fetch_robots(origin: &str, options: &CrawlOptions) -> Option<RobotsRules> {
     let url = format!("{origin}/robots.txt");
-    let response = laravel::http::client::get(&url)
-        .user_agent(&options.user_agent)
-        .timeout(options.timeout)
-        .send()
-        .await
-        .ok()?;
+    let SameOriginFetch::Response(response) = fetch_same_origin(&url, options, "*/*").await else {
+        return None;
+    };
     if !response.successful() {
         return None;
     }
-    let text = response.text().into_owned();
+    // Stream with a 1 MiB cap: an unbounded robots.txt must not be
+    // loaded whole before parsing.
+    use laravel::stream::StreamExt as _;
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut chunks = response.chunks();
+    while let Some(chunk) = chunks.next().await {
+        let chunk = chunk.ok()?;
+        if bytes.len() + chunk.len() > 1024 * 1024 {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let text = String::from_utf8_lossy(&bytes);
     if text.trim().is_empty() {
         return None;
     }
@@ -473,15 +588,10 @@ struct FetchedPage {
 }
 
 async fn fetch_page(url: &str, options: &CrawlOptions) -> FetchOutcome {
-    let response = match laravel::http::client::get(url)
-        .user_agent(&options.user_agent)
-        .header("Accept", "text/html,application/xhtml+xml")
-        .timeout(options.timeout)
-        .send()
-        .await
-    {
-        Ok(response) => response,
-        Err(_) => return FetchOutcome::Failed,
+    let response = match fetch_same_origin(url, options, "text/html,application/xhtml+xml").await {
+        SameOriginFetch::Response(response) => response,
+        SameOriginFetch::Refused => return FetchOutcome::Skipped,
+        SameOriginFetch::Failed => return FetchOutcome::Failed,
     };
     if !response.successful() {
         return FetchOutcome::Skipped;
@@ -514,13 +624,33 @@ async fn fetch_page(url: &str, options: &CrawlOptions) -> FetchOutcome {
             });
         }
     }
-    let body = response.text().into_owned();
-    let capped = body.len() > options.max_body_bytes;
+    // Stream with the cap enforced as bytes arrive: loading the
+    // whole body first let a chunked/gzip/lying-length response
+    // exhaust memory before the cap was checked.
+    use laravel::stream::StreamExt as _;
+    let status = response.status().as_u16();
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut capped = false;
+    let mut chunks = response.chunks();
+    while let Some(chunk) = chunks.next().await {
+        let Ok(chunk) = chunk else {
+            return FetchOutcome::Failed;
+        };
+        if bytes.len() + chunk.len() > options.max_body_bytes {
+            capped = true;
+            break;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
     FetchOutcome::Fetched(FetchedPage {
         final_url,
-        status: response.status().as_u16(),
+        status,
         content_type,
-        body: if capped { String::new() } else { body },
+        body: if capped {
+            String::new()
+        } else {
+            String::from_utf8_lossy(&bytes).into_owned()
+        },
         capped,
         nofollow,
     })
@@ -664,8 +794,11 @@ fn normalize_path(path: &str) -> String {
 pub fn extract_links(html: &str) -> Vec<String> {
     let lower = html.to_ascii_lowercase();
     let mut links = Vec::new();
+    // </a> positions once: searching from each anchor is O(n^2) on
+    // unclosed-anchor pages.
+    let close_positions: Vec<usize> = lower.match_indices("</a>").map(|(i, _)| i).collect();
     let mut i = 0;
-    while i < lower.len() {
+    while i < lower.len() && links.len() < 100_000 {
         if lower[i..].starts_with("<!--") {
             match lower[i + 4..].find("-->") {
                 Some(end) => {
@@ -688,8 +821,8 @@ pub fn extract_links(html: &str) -> Vec<String> {
                     continue;
                 }
                 None => {
-                    i += tag.len() + 1;
-                    continue;
+                    // Unclosed script/style: the rest is not markup.
+                    break;
                 }
             }
         }
@@ -723,8 +856,9 @@ pub fn extract_links(html: &str) -> Vec<String> {
         // the anchor text (or a script string) is never scanned for
         // links.
         let after_tag = start + tag_end + 1;
-        match lower[after_tag..].find("</a>") {
-            Some(end) => i = after_tag + end + 4,
+        let close_idx = close_positions.partition_point(|pos| *pos < after_tag);
+        match close_positions.get(close_idx) {
+            Some(close) => i = close + 4,
             None => i = after_tag,
         }
     }

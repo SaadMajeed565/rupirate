@@ -89,7 +89,13 @@ pub trait Sortable: Model {
     /// duplicate order values still read stably.
     fn ordered() -> Builder<Self> {
         let options = Self::sortable_options();
-        laravel::model::__query::<Self>()
+        let mut query = laravel::model::__query::<Self>();
+        // Fixed scope conditions apply, as in every other query;
+        // for a `by` scope, filter to one sequence yourself.
+        for condition in options.scope().fixed_conditions() {
+            query = query.filter(condition);
+        }
+        query
             .order_by(laravel::db::col(options.order_column_name()).asc())
             .order_by(laravel::db::col(Self::META.key.name()).asc())
     }
@@ -98,7 +104,11 @@ pub trait Sortable: Model {
     /// `ordered('desc')`.
     fn ordered_desc() -> Builder<Self> {
         let options = Self::sortable_options();
-        laravel::model::__query::<Self>()
+        let mut query = laravel::model::__query::<Self>();
+        for condition in options.scope().fixed_conditions() {
+            query = query.filter(condition);
+        }
+        query
             .order_by(laravel::db::col(options.order_column_name()).desc())
             .order_by(laravel::db::col(Self::META.key.name()).desc())
     }

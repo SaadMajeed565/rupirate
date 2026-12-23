@@ -489,7 +489,7 @@ impl SmtpClient {
                 _ => {}
             }
             let separator = bytes.get(3).copied();
-            let rest = if text.len() > 4 { &text[4..] } else { "" };
+            let rest = text.get(4..).unwrap_or("");
             lines.push(rest.to_owned());
             match separator {
                 Some(b'-') => continue,

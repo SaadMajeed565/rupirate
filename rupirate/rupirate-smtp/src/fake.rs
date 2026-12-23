@@ -58,18 +58,27 @@ impl SmtpFake {
     /// Every recorded message, in send order.
     #[must_use]
     pub fn recorded(&self) -> Vec<RecordedMessage> {
-        self.recorded.lock().expect("fake lock poisoned").clone()
+        self.recorded
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// How many messages were recorded.
     #[must_use]
     pub fn count(&self) -> usize {
-        self.recorded.lock().expect("fake lock poisoned").len()
+        self.recorded
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len()
     }
 
     /// Forget every recorded message.
     pub fn clear(&self) {
-        self.recorded.lock().expect("fake lock poisoned").clear();
+        self.recorded
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 }
 
@@ -79,8 +88,25 @@ impl Transport for SmtpFake {
         let mime = email.to_mime().await?;
         self.recorded
             .lock()
-            .expect("fake lock poisoned")
+            .unwrap_or_else(|e| e.into_inner())
             .push(RecordedMessage { envelope, mime });
         Ok(SentMessage::default())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn poisoned_fake_lock_recovers_instead_of_panicking() {
+        let fake = SmtpFake::new();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = fake.recorded.lock().unwrap();
+            panic!("poison the lock");
+        }));
+        assert_eq!(fake.count(), 0);
+        fake.clear();
+        assert!(fake.recorded().is_empty());
     }
 }

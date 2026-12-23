@@ -57,7 +57,10 @@ fn sanitize_and_normalize() {
         normalize_identifier("  USER@Example.COM "),
         "user@example.com"
     );
-    assert_eq!(normalize_identifier("  Admin "), "Admin");
+    // Non-email identifiers lowercase too: case variants of one
+    // login name are one identifier for matching.
+    assert_eq!(normalize_identifier("  Admin "), "admin");
+    assert_eq!(normalize_identifier("ADMIN"), normalize_identifier("admin"));
 }
 
 #[test]

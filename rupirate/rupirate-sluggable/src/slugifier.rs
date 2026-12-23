@@ -55,10 +55,15 @@ impl Slugifier {
 
     /// Cap slugs at `max_length` characters. A longer slug is cut at
     /// a separator boundary when one is near the end, so words are
-    /// not sliced in half. `0` means no cap.
+    /// not sliced in half. `0` means the default cap, never an
+    /// unlimited slug.
     #[must_use]
     pub fn with_max_length(mut self, max_length: usize) -> Self {
-        self.max_length = max_length;
+        self.max_length = if max_length == 0 {
+            DEFAULT_MAX_LENGTH
+        } else {
+            max_length
+        };
         self
     }
 
@@ -78,7 +83,7 @@ impl Slugifier {
         &self.separator
     }
 
-    /// The maximum slug length in characters (`0` means no cap).
+    /// The maximum slug length in characters.
     #[must_use]
     pub fn max_length(&self) -> usize {
         self.max_length
@@ -101,8 +106,7 @@ impl Slugifier {
             Ok(())
         } else {
             Err(laravel::Error::msg(format!(
-                "invalid slug separator `{}`: use `-`, `_`, or `.`",
-                self.separator
+                "invalid slug separator: use `-`, `_`, or `.`"
             )))
         }
     }
@@ -117,6 +121,11 @@ impl Slugifier {
     /// Fails when the separator is invalid.
     pub fn slugify(&self, source: &str) -> laravel::Result<String> {
         self.validate()?;
+        if source.len() > 65_536 {
+            return Err(laravel::Error::msg(
+                "slug source is longer than 65536 bytes",
+            ));
+        }
         let text = if self.transliterate {
             // The framework's ASCII conversion expands emoji into
             // words (a globe becomes `earth-africa`), which would
@@ -143,11 +152,16 @@ impl Slugifier {
 
     /// Cut `slug` to at most `max_length` characters, preferring a
     /// separator boundary in the last fifth of the kept text so a
-    /// word is not sliced in half. `0` keeps the whole slug. A
+    /// word is not sliced in half. `0` means the default cap. A
     /// trailing separator left by the cut is removed.
     #[must_use]
     pub fn truncate(&self, slug: &str, max_length: usize) -> String {
-        if max_length == 0 || slug.chars().count() <= max_length {
+        let max_length = if max_length == 0 {
+            DEFAULT_MAX_LENGTH
+        } else {
+            max_length
+        };
+        if slug.chars().count() <= max_length {
             return slug.to_owned();
         }
         let kept: String = slug.chars().take(max_length).collect();

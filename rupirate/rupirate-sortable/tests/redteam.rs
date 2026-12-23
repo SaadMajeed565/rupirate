@@ -86,6 +86,30 @@ impl Hooks for Huge {
     }
 }
 
+/// Fixed-scope model: only published rows are in the sequence.
+#[model(hooks)]
+pub struct PublishedItem {
+    pub id: i64,
+    pub name: String,
+    pub published: bool,
+    pub order_column: i64,
+    pub created_at: laravel::time::Timestamp,
+    pub updated_at: laravel::time::Timestamp,
+}
+
+impl Sortable for PublishedItem {
+    fn sortable_options() -> SortableOptions<Self> {
+        SortableOptions::create(PublishedItem::order_column)
+            .within(OrderScope::where_eq(PublishedItem::published, true))
+    }
+}
+
+impl Hooks for PublishedItem {
+    async fn creating(item: &mut Draft<Self>) -> laravel::Result<()> {
+        PublishedItem::sort_creating(item).await
+    }
+}
+
 async fn create_tables() {
     macro_rules! ddl {
         ($sql:literal) => {
@@ -97,6 +121,7 @@ async fn create_tables() {
         "CREATE UNIQUE INDEX IF NOT EXISTS tasks_order_unique ON tasks (project_id, order_column)"
     );
     ddl!("CREATE TABLE IF NOT EXISTS tenant_items (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant TEXT NOT NULL, name TEXT NOT NULL, order_column INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)");
+    ddl!("CREATE TABLE IF NOT EXISTS published_items (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, published INTEGER NOT NULL DEFAULT 0, order_column INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)");
     ddl!("CREATE TABLE IF NOT EXISTS huges (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, order_column INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)");
 }
 
@@ -462,4 +487,31 @@ async fn oversized_reorder_lists_are_refused_before_any_query(app: Application) 
                 && max == rupirate_sortable::MAX_REORDER_IDS
     ));
     assert_eq!(orders(1).await, vec![(alpha.id, 1)]);
+}
+
+#[laravel::test(app = create_app)]
+async fn ordered_applies_fixed_scope_conditions(app: Application) {
+    create_tables().await;
+    let _ = app;
+    create!(PublishedItem {
+        name: "Visible".to_string(),
+        published: true
+    })
+    .await
+    .unwrap();
+    create!(PublishedItem {
+        name: "Hidden".to_string(),
+        published: false,
+        order_column: 1
+    })
+    .await
+    .unwrap();
+    let names: Vec<String> = PublishedItem::ordered()
+        .get()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|item| item.name)
+        .collect();
+    assert_eq!(names, vec!["Visible"]);
 }

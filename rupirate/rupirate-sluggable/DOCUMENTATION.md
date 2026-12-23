@@ -58,7 +58,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["sluggable"] }
+rupirate = { version = "0.6.0", features = ["sluggable"] }
 ```
 
 ```bash
@@ -69,7 +69,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-sluggable = "0.1.1"
+rupirate-sluggable = "0.2.0"
 ```
 
 Examples use the facade paths (`rupirate::sluggable::`). If you installed the crate directly, use `rupirate_sluggable::` instead.
@@ -513,7 +513,7 @@ The model is not saved for you; persist it with the normal update API, as here.
 
 ### Setting a slug yourself
 
-Set the slug on a create or an update and it is kept exactly as typed, including case and punctuation. Only uniqueness and reserved words apply, so a second `My Custom Slug` becomes `My Custom Slug-2`, and `admin` becomes `admin-2`. Reserved words are refused case-insensitively, so `ADMIN` becomes `ADMIN-2` rather than slipping past the check.
+Set the slug on a create or an update and it is kept exactly as typed, including case. Whitespace and URL punctuation (`&`, `=`, `;`, `:`, `@`, brackets, and friends) are refused. Only uniqueness and reserved words apply, so a second `MyCustomSlug` becomes `MyCustomSlug-2`, and `admin` becomes `admin-2`. Reserved words are refused case-insensitively, so `ADMIN` becomes `ADMIN-2` rather than slipping past the check.
 
 ## Shaping the Slug
 
@@ -551,7 +551,7 @@ pub fn short_options() -> SlugOptions<Post, Column<Post, String>> {
 }
 ```
 
-The default cap is 250 characters (`DEFAULT_MAX_LENGTH`), and `0` means no cap. A long slug is cut at a word boundary when one is near the end, so words are not sliced in half. When a suffix is needed, the base is shortened to fit, so a finished slug never exceeds the cap.
+The default cap is 250 characters (`DEFAULT_MAX_LENGTH`), and `0` means the default cap (250), never unlimited. A long slug is cut at a word boundary when one is near the end, so words are not sliced in half. When a suffix is needed, the base is shortened to fit, so a finished slug never exceeds the cap.
 
 ### Transliteration
 
@@ -655,7 +655,7 @@ These settings build the injected `Slugs` service. A model's `SlugOptions` do no
 | Setting | Env var | Default | What it does |
 |---|---|---|---|
 | `separator` | `SLUGGABLE_SEPARATOR` | `-` | Separator joining slug words: `-`, `_`, or `.`. |
-| `max_length` | `SLUGGABLE_MAX_LENGTH` | `250` | Maximum slug length in characters. `0` means no cap. |
+| `max_length` | `SLUGGABLE_MAX_LENGTH` | `250` | Maximum slug length in characters. `0` means the default cap (250), never unlimited. |
 | `transliterate` | `SLUGGABLE_TRANSLITERATE` | `true` | Transliterate accents to ASCII. |
 | `reserved_defaults` | `SLUGGABLE_RESERVED_DEFAULTS` | `true` | Refuse the default reserved route words. |
 | `reserved` | `SLUGGABLE_RESERVED` | empty | Extra reserved words, comma-separated, slugified before reserving. |
@@ -672,7 +672,7 @@ An invalid separator fails the boot with a clear message, instead of producing b
 | `generate_slugs_from(column)` | Generate from a source column. Call once per column. |
 | `generate_slugs_using(callback)` | Generate from a callback over the pending values. |
 | `using_separator(separator)` | Join words with `-`, `_`, or `.`. |
-| `slugs_should_be_no_longer_than(n)` | Cap the slug at `n` characters, suffix included. `0` means no cap. |
+| `slugs_should_be_no_longer_than(n)` | Cap the slug at `n` characters, suffix included. `0` means the default cap (250), never unlimited. |
 | `without_transliteration()` | Keep accents instead of converting them to ASCII. |
 | `allow_duplicate_slugs()` | No uniqueness check and no suffixes. Reserved words still apply. |
 | `prevent_overwrite()` | Never overwrite a slug that is already there. |

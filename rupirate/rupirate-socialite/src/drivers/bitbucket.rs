@@ -1,7 +1,7 @@
 use laravel::auth::social::{Driver, Email, Error, Profile, Tokens};
 use serde_json::Value;
 
-use crate::profile::{check_scopes, fetch_json, profile, require_id, string_field};
+use crate::profile::{check_scopes, email_field, fetch_json, profile, require_id, string_field};
 
 /// Bitbucket accounts.
 ///
@@ -81,12 +81,19 @@ impl BitbucketDriver {
 /// address to link accounts by would be guessing.
 fn map_email(emails: &Value) -> Option<Email> {
     let values = emails.get("values")?.as_array()?;
-    let primary = values
+    let mut primaries = values
         .iter()
-        .find(|entry| entry.get("is_primary").and_then(Value::as_bool) == Some(true))?;
-    let address = string_field(primary, "email")?;
+        .filter(|entry| entry.get("is_primary").and_then(Value::as_bool) == Some(true));
+    let primary = primaries.next()?;
+    if primaries.next().is_some() {
+        // Two primaries are ambiguous; never first-wins an
+        // account-linking address.
+        return None;
+    }
     let verified = primary.get("is_confirmed").and_then(Value::as_bool) == Some(true);
-    Some(Email { address, verified })
+    // Confirmed or not, the address still has to be one
+    // plausible address before it can link an account.
+    email_field(primary, "email", verified)
 }
 
 impl Driver for BitbucketDriver {
@@ -149,6 +156,31 @@ mod tests {
         let email = mapped.email.unwrap();
         assert_eq!(email.address, "ada@example.com");
         assert!(email.verified);
+    }
+
+    #[test]
+    fn audit_confirmed_primary_email_is_still_validated() {
+        // A "confirmed" primary that is not one plausible address
+        // must never become a verified account-linking email.
+        for bad in [
+            "ada@example.com, victim@example.com",
+            "ada@@example.com",
+            "ada@example.com\r\nBcc: victim@example.com",
+        ] {
+            let emails = json!({"values": [
+                {"email": bad, "is_primary": true, "is_confirmed": true}
+            ]});
+            let mapped =
+                BitbucketDriver::map_profile(json!({"uuid": "{abc}"}), Some(&emails)).unwrap();
+            assert_eq!(mapped.email, None, "{bad:?}");
+        }
+        // Two primaries are ambiguous: no email, not first-wins.
+        let emails = json!({"values": [
+            {"email": "ada@example.com", "is_primary": true, "is_confirmed": true},
+            {"email": "victim@example.com", "is_primary": true, "is_confirmed": true}
+        ]});
+        let mapped = BitbucketDriver::map_profile(json!({"uuid": "{abc}"}), Some(&emails)).unwrap();
+        assert_eq!(mapped.email, None);
     }
 
     #[test]

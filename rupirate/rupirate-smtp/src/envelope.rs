@@ -20,6 +20,11 @@ pub struct Envelope {
 /// accept at least 100; 1000 is the common submission ceiling.
 pub const MAX_RECIPIENTS: usize = 1000;
 
+/// The most raw recipient entries one envelope build will scan,
+/// duplicates included, so a flooded iterator cannot burn CPU
+/// before the deduplicated cap applies.
+pub const MAX_RECIPIENT_ENTRIES: usize = 10_000;
+
 impl Envelope {
     /// Build the envelope from a rendered email, checking every
     /// address again before it can reach a protocol command. The
@@ -30,13 +35,25 @@ impl Envelope {
     pub fn from_email(email: &Email) -> Result<Self, SmtpError> {
         let from = check_address(email.from().email())?;
         let mut recipients: Vec<String> = Vec::new();
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut entries = 0_usize;
         for address in email.to().iter().chain(email.cc()).chain(email.bcc()) {
+            entries += 1;
+            if entries > MAX_RECIPIENT_ENTRIES {
+                return Err(SmtpError::permanent(
+                    Stage::Envelope,
+                    format!("email names more than {MAX_RECIPIENT_ENTRIES} recipient entries"),
+                ));
+            }
             let checked = check_address(address.email())?;
-            if !recipients
-                .iter()
-                .any(|seen| seen.eq_ignore_ascii_case(&checked))
-            {
+            if seen.insert(checked.to_ascii_lowercase()) {
                 recipients.push(checked);
+                if recipients.len() > MAX_RECIPIENTS {
+                    return Err(SmtpError::permanent(
+                        Stage::Envelope,
+                        format!("email has more than {MAX_RECIPIENTS} recipients"),
+                    ));
+                }
             }
         }
         if recipients.is_empty() {
@@ -66,13 +83,25 @@ impl Envelope {
     ) -> Result<Self, SmtpError> {
         let from = check_address(from)?;
         let mut checked: Vec<String> = Vec::new();
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut entries = 0_usize;
         for recipient in recipients {
+            entries += 1;
+            if entries > MAX_RECIPIENT_ENTRIES {
+                return Err(SmtpError::permanent(
+                    Stage::Envelope,
+                    format!("envelope names more than {MAX_RECIPIENT_ENTRIES} recipient entries"),
+                ));
+            }
             let address = check_address(recipient.as_ref())?;
-            if !checked
-                .iter()
-                .any(|seen| seen.eq_ignore_ascii_case(&address))
-            {
+            if seen.insert(address.to_ascii_lowercase()) {
                 checked.push(address);
+                if checked.len() > MAX_RECIPIENTS {
+                    return Err(SmtpError::permanent(
+                        Stage::Envelope,
+                        format!("envelope has more than {MAX_RECIPIENTS} recipients"),
+                    ));
+                }
             }
         }
         if checked.is_empty() {

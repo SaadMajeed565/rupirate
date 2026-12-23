@@ -101,10 +101,26 @@ impl Subject {
 /// Fails with [`InvalidName`](TagsError::InvalidName) or
 /// [`NameTooLong`](TagsError::NameTooLong).
 pub fn normalize_name(raw: &str, max_chars: usize) -> TagsResult<String> {
+    if raw.len() > 4096 + max_chars.saturating_mul(8) {
+        return Err(TagsError::NameTooLong {
+            given: raw.chars().count(),
+            max: max_chars,
+        });
+    }
     if raw.chars().any(|c| c.is_control() && !c.is_whitespace()) {
         return Err(TagsError::InvalidName);
     }
-    let name = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Display names render beside content: markup is refused and
+    // bidi/zero-width formatting characters are stripped, so a tag
+    // cannot spoof another name or break out of its element.
+    if raw.contains(['<', '>']) {
+        return Err(TagsError::InvalidName);
+    }
+    let stripped: String = raw
+        .chars()
+        .filter(|c| !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}' | '\u{061c}'))
+        .collect();
+    let name = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
     if name.is_empty() {
         return Err(TagsError::InvalidName);
     }
@@ -136,6 +152,7 @@ pub fn normalize_name(raw: &str, max_chars: usize) -> TagsResult<String> {
 pub fn slugify(name: &str) -> String {
     let stripped: String = name
         .chars()
+        .take(4096)
         .filter(|c| {
             !matches!(*c,
                 '\u{1f000}'..='\u{1faff}'
@@ -187,11 +204,25 @@ pub fn parse_tag_list(
     max_name_chars: usize,
     max_tags: usize,
 ) -> TagsResult<Vec<String>> {
+    if raw.len() > 65_536 {
+        return Err(TagsError::TooManyTags {
+            given: max_tags + 1,
+            max: max_tags,
+        });
+    }
     let mut names: Vec<String> = Vec::new();
     let mut slugs: Vec<String> = Vec::new();
-    for entry in raw.split(',') {
+    for (index, entry) in raw.split(',').enumerate() {
         if entry.trim().is_empty() {
             continue;
+        }
+        if index >= 10_000 {
+            // Never silently truncate the list: entries past the
+            // scan cap are an error the caller can see.
+            return Err(TagsError::TooManyTags {
+                given: index + 1,
+                max: 10_000,
+            });
         }
         let name = normalize_name(entry, max_name_chars)?;
         let slug = slugify(&name);
@@ -263,5 +294,8 @@ mod tests {
             ]
         );
         assert!(parse_tag_list("a,b,c", 100, 2).is_err());
+        assert!(parse_tag_list(&"a,".repeat(10_001), 100, 10).is_err());
+        assert!(normalize_name("<b>rust</b>", 100).is_err());
+        assert_eq!(normalize_name("ru\u{202e}st", 100).unwrap(), "rust");
     }
 }

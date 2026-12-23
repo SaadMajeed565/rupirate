@@ -121,7 +121,9 @@ impl Url {
 
     /// Priority relative to other URLs; clamped to 0.0–1.0.
     pub fn priority(mut self, priority: f32) -> Self {
-        self.priority = Some(priority.clamp(0.0, 1.0));
+        // clamp() does not sanitize NaN; a non-finite priority is
+        // omitted rather than rendered as `NaN`/`inf`.
+        self.priority = priority.is_finite().then(|| priority.clamp(0.0, 1.0));
         self
     }
 
@@ -200,7 +202,6 @@ fn url_path(url: &str) -> String {
 
 /// What a [`Sitemapable`] model turns into: one URL, one location
 /// string, or several of either.
-#[derive(Clone, Debug)]
 pub enum SitemapTag {
     /// A fully built URL tag.
     Url(Url),
@@ -208,6 +209,85 @@ pub enum SitemapTag {
     Loc(String),
     /// Several tags at once.
     Many(Vec<SitemapTag>),
+}
+
+// Manual Clone/Debug/Drop: derived impls recurse on `Many`
+// nesting, so a deeply nested tag (100k levels) overflowed the
+// stack on clone, debug-print, or drop.
+impl Clone for SitemapTag {
+    fn clone(&self) -> Self {
+        enum Work<'a> {
+            Visit(&'a SitemapTag),
+            Build(usize),
+        }
+        let mut stack = vec![Work::Visit(self)];
+        let mut results: Vec<SitemapTag> = Vec::new();
+        while let Some(work) = stack.pop() {
+            match work {
+                Work::Visit(SitemapTag::Url(url)) => results.push(SitemapTag::Url(url.clone())),
+                Work::Visit(SitemapTag::Loc(loc)) => results.push(SitemapTag::Loc(loc.clone())),
+                Work::Visit(SitemapTag::Many(tags)) => {
+                    stack.push(Work::Build(tags.len()));
+                    for tag in tags.iter().rev() {
+                        stack.push(Work::Visit(tag));
+                    }
+                }
+                Work::Build(count) => {
+                    let children = results.split_off(results.len() - count);
+                    results.push(SitemapTag::Many(children));
+                }
+            }
+        }
+        results.pop().unwrap_or(SitemapTag::Many(Vec::new()))
+    }
+}
+
+impl std::fmt::Debug for SitemapTag {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        fn write_tag(
+            tag: &SitemapTag,
+            depth: usize,
+            f: &mut std::fmt::Formatter<'_>,
+        ) -> std::fmt::Result {
+            match tag {
+                SitemapTag::Url(url) => write!(f, "Url({url:?})"),
+                SitemapTag::Loc(loc) => write!(f, "Loc({loc:?})"),
+                SitemapTag::Many(tags) => {
+                    if depth >= 16 {
+                        return write!(f, "Many([.. {} nested ..])", tags.len());
+                    }
+                    write!(f, "Many([")?;
+                    for (i, child) in tags.iter().take(32).enumerate() {
+                        if i > 0 {
+                            write!(f, ", ")?;
+                        }
+                        write_tag(child, depth + 1, f)?;
+                    }
+                    if tags.len() > 32 {
+                        write!(f, ", .. {} more", tags.len() - 32)?;
+                    }
+                    write!(f, "])")
+                }
+            }
+        }
+        write_tag(self, 0, f)
+    }
+}
+
+impl Drop for SitemapTag {
+    fn drop(&mut self) {
+        if let SitemapTag::Many(tags) = self {
+            // Dismantle iteratively: children are moved onto a
+            // work stack and emptied level by level, so dropping
+            // never recurses into nested `Many` values.
+            let mut stack: Vec<SitemapTag> = std::mem::take(tags);
+            while let Some(mut tag) = stack.pop() {
+                if let SitemapTag::Many(inner) = &mut tag {
+                    stack.append(inner);
+                }
+            }
+        }
+    }
 }
 
 /// A model that can add itself to a sitemap.
@@ -261,10 +341,19 @@ pub const MAX_SITEMAP_BYTES: usize = 50_000_000;
 /// Cloneable and cheap to share: clones point at the same URL list.
 /// The list is shared, but the settings (stylesheet, tag limit,
 /// defaults) belong to each clone.
+/// The shared URL list plus a loc index, so duplicate checks are
+/// O(1) instead of a full scan per add (50k URLs was ~1.25B
+/// comparisons).
+#[derive(Debug, Default)]
+struct UrlList {
+    urls: Vec<Url>,
+    locs: HashSet<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Sitemap {
     base_url: String,
-    urls: Arc<RwLock<Vec<Url>>>,
+    urls: Arc<RwLock<UrlList>>,
     default_changefreq: Option<Changefreq>,
     default_priority: Option<f32>,
     path: String,
@@ -278,7 +367,7 @@ impl Sitemap {
     pub fn new(base_url: impl Into<String>) -> Self {
         Self {
             base_url: base_url.into().trim_end_matches('/').to_string(),
-            urls: Arc::new(RwLock::new(Vec::new())),
+            urls: Arc::new(RwLock::new(UrlList::default())),
             default_changefreq: None,
             default_priority: None,
             path: "public/sitemap.xml".to_string(),
@@ -292,13 +381,16 @@ impl Sitemap {
     pub fn from_config(config: &SitemapConfig) -> Self {
         Self {
             base_url: config.base_url.trim_end_matches('/').to_string(),
-            urls: Arc::new(RwLock::new(Vec::new())),
+            urls: Arc::new(RwLock::new(UrlList::default())),
             default_changefreq: Changefreq::parse(&config.default_changefreq),
-            default_priority: Some(config.default_priority.clamp(0.0, 1.0)),
+            default_priority: config
+                .default_priority
+                .is_finite()
+                .then(|| config.default_priority.clamp(0.0, 1.0)),
             path: config.path.clone(),
             crawl_max_pages: config.crawl_max_pages.max(1),
             stylesheet: config.stylesheet.clone().filter(|s| !s.is_empty()),
-            max_tags_per_sitemap: config.max_tags_per_sitemap,
+            max_tags_per_sitemap: config.max_tags_per_sitemap.min(MAX_URLS_PER_SITEMAP),
         }
     }
 
@@ -330,7 +422,7 @@ impl Sitemap {
 
     /// Default priority applied to URLs added without one.
     pub fn default_priority(mut self, priority: f32) -> Self {
-        self.default_priority = Some(priority.clamp(0.0, 1.0));
+        self.default_priority = priority.is_finite().then(|| priority.clamp(0.0, 1.0));
         self
     }
 
@@ -347,7 +439,7 @@ impl Sitemap {
     /// `sitemap_0.xml`, `sitemap_1.xml`, …, and the requested path
     /// receives a sitemap index listing them.
     pub fn max_tags_per_sitemap(mut self, maximum: usize) -> Self {
-        self.max_tags_per_sitemap = maximum;
+        self.max_tags_per_sitemap = maximum.min(MAX_URLS_PER_SITEMAP);
         self
     }
 
@@ -371,9 +463,9 @@ impl Sitemap {
         if url.priority.is_none() {
             url.priority = self.default_priority;
         }
-        let mut urls = self.urls.write().unwrap_or_else(|e| e.into_inner());
-        if !urls.iter().any(|u| u.loc == url.loc) {
-            urls.push(url);
+        let mut list = self.urls.write().unwrap_or_else(|e| e.into_inner());
+        if list.locs.insert(url.loc.clone()) {
+            list.urls.push(url);
         }
     }
 
@@ -416,12 +508,30 @@ impl Sitemap {
     }
 
     fn add_sitemap_tag(&self, tag: SitemapTag) {
-        match tag {
-            SitemapTag::Url(url) => self.add_mut(url),
-            SitemapTag::Loc(loc) => self.add_url_mut(&loc),
-            SitemapTag::Many(tags) => {
-                for tag in tags {
-                    self.add_sitemap_tag(tag);
+        // Iterative with a depth cap: a model returning deeply
+        // nested Many tags must not overflow the stack (recursion
+        // here aborted the process at ~100k depth). Tags past the
+        // cap are dropped; dropping the nested values level by
+        // level as they are popped avoids recursive drop too.
+        const MAX_TAG_DEPTH: usize = 64;
+        let mut stack: Vec<(SitemapTag, usize)> = vec![(tag, 0)];
+        while let Some((mut tag, depth)) = stack.pop() {
+            // SitemapTag implements Drop (iterative dismantle),
+            // so fields are taken by reference / mem::take.
+            let mut replaced = std::mem::replace(&mut tag, SitemapTag::Loc(String::new()));
+            match &mut replaced {
+                SitemapTag::Url(url) => self.add_mut(url.clone()),
+                SitemapTag::Loc(loc) => self.add_url_mut(loc),
+                SitemapTag::Many(tags) => {
+                    let tags = std::mem::take(tags);
+                    if depth < MAX_TAG_DEPTH {
+                        for tag in tags.into_iter().rev() {
+                            stack.push((tag, depth + 1));
+                        }
+                    } else {
+                        // Past the cap: Drop dismantles iteratively.
+                        drop(tags);
+                    }
                 }
             }
         }
@@ -429,12 +539,20 @@ impl Sitemap {
 
     /// All URLs, in insertion order.
     pub fn urls(&self) -> Vec<Url> {
-        self.urls.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.urls
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .urls
+            .clone()
     }
 
     /// Number of URLs.
     pub fn len(&self) -> usize {
-        self.urls.read().unwrap_or_else(|e| e.into_inner()).len()
+        self.urls
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .urls
+            .len()
     }
 
     /// `true` when the sitemap holds no URLs.
@@ -463,8 +581,8 @@ impl Sitemap {
     /// Sort the URLs alphabetically by `loc`, in place. Use this on
     /// the shared service sitemap.
     pub fn sort_mut(&self) {
-        let mut urls = self.urls.write().unwrap_or_else(|e| e.into_inner());
-        urls.sort_by(|a, b| a.loc.cmp(&b.loc));
+        let mut list = self.urls.write().unwrap_or_else(|e| e.into_inner());
+        list.urls.sort_by(|a, b| a.loc.cmp(&b.loc));
     }
 
     /// Render the sitemap as XML. Fails when a URL cannot be rendered
@@ -733,7 +851,81 @@ fn first_invalid_xml_char(input: &str) -> Option<char> {
     input.chars().find(|c| !is_valid_xml_char(*c))
 }
 
+/// A URL that will be published in a sitemap must be absolute
+/// HTTP(S) with a valid host and no embedded credentials:
+/// `javascript:`/`data:` locs are payloads, and
+/// `https://user:pass@host/` hands the password to every reader.
+/// Rendering fails closed instead of relying on callers running
+/// `validate()` first. The error never echoes the URL.
+fn check_publishable_url(field: &str, url: &str) -> Result<(), SitemapError> {
+    let invalid = |message: &str| SitemapError::InvalidXml {
+        field: field.to_string(),
+        message: message.to_string(),
+    };
+    if !is_http_url(url) {
+        return Err(invalid("URL is not an absolute http(s) URL"));
+    }
+    let authority = url
+        .split_once("://")
+        .map(|(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or(""))
+        .unwrap_or("");
+    if authority.contains('@') {
+        return Err(invalid("URL must not contain embedded credentials"));
+    }
+    if authority
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(invalid("URL authority contains whitespace or controls"));
+    }
+    if crate::crawler::host_of(url).is_none() {
+        return Err(invalid("URL has no valid host"));
+    }
+    Ok(())
+}
+
+/// Stylesheet hrefs may be relative (`/sitemap.xsl`) or absolute
+/// HTTP(S); anything with another scheme, protocol-relative, or
+/// credential-bearing is refused (XSL is active content in a
+/// browser).
+fn check_stylesheet_url(url: &str) -> Result<(), SitemapError> {
+    // Browsers trim leading space/tab and treat backslash as slash,
+    // so `/\evil.example/x.xsl`, `\\evil...`, and ` //evil...`
+    // are protocol-relative in disguise. Refuse those forms.
+    if url.trim() != url
+        || url.contains('\\')
+        || url.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(SitemapError::InvalidXml {
+            field: "stylesheet".to_string(),
+            message: "stylesheet must be a relative path or absolute http(s) URL".to_string(),
+        });
+    }
+    if is_http_url(url) {
+        return check_publishable_url("stylesheet", url);
+    }
+    let lower = url.to_ascii_lowercase();
+    if url.starts_with("//") || lower.contains(':') {
+        return Err(SitemapError::InvalidXml {
+            field: "stylesheet".to_string(),
+            message: "stylesheet must be a relative path or absolute http(s) URL".to_string(),
+        });
+    }
+    Ok(())
+}
+
 fn render_urlset(urls: &[Url], stylesheet: Option<&str>) -> Result<String, SitemapError> {
+    // Hard protocol caps at render, not only in validate().
+    if urls.len() > MAX_URLS_PER_SITEMAP {
+        return Err(SitemapError::InvalidXml {
+            field: "urlset".to_string(),
+            message: format!(
+                "{} URLs exceeds the limit of {} per sitemap",
+                urls.len(),
+                MAX_URLS_PER_SITEMAP
+            ),
+        });
+    }
     let use_xhtml = urls.iter().any(|u| !u.alternates.is_empty());
     let use_image = urls.iter().any(|u| !u.images.is_empty());
     let use_video = urls.iter().any(|u| !u.videos.is_empty());
@@ -741,6 +933,7 @@ fn render_urlset(urls: &[Url], stylesheet: Option<&str>) -> Result<String, Sitem
     let mut out = String::new();
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     if let Some(stylesheet) = stylesheet {
+        check_stylesheet_url(stylesheet)?;
         out.push_str(&format!(
             "<?xml-stylesheet type=\"text/xsl\" href=\"{}\"?>\n",
             escape_xml(stylesheet)
@@ -762,12 +955,45 @@ fn render_urlset(urls: &[Url], stylesheet: Option<&str>) -> Result<String, Sitem
     out.push_str(">\n");
     for url in urls {
         out.push_str(&render_url(url)?);
+        if out.len() > MAX_SITEMAP_BYTES {
+            return Err(SitemapError::InvalidXml {
+                field: "urlset".to_string(),
+                message: format!("rendered sitemap exceeds {MAX_SITEMAP_BYTES} bytes"),
+            });
+        }
     }
     out.push_str("</urlset>\n");
     Ok(out)
 }
 
 fn render_url(url: &Url) -> Result<String, SitemapError> {
+    check_publishable_url("loc", &url.loc)?;
+    for alternate in &url.alternates {
+        if !alternate.url.is_empty() {
+            check_publishable_url("alternate", &alternate.url)?;
+        }
+    }
+    for image in &url.images {
+        if !image.loc.is_empty() {
+            check_publishable_url("image loc", &image.loc)?;
+        }
+        if let Some(license) = &image.license {
+            if !license.is_empty() {
+                check_publishable_url("image license", license)?;
+            }
+        }
+    }
+    for video in &url.videos {
+        if !video.thumbnail_loc.is_empty() {
+            check_publishable_url("video thumbnail_loc", &video.thumbnail_loc)?;
+        }
+        if let Some(content_loc) = &video.content_loc {
+            check_publishable_url("video content_loc", content_loc)?;
+        }
+        if let Some(player_loc) = &video.player_loc {
+            check_publishable_url("video player_loc", player_loc)?;
+        }
+    }
     if url.loc.is_empty() {
         return Err(SitemapError::InvalidXml {
             field: "loc".to_string(),
@@ -790,7 +1016,8 @@ fn render_url(url: &Url) -> Result<String, SitemapError> {
     if let Some(changefreq) = &url.changefreq {
         out.push_str(&format!("    <changefreq>{changefreq}</changefreq>\n"));
     }
-    if let Some(priority) = &url.priority {
+    if let Some(priority) = url.priority.filter(|p| p.is_finite()) {
+        let priority = priority.clamp(0.0, 1.0);
         out.push_str(&format!("    <priority>{priority:.1}</priority>\n"));
     }
     for image in &url.images {
@@ -1011,8 +1238,20 @@ fn is_http_url(url: &str) -> bool {
     lower.starts_with("http://") || lower.starts_with("https://")
 }
 
+/// Loc for validation messages, credentials stripped.
+fn redacted_loc(loc: &str) -> String {
+    if let Some((scheme, rest)) = loc.split_once("://") {
+        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        if let Some((_, host)) = rest[..authority_end].rsplit_once('@') {
+            return format!("{scheme}://{host}{}", &rest[authority_end..]);
+        }
+    }
+    loc.to_string()
+}
+
 fn validate_url(url: &Url, issues: &mut Vec<ValidationIssue>) {
-    let loc = &url.loc;
+    let loc_owned = redacted_loc(&url.loc);
+    let loc = &loc_owned;
     if loc.is_empty() {
         issues.push(ValidationIssue::error("URL with an empty loc"));
         return;
@@ -1288,9 +1527,20 @@ impl SitemapIndex {
     /// Render the index as XML.
     pub fn to_xml(&self) -> Result<String, SitemapError> {
         let inner = self.inner.read().unwrap_or_else(|e| e.into_inner());
+        if inner.entries.len() > MAX_URLS_PER_SITEMAP {
+            return Err(SitemapError::InvalidXml {
+                field: "sitemapindex".to_string(),
+                message: format!(
+                    "{} entries exceeds the limit of {} per sitemap index",
+                    inner.entries.len(),
+                    MAX_URLS_PER_SITEMAP
+                ),
+            });
+        }
         let mut out = String::new();
         out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         if let Some(stylesheet) = &inner.stylesheet {
+            check_stylesheet_url(stylesheet)?;
             out.push_str(&format!(
                 "<?xml-stylesheet type=\"text/xsl\" href=\"{}\"?>\n",
                 escape_xml(stylesheet)
@@ -1298,6 +1548,7 @@ impl SitemapIndex {
         }
         out.push_str("<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
         for (loc, lastmod) in &inner.entries {
+            check_publishable_url("loc", loc)?;
             if loc.is_empty() {
                 return Err(SitemapError::InvalidXml {
                     field: "loc".to_string(),
@@ -1310,6 +1561,12 @@ impl SitemapIndex {
                 out.push_str(&format!("    <lastmod>{}</lastmod>\n", escape_xml(lastmod)));
             }
             out.push_str("  </sitemap>\n");
+        }
+        if out.len() > MAX_SITEMAP_BYTES {
+            return Err(SitemapError::InvalidXml {
+                field: "sitemapindex".to_string(),
+                message: format!("rendered sitemap index exceeds {MAX_SITEMAP_BYTES} bytes"),
+            });
         }
         out.push_str("</sitemapindex>\n");
         Ok(out)

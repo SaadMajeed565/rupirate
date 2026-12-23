@@ -174,14 +174,35 @@ fn scope_query<M: Model>(options: &SortableOptions<M>, conditions: &[Condition])
 
 /// Read the scope's rows in order. `lock` takes row locks where the
 /// database has them; SQLite has none and serializes writers itself.
+/// The most rows one scope read loads. Moves and renumbers
+/// rewrite the scope densely, so an unbounded scope is an
+/// unbounded transaction; past this, order in smaller scopes.
+pub const MAX_SCOPE_ROWS: usize = 100_000;
+
 async fn fetch_scope<M: Model>(
     options: &SortableOptions<M>,
     conditions: &[Condition],
     lock: bool,
 ) -> SortableResult<Vec<M>> {
     let query = scope_query(options, conditions);
+    // Count before loading, so a runaway scope is refused
+    // without pulling it into memory.
+    let count = query.clone().count().await?;
+    if count as usize > MAX_SCOPE_ROWS {
+        return Err(SortableError::TooManyIds {
+            given: count as usize,
+            max: MAX_SCOPE_ROWS,
+        });
+    }
     let query = if lock { query.lock_for_update() } else { query };
-    Ok(query.get().await?)
+    let rows = query.get().await?;
+    if rows.len() > MAX_SCOPE_ROWS {
+        return Err(SortableError::TooManyIds {
+            given: rows.len(),
+            max: MAX_SCOPE_ROWS,
+        });
+    }
+    Ok(rows)
 }
 
 fn key_of<M: Model>(model: &M) -> M::Key {

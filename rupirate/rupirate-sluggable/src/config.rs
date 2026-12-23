@@ -17,7 +17,7 @@ pub struct SluggableConfig {
     #[env("SLUGGABLE_SEPARATOR", default = "-")]
     pub separator: String,
 
-    /// Maximum slug length in characters. `0` means no cap.
+    /// Maximum slug length in characters. `0` means the default cap (250).
     #[env("SLUGGABLE_MAX_LENGTH", default = 250)]
     pub max_length: usize,
 

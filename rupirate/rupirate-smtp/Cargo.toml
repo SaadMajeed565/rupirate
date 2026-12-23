@@ -3,7 +3,7 @@ name = "rupirate-smtp"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
@@ -24,7 +24,7 @@ name = "rupirate_smtp"
 path = "src/lib.rs"
 
 [dependencies]
-laravel-rust = { version = "0.4", default-features = false }
+laravel-rust = { version = "0.5", default-features = false }
 # The SMTP protocol itself is implemented in this crate (src/client.rs)
 # so error messages can be guaranteed free of credentials and the TLS
 # policy can fail closed. tokio provides the socket and timeouts,
@@ -40,7 +40,7 @@ hmac = "0.12"
 md-5 = "0.10"
 
 [dev-dependencies]
-laravel-rust = { version = "0.4", default-features = false }
+laravel-rust = { version = "0.5", default-features = false }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "time", "sync"] }
 # The fake SMTP server in tests speaks TLS and AUTH itself.
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }

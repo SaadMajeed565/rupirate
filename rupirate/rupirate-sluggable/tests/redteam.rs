@@ -143,9 +143,9 @@ fn slugifier_truncates_on_word_boundaries() {
         slugifier.slugify("supercalifragilistic").unwrap(),
         "supercalifra"
     );
-    // Zero means no cap.
+    // Zero means the default cap, never an unlimited slug.
     let uncapped = Slugifier::new().with_max_length(0);
-    assert_eq!(uncapped.slugify(&"a ".repeat(300)).unwrap().len(), 599);
+    assert!(uncapped.slugify(&"a ".repeat(300)).unwrap().len() <= 250);
 }
 
 #[laravel::test(app = create_app)]
@@ -405,4 +405,44 @@ fn reserved_words_reserve_the_slugified_form() {
     assert!(slugs.is_reserved("robotstxt"));
     assert!(Slugs::default().is_reserved("robotstxt"));
     assert!(Slugs::default().is_reserved("robots.txt"));
+}
+
+// --- Security audit 2026-12-23 (group G) ---
+
+#[laravel::test(app = create_app)]
+async fn audit_explicit_slug_traversal_and_markup_refused(app: Application) {
+    create_posts_table(false).await;
+    let _ = app;
+    for evil in [
+        "../../etc/passwd",
+        "..",
+        ".",
+        "a/b",
+        "a\\b",
+        "<script>alert(1)</script>",
+        "x\u{1b}[31m",
+        ".hidden/..",
+        "My Custom Slug",
+        " admin",
+        "admin ",
+        "a&b=c+d;e:f@g[h]{i}|j^k~l",
+        "a\\b",
+        "adm\u{200b}in",
+        "adm\u{202e}in",
+    ] {
+        let result = create!(Post {
+            title: "T".to_string(),
+            slug: evil.to_string()
+        })
+        .await;
+        assert!(result.is_err(), "explicit slug {evil:?} was stored");
+    }
+    // Typed slugs keep their case; spaces are refused (below).
+    let ok = create!(Post {
+        title: "T".to_string(),
+        slug: "MyCustomSlug".to_string()
+    })
+    .await
+    .unwrap();
+    assert_eq!(ok.slug, "MyCustomSlug");
 }

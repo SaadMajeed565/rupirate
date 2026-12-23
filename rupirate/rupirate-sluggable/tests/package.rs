@@ -297,20 +297,20 @@ async fn explicit_slug_is_kept_and_made_unique(app: Application) {
 
     let first = create!(Post {
         title: "Something Else".to_string(),
-        slug: "My Custom Slug".to_string()
+        slug: "MyCustomSlug".to_string()
     })
     .await
     .unwrap();
     // Kept as typed, not slugified.
-    assert_eq!(first.slug, "My Custom Slug");
+    assert_eq!(first.slug, "MyCustomSlug");
 
     let second = create!(Post {
         title: "Another".to_string(),
-        slug: "My Custom Slug".to_string()
+        slug: "MyCustomSlug".to_string()
     })
     .await
     .unwrap();
-    assert_eq!(second.slug, "My Custom Slug-2");
+    assert_eq!(second.slug, "MyCustomSlug-2");
 }
 
 #[laravel::test(app = create_app)]

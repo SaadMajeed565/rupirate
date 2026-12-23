@@ -40,8 +40,8 @@ struct DeviceCookiePayload {
     u: String,
     d: String,
     t: String,
-    /// Issued-at, Unix seconds. Old cookies without it are accepted
-    /// only in the unsigned form; signed cookies must carry it.
+    /// Issued-at, Unix seconds. Required: a cookie without it has
+    /// no expiry and is not recognized.
     #[serde(default)]
     iat: i64,
 }
@@ -123,13 +123,15 @@ pub fn recognize(cookie_value: &str, user_id: &str) -> Option<String> {
         return None;
     }
     // Expiry is enforced from the payload too, not only by the
-    // browser honouring Max-Age: a replayed year-old cookie, or one
-    // dated in the future, counts as no cookie.
-    if payload.iat > 0 {
-        let age = now_unix() - payload.iat;
-        if !(-300..=COOKIE_DAYS * 86_400).contains(&age) {
-            return None;
-        }
+    // browser honouring Max-Age: a replayed year-old cookie, one
+    // dated in the future, or one with no issued-at at all (which
+    // would otherwise be immortal) counts as no cookie.
+    if payload.iat <= 0 {
+        return None;
+    }
+    let age = now_unix() - payload.iat;
+    if !(-300..=COOKIE_DAYS * 86_400).contains(&age) {
+        return None;
     }
     Some(payload.d)
 }
@@ -249,5 +251,17 @@ mod tests {
         })
         .to_string();
         assert_eq!(recognize(&empty_token, "user-1"), None);
+    }
+
+    #[test]
+    fn cookie_without_issued_at_is_not_immortal() {
+        // SECURITY PoC: iat missing/0 was accepted forever (replay).
+        let no_iat =
+            serde_json::json!({"v":1,"u":"user-1","d":"Chrome","t":"0123456789abcdef"}).to_string();
+        assert_eq!(recognize(&no_iat, "user-1"), None);
+        let zero_iat =
+            serde_json::json!({"v":1,"u":"user-1","d":"Chrome","t":"0123456789abcdef","iat":0})
+                .to_string();
+        assert_eq!(recognize(&zero_iat, "user-1"), None);
     }
 }

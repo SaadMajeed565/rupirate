@@ -69,12 +69,12 @@ impl SmtpTransport {
         // one transaction at a time. A std Mutex guard is not Send,
         // so the connection is taken out, used, and put back.
         let pooled = {
-            let mut guard = self.connection.lock().expect("connection lock poisoned");
+            let mut guard = self.connection.lock().unwrap_or_else(|e| e.into_inner());
             guard.take()
         };
         let (result, client) = self.deliver(pooled, envelope, mime).await;
         if let Some(client) = client {
-            let mut guard = self.connection.lock().expect("connection lock poisoned");
+            let mut guard = self.connection.lock().unwrap_or_else(|e| e.into_inner());
             // Another send may have pooled a connection meanwhile;
             // keep the first and close this one.
             if guard.is_none() && self.settings.reuses_connections() {
@@ -90,7 +90,7 @@ impl SmtpTransport {
     /// The next send reconnects.
     pub async fn close(&self) {
         let pooled = {
-            let mut guard = self.connection.lock().expect("connection lock poisoned");
+            let mut guard = self.connection.lock().unwrap_or_else(|e| e.into_inner());
             guard.take()
         };
         if let Some(mut client) = pooled {
