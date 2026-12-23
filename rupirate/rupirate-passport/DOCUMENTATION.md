@@ -111,7 +111,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["passport"] }
+rupirate = { version = "0.6.0", features = ["passport"] }
 ```
 
 ```bash
@@ -124,7 +124,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-passport = "0.4.1"
+rupirate-passport = "0.5.0"
 ```
 
 ### Register the provider
@@ -1317,7 +1317,7 @@ A resource server that only validates tokens, with no database and no server cod
 
 ```toml
 [dependencies]
-rupirate-passport = { version = "0.4.1", default-features = false, features = ["verify-only"] }
+rupirate-passport = { version = "0.5.0", default-features = false, features = ["verify-only"] }
 ```
 
 ```rust
@@ -1522,7 +1522,7 @@ Token responses carry `Cache-Control: no-store`, so browsers and proxies do not 
 
 Secrets and tokens are compared in constant time, so an attacker cannot tell them apart by timing the comparison. The authorize page escapes every value it prints, so a crafted client name cannot inject HTML.
 
-Rate limiting is keyed by the client IP address. No client id is in the key, so different clients behind one IP share a bucket, and one client from different IPs gets separate buckets. The token, revoke, introspect, device-code, PAR, register, and CIBA routes are throttled at `token_rate_limit_per_minute` (60 by default), and they share one counter. A stolen client id cannot be brute-forced without limit. Over the limit, the server answers 429 with a `Retry-After` header.
+Rate limiting is keyed by the client network (IPv4 address, IPv6 /64, as Laravel Rust 0.5 keys guest limits). No client id is in the key, so different clients behind one address or /64 share a bucket, and one client from different networks gets separate buckets. The token, revoke, introspect, device-code, PAR, register, and CIBA routes are throttled at `token_rate_limit_per_minute` (60 by default), and they share one counter. A stolen client id cannot be brute-forced without limit. Over the limit, the server answers 429 with a `Retry-After` header.
 
 Failed client authentication is also counted per client, so guessing spread over many IP addresses still runs into a wall. After `client_auth_max_failures` failures (10 by default) inside `client_auth_failure_window_seconds` (900), the client is locked out for `client_auth_lockout_seconds` (900): every authentication for that client is refused with the same `invalid_client` error as a wrong secret, including one with the correct secret, so the response does not reveal whether the client is locked, the secret is wrong, or the client does not exist. Wrong, missing, and over-long secrets count, and so do bad `client_secret_jwt` and `private_key_jwt` signatures; unknown and revoked clients are never counted. A successful authentication clears the counter. The lock is recorded in the audit trail as `client_auth_locked`. An operator can end a lockout early with `passport.clients().unlock_auth(id)`, and check one with `passport.clients().auth_locked_until(id)`. Set `PASSPORT_CLIENT_AUTH_MAX_FAILURES=0` to disable the lockout. One trade-off to know: anyone who knows a client id can lock that client out by failing on purpose, so a locked client is a denial-of-service lever against that one client. The default threshold and lockout period keep that window small, and the audit trail shows when it happens. If the lockout table cannot be read (for example you upgraded but have not run `migrate` yet), client authentication fails closed with a server error instead of skipping the lockout.
 
@@ -1765,7 +1765,7 @@ The config struct lives in `src/config.rs`. Every setting is an env var. Change 
 
 - This package has never run in a real app. It is tested, not proven in production.
 - OpenID Connect support is implemented from the specifications and covered by this package's own tests. It has not been validated against the OpenID conformance suite, and no OpenID conformance is claimed. Treat discovery, ID token, and UserInfo behavior as unproven against third-party relying parties until you test your client against it.
-- No mTLS (RFC 8705). The framework does not expose the TLS peer certificate to handlers (re-verified against the installed laravel-rust 0.4 source on 2026-12-17: handlers can read only `ConnectInfo<SocketAddr>`), so there is no certificate to check. The reason is recorded in code in `src/mtls.rs`. The `oauth_clients.tls_client_auth_subject_dn` column is reserved for the day the framework exposes it, and it is not read today.
+- No mTLS (RFC 8705). The framework does not expose the TLS peer certificate to handlers (re-verified against the installed laravel-rust 0.5 source on 2026-12-23: handlers can read only `ConnectInfo<SocketAddr>`), so there is no certificate to check. The reason is recorded in code in `src/mtls.rs`. The `oauth_clients.tls_client_auth_subject_dn` column is reserved for the day the framework exposes it, and it is not read today.
 - No SAML2 bearer grant (RFC 7522). Pure-Rust XML canonicalization and XMLDSig crates now exist, but none has been vetted and adopted as a dependency, and hand-rolled canonicalization risks accepting forgeries. The reason is recorded in code in `src/saml.rs`.
 - No password grant and no implicit grant, by design.
 - The full suite runs on SQLite. On PostgreSQL 16 the refresh, concurrent-exchange/refresh, and grace-0 reuse tests pass live (13 tests, 2026-12-15), so the atomic token claims are proven there; the rest of the suite has not been run on PostgreSQL, and MySQL has not been run live.

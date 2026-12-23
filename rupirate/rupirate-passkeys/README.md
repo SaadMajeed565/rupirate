@@ -24,7 +24,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["passkeys"] }
+rupirate = { version = "0.6.0", features = ["passkeys"] }
 ```
 
 ```bash
@@ -35,7 +35,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-passkeys = "0.1.1"
+rupirate-passkeys = "0.2.0"
 ```
 
 Examples use the facade paths (`rupirate::passkeys::`). If you installed the crate directly, use `rupirate_passkeys::` instead.

@@ -78,6 +78,7 @@ impl Registration {
         let credentials = Credentials::new(self.rp.max_credentials_per_user);
         credentials.ensure_capacity(current_count)?;
         let (challenge, user_handle) = pending.checked()?;
+        verify::check_response_size(response)?;
         let response: verify::RegistrationResponse = serde_json::from_value(response.clone())
             .map_err(|_| PasskeyError::VerificationFailed("response_shape"))?;
         let credential_id = verify::checked_credential_id(

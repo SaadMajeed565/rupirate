@@ -82,6 +82,7 @@ impl Authentication {
     /// Returns [`PasskeyError::VerificationFailed`] when the
     /// response shape or ID encoding is malformed.
     pub fn credential_id(response: &Value) -> Result<String, PasskeyError> {
+        verify::check_response_size(response)?;
         let parsed: verify::AuthenticationResponse = serde_json::from_value(response.clone())
             .map_err(|_| PasskeyError::VerificationFailed("response_shape"))?;
         verify::checked_credential_id(&parsed.id, parsed.raw_id.as_deref(), &parsed.kind)?;
@@ -110,6 +111,7 @@ impl Authentication {
     ) -> Result<AuthenticatedPasskey, PasskeyError> {
         stored.validate()?;
         let challenge = pending.checked()?;
+        verify::check_response_size(response)?;
         let response: verify::AuthenticationResponse = serde_json::from_value(response.clone())
             .map_err(|_| PasskeyError::VerificationFailed("response_shape"))?;
         verify::checked_credential_id(&response.id, response.raw_id.as_deref(), &response.kind)?;
@@ -136,6 +138,15 @@ impl Authentication {
             if !handle.is_empty() && handle != &stored.user_handle {
                 return Err(PasskeyError::VerificationFailed("user_handle_mismatch"));
             }
+        }
+        // Backup eligibility is a property of the credential: a
+        // device-bound credential that suddenly claims to be
+        // backup-eligible (or the reverse) is not the credential
+        // that registered, whatever the signature says.
+        if parsed.backup_eligible != stored.backup_eligible {
+            return Err(PasskeyError::VerificationFailed(
+                "backup_eligibility_changed",
+            ));
         }
         verify::verify_signature(
             stored.algorithm,

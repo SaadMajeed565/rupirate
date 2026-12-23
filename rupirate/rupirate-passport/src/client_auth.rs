@@ -52,7 +52,10 @@ impl Passport {
     /// `token_endpoint_url` is the full URL of the token endpoint
     /// the assertion was presented to; the assertion's `aud` must
     /// be that URL or its path (`{prefix}/token`).
-    #[deprecated(since = "0.4.0", note = "use `passport.clients().authenticate_jwt()` instead")]
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `passport.clients().authenticate_jwt()` instead"
+    )]
     pub async fn authenticate_client_jwt(
         &self,
         assertion: &str,
@@ -161,15 +164,29 @@ impl Passport {
             log::warn!("passport: client assertion for revoked client {client_id}");
             return Err(invalid("the client is revoked"));
         }
+        // The registered auth method is a contract: HS256 is
+        // `client_secret_jwt`, RS256/ES256 is `private_key_jwt`,
+        // and a client registered for one (or for `none` /
+        // `client_secret_basic`) does not authenticate by the
+        // other.
+        let method_ok = match client.token_endpoint_auth_method.as_deref() {
+            None => true,
+            Some("client_secret_jwt") => alg == Algorithm::HS256,
+            Some("private_key_jwt") => alg != Algorithm::HS256,
+            Some(_) => false,
+        };
+        if !method_ok {
+            return Err(invalid(
+                "the client assertion does not match the registered auth method",
+            ));
+        }
         // The same per-client lockout as secret authentication: a
         // locked client is refused before its signature is even
         // checked, with the same `invalid_client` as any other
         // failure, so `client_secret_jwt` cannot be used to guess
         // the secret around the lockout.
         if self.client_auth_locked_until(client_id).await?.is_some() {
-            log::warn!(
-                "passport: client assertion refused for client {client_id} (locked out)"
-            );
+            log::warn!("passport: client assertion refused for client {client_id} (locked out)");
             self.record_audit(
                 "auth_failed",
                 Some(client_id),
@@ -239,6 +256,25 @@ impl Passport {
         if !matches!(alg, Algorithm::RS256 | Algorithm::ES256 | Algorithm::HS256) {
             return Err(invalid("the JWT's alg is not RS256, ES256, or HS256"));
         }
+        // The registered auth method binds the signing algorithm
+        // here too, not only at the token endpoint: a
+        // `private_key_jwt` client must not sign a JAR request
+        // object (or an assertion) with HS256 and its retained
+        // secret, a `client_secret_jwt` client must not switch
+        // to a registered key, and a `none` client signs
+        // nothing. Unregistered (`None`) and secret-basic/post
+        // clients keep the HS256 JAR form they have always had.
+        let method_ok = match client.token_endpoint_auth_method.as_deref() {
+            Some("private_key_jwt") => alg != Algorithm::HS256,
+            Some("client_secret_jwt") => alg == Algorithm::HS256,
+            Some("none") => false,
+            _ => true,
+        };
+        if !method_ok {
+            return Err(invalid(
+                "the JWT's alg does not match the registered auth method",
+            ));
+        }
         if alg == Algorithm::HS256 {
             let Some(row) = self.find_client_row_for_auth(client.id).await? else {
                 return Err(invalid("the client is unknown"));
@@ -296,7 +332,18 @@ impl Passport {
         let Some(keys) = jwks.get("keys").and_then(Value::as_array) else {
             return Err(invalid("the client has no registered public keys"));
         };
-        for key in keys {
+        // Bounded work per assertion: a client that registers a
+        // thousand keys (or one enormous RSA modulus) must not
+        // make every authentication attempt verify against all
+        // of them. When the assertion names a `kid`, only that
+        // key is tried.
+        let kid = header.kid.as_deref();
+        for key in keys.iter().take(16) {
+            if let Some(kid) = kid {
+                if key.get("kid").and_then(Value::as_str) != Some(kid) {
+                    continue;
+                }
+            }
             let decoding = match (alg, key.get("kty").and_then(Value::as_str)) {
                 (Algorithm::RS256, Some("RSA")) => {
                     let (Some(n), Some(e)) = (
@@ -305,6 +352,12 @@ impl Passport {
                     ) else {
                         continue;
                     };
+                    // 1024 base64url chars is a 6144-bit modulus;
+                    // anything larger is verification-cost abuse,
+                    // and a huge exponent likewise.
+                    if n.len() > 1024 || e.len() > 16 {
+                        continue;
+                    }
                     DecodingKey::from_rsa_components(n, e).ok()
                 }
                 (Algorithm::ES256, Some("EC")) => {
@@ -317,6 +370,9 @@ impl Passport {
                     ) else {
                         continue;
                     };
+                    if x.len() > 64 || y.len() > 64 {
+                        continue;
+                    }
                     DecodingKey::from_ec_components(x, y).ok()
                 }
                 _ => continue,
@@ -345,14 +401,23 @@ impl Passport {
         client: &crate::models::Client,
     ) -> Result<Value, PassportError> {
         if let Some(jwks) = client.jwks.as_deref() {
+            if jwks.len() > 64 * 1024 {
+                return Err(invalid("the client's registered jwks is too large"));
+            }
             return serde_json::from_str(jwks)
                 .map_err(|_| invalid("the client's registered jwks is not valid JSON"));
         }
         let Some(uri) = client.jwks_uri.as_deref() else {
             return Err(invalid("the client has no registered public keys"));
         };
-        let response = laravel::http::client::get(uri)
+        // No redirects, no transport retry (see
+        // `server_fetch_client`), and the cap is enforced while
+        // streaming, not after buffering an unbounded body.
+        let response = crate::passport::server_fetch_client()
+            .get(uri)
             .timeout(std::time::Duration::from_secs(5))
+            .redact_url()
+            .stream()
             .await
             .map_err(|error| {
                 log::warn!(
@@ -361,9 +426,17 @@ impl Passport {
                 );
                 invalid("the client's JWKS could not be fetched")
             })?;
-        response
-            .json::<Value>()
-            .map_err(|_| invalid("the client's JWKS is not valid JSON"))
+        use laravel::stream::StreamExt as _;
+        let mut body: Vec<u8> = Vec::new();
+        let mut chunks = response.chunks();
+        while let Some(chunk) = chunks.next().await {
+            let chunk = chunk.map_err(|_| invalid("the client's JWKS could not be fetched"))?;
+            if body.len() + chunk.len() > 64 * 1024 {
+                return Err(invalid("the client's fetched JWKS is too large"));
+            }
+            body.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&body).map_err(|_| invalid("the client's JWKS is not valid JSON"))
     }
 
     /// The client row, for the stored secret hash (client_secret_jwt).

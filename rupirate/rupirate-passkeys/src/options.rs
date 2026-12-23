@@ -138,6 +138,7 @@ impl RegistrationOptions {
         rp: &RelyingParty,
     ) -> Result<(Value, PendingRegistration), PasskeyError> {
         let verification = resolve_verification(rp, self.user_verification)?;
+        check_timeout(self.timeout_ms)?;
         if self
             .exclude_credential_ids
             .iter()
@@ -239,6 +240,7 @@ impl AuthenticationOptions {
         rp: &RelyingParty,
     ) -> Result<(Value, PendingAuthentication), PasskeyError> {
         let verification = resolve_verification(rp, self.user_verification)?;
+        check_timeout(self.timeout_ms)?;
         if self
             .allow_credential_ids
             .iter()
@@ -258,11 +260,22 @@ impl AuthenticationOptions {
             .allow_credential_ids
             .iter()
             .map(|id| {
-                let transports = self
+                // Stored rows are re-checked here: only known
+                // transport hints reach the ceremony JSON, so a
+                // tampered row cannot inject arbitrary strings
+                // into the browser options.
+                let transports: Vec<String> = self
                     .transports
                     .iter()
                     .find(|(row_id, _)| row_id == id)
-                    .map(|(_, transports)| transports.clone())
+                    .map(|(_, transports)| {
+                        transports
+                            .iter()
+                            .filter(|t| crate::credential::KNOWN_TRANSPORTS.contains(&t.as_str()))
+                            .take(6)
+                            .cloned()
+                            .collect()
+                    })
                     .unwrap_or_default();
                 let mut entry = json!({ "type": "public-key", "id": id });
                 if !transports.is_empty() {
@@ -284,6 +297,19 @@ impl AuthenticationOptions {
             rp.challenge_ttl_seconds,
         );
         Ok((options, pending))
+    }
+}
+
+/// A per-ceremony timeout override stays inside the range
+/// configuration validation enforces: a ceremony cannot be
+/// weakened to no timeout, or stretched past the challenge TTL
+/// ceiling, by a builder call.
+fn check_timeout(timeout_ms: Option<u64>) -> Result<(), PasskeyError> {
+    match timeout_ms {
+        Some(timeout) if !(5_000..=600_000).contains(&timeout) => Err(PasskeyError::InvalidInput(
+            "timeout_ms must be between 5000 and 600000".to_owned(),
+        )),
+        _ => Ok(()),
     }
 }
 

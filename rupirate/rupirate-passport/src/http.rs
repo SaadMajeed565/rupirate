@@ -358,7 +358,10 @@ async fn resolve_jar(passport: &Passport, request_jwt: &str) -> Result<Authorize
     {
         return Err("the client is locked out".to_string());
     }
-    let claims = match passport.verify_client_signed_jwt(request_jwt, &client).await {
+    let claims = match passport
+        .verify_client_signed_jwt(request_jwt, &client)
+        .await
+    {
         Ok(claims) => claims,
         Err(_) => {
             let _ = passport.record_client_auth_failure(client_id).await;
@@ -612,9 +615,10 @@ fn authorize_query_response(
 }
 
 /// Issue a code for `request` (granted scopes already decided) and
-/// answer in the request's response mode. The `acr` is the
-/// auth-context hook's, falling back to the first requested
-/// `acr_values` value.
+/// answer in the request's response mode. The `acr` is only ever
+/// the auth-context hook's: echoing the requested `acr_values`
+/// would let any client claim a step-up assurance level the user
+/// never performed.
 async fn issue_code_response(
     passport: &Passport,
     user_id: i64,
@@ -622,14 +626,7 @@ async fn issue_code_response(
     request: &AuthorizeRequest,
     granted_scopes: &[String],
 ) -> laravel::Result<Response> {
-    let (hook_acr, _) = passport.auth_context_for(user_id).await;
-    let acr = hook_acr.or_else(|| {
-        request
-            .acr_values
-            .as_deref()
-            .map(split_scopes)
-            .and_then(|values| values.into_iter().next())
-    });
+    let (acr, _) = passport.auth_context_for(user_id).await;
     let redirect_uri = request.redirect_uri.clone();
     // A deleted or suspended user gets no code — the validator hook
     // closes the gap the session middleware cannot see (the session
@@ -935,7 +932,17 @@ pub async fn authorize_get(
             }
         }
         let remembered = passport.remembered_consent(user_id, client.id).await?;
-        if !scopes.iter().all(|scope| remembered.contains(scope)) {
+        // An empty scope list is a subset of every remembered
+        // consent — including none at all — so it must not issue
+        // a code to a client the user never consented to: with
+        // no scopes asked for, some remembered consent for this
+        // client is required.
+        let consented = if scopes.is_empty() {
+            !remembered.is_empty()
+        } else {
+            scopes.iter().all(|scope| remembered.contains(scope))
+        };
+        if !consented {
             return Ok(error_redirect(
                 redirect_uri,
                 "consent_required",
@@ -2091,6 +2098,7 @@ pub async fn logout(
     session: Session,
     passport: Inject<Passport>,
     laravel::http::Query(query): laravel::http::Query<LogoutQuery>,
+    request: Request,
 ) -> laravel::Result<Response> {
     let mut client: Option<crate::models::Client> = None;
     let mut user_id: Option<i64> = None;
@@ -2104,7 +2112,51 @@ pub async fn logout(
             }
         }
     }
-    let user_id = user_id.or_else(|| current_user_id(&session));
+    // An `id_token_hint` names a user; it does not authenticate
+    // one. Revoking tokens, ending the session, notifying the
+    // client, and honoring the post-logout redirect all require
+    // the browser session to belong to the hinted user —
+    // otherwise anyone holding a leaked ID token (they are not
+    // secret) could log the victim out everywhere, and a
+    // cross-site GET could do it to whoever is signed in.
+    let session_user = current_user_id(&session);
+    let confirmed = match (user_id, session_user) {
+        (Some(hint_user), Some(session_user)) => hint_user == session_user,
+        _ => false,
+    };
+    if !confirmed {
+        client = None;
+        user_id = None;
+    }
+    // Same-user logout CSRF: a cross-site top-level GET (an
+    // `<img>` or a link on an attacker's page, carrying a leaked
+    // `id_token_hint` for the signed-in user) must not end the
+    // session or revoke tokens. `Sec-Fetch-Site: cross-site`
+    // gets a confirmation page instead; its link is same-origin,
+    // so a user who really came from the RP confirms with one
+    // click and the RP-initiated flow still completes.
+    // Same-site, same-origin, `none` (typed/bookmarked), and
+    // absent (older browsers, non-browser RPs) proceed as before.
+    if confirmed && logout_confirmation_required(request.header("sec-fetch-site")) {
+        let mut params: Vec<(&str, &str)> = Vec::new();
+        if let Some(hint) = query.id_token_hint.as_deref() {
+            params.push(("id_token_hint", hint));
+        }
+        if let Some(redirect) = query.post_logout_redirect_uri.as_deref() {
+            params.push(("post_logout_redirect_uri", redirect));
+        }
+        if let Some(state) = query.state.as_deref() {
+            params.push(("state", state));
+        }
+        let href = html_escape(&append_query(
+            &format!("{}/logout", passport.prefix()),
+            &params,
+        ));
+        return Ok(laravel::axum::response::Html(format!(
+            "<!doctype html><html><head><title>Confirm logout</title></head><body><main><h1>Confirm logout</h1><p>Another site asked to sign you out. <a href=\"{href}\">Confirm logout</a> to continue.</p></main></body></html>"
+        ))
+        .into_response());
+    }
     if let (Some(user_id), Some(client)) = (user_id, client.as_ref()) {
         passport
             .revoke_tokens_for_user_client(user_id, client.id)
@@ -2131,7 +2183,8 @@ pub async fn logout(
         // never fatal to the logout.
         if let Some(uri) = client.backchannel_logout_uri.as_deref() {
             if let Ok(logout_token) = passport.backchannel_logout_token(client.id, user_id, None) {
-                let result = laravel::http::client::post(uri)
+                let result = crate::passport::server_fetch_client()
+                    .post(uri)
                     .form(vec![("logout_token", logout_token)])
                     .timeout(std::time::Duration::from_secs(5))
                     .await;
@@ -2178,6 +2231,13 @@ pub async fn logout(
         "<!doctype html><html><head><title>Logged out</title></head><body><main><h1>You are logged out</h1><p>You have been signed out.</p>{iframes}</main></body></html>"
     ))
     .into_response())
+}
+
+/// Whether a logout GET must ask for confirmation first: only a
+/// cross-site fetch (`Sec-Fetch-Site: cross-site`) is refused the
+/// silent path. See the logout handler.
+fn logout_confirmation_required(sec_fetch_site: Option<&str>) -> bool {
+    sec_fetch_site.is_some_and(|site| site.trim().eq_ignore_ascii_case("cross-site"))
 }
 
 /// The OIDC session-management iframe (OIDC Session Management §2):

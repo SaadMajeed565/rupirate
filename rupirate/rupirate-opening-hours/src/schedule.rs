@@ -719,7 +719,10 @@ impl OpeningHours {
 
     /// Open seconds between `start` and `end`, as a signed float.
     /// Reversing the dates reverses the sign. Seconds keep subsecond
-    /// precision.
+    /// precision. With exceptions or filters, spans longer than
+    /// [`MAX_DAY_LIMIT`](Self::MAX_DAY_LIMIT) days are counted only
+    /// up to that many days from `start` (the walk is per-day);
+    /// a plain weekly schedule is counted arithmetically at any span.
     pub fn diff_in_open_seconds(&self, start: NaiveDateTime, end: NaiveDateTime) -> f64 {
         let (start, end, sign) = ordered_pair(start, end);
         sign * self.open_seconds_between(start, end)
@@ -810,6 +813,16 @@ impl OpeningHours {
                 return total;
             }
         }
+        // Per-day walk cap: a millennia-long span with one
+        // exception must not walk every day in it.
+        let end = if (end - start).num_days() > Self::MAX_DAY_LIMIT as i64 {
+            start
+                .checked_add_signed(Duration::days(Self::MAX_DAY_LIMIT as i64))
+                .unwrap_or(end)
+                .min(end)
+        } else {
+            end
+        };
         self.open_seconds_walk(start, end)
     }
 

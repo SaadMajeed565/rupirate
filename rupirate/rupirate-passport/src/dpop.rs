@@ -98,7 +98,10 @@ impl Passport {
     /// presented yet. RSA (`RS256`) and P-256 (`ES256`) proofs are
     /// accepted; the thumbprint is the RFC 7638 SHA-256 thumbprint
     /// of the proof's public key.
-    #[deprecated(since = "0.4.0", note = "use `passport.tokens().validate_dpop_proof()` instead")]
+    #[deprecated(
+        since = "0.4.0",
+        note = "use `passport.tokens().validate_dpop_proof()` instead"
+    )]
     pub async fn validate_dpop_proof(
         &self,
         proof: &str,

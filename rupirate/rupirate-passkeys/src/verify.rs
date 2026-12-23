@@ -26,6 +26,30 @@ fn failed(reason: &'static str) -> PasskeyError {
     PasskeyError::VerificationFailed(reason)
 }
 
+/// Refuse an oversized response document before it is cloned and
+/// deserialized. A real response is a few kilobytes (the largest
+/// field, the attestation object, is capped at 64 KiB before
+/// base64); the serialized size is counted without allocating a
+/// copy.
+pub(crate) fn check_response_size(response: &serde_json::Value) -> Result<(), PasskeyError> {
+    struct Counter(usize);
+    impl std::io::Write for Counter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(buf.len());
+            if self.0 > 128 * 1024 {
+                return Err(std::io::Error::other("response too large"));
+            }
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut counter = Counter(0);
+    serde_json::to_writer(&mut counter, response).map_err(|_| failed("response_too_large"))?;
+    Ok(())
+}
+
 /// The browser's `PublicKeyCredential` JSON, registration flavour.
 #[derive(Debug, Deserialize)]
 pub(crate) struct RegistrationResponse {
@@ -357,7 +381,7 @@ pub(crate) fn verify_signature(
 /// than stored, because transports are hints, not security data.
 pub(crate) fn clean_transports(reported: Option<Vec<String>>) -> Vec<String> {
     let mut cleaned: Vec<String> = Vec::new();
-    for transport in reported.unwrap_or_default() {
+    for transport in reported.unwrap_or_default().into_iter().take(64) {
         if KNOWN_TRANSPORTS.contains(&transport.as_str()) && !cleaned.contains(&transport) {
             cleaned.push(transport);
         }

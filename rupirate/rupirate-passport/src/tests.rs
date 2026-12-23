@@ -21,7 +21,7 @@ use crate::jwt::{generate_keypair, jwk_thumbprint, sign_jwt, verify_jwt};
 use crate::models::{Client, ClientRow};
 use crate::passport::{
     constant_time_eq, expiry_unix, hash_token, split_scopes, valid_client_redirect_uri,
-    valid_redirect_uri,
+    valid_redirect_uri, valid_server_fetch_uri,
 };
 
 #[test]
@@ -273,6 +273,14 @@ fn pkce_requirement_follows_mode_and_override() {
         ..public.clone()
     };
     assert!(!exempt.pkce_required("all"));
+    // A `none` client with a retained secret still requires
+    // PKCE: it presents no credential at the token endpoint.
+    let none_client = Client {
+        token_endpoint_auth_method: Some("none".into()),
+        pkce_required: Some(false),
+        ..confidential.clone()
+    };
+    assert!(none_client.pkce_required("off"));
 }
 
 // RSA-2048 generation costs ~2s on this machine, so the JWT tests
@@ -436,4 +444,152 @@ fn additional_public_keys_parse_both_formats() {
     let parsed = crate::jwt::parse_additional_public_keys(&json);
     assert_eq!(parsed.len(), 1);
     assert_eq!(crate::jwt::parse_additional_public_keys("").len(), 0);
+}
+
+/// Security audit 2026-12-23: the loopback port exception must not
+/// swallow userinfo. `http://localhost:123@evil.com/cb` is a URL
+/// whose host is evil.com; it must never match a registered
+/// loopback redirect URI, or the authorization code is delivered
+/// to the attacker.
+#[test]
+fn loopback_redirect_never_matches_userinfo_or_bad_ports() {
+    let client = Client {
+        id: 1,
+        user_id: None,
+        name: "loopback".into(),
+        redirect_uris: vec!["http://localhost/callback".to_string()],
+        personal_access_client: false,
+        revoked: false,
+        has_secret: false,
+        pkce_required: None,
+        access_token_minutes: None,
+        refresh_token_minutes: None,
+        allowed_scopes: None,
+        jwks_uri: None,
+        jwks: None,
+        token_endpoint_auth_method: None,
+        grant_types: None,
+        response_types: None,
+        sector_identifier_uri: None,
+        frontchannel_logout_uri: None,
+        backchannel_logout_uri: None,
+        post_logout_redirect_uris: Vec::new(),
+        skip_consent: false,
+        resource_server: false,
+        secret_encrypted: false,
+    };
+    assert!(client.allows_redirect_uri("http://localhost:49152/callback"));
+    for bad in [
+        "http://localhost:123@evil.com/callback",
+        "http://localhost@evil.com/callback",
+        "http://localhost:abc/callback",
+        "http://localhost:99999/callback",
+        "http://localhost:0/callback",
+        "http://localhost:/callback",
+        "http://localhost:123\\@evil.com/callback",
+    ] {
+        assert!(!client.allows_redirect_uri(bad), "{bad}");
+        assert!(!valid_redirect_uri(bad), "{bad}");
+    }
+    // Authority-shaped holes in the strict validator.
+    for bad in [
+        "https:///callback",
+        "https://?callback",
+        "https://app.example@evil.com/callback",
+        "https://evil.com\\@app.example/callback",
+        "https://app.example:99999/callback",
+        "https://app.example:abc/callback",
+        "http://localhost:123@evil.com/callback",
+    ] {
+        assert!(!valid_redirect_uri(bad), "{bad}");
+    }
+}
+
+/// Security audit 2026-12-23: an empty configured registration
+/// token never validates, even against an empty bearer value.
+#[test]
+fn empty_registration_token_never_validates() {
+    let config = crate::config::PassportConfig {
+        registration_requires_token: true,
+        registration_token: String::new(),
+        ..crate::config::PassportConfig::default()
+    };
+    let passport = crate::passport::Passport::new(config);
+    assert!(!passport.registration().token_valid(Some("")));
+    assert!(!passport.registration().token_valid(None));
+}
+
+/// Security audit 2026-12-23: secret-bearing response types do
+/// not leak through Debug.
+#[test]
+fn dynamic_registration_and_device_codes_redact_debug() {
+    let registration = crate::passport::DynamicRegistration {
+        client_id: 1,
+        client_secret: Some("SECRET_CLIENT_VALUE_123".to_string()),
+        client_id_issued_at: 0,
+        client_secret_expires_at: 0,
+        registration_access_token: "SECRET_REGISTRATION_VALUE_123".to_string(),
+        registration_client_uri: "https://example.com/oauth/register/1".to_string(),
+    };
+    let debug = format!("{registration:?}");
+    assert!(!debug.contains("SECRET_CLIENT_VALUE_123"), "{debug}");
+    assert!(!debug.contains("SECRET_REGISTRATION_VALUE_123"), "{debug}");
+
+    let device = crate::models::DeviceCodeResponse {
+        device_code: "SECRET_DEVICE_VALUE_123".to_string(),
+        user_code: "SECRET-USER".to_string(),
+        verification_uri: "/oauth/device".to_string(),
+        verification_uri_complete: "/oauth/device?user_code=SECRET-USER".to_string(),
+        expires_in: 600,
+        interval: 5,
+    };
+    let debug = format!("{device:?}");
+    assert!(!debug.contains("SECRET_DEVICE_VALUE_123"), "{debug}");
+    assert!(!debug.contains("SECRET-USER"), "{debug}");
+}
+
+/// Security audit 2026-12-23: rich authorization details and
+/// scope lists are size-bounded before they are stored or echoed.
+#[test]
+fn authorization_details_and_scopes_are_bounded() {
+    let huge = format!(
+        "[{{\"type\":\"payment\",\"pad\":\"{}\"}}]",
+        "a".repeat(100_000)
+    );
+    assert!(crate::passport::Passport::validate_authorization_details(&huge).is_err());
+    let many: Vec<String> = (0..10_000).map(|i| format!("s{i}")).collect();
+    assert!(split_scopes(&many.join(" ")).len() <= 256);
+}
+
+#[test]
+fn server_fetch_uri_refuses_numeric_and_transition_ssrf() {
+    // SECURITY: non-canonical numeric IPv4 and transition IPv6
+    // forms embedding a private address used to pass as
+    // "hostnames".
+    for uri in [
+        "https://0x7f000001/jwks.json",
+        "https://2130706433/jwks.json",
+        "https://0177.0.0.1/jwks.json",
+        "https://127.1/jwks.json",
+        "https://0/jwks.json",
+        "https://0x7f.0.0.1/jwks.json",
+        "https://[::127.0.0.1]/jwks.json",
+        "https://[::ffff:127.0.0.1]/jwks.json",
+        "https://[64:ff9b::a9fe:a9fe]/jwks.json",
+        "https://[2002:7f00:1::]/jwks.json",
+        "https://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/jwks.json",
+        "https://localhost./jwks.json",
+        "https://metadata/jwks.json",
+        "https://198.18.0.1/jwks.json",
+        "https://240.0.0.1/jwks.json",
+    ] {
+        assert!(!valid_server_fetch_uri(uri), "{uri}");
+    }
+    for uri in [
+        "https://keys.example.com/jwks.json",
+        "https://8.8.8.8/jwks.json",
+        "https://[2606:4700:4700::1111]/jwks.json",
+    ] {
+        assert!(valid_server_fetch_uri(uri), "{uri}");
+    }
 }

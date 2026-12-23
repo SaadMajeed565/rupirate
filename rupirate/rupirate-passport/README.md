@@ -25,7 +25,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["passport"] }
+rupirate = { version = "0.6.0", features = ["passport"] }
 ```
 
 ```bash
@@ -36,7 +36,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-passport = "0.4.1"
+rupirate-passport = "0.5.0"
 ```
 
 Examples use the facade paths (`rupirate::passport::`). If you installed the crate directly, use `rupirate_passport::` instead.

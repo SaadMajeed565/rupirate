@@ -34,7 +34,7 @@ pub(crate) fn new_challenge() -> Vec<u8> {
 /// A registration ceremony waiting for the authenticator's answer.
 /// Bound to one account's user handle, so a response created for a
 /// different account cannot be finished into this session.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct PendingRegistration {
     challenge: String,
     user_handle: String,
@@ -98,14 +98,12 @@ impl PendingRegistration {
     }
 
     pub(crate) fn checked(&self) -> Result<(Vec<u8>, UserHandle), PasskeyError> {
+        check_expiry(self.expires_at)?;
         let challenge = encoding::decode(&self.challenge, 64)
             .filter(|bytes| bytes.len() == 32)
             .ok_or(PasskeyError::ChallengeExpired)?;
         let user_handle = UserHandle::from_stored(self.user_handle.clone())
             .map_err(|_| PasskeyError::ChallengeExpired)?;
-        if now_seconds() > self.expires_at {
-            return Err(PasskeyError::ChallengeExpired);
-        }
         Ok((challenge, user_handle))
     }
 }
@@ -114,7 +112,7 @@ impl PendingRegistration {
 /// answer. An empty allowed list means a discoverable login: any
 /// credential for this relying party may answer, and the account is
 /// identified by the credential that does.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct PendingAuthentication {
     challenge: String,
     allowed_credential_ids: Vec<String>,
@@ -185,6 +183,7 @@ impl PendingAuthentication {
     }
 
     pub(crate) fn checked(&self) -> Result<Vec<u8>, PasskeyError> {
+        check_expiry(self.expires_at)?;
         let challenge = encoding::decode(&self.challenge, 64)
             .filter(|bytes| bytes.len() == 32)
             .ok_or(PasskeyError::ChallengeExpired)?;
@@ -196,9 +195,6 @@ impl PendingAuthentication {
         {
             return Err(PasskeyError::ChallengeExpired);
         }
-        if now_seconds() > self.expires_at {
-            return Err(PasskeyError::ChallengeExpired);
-        }
         Ok(challenge)
     }
 
@@ -208,5 +204,39 @@ impl PendingAuthentication {
                 .allowed_credential_ids
                 .iter()
                 .any(|id| id == credential_id)
+    }
+}
+
+/// A pending ceremony is valid only inside a real challenge
+/// window: not expired, and not dated so far ahead that it
+/// outlives the configured TTL ceiling (3600s) plus clock skew.
+/// A far-future expiry restored from storage is corrupted state,
+/// not a long-lived challenge.
+fn check_expiry(expires_at: u64) -> Result<(), PasskeyError> {
+    let now = now_seconds();
+    if now >= expires_at || expires_at > now.saturating_add(3600 + 60) {
+        return Err(PasskeyError::ChallengeExpired);
+    }
+    Ok(())
+}
+
+impl std::fmt::Debug for PendingRegistration {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The challenge is a bearer value for the ceremony
+        // window; it never belongs in a log line.
+        f.debug_struct("PendingRegistration")
+            .field("challenge", &"[redacted]")
+            .field("expires_at", &self.expires_at)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for PendingAuthentication {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingAuthentication")
+            .field("challenge", &"[redacted]")
+            .field("allowed_credential_ids", &self.allowed_credential_ids.len())
+            .field("expires_at", &self.expires_at)
+            .finish()
     }
 }

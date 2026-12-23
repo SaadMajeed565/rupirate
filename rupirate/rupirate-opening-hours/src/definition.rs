@@ -12,6 +12,53 @@ use crate::schedule::{
 };
 use crate::time::{OpeningHoursForDay, TimeRange};
 
+/// Largest definition / structured-data input accepted, measured
+/// as total string bytes plus node count. Definitions are small;
+/// a megabyte of JSON is already far beyond a real schedule.
+pub(crate) const MAX_DEFINITION_SIZE: usize = 1024 * 1024;
+/// Largest `data` metadata value on one day/range. Exception ranges
+/// clone the day (data included) once per date, so unbounded data
+/// amplifies by the range length.
+const MAX_DATA_SIZE: usize = 64 * 1024;
+/// Most exceptions one schedule may hold, however they were added.
+pub(crate) const MAX_EXCEPTIONS: usize = 10_000;
+
+/// Iteratively measure a JSON value (string bytes + nodes), with a
+/// depth cap, and refuse it past `limit`.
+pub(crate) fn check_value_size(value: &Value, limit: usize) -> Result<(), OpeningHoursError> {
+    let mut total = 0usize;
+    let mut stack: Vec<(&Value, usize)> = vec![(value, 0)];
+    while let Some((value, depth)) = stack.pop() {
+        if depth > 64 {
+            return Err(OpeningHoursError::InvalidDefinition(
+                "definition is nested too deeply".to_string(),
+            ));
+        }
+        total = total.saturating_add(1);
+        match value {
+            Value::String(s) => total = total.saturating_add(s.len()),
+            Value::Array(items) => {
+                for item in items {
+                    stack.push((item, depth + 1));
+                }
+            }
+            Value::Object(map) => {
+                for (key, item) in map {
+                    total = total.saturating_add(key.len());
+                    stack.push((item, depth + 1));
+                }
+            }
+            _ => {}
+        }
+        if total > limit {
+            return Err(OpeningHoursError::InvalidDefinition(format!(
+                "definition exceeds {limit} bytes"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Parse one range item from a JSON definition: a string
 /// (`"09:00-17:00"`) or an object with `"hours"` and optional `"data"`.
 fn parse_range_item(value: &Value) -> Result<TimeRange, OpeningHoursError> {
@@ -32,6 +79,7 @@ fn parse_range_item(value: &Value) -> Result<TimeRange, OpeningHoursError> {
             })?;
             let mut range = TimeRange::parse(hours)?;
             if let Some(data) = map.get("data") {
+                check_value_size(data, MAX_DATA_SIZE)?;
                 range = range.with_data(data.clone());
             }
             Ok(range)
@@ -47,7 +95,14 @@ fn parse_range_item(value: &Value) -> Result<TimeRange, OpeningHoursError> {
 fn parse_hours_value(value: &Value) -> Result<Vec<TimeRange>, OpeningHoursError> {
     match value {
         Value::String(s) => Ok(vec![TimeRange::parse(s)?]),
-        Value::Array(items) => items.iter().map(parse_range_item).collect(),
+        Value::Array(items) => {
+            if items.len() > 128 {
+                return Err(OpeningHoursError::InvalidDefinition(
+                    "a day has too many ranges".to_string(),
+                ));
+            }
+            items.iter().map(parse_range_item).collect()
+        }
         _ => Err(OpeningHoursError::InvalidDefinition(
             "\"hours\" must be a string or a list of ranges".to_string(),
         )),
@@ -77,6 +132,9 @@ pub(crate) fn parse_day_definition(
                 )
             })?;
             let ranges = parse_hours_value(hours)?;
+            if let Some(data) = map.get("data") {
+                check_value_size(data, MAX_DATA_SIZE)?;
+            }
             (ranges, map.get("data").cloned())
         }
         _ => {
@@ -244,6 +302,7 @@ impl OpeningHours {
         merge: bool,
         ignore_data: bool,
     ) -> Result<Self, OpeningHoursError> {
+        check_value_size(&definition, MAX_DEFINITION_SIZE)?;
         let object = definition.as_object().ok_or_else(|| {
             OpeningHoursError::InvalidDefinition("definition must be a JSON object".to_string())
         })?;
@@ -271,6 +330,11 @@ impl OpeningHours {
                             "\"exceptions\" must be a JSON object".to_string(),
                         )
                     })?;
+                    if exceptions.len() > MAX_EXCEPTIONS {
+                        return Err(OpeningHoursError::InvalidDefinition(
+                            "too many exceptions".to_string(),
+                        ));
+                    }
                     for (exc_key, exc_value) in exceptions {
                         let day = parse_day_definition(exc_value, merge, ignore_data)?;
                         if let Some((start_s, end_s)) = split_range_key(exc_key) {

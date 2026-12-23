@@ -308,7 +308,10 @@ impl MemoryCredentials {
     }
 
     /// Replace a row after authentication (counter, backup state,
-    /// last use). The ID and user handle may not change.
+    /// last use). The ID, user handle, algorithm, public key,
+    /// backup eligibility, and creation time may not change, and
+    /// the counter may not rewind: an update is bookkeeping for
+    /// the same credential, never a key swap.
     ///
     /// # Errors
     ///
@@ -318,7 +321,15 @@ impl MemoryCredentials {
         credential.validate()?;
         let mut rows = self.rows.lock().unwrap_or_else(|e| e.into_inner());
         match rows.get(&credential.id) {
-            Some(existing) if existing.user_handle == credential.user_handle => {
+            Some(existing)
+                if existing.user_handle == credential.user_handle
+                    && existing.algorithm == credential.algorithm
+                    && existing.public_key == credential.public_key
+                    && existing.backup_eligible == credential.backup_eligible
+                    && existing.created_at == credential.created_at
+                    && (existing.sign_count == 0
+                        || credential.sign_count > existing.sign_count) =>
+            {
                 rows.insert(credential.id.clone(), credential);
                 Ok(())
             }

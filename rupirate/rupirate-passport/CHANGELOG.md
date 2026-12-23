@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0 — 2026-12-23
+
+- Security hardening from the ecosystem-wide wild-attacker audit (two waves, plus a reattack of the upgraded tree): stricter input validation and resource bounds, fail-closed error paths, and regression tests for the holes found in this package. Inputs that were previously accepted and could crash, hang, leak, or bypass a check are now refused, so treat this as a breaking release even where the API shape is unchanged.
+- The optional Laravel Rust integration moved to Laravel Rust 0.5.
+
 ## 0.4.0 — 2026-12-15
 
 Minor release: a new security feature, a new concept API, and a

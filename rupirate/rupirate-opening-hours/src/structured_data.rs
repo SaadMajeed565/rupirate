@@ -19,6 +19,8 @@ impl OpeningHours {
     /// day, seconds in times are stripped, and overnight ranges are
     /// allowed. `PublicHolidays` is not supported and errors.
     pub fn create_from_structured_data(value: Value) -> Result<Self, OpeningHoursError> {
+        crate::definition::check_value_size(&value, crate::definition::MAX_DEFINITION_SIZE)
+            .map_err(|e| OpeningHoursError::InvalidStructuredData(e.to_string()))?;
         let specs = match value {
             Value::Array(specs) => specs,
             Value::Object(_) => vec![value],
@@ -28,6 +30,11 @@ impl OpeningHours {
                 ));
             }
         };
+        if specs.len() > 1000 {
+            return Err(OpeningHoursError::InvalidStructuredData(
+                "too many specifications".to_string(),
+            ));
+        }
         let mut days: [Vec<TimeRange>; 7] = Default::default();
         let mut exceptions: BTreeMap<ExceptionKey, OpeningHoursForDay> = BTreeMap::new();
         for spec in &specs {
@@ -48,6 +55,11 @@ impl OpeningHours {
     /// Like [`create_from_structured_data`](Self::create_from_structured_data),
     /// but from a JSON string.
     pub fn create_from_structured_data_str(s: &str) -> Result<Self, OpeningHoursError> {
+        if s.len() > crate::definition::MAX_DEFINITION_SIZE {
+            return Err(OpeningHoursError::InvalidStructuredData(
+                "structured data is too large".to_string(),
+            ));
+        }
         let value: Value = serde_json::from_str(s)
             .map_err(|e| OpeningHoursError::InvalidStructuredData(format!("invalid JSON: {e}")))?;
         Self::create_from_structured_data(value)
@@ -141,6 +153,9 @@ fn parse_structured_spec(
         let names: Vec<&str> = match day_of_week {
             Value::String(s) => vec![s.as_str()],
             Value::Array(items) => {
+                if items.len() > 32 {
+                    return Err(invalid("dayOfWeek has too many entries"));
+                }
                 let mut names = Vec::with_capacity(items.len());
                 for item in items {
                     names.push(
@@ -241,6 +256,9 @@ fn parse_structured_spec(
                 let applies = weekdays.is_empty() || weekdays.contains(&date.weekday());
                 if applies {
                     let key = ExceptionKey::Full(date);
+                    if exceptions.len() >= crate::definition::MAX_EXCEPTIONS {
+                        return Err(invalid("too many exceptions"));
+                    }
                     if exceptions.contains_key(&key) {
                         return Err(OpeningHoursError::DuplicateDefinition(key.formatted()));
                     }

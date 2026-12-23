@@ -469,3 +469,101 @@ fn tampered_stored_credential_fails_closed() {
         .finish(pending, &response, &tampered)
         .is_err());
 }
+
+/// Security audit 2026-12-23: backup eligibility is a property of
+/// the credential and must not flip between registration and
+/// authentication; a device-bound credential that suddenly claims
+/// to be synced is a clone/export signal.
+#[test]
+fn backup_eligibility_flip_is_refused() {
+    let passkeys = passkeys();
+    let mut fake = FakeCredential::eddsa(b"credential-beflip-001");
+    // Registered device-bound: UP | UV, no BE/BS.
+    let (handle, stored) = register(&passkeys, &fake);
+    assert!(!stored.backup_eligible);
+    // The same key now claims BE | BS.
+    fake.flags = 0x01 | 0x04 | 0x08 | 0x10;
+    let (options, pending) = login_options(&passkeys);
+    let response = fake.authentication_response(&options, Some(&handle));
+    assert!(passkeys
+        .authentication()
+        .finish(pending, &response, &stored)
+        .is_err());
+}
+
+/// Security audit 2026-12-23: a per-ceremony timeout override
+/// cannot leave the validated configuration range.
+#[test]
+fn timeout_override_is_bounded() {
+    let passkeys = passkeys();
+    for timeout in [0, 1, u64::MAX] {
+        assert!(passkeys
+            .authentication()
+            .options(AuthenticationOptions::new().timeout_ms(timeout))
+            .is_err());
+        let handle = UserHandle::generate();
+        let user = PasskeyUser::new(handle, "ada@example.com", "Ada").unwrap();
+        assert!(passkeys
+            .registration()
+            .options(RegistrationOptions::new(user).timeout_ms(timeout))
+            .is_err());
+    }
+}
+
+/// Security audit 2026-12-23: a pending ceremony restored from
+/// storage cannot carry a far-future expiry, and its Debug form
+/// does not carry the challenge.
+#[test]
+fn pending_ceremony_expiry_and_debug_are_bounded() {
+    let passkeys = passkeys();
+    let (options, pending) = login_options(&passkeys);
+    let challenge = options["challenge"].as_str().unwrap().to_owned();
+    assert!(!format!("{pending:?}").contains(&challenge));
+
+    let mut saved: Value = serde_json::from_str(&pending.to_json().unwrap()).unwrap();
+    saved["expires_at"] = json!(u64::MAX);
+    assert!(PendingAuthentication::from_json(&saved.to_string()).is_err());
+}
+
+/// Security audit 2026-12-23: the in-memory store's update cannot
+/// swap key material or rewind the signature counter for an
+/// existing credential.
+#[test]
+fn memory_store_update_cannot_swap_keys_or_rewind_counter() {
+    use rupirate_passkeys::MemoryCredentials;
+    let passkeys = passkeys();
+    let fake = FakeCredential::es256(b"credential-memswap-01");
+    let (_handle, stored) = register(&passkeys, &fake);
+    let other_fake = FakeCredential::es256(b"credential-memswap-02");
+    let (_other_handle, other) = register(&passkeys, &other_fake);
+
+    let store = MemoryCredentials::new();
+    let mut row = stored.clone();
+    row.sign_count = 10;
+    store.insert(row).unwrap();
+
+    let mut swapped = stored.clone();
+    swapped.public_key = other.public_key.clone();
+    swapped.sign_count = 11;
+    assert!(store.update(swapped).is_err());
+
+    let mut rewound = stored.clone();
+    rewound.sign_count = 0;
+    assert!(store.update(rewound).is_err());
+}
+
+/// Security audit 2026-12-23: an oversized response document is
+/// refused before it is cloned and deserialized field by field.
+#[test]
+fn oversized_response_is_refused() {
+    let passkeys = passkeys();
+    let mut fake = FakeCredential::es256(b"credential-oversize-1");
+    let (handle, stored) = register(&passkeys, &fake);
+    let (options, pending) = login_options(&passkeys);
+    let mut response = fake.authentication_response(&options, Some(&handle));
+    response["clientExtensionResults"] = json!({ "blob": "x".repeat(500_000) });
+    assert!(passkeys
+        .authentication()
+        .finish(pending, &response, &stored)
+        .is_err());
+}

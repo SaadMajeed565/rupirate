@@ -86,22 +86,48 @@ pub struct Client {
 /// the port when one is present, else `None`; the path is the part
 /// after the host and port, or empty when absent.
 fn split_loopback_uri(uri: &str) -> Option<(&str, &str, Option<&str>, &str)> {
+    // The authority is parsed strictly: no userinfo, backslash,
+    // fragment, controls, or spaces, and the port must be a real
+    // port. `http://localhost:123@evil.example/callback` has
+    // browser host `evil.example`; it must never compare equal
+    // to a registered loopback URI.
+    if uri.contains(['\\', '#']) || uri.chars().any(|c| c.is_control() || c == ' ') {
+        return None;
+    }
     let rest = uri.strip_prefix("http://")?;
-    let (host, after) = match rest.find([':', '/']) {
-        Some(index) => (&rest[..index], &rest[index..]),
-        None => (rest, ""),
+    let (host, after) = if let Some(after_bracket) = rest.strip_prefix("[::1]") {
+        ("[::1]", after_bracket)
+    } else {
+        match rest.find([':', '/', '?']) {
+            Some(index) => (&rest[..index], &rest[index..]),
+            None => (rest, ""),
+        }
     };
     if host != "localhost" && host != "127.0.0.1" && host != "[::1]" {
         return None;
     }
-    let (port, path) = if let Some(after_port) = after.strip_prefix(':') {
-        match after_port.find('/') {
-            Some(index) => (Some(&after_port[..index]), &after_port[index..]),
-            None => (Some(after_port), ""),
+    let (port, path) = if let Some(after_colon) = after.strip_prefix(':') {
+        let port_len = after_colon
+            .bytes()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        let (port, path) = after_colon.split_at(port_len);
+        if port.is_empty()
+            || port.len() > 5
+            || port
+                .parse::<u32>()
+                .map(|n| n == 0 || n > 65_535)
+                .unwrap_or(true)
+        {
+            return None;
         }
+        (Some(port), path)
     } else {
         (None, after)
     };
+    if !(path.is_empty() || path.starts_with('/') || path.starts_with('?')) {
+        return None;
+    }
     Some(("http", host, port, path))
 }
 
@@ -138,6 +164,14 @@ impl Client {
     /// column wins; otherwise the server-wide `pkce_mode` decides
     /// (public clients by default).
     pub fn pkce_required(&self, pkce_mode: &str) -> bool {
+        // A `none` client presents no credential, so PKCE is the
+        // only thing binding a code to it: required even when a
+        // secret from before a method update is still on the row
+        // (which would otherwise read as confidential) and even
+        // when the per-client column or the mode says otherwise.
+        if self.token_endpoint_auth_method.as_deref() == Some("none") {
+            return true;
+        }
         match self.pkce_required {
             Some(required) => required,
             None => match pkce_mode {
@@ -503,7 +537,7 @@ pub(crate) struct DeviceCodeRow {
 /// The device authorization response (RFC 8628 §3.2), as the device
 /// code endpoint returns it. The codes are shown once, at issuance —
 /// only their hashes are stored.
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 pub struct DeviceCodeResponse {
     /// The code the device polls with. Shown once.
     pub device_code: String,
@@ -639,4 +673,18 @@ pub(crate) struct CibaRequestRow {
     /// is read from `expires_at`).
     #[allow(dead_code)]
     pub created_at: i64,
+}
+
+impl std::fmt::Debug for DeviceCodeResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The device and user codes are credentials until they
+        // expire; they never belong in a log line.
+        f.debug_struct("DeviceCodeResponse")
+            .field("device_code", &"[redacted]")
+            .field("user_code", &"[redacted]")
+            .field("verification_uri", &self.verification_uri)
+            .field("expires_in", &self.expires_in)
+            .field("interval", &self.interval)
+            .finish_non_exhaustive()
+    }
 }

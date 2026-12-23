@@ -9,7 +9,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! rupirate-passport = { version = "0.1", default-features = false, features = ["verify-only"] }
+//! rupirate-passport = { version = "0.5", default-features = false, features = ["verify-only"] }
 //! ```
 //!
 //! Then verify a bearer token against the authorization server's
