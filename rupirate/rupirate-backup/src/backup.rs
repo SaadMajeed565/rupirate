@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
@@ -129,6 +129,18 @@ impl Backup {
         &self.destinations
     }
 
+    /// The configured archive password, for restore. Never exposed
+    /// publicly: a password is not something callers should read back.
+    pub(crate) fn archive_password(&self) -> &str {
+        &self.archive_password
+    }
+
+    /// The configured database URL, for restore. Crate-private for
+    /// the same reason: it can hold a password.
+    pub(crate) fn database_url(&self) -> &str {
+        &self.database_url
+    }
+
     pub fn keep_days(&self) -> u32 {
         self.keep_days
     }
@@ -165,20 +177,29 @@ impl Backup {
         }
         std::fs::create_dir_all(&destinations[0])?;
         let filename = self.archive_filename(options)?;
-        // create_new, never File::create: a pre-planted symlink at the
-        // archive path must not redirect the backup (database and all)
-        // over some other file, and two same-second runs must not
-        // overwrite each other.
-        let (path, file) = create_unique_archive(&destinations[0].join(filename))?;
-        let result = match self.write_archive(&path, file, options, &destinations) {
+        // Write to a temp sibling, never the final name: a crash or
+        // failure must not leave a half-written archive that looks
+        // like a successful backup. Publish by hard-linking to the
+        // first free final name (link fails on a planted symlink or
+        // existing file, so neither is followed or overwritten),
+        // then remove the temp name and sync the directory.
+        let final_path = destinations[0].join(&filename);
+        let (temp_path, file) = create_temp_archive(&destinations[0], &filename)?;
+        let mut result = match self.write_archive(&temp_path, file, options, &destinations) {
             Ok(result) => result,
             Err(error) => {
-                // Never leave a half-written archive that looks like a
-                // successful backup on the next `list()` / restore.
-                let _ = std::fs::remove_file(&path);
+                let _ = std::fs::remove_file(&temp_path);
                 return Err(error);
             }
         };
+        let path = match publish_archive(&temp_path, &final_path) {
+            Ok(path) => path,
+            Err(error) => {
+                let _ = std::fs::remove_file(&temp_path);
+                return Err(error);
+            }
+        };
+        result.path = path.clone();
         // Copy to the remaining destinations. A failed copy is reported
         // after every destination has been tried, so one bad disk does
         // not hide the good ones.
@@ -253,9 +274,15 @@ impl Backup {
                 self.compression_level
             )));
         }
-        let mut options = SimpleFileOptions::default()
-            .compression_method(CompressionMethod::Deflated)
-            .compression_level(Some(i64::from(self.compression_level)));
+        // Level 0 stores entries uncompressed; the zip writer
+        // rejects it as a deflate level.
+        let mut options = if self.compression_level == 0 {
+            SimpleFileOptions::default().compression_method(CompressionMethod::Stored)
+        } else {
+            SimpleFileOptions::default()
+                .compression_method(CompressionMethod::Deflated)
+                .compression_level(Some(i64::from(self.compression_level)))
+        };
         // Fail closed on a contradictory encryption config: a password
         // with encryption=none, or an explicit AES mode with no
         // password, would otherwise silently write a plaintext archive
@@ -409,7 +436,9 @@ impl Backup {
                 "nothing to back up: no files and no database dump were added to the archive",
             ));
         }
-        zip.finish()?;
+        let finished = zip.finish()?;
+        finished.sync_all()?;
+        drop(finished);
         if self.verify {
             let password = if self.archive_password.is_empty() {
                 None
@@ -555,17 +584,21 @@ fn duplicate_entry(name: &str) -> laravel::Error {
     ))
 }
 
-/// Create the archive file exclusively, suffixing the name when two
-/// backups run in the same second. `create_new` means a pre-planted
-/// symlink or file at the target is never followed or overwritten.
-fn create_unique_archive(path: &Path) -> laravel::Result<(PathBuf, File)> {
-    let stem = path
+/// Attempts to claim a unique archive/temp name before giving up.
+/// Bounds the loop when a hostile destination is pre-filled with
+/// colliding names.
+const MAX_UNIQUE_ATTEMPTS: u32 = 10_000;
+
+/// Create the temp archive file exclusively beside its final name.
+///  means a pre-planted symlink at the temp path is
+/// never followed.
+fn create_temp_archive(dir: &Path, filename: &str) -> laravel::Result<(PathBuf, File)> {
+    let stem = Path::new(filename)
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let mut candidate = path.to_path_buf();
-    let mut n = 1;
-    loop {
+    for n in 1..=MAX_UNIQUE_ATTEMPTS {
+        let candidate = dir.join(format!(".{stem}.backup-{}-{n}.tmp", std::process::id()));
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -578,13 +611,80 @@ fn create_unique_archive(path: &Path) -> laravel::Result<(PathBuf, File)> {
         }
         match options.open(&candidate) {
             Ok(file) => return Ok((candidate, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(laravel::Error::msg(format!(
+        "could not create a temporary archive in {} after {MAX_UNIQUE_ATTEMPTS} attempts",
+        dir.display()
+    )))
+}
+
+/// Publish a finished temp archive under its final name, suffixing
+/// when the name is taken. Hard-linking fails if the candidate
+/// exists (including as a planted symlink), so the final name is
+/// claimed atomically without following or overwriting anything;
+/// the temp name is then removed and the directory synced.
+fn publish_archive(temp: &Path, final_path: &Path) -> laravel::Result<PathBuf> {
+    let stem = final_path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut candidate = final_path.to_path_buf();
+    for n in 1..=MAX_UNIQUE_ATTEMPTS {
+        match std::fs::hard_link(temp, &candidate) {
+            Ok(()) => {
+                std::fs::remove_file(temp)?;
+                sync_dir(candidate.parent().unwrap_or_else(|| Path::new(".")));
+                return Ok(candidate);
+            }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                n += 1;
-                candidate = path.with_file_name(format!("{stem}-{n}.zip"));
+                candidate = final_path.with_file_name(format!("{stem}-{}.zip", n + 1));
             }
             Err(error) => return Err(error.into()),
         }
     }
+    Err(laravel::Error::msg(format!(
+        "could not claim a unique archive name for {} after {MAX_UNIQUE_ATTEMPTS} attempts",
+        final_path.display()
+    )))
+}
+
+#[cfg(unix)]
+fn sync_dir(dir: &Path) {
+    if let Ok(file) = File::open(dir) {
+        let _ = file.sync_all();
+    }
+}
+
+#[cfg(not(unix))]
+fn sync_dir(_dir: &Path) {}
+
+/// Open a backup source file without following a symlink. The
+/// walk checks  first, but that check and the open are
+/// two steps: a path swapped for a link in between must fail the
+/// open (ELOOP) instead of pulling the link target into the archive.
+fn open_source_file(path: &Path) -> std::io::Result<File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        const O_NOFOLLOW: i32 = 0o400000;
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        const O_NOFOLLOW: i32 = 0x0100;
+        options.custom_flags(O_NOFOLLOW);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("backup source {} is not a regular file", path.display()),
+        ));
+    }
+    Ok(file)
 }
 
 /// Copy a finished archive to another destination without ever
@@ -708,9 +808,32 @@ fn verify_archive(path: &Path, password: Option<&[u8]>) -> laravel::Result<()> {
             Some(password) => archive.by_index_decrypt(i, password)?,
             None => archive.by_index(i)?,
         };
-        // Discard, never buffer: verifying a huge archive must not
-        // load every entry into memory.
-        std::io::copy(&mut entry, &mut std::io::sink())?;
+        if password.is_some() && !entry.is_dir() && !entry.encrypted() {
+            return Err(laravel::Error::msg(
+                "backup verification failed: plaintext entry in an encrypted archive",
+            ));
+        }
+        if entry.encrypted()
+            && !entry
+                .extra_data_fields()
+                .any(|f| matches!(f, zip::ExtraField::AeXEncryption(_)))
+        {
+            return Err(laravel::Error::msg(
+                "backup verification failed: entry uses legacy ZipCrypto encryption",
+            ));
+        }
+        // Discard, never buffer, and cap actual bytes at the
+        // declared size: a lying header must not stream unbounded.
+        let declared = entry.size();
+        let copied = std::io::copy(
+            &mut std::io::Read::by_ref(&mut entry).take(declared.saturating_add(1)),
+            &mut std::io::sink(),
+        )?;
+        if copied != declared {
+            return Err(laravel::Error::msg(format!(
+                "backup verification failed: entry declares {declared} bytes but holds {copied}"
+            )));
+        }
     }
     Ok(())
 }
@@ -725,7 +848,7 @@ fn add_file<W: Write + std::io::Seek>(
     options: zip::write::FileOptions<'_, '_, ()>,
     ignore_unreadable: bool,
 ) -> laravel::Result<bool> {
-    let mut file = match File::open(path) {
+    let mut file = match open_source_file(path) {
         Ok(file) => file,
         Err(_) if ignore_unreadable => return Ok(false),
         Err(error) => return Err(error.into()),
@@ -759,6 +882,14 @@ fn add_dir<W: Write + std::io::Seek>(
     }
     let mut count = 0usize;
     let mut dirs = 0usize;
+    // Re-check at walk time: a directory swapped for a symlink
+    // after the entry check must not be walked into.
+    if std::fs::symlink_metadata(dir)
+        .map(|meta| meta.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Ok((0, 0));
+    }
     let read = match std::fs::read_dir(dir) {
         Ok(read) => read,
         Err(error) => {
@@ -826,7 +957,7 @@ fn add_dir<W: Write + std::io::Seek>(
             if !seen.insert(name.clone()) {
                 return Err(duplicate_entry(&name));
             }
-            match File::open(&path) {
+            match open_source_file(&path) {
                 Ok(mut file) => {
                     zip.start_file(name, options)?;
                     std::io::copy(&mut file, zip)?;
@@ -1106,6 +1237,13 @@ mod tests {
 
     #[test]
     fn unreadable_file_source_is_skipped_when_ignoring() {
+        // Root reads mode-000 files anyway; nothing is unreadable.
+        if std::fs::read_to_string("/proc/self/status")
+            .map(|s| s.lines().any(|l| l.starts_with("Uid:\t0\t")))
+            .unwrap_or(false)
+        {
+            return;
+        }
         let dir = test_dir("rupirate-backup-test-unreadable-file");
         let secret = dir.join("src/locked.txt");
         std::fs::write(&secret, b"cannot-read").unwrap();
@@ -1275,6 +1413,21 @@ mod tests {
         };
         let err = Backup::new(&config).run().unwrap_err();
         assert!(err.to_string().contains("BACKUP_COMPRESSION_LEVEL"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn compression_level_zero_stores_entries_uncompressed() {
+        let dir = test_dir("rupirate-backup-test-level-zero");
+        let config = BackupConfig {
+            sources: dir.join("src").to_string_lossy().into_owned(),
+            destination: dir.join("out").to_string_lossy().into_owned(),
+            compression_level: 0,
+            include_database: false,
+            ..Default::default()
+        };
+        let result = Backup::new(&config).run().unwrap();
+        assert_eq!(zip_entry_bytes(&result.path, "a.txt").unwrap(), b"hello");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1711,6 +1864,40 @@ mod tests {
             .unwrap_err();
         assert!(err.to_string().contains("symlink"));
         assert_eq!(std::fs::read(&victim).unwrap(), b"keep me");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn security_open_source_file_refuses_symlink() {
+        let dir = test_dir("rupirate-backup-test-open-nofollow");
+        let outside = dir.join("outside.txt");
+        std::fs::write(&outside, b"secret").unwrap();
+        let link = dir.join("link.txt");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        assert!(open_source_file(&link).is_err());
+        assert!(open_source_file(&outside).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn security_publish_archive_skips_planted_symlink_and_leaves_no_temp() {
+        let dir = test_dir("rupirate-backup-test-publish-temp");
+        let out = dir.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let victim = dir.join("victim.txt");
+        std::fs::write(&victim, b"keep me").unwrap();
+        std::os::unix::fs::symlink(&victim, out.join("fixed.zip")).unwrap();
+        let (temp, mut file) = create_temp_archive(&out, "fixed.zip").unwrap();
+        file.write_all(b"archive-bytes").unwrap();
+        file.sync_all().unwrap();
+        drop(file);
+        let published = publish_archive(&temp, &out.join("fixed.zip")).unwrap();
+        assert_eq!(published, out.join("fixed-2.zip"));
+        assert!(!temp.exists());
+        assert_eq!(std::fs::read(&victim).unwrap(), b"keep me");
+        assert_eq!(std::fs::read(&published).unwrap(), b"archive-bytes");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

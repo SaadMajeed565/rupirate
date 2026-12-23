@@ -22,7 +22,10 @@ use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
 use crate::models::{CheckoutSession, Customer, Invoice, PortalSession, Subscription};
-use crate::support::{percent_encode, validate_limit, validate_quantity, validate_url};
+use crate::support::{
+    percent_encode, provider_client, send_capped, validate_id, validate_limit,
+    validate_positive_quantity, validate_quantity, validate_url,
+};
 
 pub use crate::models::{CheckoutMode, CheckoutOptions, ProrationBehavior};
 
@@ -123,10 +126,9 @@ impl StripeClient {
 
     async fn get<T: DeserializeOwned>(&self, path: &str) -> laravel::Result<T> {
         self.require_key()?;
-        let request = client::get(self.url(path));
-        let response = self.request(request).send().await?;
-        let response = response.ensure_successful().map_err(stripe_error)?;
-        Ok(response.json()?)
+        let request = provider_client().get(self.url(path));
+        let (status, body) = send_capped(self.request(request)).await?;
+        parse_stripe(status, &body)
     }
 
     async fn post<T: DeserializeOwned>(
@@ -135,18 +137,16 @@ impl StripeClient {
         form: Vec<(String, String)>,
     ) -> laravel::Result<T> {
         self.require_key()?;
-        let request = client::post(self.url(path)).form(form);
-        let response = self.mutating(request).send().await?;
-        let response = response.ensure_successful().map_err(stripe_error)?;
-        Ok(response.json()?)
+        let request = provider_client().post(self.url(path)).form(form);
+        let (status, body) = send_capped(self.mutating(request)).await?;
+        parse_stripe(status, &body)
     }
 
     async fn delete<T: DeserializeOwned>(&self, path: &str) -> laravel::Result<T> {
         self.require_key()?;
-        let request = client::delete(self.url(path));
-        let response = self.mutating(request).send().await?;
-        let response = response.ensure_successful().map_err(stripe_error)?;
-        Ok(response.json()?)
+        let request = provider_client().delete(self.url(path));
+        let (status, body) = send_capped(self.mutating(request)).await?;
+        parse_stripe(status, &body)
     }
 
     // -- Customers ---------------------------------------------------------
@@ -166,6 +166,7 @@ impl StripeClient {
 
     /// Retrieve a customer by id.
     pub async fn get_customer(&self, customer_id: &str) -> laravel::Result<Customer> {
+        validate_id(customer_id, "customer_id")?;
         self.get(&format!("/customers/{}", percent_encode(customer_id)))
             .await
     }
@@ -177,6 +178,7 @@ impl StripeClient {
         email: Option<&str>,
         name: Option<&str>,
     ) -> laravel::Result<Customer> {
+        validate_id(customer_id, "customer_id")?;
         let mut form = Vec::new();
         if let Some(email) = email {
             form.push(("email".to_string(), email.to_string()));
@@ -199,7 +201,12 @@ impl StripeClient {
         quantity: i64,
         trial_days: Option<u32>,
     ) -> laravel::Result<Subscription> {
-        validate_quantity(quantity)?;
+        validate_id(customer_id, "customer_id")?;
+        validate_id(price_id, "price_id")?;
+        validate_positive_quantity(quantity)?;
+        if trial_days.is_some_and(|days| days == 0 || days > 730) {
+            return Err(laravel::Error::msg("trial_days must be between 1 and 730"));
+        }
         let mut form = vec![
             ("customer".to_string(), customer_id.to_string()),
             ("items[0][price]".to_string(), price_id.to_string()),
@@ -213,6 +220,7 @@ impl StripeClient {
 
     /// Retrieve a subscription by id.
     pub async fn get_subscription(&self, subscription_id: &str) -> laravel::Result<Subscription> {
+        validate_id(subscription_id, "subscription_id")?;
         self.get(&format!(
             "/subscriptions/{}",
             percent_encode(subscription_id)
@@ -226,6 +234,7 @@ impl StripeClient {
         customer_id: &str,
         limit: u64,
     ) -> laravel::Result<Vec<Subscription>> {
+        validate_id(customer_id, "customer_id")?;
         validate_limit(limit)?;
         let path = format!(
             "/subscriptions?customer={}&limit={limit}",
@@ -242,6 +251,7 @@ impl StripeClient {
         subscription_id: &str,
         at_period_end: bool,
     ) -> laravel::Result<Subscription> {
+        validate_id(subscription_id, "subscription_id")?;
         if at_period_end {
             self.post(
                 &format!("/subscriptions/{}", percent_encode(subscription_id)),
@@ -263,6 +273,7 @@ impl StripeClient {
         &self,
         subscription_id: &str,
     ) -> laravel::Result<Subscription> {
+        validate_id(subscription_id, "subscription_id")?;
         self.post(
             &format!("/subscriptions/{}", percent_encode(subscription_id)),
             vec![("cancel_at_period_end".to_string(), "false".to_string())],
@@ -302,6 +313,8 @@ impl StripeClient {
         price_id: &str,
         proration: ProrationBehavior,
     ) -> laravel::Result<Subscription> {
+        validate_id(&subscription.id, "subscription_id")?;
+        validate_id(price_id, "price_id")?;
         if !subscription
             .items
             .data
@@ -358,6 +371,7 @@ impl StripeClient {
         quantity: i64,
         proration: ProrationBehavior,
     ) -> laravel::Result<Subscription> {
+        validate_id(&subscription.id, "subscription_id")?;
         validate_quantity(quantity)?;
         if !subscription
             .items
@@ -442,7 +456,11 @@ impl StripeClient {
         cancel_url: &str,
         options: CheckoutOptions,
     ) -> laravel::Result<CheckoutSession> {
-        validate_quantity(quantity)?;
+        if let Some(customer_id) = customer_id {
+            validate_id(customer_id, "customer_id")?;
+        }
+        validate_id(price_id, "price_id")?;
+        validate_positive_quantity(quantity)?;
         validate_url(success_url, "success_url")?;
         validate_url(cancel_url, "cancel_url")?;
         let mut form = vec![
@@ -468,6 +486,8 @@ impl StripeClient {
         customer_id: &str,
         return_url: &str,
     ) -> laravel::Result<PortalSession> {
+        validate_id(customer_id, "customer_id")?;
+        validate_url(return_url, "return_url")?;
         self.post(
             "/billing_portal/sessions",
             vec![
@@ -486,6 +506,7 @@ impl StripeClient {
         customer_id: &str,
         limit: u64,
     ) -> laravel::Result<Vec<Invoice>> {
+        validate_id(customer_id, "customer_id")?;
         validate_limit(limit)?;
         let path = format!(
             "/invoices?customer={}&limit={limit}",
@@ -497,6 +518,7 @@ impl StripeClient {
 
     /// Retrieve one invoice by id.
     pub async fn get_invoice(&self, invoice_id: &str) -> laravel::Result<Invoice> {
+        validate_id(invoice_id, "invoice_id")?;
         self.get(&format!("/invoices/{}", percent_encode(invoice_id)))
             .await
     }
@@ -526,24 +548,29 @@ fn new_idempotency_key() -> String {
 /// Turn a Stripe error response into a readable error. Stripe answers a
 /// failed call with `{"error": {"type": "...", "message": "..."}}`; surface
 /// the message, with the type, instead of a bare status code.
-fn stripe_error(error: client::Error) -> laravel::Error {
-    if let Some(response) = error.response() {
-        if let Ok(value) = response.json::<Json>() {
-            let message = value
+fn parse_stripe<T: DeserializeOwned>(status: u16, body: &[u8]) -> laravel::Result<T> {
+    if !(200..300).contains(&status) {
+        return Err(stripe_error(status, body));
+    }
+    serde_json::from_slice(body).map_err(laravel::Error::from)
+}
+
+fn stripe_error(status: u16, body: &[u8]) -> laravel::Error {
+    if let Ok(value) = serde_json::from_slice::<Json>(body) {
+        let message = value
+            .get("error")
+            .and_then(|error| error.get("message"))
+            .and_then(Json::as_str);
+        if let Some(message) = message {
+            let kind = value
                 .get("error")
-                .and_then(|error| error.get("message"))
-                .and_then(Json::as_str);
-            if let Some(message) = message {
-                let kind = value
-                    .get("error")
-                    .and_then(|error| error.get("type"))
-                    .and_then(Json::as_str)
-                    .unwrap_or("api_error");
-                return laravel::Error::msg(format!("Stripe ({kind}): {message}"));
-            }
+                .and_then(|error| error.get("type"))
+                .and_then(Json::as_str)
+                .unwrap_or("api_error");
+            return laravel::Error::msg(format!("Stripe ({kind}): {message}"));
         }
     }
-    laravel::Error::from(error)
+    laravel::Error::msg(format!("Stripe request failed with status {status}"))
 }
 
 #[cfg(test)]

@@ -34,7 +34,7 @@ fn subscription_json(status: &str, cancel_at_period_end: bool) -> Json {
         "customer": "cus_123",
         "status": status,
         "current_period_start": 1_700_000_000,
-        "current_period_end": 1_702_600_000,
+        "current_period_end": 4_102_444_800i64,
         "trial_start": null,
         "trial_end": null,
         "cancel_at_period_end": cancel_at_period_end,
@@ -308,7 +308,7 @@ async fn stripe_errors_surface_their_message(app: Application) {
 #[laravel::test(app = create)]
 async fn webhook_route_verifies_dispatches_and_rejects(app: Application) {
     let events = event::fake();
-    let payload = br#"{"id":"evt_test_replay","type":"customer.subscription.deleted","data":{"object":{"id":"sub_123","customer":"cus_123","status":"canceled","current_period_start":1,"current_period_end":2,"items":{"data":[]}}}}"#;
+    let payload = br#"{"id":"evt_test_replay","livemode":false,"type":"customer.subscription.deleted","data":{"object":{"id":"sub_123","customer":"cus_123","status":"canceled","current_period_start":1,"current_period_end":2,"items":{"data":[]}}}}"#;
     let signature = sign(payload);
 
     app.post("/stripe/webhook")
@@ -455,7 +455,7 @@ async fn webhook_missing_body_and_signature_are_400(app: Application) {
 #[laravel::test(app = create)]
 async fn webhook_unknown_event_type_dispatches_as_unknown(app: Application) {
     let events = event::fake();
-    let payload = br#"{"id":"evt_unknown_type","type":"payment_intent.succeeded","data":{"object":{"id":"pi_1"}}}"#;
+    let payload = br#"{"id":"evt_unknown_type","livemode":false,"type":"payment_intent.succeeded","data":{"object":{"id":"pi_1"}}}"#;
     let signature = sign(payload);
 
     app.post("/stripe/webhook")
@@ -477,7 +477,7 @@ async fn webhook_unknown_subscription_status_dispatches(app: Application) {
     // A status Stripe added after this crate was written must parse
     // (as Unknown) instead of 500ing the webhook for ~3 days.
     let events = event::fake();
-    let payload = br#"{"id":"evt_unknown_status","type":"customer.subscription.updated","data":{"object":{"id":"sub_123","customer":"cus_123","status":"paused_forever","current_period_start":1,"current_period_end":2,"items":{"data":[]}}}}"#;
+    let payload = br#"{"id":"evt_unknown_status","livemode":false,"type":"customer.subscription.updated","data":{"object":{"id":"sub_123","customer":"cus_123","status":"paused_forever","current_period_start":1,"current_period_end":2,"items":{"data":[]}}}}"#;
     let signature = sign(payload);
 
     app.post("/stripe/webhook")

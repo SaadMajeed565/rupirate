@@ -11,7 +11,7 @@ pub const MAX_TOKEN_BYTES: usize = 8192;
 
 /// One verification attempt: the token the browser submitted, plus
 /// the context the provider can check it against.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 #[cfg_attr(
     not(any(feature = "recaptcha", feature = "turnstile", feature = "hcaptcha")),
     allow(dead_code)
@@ -20,6 +20,22 @@ pub struct VerificationRequest {
     token: String,
     remote_ip: Option<String>,
     idempotency_key: Option<String>,
+}
+
+impl std::fmt::Debug for VerificationRequest {
+    /// Redacted: the token is a live credential until the provider
+    /// consumes it, and the idempotency key is its replay handle.
+    /// Neither may reach a log through a derived `Debug`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VerificationRequest")
+            .field("token", &"[redacted]")
+            .field("remote_ip", &self.remote_ip)
+            .field(
+                "idempotency_key",
+                &self.idempotency_key.as_ref().map(|_| "[redacted]"),
+            )
+            .finish()
+    }
 }
 
 impl VerificationRequest {
@@ -81,6 +97,24 @@ impl VerificationRequest {
             || token.chars().any(|c| c.is_whitespace() || c.is_control())
         {
             return Err(CaptchaError::InvalidToken);
+        }
+        // The context fields are forwarded in the provider form: a
+        // junk or megabyte remoteip / idempotency key (a spoofed
+        // header an app passed through) must not reach the provider.
+        if let Some(ip) = &self.remote_ip {
+            if ip.parse::<std::net::IpAddr>().is_err() {
+                return Err(CaptchaError::InvalidToken);
+            }
+        }
+        if let Some(key) = &self.idempotency_key {
+            if key.is_empty()
+                || key.len() > 128
+                || !key
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            {
+                return Err(CaptchaError::InvalidToken);
+            }
         }
         Ok(())
     }
@@ -186,4 +220,20 @@ pub struct Verification {
     /// Kept as the provider's own string; parse it with your
     /// time library if you need the instant.
     pub challenge_ts: Option<String>,
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+
+    #[test]
+    fn debug_never_leaks_the_token() {
+        // SECURITY PoC: derived Debug printed the live captcha token.
+        let request = VerificationRequest::new("live-token-value")
+            .remote_ip("203.0.113.9")
+            .idempotency_key("idem-secret-value");
+        let debug = format!("{request:?}");
+        assert!(!debug.contains("live-token-value"), "got {debug}");
+        assert!(!debug.contains("idem-secret-value"), "got {debug}");
+    }
 }

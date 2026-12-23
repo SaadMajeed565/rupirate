@@ -55,7 +55,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["browsershot"] }
+rupirate = { version = "0.6.0", features = ["browsershot"] }
 ```
 
 ```bash
@@ -67,7 +67,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-browsershot = "0.1.8"
+rupirate-browsershot = "0.2.0"
 ```
 
 Examples in this guide use the facade paths (`rupirate::browsershot::...`). If you installed the crate directly, use `rupirate_browsershot::...` instead. Everything else is identical.
@@ -506,7 +506,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 The check understands the spellings Chrome accepts for an IPv4 address, so `http://0x7f000001/`, `http://2130706433/`, `http://0177.0.0.1/`, and `http://127.1/` are all blocked as loopback, and IPv4-mapped IPv6 addresses such as `http://[::ffff:127.0.0.1]/` are blocked too. Percent-encoded hosts such as `http://%31%32%37.0.0.1/` are decoded before the check, and tab and newline characters are stripped the way Chrome strips them.
 
-**Warning:** the hostname check cannot see through DNS. A hostname that resolves to a private IP is not blocked, so only pass URLs you trust, or run Chrome behind network egress controls.
+**Warning:** the hostname check cannot see through DNS, redirects, or subresources. A hostname that resolves to a private IP is not blocked, and a public page can redirect to, or load resources from, a private address. Only pass URLs you trust, or run Chrome behind network egress controls.
 
 ### Raw HTML
 

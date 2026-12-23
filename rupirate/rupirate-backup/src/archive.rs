@@ -15,6 +15,59 @@ use std::path::{Path, PathBuf};
 /// bomb) cannot exhaust memory through this API.
 pub const MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
 
+/// Most entries a listing will materialize. A hostile central
+/// directory must not force an unbounded allocation before any
+/// entry is examined; matches the restore entry cap.
+pub const MAX_ARCHIVE_ENTRIES: usize = 1_000_000;
+
+fn check_entry_count(archive: &zip::ZipArchive<File>) -> laravel::Result<()> {
+    if archive.len() > MAX_ARCHIVE_ENTRIES {
+        return Err(laravel::Error::msg(format!(
+            "backup archive holds {} entries, over the {MAX_ARCHIVE_ENTRIES} entry limit",
+            archive.len()
+        )));
+    }
+    Ok(())
+}
+
+/// WinZip AES as the zip crate (9.x) models it: the AES extra
+/// field is present (its parsed form is validated for
+/// version/vendor/strength before being yielded) and
+/// `compression()` reports the *underlying* method, not 99.
+/// The crate decides AES-vs-ZipCrypto from this same extra
+/// field, so a ZipCrypto entry with a forged AES extra is
+/// AES-decrypted (and fails authentication), never legacy
+/// decrypted; entries with no AES extra are the legacy ones
+/// refused below.
+pub(crate) fn is_genuine_aes<R: Read>(entry: &zip::read::ZipFile<'_, R>) -> bool {
+    entry
+        .extra_data_fields()
+        .any(|f| matches!(f, zip::ExtraField::AeXEncryption(_)))
+}
+
+fn refuse_legacy_encryption<R: Read>(entry: &zip::read::ZipFile<'_, R>) -> laravel::Result<()> {
+    if entry.encrypted() && !is_genuine_aes(entry) {
+        return Err(laravel::Error::msg(
+            "backup entry uses legacy ZipCrypto encryption, which is not accepted; re-create the archive with AES encryption",
+        ));
+    }
+    Ok(())
+}
+
+/// One entry inside a backup archive: its name, its uncompressed
+/// size, and whether it is a directory. This is the listing
+/// `backup:restore --list` prints.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchiveEntry {
+    /// Entry name inside the archive, e.g. `sub/b.txt`. Directory
+    /// names end in `/`.
+    pub name: String,
+    /// Uncompressed size in bytes. Zero for directories.
+    pub size_bytes: u64,
+    /// Whether the entry is a directory.
+    pub is_dir: bool,
+}
+
 /// One backup archive on disk.
 #[derive(Debug, Clone)]
 pub struct BackupArchive {
@@ -38,6 +91,7 @@ impl BackupArchive {
     pub fn entry_names(&self) -> laravel::Result<Vec<String>> {
         let file = File::open(&self.path)?;
         let archive = zip::ZipArchive::new(file)?;
+        check_entry_count(&archive)?;
         let mut names = Vec::with_capacity(archive.len());
         for i in 0..archive.len() {
             let name = archive
@@ -48,13 +102,52 @@ impl BackupArchive {
         Ok(names)
     }
 
+    /// Every entry in the archive, with sizes, in archive order.
+    /// Entry names alone stay readable on an AES-encrypted archive
+    /// ([`BackupArchive::entry_names`]); listing sizes needs the
+    /// password, through [`BackupArchive::entries_decrypt`].
+    pub fn entries(&self) -> laravel::Result<Vec<ArchiveEntry>> {
+        self.entries_with(None)
+    }
+
+    /// Every entry in an AES-encrypted archive, with sizes. Fails
+    /// without the right password.
+    pub fn entries_decrypt(&self, password: &[u8]) -> laravel::Result<Vec<ArchiveEntry>> {
+        self.entries_with(Some(password))
+    }
+
+    fn entries_with(&self, password: Option<&[u8]>) -> laravel::Result<Vec<ArchiveEntry>> {
+        let file = File::open(&self.path)?;
+        let mut archive = zip::ZipArchive::new(file)?;
+        check_entry_count(&archive)?;
+        let mut entries = Vec::with_capacity(archive.len());
+        for i in 0..archive.len() {
+            let entry = match password {
+                Some(password) => archive.by_index_decrypt(i, password)?,
+                None => archive.by_index(i)?,
+            };
+            refuse_legacy_encryption(&entry)?;
+            if password.is_some() && !entry.is_dir() && !entry.encrypted() {
+                return Err(laravel::Error::msg(
+                    "plaintext entry in an encrypted backup archive; refusing to list it as encrypted",
+                ));
+            }
+            entries.push(ArchiveEntry {
+                name: entry.name()?.into_owned(),
+                size_bytes: entry.size(),
+                is_dir: entry.is_dir(),
+            });
+        }
+        Ok(entries)
+    }
+
     /// Read one entry's bytes. Entries larger than
     /// [`MAX_ENTRY_BYTES`] are refused instead of being loaded.
     pub fn read(&self, name: &str) -> laravel::Result<Vec<u8>> {
         let file = File::open(&self.path)?;
         let mut archive = zip::ZipArchive::new(file)?;
         let entry = archive.by_name(name)?;
-        read_entry(name, entry)
+        read_entry(name, entry, false)
     }
 
     /// Read one entry's bytes from an AES-encrypted archive. Fails
@@ -63,14 +156,21 @@ impl BackupArchive {
         let file = File::open(&self.path)?;
         let mut archive = zip::ZipArchive::new(file)?;
         let entry = archive.by_name_decrypt(name, password)?;
-        read_entry(name, entry)
+        read_entry(name, entry, true)
     }
 }
 
 fn read_entry<R: Read>(
     name: &str,
     mut entry: zip::read::ZipFile<'_, R>,
+    expect_encrypted: bool,
 ) -> laravel::Result<Vec<u8>> {
+    refuse_legacy_encryption(&entry)?;
+    if expect_encrypted && !entry.is_dir() && !entry.encrypted() {
+        return Err(laravel::Error::msg(
+            "plaintext entry in an encrypted backup archive; refusing to read it as encrypted",
+        ));
+    }
     if entry.size() > MAX_ENTRY_BYTES {
         return Err(laravel::Error::msg(format!(
             "backup entry {} is {} bytes, over the {} byte in-memory limit; extract the archive with a zip tool instead",
@@ -86,6 +186,11 @@ fn read_entry<R: Read>(
         .by_ref()
         .take(MAX_ENTRY_BYTES + 1)
         .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != entry.size() {
+        return Err(laravel::Error::msg(
+            "backup entry size does not match its declared size",
+        ));
+    }
     if bytes.len() as u64 > MAX_ENTRY_BYTES {
         return Err(laravel::Error::msg(
             "backup entry is larger than the in-memory limit; extract the archive with a zip tool instead",
@@ -143,6 +248,14 @@ mod tests {
         }
         let archive = BackupArchive::open(&path);
         assert_eq!(archive.entry_names().unwrap(), vec!["hello.txt"]);
+        assert_eq!(
+            archive.entries().unwrap(),
+            vec![ArchiveEntry {
+                name: "hello.txt".to_string(),
+                size_bytes: 5,
+                is_dir: false,
+            }]
+        );
         assert_eq!(archive.read("hello.txt").unwrap(), b"hello");
         assert!(archive.read("missing.txt").is_err());
         let _ = std::fs::remove_dir_all(&dir);

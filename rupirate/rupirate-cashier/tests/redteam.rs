@@ -86,7 +86,7 @@ fn sign_with(payload: &[u8], secret: &str) -> String {
 
 fn subscription_deleted_payload(event_id: &str) -> Vec<u8> {
     format!(
-        r#"{{"id":"{event_id}","type":"customer.subscription.deleted","data":{{"object":{{"id":"sub_123","customer":"cus_123","status":"canceled","current_period_start":1,"current_period_end":2,"items":{{"data":[]}}}}}}}}"#
+        r#"{{"id":"{event_id}","livemode":false,"type":"customer.subscription.deleted","data":{{"object":{{"id":"sub_123","customer":"cus_123","status":"canceled","current_period_start":1,"current_period_end":2,"items":{{"data":[]}}}}}}}}"#
     )
     .into_bytes()
 }
@@ -175,7 +175,7 @@ async fn webhook_without_an_event_id_is_rejected(app: Application) {
     let events = event::fake();
     // A complete invoice object, but no envelope id: the rejection must
     // come from the missing id, not from a parse failure.
-    let payload = br#"{"type":"invoice.paid","data":{"object":{"id":"in_1","customer":"cus_123","status":"paid","amount_due":2000,"amount_paid":2000,"total":2000,"currency":"usd","created":1}}}"#;
+    let payload = br#"{"livemode":false,"type":"invoice.paid","data":{"object":{"id":"in_1","customer":"cus_123","status":"paid","amount_due":2000,"amount_paid":2000,"total":2000,"currency":"usd","created":1}}}"#;
     let signature = sign_with(payload, "whsec_test");
 
     post_webhook(&app, payload, &signature)
@@ -303,4 +303,43 @@ async fn a_failed_dispatch_releases_the_claim_so_the_retry_refires(app: Applicat
         .await
         .assert_status(500);
     assert_eq!(FAILING_LISTENER_RUNS.load(Ordering::SeqCst), 2);
+}
+
+// -- Livemode: restricted keys and a missing field -------------------------
+
+#[laravel::test(app = create)]
+async fn livemode_must_match_the_key_including_restricted_keys(app: Application) {
+    let _ = app;
+    let payload = |livemode: &str| {
+        format!(
+            r#"{{"id":"evt_livemode","livemode":{livemode},"type":"customer.subscription.deleted","data":{{"object":{{"id":"sub_123","customer":"cus_123","status":"canceled","items":{{"data":[]}}}}}}}}"#
+        )
+        .into_bytes()
+    };
+    let missing = br#"{"id":"evt_livemode_missing","type":"customer.subscription.deleted","data":{"object":{"id":"sub_123","customer":"cus_123","status":"canceled","items":{"data":[]}}}}"#;
+    for (key, body) in [
+        // Restricted keys carry the same live/test split.
+        ("rk_live_123", payload("false")),
+        ("rk_test_123", payload("true")),
+        ("sk_live_123", payload("false")),
+        // A missing livemode matches neither side.
+        ("sk_test_123", missing.to_vec()),
+        ("rk_test_123", missing.to_vec()),
+        ("rk_live_123", missing.to_vec()),
+    ] {
+        let cashier = Cashier::from_config(&rupirate_cashier::CashierConfig {
+            secret_key: key.to_string(),
+            webhook_secret: "whsec_test".to_string(),
+            currency: "usd".to_string(),
+            webhook_tolerance: 300,
+            ..Default::default()
+        });
+        let signature = sign_with(&body, "whsec_test");
+        let error = cashier
+            .webhooks()
+            .handle(&body, &signature)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("livemode"), "{key}: {error}");
+    }
 }

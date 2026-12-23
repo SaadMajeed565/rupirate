@@ -12,6 +12,7 @@ use crate::builder::ActivityLoggerBuilder;
 use crate::cleaner::ActivityCleaner;
 use crate::config::ActivityLogConfig;
 use crate::model_events::ModelEventLogger;
+use crate::model_logging::redact_nested;
 use crate::query::ActivityQuery;
 
 /// Largest properties document stored on one entry, as serialized
@@ -217,6 +218,7 @@ impl ActivityLogger {
             event: None,
             batch_uuid: None,
             created_at: None,
+            allow_sensitive_properties: false,
         }
     }
 
@@ -386,9 +388,17 @@ pub struct LogEntry<'a> {
     event: Option<String>,
     batch_uuid: Option<String>,
     created_at: Option<Timestamp>,
+    /// Set only by the model-event path when its options opted in
+    /// with `allow_sensitive_values`; manual entries always redact.
+    allow_sensitive_properties: bool,
 }
 
 impl<'a> LogEntry<'a> {
+    pub(crate) fn allow_sensitive_properties(mut self, allow: bool) -> Self {
+        self.allow_sensitive_properties = allow;
+        self
+    }
+
     pub fn in_log(mut self, log_name: impl Into<String>) -> Self {
         self.log_name = Some(log_name.into());
         self
@@ -432,7 +442,10 @@ impl<'a> LogEntry<'a> {
         self.caused_by_anonymous()
     }
 
-    /// Replace the whole properties object.
+    /// Replace the whole properties object. Credential-shaped keys
+    /// (see the model-event redaction) are redacted at save time,
+    /// at any depth, so a manual entry cannot store a secret the
+    /// automatic path would have hidden.
     pub fn with_properties(mut self, properties: Value) -> Self {
         self.properties = Some(properties);
         self
@@ -507,7 +520,7 @@ impl<'a> LogEntry<'a> {
         self
     }
 
-    pub async fn save(self) -> laravel::Result<Activity> {
+    pub async fn save(mut self) -> laravel::Result<Activity> {
         if !self.logger.logging_enabled() {
             return Err(laravel::Error::msg(
                 "activity logging is disabled (ACTIVITYLOG_ENABLED=false or set_logging_enabled(false))",
@@ -526,18 +539,14 @@ impl<'a> LogEntry<'a> {
                 "activity description exceeds {MAX_DESCRIPTION_CHARS} characters"
             )));
         }
-        // Tab and newline are legitimate in a description; other
-        // control characters (escape sequences above all) forge
-        // terminal and log output and never store.
-        if self
+        // Descriptions reach log lines and admin screens: strip
+        // every control character (newlines and escapes above all)
+        // to a space so one entry cannot forge another there.
+        self.description = self
             .description
             .chars()
-            .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
-        {
-            return Err(laravel::Error::msg(
-                "activity description must not contain control characters",
-            ));
-        }
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
         for (label, value) in [
             ("subject type", &self.subject_type),
             ("causer type", &self.causer_type),
@@ -557,6 +566,11 @@ impl<'a> LogEntry<'a> {
             return Err(laravel::Error::msg(
                 "activity causer needs both a type and an id",
             ));
+        }
+        if !self.allow_sensitive_properties {
+            if let Some(properties) = self.properties.take() {
+                self.properties = Some(redact_nested(&properties, 0));
+            }
         }
         if let Some(properties) = &self.properties {
             validate_properties(properties)?;
@@ -580,10 +594,16 @@ impl<'a> LogEntry<'a> {
             self.event,
             self.batch_uuid,
         );
-        let id: Option<i64> = db::query!(
-            "INSERT INTO activity_log (log_name, description, subject_type, subject_id, causer_type, causer_id, properties, event, batch_uuid, created_at, updated_at) VALUES ({log_name}, {description}, {subject_type}, {subject_id}, {causer_type}, {causer_id}, {properties}, {event}, {batch_uuid}, {created_at}, {now}) RETURNING id"
-        )
-        .insert_returning_id()
+        // Transaction-wrapped: batch_uuid is shared, so no
+        // unique key can dedupe a lost-connection retry.
+        let id: Option<i64> = db::transaction(async |tx| {
+            db::query!(
+                tx,
+                "INSERT INTO activity_log (log_name, description, subject_type, subject_id, causer_type, causer_id, properties, event, batch_uuid, created_at, updated_at) VALUES ({log_name}, {description}, {subject_type}, {subject_id}, {causer_type}, {causer_id}, {properties}, {event}, {batch_uuid}, {created_at}, {now}) RETURNING id"
+            )
+            .insert_returning_id()
+            .await
+        })
         .await?;
         let id = id.ok_or_else(|| laravel::Error::msg("activity insert returned no id"))?;
         let found = db::query!(
@@ -592,5 +612,22 @@ impl<'a> LogEntry<'a> {
         .select_one_as::<Activity>()
         .await?;
         found.ok_or_else(|| laravel::Error::msg("activity row disappeared after insert"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn manual_properties_redact_like_model_events() {
+        let cleaned = redact_nested(
+            &json!({"password": "hunter2", "deep": {"accessKey": "x"}, "ok": "y"}),
+            0,
+        );
+        assert_eq!(cleaned["password"], json!("[redacted]"));
+        assert_eq!(cleaned["deep"]["accessKey"], json!("[redacted]"));
+        assert_eq!(cleaned["ok"], json!("y"));
     }
 }

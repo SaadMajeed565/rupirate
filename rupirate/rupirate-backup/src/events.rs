@@ -34,6 +34,29 @@ pub struct BackupZipWasCreated {
     pub path: PathBuf,
 }
 
+/// A restore finished. Dispatched by `backup:restore` after the
+/// files are back in place. A dry run or a `--list` dispatches
+/// nothing: nothing was restored.
+#[derive(Debug, Clone)]
+pub struct RestoreWasSuccessful {
+    /// Path of the archive that was restored.
+    pub path: PathBuf,
+    /// Directory the files were restored into.
+    pub target: PathBuf,
+    /// Files restored, counting the database entry.
+    pub files: usize,
+    /// Uncompressed bytes restored.
+    pub size_bytes: u64,
+}
+
+/// A restore failed. Dispatched with the error message; the command
+/// still reports the failure itself.
+#[derive(Debug, Clone)]
+pub struct RestoreHasFailed {
+    /// What went wrong.
+    pub error: String,
+}
+
 /// A cleanup finished.
 #[derive(Debug, Clone)]
 pub struct CleanupWasSuccessful {

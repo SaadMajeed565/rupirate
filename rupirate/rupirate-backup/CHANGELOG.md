@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 — 2026-12-23
+
+- Security hardening from the ecosystem-wide wild-attacker audit (two waves, plus a reattack of the upgraded tree): stricter input validation and resource bounds, fail-closed error paths, and regression tests for the holes found in this package. Inputs that were previously accepted and could crash, hang, leak, or bypass a check are now refused, so treat this as a breaking release even where the API shape is unchanged.
+- Moved to Laravel Rust 0.5.
+- Added restore: `backup:restore` verifies the archive entry by entry before writing, refuses to overwrite existing files without `--force`, and supports `--list`, `--dry-run`, and `--target`. Files and the SQLite database restore in place or to the target; MySQL, PostgreSQL, and MongoDB dumps are extracted for their own tools to apply.
+- The `rupirate-db-dumper` requirement moves to the 0.3 line.
+
 ## 0.3.1 — 2026-12-19
 
 Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.

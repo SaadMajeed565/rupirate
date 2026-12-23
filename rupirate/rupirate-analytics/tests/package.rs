@@ -14,7 +14,7 @@ fn service_account_json() -> String {
         "type": "service_account",
         "client_email": "analytics-test@example.iam.gserviceaccount.com",
         "private_key": TEST_PRIVATE_KEY,
-        "token_uri": "https://token.test/token",
+        "token_uri": "https://oauth2.googleapis.com/token",
     })
     .to_string()
 }

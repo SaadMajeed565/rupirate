@@ -66,7 +66,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["captcha"] }
+rupirate = { version = "0.6.0", features = ["captcha"] }
 ```
 
 ```bash
@@ -78,10 +78,10 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-captcha = "0.2.1"
+rupirate-captcha = "0.3.0"
 ```
 
-Examples in this guide use the facade paths (`rupirate::captcha::...`) for the provider strategy. If you installed the crate directly, use `rupirate_captcha::...` instead. Everything else is identical. Honeypot examples use the direct crate paths, because the honeypot is a feature of the direct crate.
+Examples in this guide use the facade paths (`rupirate::captcha::...`). If you installed the crate directly, use `rupirate_captcha::...` instead. Everything else is identical. Through the facade, the honeypot is the `captcha_honeypot` forwarding feature (`captcha` plus the crate's `honeypot` feature); honeypot examples below use the direct crate paths, and the same types are reachable as `rupirate::captcha::honeypot::...` when the forwarding feature is on.
 
 Register the provider in your application. The provider lives in `src/provider.rs`:
 
@@ -108,16 +108,22 @@ The provider builds the `Captcha` service and registers it for the validation ru
 
 ### Features
 
-All three provider drivers are on by default, each behind its own feature: `recaptcha`, `turnstile`, and `hcaptcha`. The honeypot strategy is opt-in behind the `honeypot` feature, so provider-only installs do not grow: its dependencies stay behind the feature. The facade feature enables the three drivers. A honeypot install, or a single-driver install, names the direct crate:
+All three provider drivers are on by default, each behind its own feature: `recaptcha`, `turnstile`, and `hcaptcha`. The honeypot strategy is opt-in behind the `honeypot` feature, so provider-only installs do not grow: its dependencies stay behind the feature. The facade `captcha` feature enables the three drivers, and the facade `captcha_honeypot` forwarding feature enables the drivers plus the honeypot:
 
 ```toml
 [dependencies]
-# Providers plus honeypot:
-rupirate-captcha = { version = "0.2.1", features = ["honeypot"] }
+# Providers plus honeypot, through the facade:
+rupirate = { version = "0.6.0", features = ["captcha_honeypot"] }
+```
+
+A honeypot-only install (no provider drivers), or a single-driver install, names the direct crate:
+
+```toml
+[dependencies]
 # Honeypot only, no provider drivers:
-# rupirate-captcha = { version = "0.2.1", default-features = false, features = ["honeypot"] }
+rupirate-captcha = { version = "0.3.0", default-features = false, features = ["honeypot"] }
 # Turnstile only:
-# rupirate-captcha = { version = "0.2.1", default-features = false, features = ["turnstile"] }
+# rupirate-captcha = { version = "0.3.0", default-features = false, features = ["turnstile"] }
 ```
 
 Configuring a provider whose feature is not enabled fails the boot with a clear message.
@@ -337,7 +343,7 @@ Queue a `CaptchaError::Unavailable` to simulate an outage and prove the submissi
 
 ## The Honeypot Strategy
 
-The honeypot is the self-hosted strategy, behind the opt-in `honeypot` feature of the direct crate. You protect a form against spam bots with two invisible fields. The first is a honeypot field that a human never sees and never fills in, so any value in it means a bot filled every field. The second is a signed timestamp that records when the form was rendered, so a submission faster than a human could type, or older than the form should live, is also spam.
+The honeypot is the self-hosted strategy, behind the opt-in `honeypot` feature of the crate (the facade `captcha_honeypot` forwarding feature turns it on). You protect a form against spam bots with two invisible fields. The first is a honeypot field that a human never sees and never fills in, so any value in it means a bot filled every field. The second is a signed timestamp that records when the form was rendered, so a submission faster than a human could type, or older than the form should live, is also spam.
 
 The core pieces are short. `Honeypot` renders the fields and checks submissions. The `validate_honeypot` middleware rejects spam before your handler runs. `SpamResponder` decides what a caught submission receives. `SpamDetectedEvent` tells your application that spam was caught. `HoneypotRule` runs the same check inside the validation pipeline. The honeypot composes with a provider driver on the same form: attach both middlewares, or both rules.
 
@@ -714,7 +720,7 @@ Environment variables, field names, defaults, responders, the spam event, the ru
 - Tokens are single-use and short-lived at every provider. A form that fails other validation needs a fresh token on resubmission.
 - There is no automatic retry. A verification that times out may already have spent the token. Turnstile's idempotency key is the one safe retry path.
 - Provider endpoints are fixed constants. There is no setting to point verification at another address, which also means a provider that moves its endpoint needs a package update.
-- The facade feature enables the provider drivers only. The honeypot needs the direct crate with the `honeypot` feature.
+- The facade `captcha` feature enables the provider drivers only; add the honeypot with the facade `captcha_honeypot` forwarding feature, or the direct crate's `honeypot` feature for a honeypot-only install.
 - Honeypot tokens are stateless and can be replayed within their lifetime, so use CSRF protection and throttling alongside the honeypot. A token rendered on one server only validates on another when both share `HONEYPOT_SECRET`. Keep server clocks synchronized, since a token from a later clock reads as from the future. With `HONEYPOT_FIELDS_REQUIRED` false, a submission with both fields absent passes by design. The honeypot middleware validates with the configured scope. Per-form scopes need manual validation in the handler.
 - The honeypot timestamp is signed with HMAC-SHA256 and the randomized field name is bound into the token, so it needs no session. The token is signed, not encrypted: its contents are readable.
 - Scores are compared in permille. A provider score with more than three decimal places is rounded to the nearest permille before comparison.

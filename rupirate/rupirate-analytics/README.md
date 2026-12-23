@@ -24,7 +24,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["analytics"] }
+rupirate = { version = "0.6.0", features = ["analytics"] }
 ```
 
 ```bash
@@ -36,7 +36,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-analytics = "0.3.1"
+rupirate-analytics = "0.4.0"
 ```
 
 Examples use the facade paths (`rupirate::analytics::...`). If you installed the crate directly, use `rupirate_analytics::...` instead.

@@ -13,12 +13,15 @@ use laravel::mail::{Mailable, Message};
 use crate::backup::BackupResult;
 use crate::config::BackupConfig;
 use crate::monitor::HealthReport;
+use crate::restore::RestoreResult;
 
 /// What happened, for the notification subject and body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotificationKind {
     BackupSucceeded,
     BackupFailed,
+    RestoreSucceeded,
+    RestoreFailed,
     CleanupSucceeded,
     CleanupFailed,
     HealthyBackup,
@@ -31,6 +34,8 @@ impl NotificationKind {
         match self {
             NotificationKind::BackupSucceeded => "Backup succeeded",
             NotificationKind::BackupFailed => "Backup failed",
+            NotificationKind::RestoreSucceeded => "Backup restore succeeded",
+            NotificationKind::RestoreFailed => "Backup restore failed",
             NotificationKind::CleanupSucceeded => "Backup cleanup succeeded",
             NotificationKind::CleanupFailed => "Backup cleanup failed",
             NotificationKind::HealthyBackup => "Backups are healthy",
@@ -46,6 +51,8 @@ pub fn notification_body(kind: NotificationKind, detail: &str) -> String {
     let mut body = String::from(match kind {
         NotificationKind::BackupSucceeded => "A backup finished successfully.\n\n",
         NotificationKind::BackupFailed => "A backup failed.\n\n",
+        NotificationKind::RestoreSucceeded => "A backup restore finished successfully.\n\n",
+        NotificationKind::RestoreFailed => "A backup restore failed.\n\n",
         NotificationKind::CleanupSucceeded => "Old backups were cleaned up.\n\n",
         NotificationKind::CleanupFailed => "Cleaning up old backups failed.\n\n",
         NotificationKind::HealthyBackup => "The backup monitor found every backup healthy.\n\n",
@@ -90,9 +97,18 @@ impl Mailable for BackupMail {
     }
 }
 
-/// The Slack message text for a backup notification.
+/// The Slack message text for a backup notification. Detail
+/// (error strings, archive paths) is escaped so it cannot ping
+/// the channel (`<!channel>`, `<@U...>`) or forge links, and
+/// capped so a huge error cannot produce a huge payload.
 pub fn slack_text(kind: NotificationKind, detail: &str) -> String {
-    let body = notification_body(kind, detail);
+    const MAX_DETAIL_CHARS: usize = 2000;
+    let capped: String = detail.chars().take(MAX_DETAIL_CHARS).collect();
+    let escaped = capped
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    let body = notification_body(kind, &escaped);
     format!("*{}*\n{}", kind.subject(), body.trim_end())
 }
 
@@ -150,6 +166,28 @@ impl Notifier {
     /// Notify about a failed backup.
     pub async fn backup_failed(&self, error: &str) {
         self.notify(NotificationKind::BackupFailed, error).await;
+    }
+
+    /// Notify about a finished restore.
+    pub async fn restore_finished(&self, result: &RestoreResult) {
+        if self.notify_on_success {
+            self.notify(
+                NotificationKind::RestoreSucceeded,
+                &format!(
+                    "Archive: {}\nTarget: {}\nFiles: {}\nSize: {} bytes",
+                    result.archive.display(),
+                    result.target.display(),
+                    result.files,
+                    result.bytes
+                ),
+            )
+            .await;
+        }
+    }
+
+    /// Notify about a failed restore.
+    pub async fn restore_failed(&self, error: &str) {
+        self.notify(NotificationKind::RestoreFailed, error).await;
     }
 
     /// Notify about a finished cleanup.
@@ -262,6 +300,19 @@ mod tests {
         let slack = slack_text(NotificationKind::UnhealthyBackup, "no backups found");
         assert!(slack.starts_with("*Unhealthy backup found*"));
         assert!(slack.contains("no backups found"));
+    }
+
+    #[test]
+    fn slack_detail_cannot_ping_or_flood_the_channel() {
+        let slack = slack_text(
+            NotificationKind::BackupFailed,
+            "<!channel> <@U123> & <https://evil.example|click>",
+        );
+        assert!(!slack.contains("<!channel>"), "{slack}");
+        assert!(!slack.contains("<@U123>"), "{slack}");
+        assert!(slack.contains("&lt;!channel&gt;"), "{slack}");
+        let huge = slack_text(NotificationKind::BackupFailed, &"x".repeat(100_000));
+        assert!(huge.len() < 3000, "{}", huge.len());
     }
 
     #[test]

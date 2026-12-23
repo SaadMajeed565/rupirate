@@ -190,9 +190,15 @@ impl Query {
             }
         }
         for order_by in &self.order_bys {
-            if order_by.name.trim().is_empty() {
+            if order_by.name.trim().is_empty()
+                || order_by.name.len() > 128
+                || !order_by
+                    .name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '.'))
+            {
                 return Err(laravel::Error::msg(
-                    "Analytics query order_by names must not be empty",
+                    "Analytics query order_by name is not a GA4 field name",
                 ));
             }
         }
@@ -220,13 +226,14 @@ impl Query {
                 // GA4 field names are identifiers, optionally namespaced
                 // with a colon (`customEvent:plan`). Anything else is a
                 // typo or an attempt to reshape the request.
-                if !name
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '.'))
+                if name.len() > 128
+                    || !name
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '.'))
                 {
-                    return Err(laravel::Error::msg(format!(
-                        "Analytics query field name '{name}' is not a GA4 field name"
-                    )));
+                    return Err(laravel::Error::msg(
+                        "Analytics query field name is not a GA4 field name",
+                    ));
                 }
             }
         }
@@ -343,5 +350,25 @@ mod tests {
         assert_eq!(row.text("activeUsers"), None);
         assert_eq!(row.get("missing"), None);
         let _ = json!({"filter": "unused"});
+    }
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use super::*;
+
+    #[test]
+    fn audit_order_by_name_is_validated_like_fields() {
+        assert!(Query::new(["activeUsers"], ["country"])
+            .order_by(OrderBy::metric("x; DROP", true))
+            .validate()
+            .is_err());
+        assert!(Query::new(["activeUsers"], ["country"])
+            .order_by(OrderBy::dimension(&"x".repeat(10_000), false))
+            .validate()
+            .is_err());
+        assert!(Query::new([&"x".repeat(10_000)], ["country"])
+            .validate()
+            .is_err());
     }
 }

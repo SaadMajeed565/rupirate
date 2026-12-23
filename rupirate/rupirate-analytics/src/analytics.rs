@@ -36,10 +36,41 @@ const MAX_CACHE_ENTRIES: usize = 256;
 /// A cached access token is refreshed this far before it expires.
 const TOKEN_REFRESH_SKEW: Duration = Duration::from_secs(60);
 /// Largest GA4 or token response accepted. A 10,000-row report is a
-/// few megabytes; anything past this is not a report. The framework
-/// client reads the whole body before returning it, so this caps
-/// parsing and caching, not the download itself.
+/// few megabytes; anything past this is not a report. Enforced
+/// while streaming, so it caps the download itself.
 const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Send a request and read the body with the size cap enforced
+/// as bytes arrive (the non-streaming client buffers unbounded),
+/// and no protocol-level retry. Returns status and body.
+async fn send_capped(
+    request: client::PendingRequest,
+    what: &str,
+) -> laravel::Result<(u16, Vec<u8>)> {
+    use laravel::stream::StreamExt as _;
+    let response = request
+        .configure_transport(|transport| {
+            transport
+                .redirect(client::reqwest::redirect::Policy::none())
+                .retry(client::reqwest::retry::never())
+        })
+        .stream()
+        .await
+        .map_err(|e| Analytics::http_error(what, e))?;
+    let status = response.status().as_u16();
+    let mut body: Vec<u8> = Vec::new();
+    let mut chunks = response.chunks();
+    while let Some(chunk) = chunks.next().await {
+        let chunk = chunk.map_err(|e| Analytics::http_error(what, e))?;
+        if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
+            return Err(laravel::Error::msg(format!(
+                "{what} response is larger than 16 MiB"
+            )));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok((status, body))
+}
 
 /// Distinct totals for a whole period: active users counted once per
 /// person, and total page views. The typed form of
@@ -242,7 +273,7 @@ impl Analytics {
 
     /// Drop every cached report response.
     pub fn clear_cache(&self) {
-        let mut cache = self.cache.lock().unwrap();
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         cache.entries.clear();
         cache.order.clear();
     }
@@ -264,19 +295,39 @@ impl Analytics {
             let json_text = if sa_raw.starts_with('{') {
                 sa_raw.to_string()
             } else {
-                let too_big = std::fs::metadata(sa_raw)
-                    .map(|m| m.len() > crate::service_account::MAX_CREDENTIALS_BYTES as u64)
-                    .unwrap_or(false);
-                if too_big {
+                // Regular files only (a FIFO would block the boot),
+                // read with a hard cap instead of trusting metadata:
+                // the file can grow between a size check and a read.
+                use std::io::Read as _;
+                let metadata = std::fs::metadata(sa_raw).map_err(|e| {
+                    laravel::Error::msg(format!(
+                        "Analytics could not read service account credentials file '{sa_raw}': {e}"
+                    ))
+                })?;
+                if !metadata.is_file() {
+                    return Err(laravel::Error::msg(
+                        "Analytics service account credentials path is not a regular file",
+                    ));
+                }
+                let file = std::fs::File::open(sa_raw).map_err(|e| {
+                    laravel::Error::msg(format!(
+                        "Analytics could not read service account credentials file '{sa_raw}': {e}"
+                    ))
+                })?;
+                let mut text = String::new();
+                file.take(crate::service_account::MAX_CREDENTIALS_BYTES as u64 + 1)
+                    .read_to_string(&mut text)
+                    .map_err(|e| {
+                        laravel::Error::msg(format!(
+                            "Analytics could not read service account credentials file '{sa_raw}': {e}"
+                        ))
+                    })?;
+                if text.len() > crate::service_account::MAX_CREDENTIALS_BYTES {
                     return Err(laravel::Error::msg(
                         "Analytics service account credentials file is larger than 1 MiB",
                     ));
                 }
-                std::fs::read_to_string(sa_raw).map_err(|e| {
-                    laravel::Error::msg(format!(
-                        "Analytics could not read service account credentials file '{sa_raw}': {e}"
-                    ))
-                })?
+                text
             };
             let creds = ServiceAccountCredentials::from_json_str(&json_text)?;
             let token_url = if !config.token_url.trim().is_empty() {
@@ -365,7 +416,7 @@ impl Analytics {
 
     async fn service_account_token(&self) -> laravel::Result<String> {
         {
-            let guard = self.token.lock().unwrap();
+            let guard = self.token.lock().unwrap_or_else(|e| e.into_inner());
             if let Some((token, expires_at)) = guard.as_ref() {
                 if Instant::now() < *expires_at {
                     return Ok(token.clone());
@@ -377,29 +428,23 @@ impl Analytics {
             .as_ref()
             .ok_or_else(|| laravel::Error::msg("Analytics service account is not configured"))?;
         let assertion = creds.assertion(&self.token_url)?;
-        let response = client::post(&self.token_url)
-            .redact_url()
-            .configure_transport(|transport| {
-                transport.redirect(client::reqwest::redirect::Policy::none())
-            })
-            .timeout(self.timeout_secs.seconds())
-            .form([
-                ("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"),
-                ("assertion", assertion.as_str()),
-            ])
-            .send()
-            .await
-            .map_err(|e| Self::http_error("Analytics token request", e))?;
-        let response = response
-            .ensure_successful()
-            .map_err(|e| Self::http_error("Analytics token request", e))?;
-        if response.bytes().len() > MAX_RESPONSE_BYTES {
-            return Err(laravel::Error::msg(
-                "Analytics token endpoint returned an oversized response",
-            ));
+        let (status, body) = send_capped(
+            client::post(&self.token_url)
+                .redact_url()
+                .timeout(self.timeout_secs.seconds())
+                .form([
+                    ("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"),
+                    ("assertion", assertion.as_str()),
+                ]),
+            "Analytics token request",
+        )
+        .await?;
+        if !(200..300).contains(&status) {
+            return Err(laravel::Error::msg(format!(
+                "Analytics token request failed with HTTP {status}"
+            )));
         }
-        let body: Value = response
-            .json()
+        let body: Value = serde_json::from_slice(&body)
             .map_err(|_| laravel::Error::msg("Analytics token endpoint did not return JSON"))?;
         let token = body
             .get("access_token")
@@ -420,7 +465,7 @@ impl Analytics {
         let skew = TOKEN_REFRESH_SKEW.min(lifetime / 2);
         let expires_at = Instant::now() + lifetime - skew;
         {
-            let mut guard = self.token.lock().unwrap();
+            let mut guard = self.token.lock().unwrap_or_else(|e| e.into_inner());
             *guard = Some((token.to_string(), expires_at));
         }
         Ok(token.to_string())
@@ -457,7 +502,10 @@ impl Analytics {
         if self.cache_ttl.is_zero() {
             return None;
         }
-        self.cache.lock().unwrap().get(key)
+        self.cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key)
     }
 
     fn store_report(&self, key: String, value: Value) {
@@ -466,7 +514,7 @@ impl Analytics {
         }
         self.cache
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .insert(key, value, self.cache_ttl);
     }
 
@@ -478,27 +526,21 @@ impl Analytics {
             self.property_id,
             endpoint
         );
-        let response = client::post(url)
-            .redact_url()
-            .configure_transport(|transport| {
-                transport.redirect(client::reqwest::redirect::Policy::none())
-            })
-            .token(&token)
-            .timeout(self.timeout_secs.seconds())
-            .json(body)
-            .send()
-            .await
-            .map_err(|e| Self::http_error("Analytics report request", e))?;
-        let response = response
-            .ensure_successful()
-            .map_err(|e| Self::http_error("Analytics report request", e))?;
-        if response.bytes().len() > MAX_RESPONSE_BYTES {
-            return Err(laravel::Error::msg(
-                "Analytics report response is larger than 16 MiB",
-            ));
+        let (status, body) = send_capped(
+            client::post(url)
+                .redact_url()
+                .token(&token)
+                .timeout(self.timeout_secs.seconds())
+                .json(body),
+            "Analytics report request",
+        )
+        .await?;
+        if !(200..300).contains(&status) {
+            return Err(laravel::Error::msg(format!(
+                "Analytics report request failed with HTTP {status}"
+            )));
         }
-        response
-            .json::<Value>()
+        serde_json::from_slice::<Value>(&body)
             .map_err(|_| laravel::Error::msg("Analytics report response is not JSON"))
     }
 
@@ -863,5 +905,16 @@ mod tests {
         assert!(analytics.set_property_id("").is_err());
         assert!(analytics.set_property_id("22a").is_err());
         assert_eq!(analytics.property_id(), "222");
+    }
+
+    #[test]
+    fn poisoned_cache_lock_recovers_instead_of_panicking() {
+        let analytics = Analytics::new("111", "token", "https://example.com/v1beta");
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = analytics.cache.lock().unwrap();
+            panic!("poison the lock");
+        }));
+        analytics.clear_cache();
+        assert!(analytics.cached_report("k").is_none());
     }
 }

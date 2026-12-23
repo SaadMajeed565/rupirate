@@ -172,12 +172,23 @@ pub struct PriceRecurring {
 }
 
 impl Subscription {
-    /// Whether the subscription is current: active or trialing.
+    /// Whether the subscription is current: active or trialing,
+    /// not ended, and not past the end of the period it was paid
+    /// for. A stale snapshot (an old webhook applied late, a
+    /// cached row) must not keep granting access after its end.
+    /// A missing period end (`0`, Paddle's unknown) does not by
+    /// itself end the subscription.
     pub fn active(&self) -> bool {
-        matches!(
+        if !matches!(
             self.status,
             SubscriptionStatus::Active | SubscriptionStatus::Trialing
-        )
+        ) {
+            return false;
+        }
+        if self.ended_at.is_some_and(|ended| ended <= now()) {
+            return false;
+        }
+        !(self.current_period_end > 0 && self.current_period_end <= now())
     }
 
     /// Whether the subscription is in its trial period.
@@ -362,9 +373,48 @@ pub struct CheckoutSession {
     /// `payment` or `subscription`.
     #[serde(default)]
     pub mode: String,
+    /// `open`, `complete`, or `expired`, when the provider
+    /// reports it. A completed session is not a paid one: see
+    /// `payment_status`.
+    #[serde(default)]
+    pub status: Option<String>,
+    /// `paid`, `unpaid`, or `no_payment_required`, when the
+    /// provider reports it. `checkout.session.completed` fires
+    /// for delayed payment methods while this is still `unpaid`.
+    #[serde(default)]
+    pub payment_status: Option<String>,
+    /// The session total in minor units, when reported. Check it
+    /// against the price you meant to charge before granting
+    /// anything: the session, not your catalog, is what was paid.
+    #[serde(default)]
+    pub amount_total: Option<i64>,
+    /// The session currency, when reported.
+    #[serde(default)]
+    pub currency: Option<String>,
+    /// The app's own reference for the session, when set.
+    #[serde(default)]
+    pub client_reference_id: Option<String>,
     /// The session's metadata: the app's own key/value pairs.
     #[serde(default)]
     pub metadata: HashMap<String, String>,
+}
+
+impl CheckoutSession {
+    /// Whether the session's payment is settled. Every field
+    /// must agree: a payment-collecting mode (`payment` or
+    /// `subscription`; a missing mode is tolerated for older
+    /// payloads, `setup` and unknown modes are not), a completed
+    /// session (or no status reported), `payment_status` exactly
+    /// `paid`, and a non-negative `amount_total` when reported.
+    /// `no_payment_required` is NOT paid: a free/trial session
+    /// collected nothing, and treating it as paid grants paid
+    /// goods for a session that never charged.
+    pub fn paid(&self) -> bool {
+        matches!(self.mode.as_str(), "" | "payment" | "subscription")
+            && matches!(self.status.as_deref(), None | Some("complete"))
+            && self.payment_status.as_deref() == Some("paid")
+            && self.amount_total.is_none_or(|amount| amount >= 0)
+    }
 }
 
 /// A Stripe billing-portal session: a hosted page where the customer
@@ -391,7 +441,7 @@ mod tests {
             "customer": "cus_123",
             "status": serde_json::to_value(status).unwrap(),
             "current_period_start": 1_700_000_000,
-            "current_period_end": 1_702_600_000,
+            "current_period_end": 4_102_444_800i64,
             "cancel_at_period_end": false,
             "items": { "data": [] },
         }))
@@ -447,6 +497,35 @@ mod tests {
         assert!(invoice.paid());
         assert!(!invoice.open());
         assert_eq!(invoice.total_major(), 20.0);
+    }
+
+    #[test]
+    fn checkout_session_paid_needs_every_field_to_agree() {
+        let session = |value: serde_json::Value| -> CheckoutSession {
+            serde_json::from_value(value).unwrap()
+        };
+        let paid = json!({
+            "id": "cs_1", "mode": "payment", "status": "complete",
+            "payment_status": "paid", "amount_total": 2000,
+        });
+        assert!(session(paid.clone()).paid());
+        // Subscription checkout collects payment too.
+        let mut sub = paid.clone();
+        sub["mode"] = json!("subscription");
+        assert!(session(sub).paid());
+        for (field, value) in [
+            ("payment_status", json!("no_payment_required")),
+            ("payment_status", json!("unpaid")),
+            ("status", json!("open")),
+            ("status", json!("expired")),
+            ("mode", json!("setup")),
+            ("mode", json!("something_new")),
+            ("amount_total", json!(-1)),
+        ] {
+            let mut forged = paid.clone();
+            forged[field] = value;
+            assert!(!session(forged).paid(), "{field} must not read as paid");
+        }
     }
 
     #[test]

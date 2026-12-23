@@ -23,7 +23,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["captcha"] }
+rupirate = { version = "0.6.0", features = ["captcha"] }
 ```
 
 ```bash
@@ -35,21 +35,26 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-captcha = "0.2.1"
+rupirate-captcha = "0.3.0"
 ```
 
 Examples use the facade paths (`rupirate::captcha::...`). If you installed the crate directly, use `rupirate_captcha::...` instead.
 
-**Note:** the facade feature enables the three provider drivers. The honeypot strategy is a feature of the direct crate, so a honeypot install names the crate itself:
+**Note:** the facade `captcha` feature enables the three provider drivers. For providers plus the honeypot, enable the facade forwarding feature instead:
 
 ```toml
 [dependencies]
-# Providers plus honeypot:
-rupirate-captcha = { version = "0.2.1", features = ["honeypot"] }
+rupirate = { version = "0.6.0", features = ["captcha_honeypot"] }
+```
+
+A honeypot-only install (no provider drivers), or a single-driver install, names the direct crate:
+
+```toml
+[dependencies]
 # Honeypot only, no provider drivers:
-# rupirate-captcha = { version = "0.2.1", default-features = false, features = ["honeypot"] }
+rupirate-captcha = { version = "0.3.0", default-features = false, features = ["honeypot"] }
 # One driver only:
-# rupirate-captcha = { version = "0.2.1", default-features = false, features = ["turnstile"] }
+# rupirate-captcha = { version = "0.3.0", default-features = false, features = ["turnstile"] }
 ```
 
 Register the provider in your application:

@@ -5,7 +5,7 @@
 [![license](https://img.shields.io/crates/l/rupirate-backup.svg)](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-backup/LICENSE)
 [![docs.rs](https://docs.rs/rupirate-backup/badge.svg)](https://docs.rs/rupirate-backup)
 
-App and database backups to local disk, for Laravel Rust. You zip your app's files and a database dump into a timestamped archive, copy it to every destination, prune old archives with a retention strategy that thins daily, weekly, monthly, and yearly, and check backup health with `backup:monitor` so a silently stopped backup run gets caught.
+App and database backups to local disk, for Laravel Rust. You zip your app's files and a database dump into a timestamped archive, copy it to every destination, prune old archives with a retention strategy that thins daily, weekly, monthly, and yearly, check backup health with `backup:monitor` so a silently stopped backup run gets caught, and restore an archive back with `backup:restore`: verified in full first, and never overwriting existing files without an explicit `--force`.
 
 ## Features
 
@@ -17,6 +17,7 @@ App and database backups to local disk, for Laravel Rust. You zip your app's fil
 - Live session ids kept out of the archive: `sessions` table rows are emptied in the archived copy by default.
 - Events for success, failure, cleanup, and health, with mail and Slack notifications.
 - `backup:run` flags: `--only-db`, `--only-files`, `--filename`, `--filename-suffix`, `--exclude`, `--destination-path`, `--disable-notifications`.
+- Restore with `backup:restore`: the archive is verified entry by entry before anything is written, existing files are refused without `--force`, and `--list` and `--dry-run` show the contents and the plan while writing nothing. Files and the SQLite database restore in place or to a `--target` directory; MySQL, PostgreSQL, and MongoDB dumps are extracted for their own tools to apply.
 
 ## Installation
 
@@ -24,7 +25,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["backup"] }
+rupirate = { version = "0.6.0", features = ["backup"] }
 ```
 
 ```bash
@@ -36,7 +37,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-backup = "0.3.1"
+rupirate-backup = "0.4.0"
 ```
 
 Examples use the facade paths (`rupirate::backup::...`). If you installed the crate directly, use `rupirate_backup::...` instead.
@@ -54,7 +55,7 @@ fn register_provider() {
 }
 ```
 
-The provider registers the `Backup` and `Notifier` services and the `backup:run`, `backup:clean`, `backup:list`, and `backup:monitor` commands. The package needs no migrations and no database tables of its own.
+The provider registers the `Backup` and `Notifier` services and the `backup:run`, `backup:restore`, `backup:clean`, `backup:list`, and `backup:monitor` commands. The package needs no migrations and no database tables of its own.
 
 ## Quick Start
 
@@ -76,6 +77,14 @@ cargo run -- backup:list
 
 cargo run -- backup:monitor
 # Backups are healthy: 1 backup(s), 183204 bytes total.
+```
+
+You restore that archive the same way. A dry run shows the plan and writes nothing, and replacing existing files takes an explicit `--force`:
+
+```bash
+cargo run -- backup:restore storage/app/backups/shop-20261208-013000.zip --dry-run
+cargo run -- backup:restore storage/app/backups/shop-20261208-013000.zip --force
+# Restore complete: 42 file(s), 512340 bytes restored from storage/app/backups/shop-20261208-013000.zip to storage/app.
 ```
 
 You run the same backup from code by injecting the service:
@@ -112,7 +121,7 @@ Schedule `backup:run`, `backup:clean`, and `backup:monitor` daily in your app's 
 | `BACKUP_KEEP_MONTHLY_MONTHS` | `4` | Then one per month for this many months. |
 | `BACKUP_KEEP_YEARLY_YEARS` | `2` | Then one per year for this many years. |
 | `BACKUP_MAX_STORAGE_MB` | `5000` | Then delete the oldest until under this many MB. `0` disables the cap. |
-| `BACKUP_COMPRESSION_LEVEL` | `9` | Deflate level for the zip archive, 0 to 9. |
+| `BACKUP_COMPRESSION_LEVEL` | `9` | Deflate level for the zip archive, 0 to 9. `0` stores entries uncompressed. |
 | `BACKUP_ARCHIVE_PASSWORD` | empty | AES archive password. Empty disables encryption. |
 | `BACKUP_ENCRYPTION` | `default` | `none`, `default`, `aes128`, `aes192`, or `aes256`. |
 | `BACKUP_VERIFY` | `false` | Re-open the archive and check every entry after writing. |
@@ -130,7 +139,7 @@ Schedule `backup:run`, `backup:clean`, and `backup:monitor` daily in your app's 
 
 ## Documentation
 
-See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-backup/DOCUMENTATION.md) for the full guide: running backups, database dumps, destinations, encryption, cleanup, monitoring, notifications, events, and the API reference.
+See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-backup/DOCUMENTATION.md) for the full guide: running backups, restoring them, database dumps, destinations, encryption, cleanup, monitoring, notifications, events, and the API reference.
 
 ## Limitations
 
@@ -138,6 +147,7 @@ See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupir
 - MySQL, PostgreSQL, and MongoDB dumps need their native CLI tools (`mysqldump`, `pg_dump`, `mongodump`) installed. A missing binary fails the backup.
 - PostgreSQL excludes listed tables entirely. MySQL and SQLite empty only their rows.
 - Encrypted archives hide contents but not entry names, and a lost archive password cannot be recovered.
+- Restore merges into the target and never deletes files the archive does not hold. A SQLite database restores in place; MySQL, PostgreSQL, and MongoDB dumps are extracted for `mysql`, `psql`, or `mongorestore` to apply, not applied to a live server by this package. With several configured sources, restore needs an explicit `--target`, because the archive does not record which source each file came from.
 
 ## License
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0 — 2026-12-23
+
+- Security hardening from the ecosystem-wide wild-attacker audit (two waves, plus a reattack of the upgraded tree): stricter input validation and resource bounds, fail-closed error paths, and regression tests for the holes found in this package. Inputs that were previously accepted and could crash, hang, leak, or bypass a check are now refused, so treat this as a breaking release even where the API shape is unchanged.
+
 ## 0.1.8 — 2026-12-21
 
 - Timeout now kills the whole Chrome process group on Unix: Chrome spawns in its own process group and expiry sends SIGKILL to the group, so renderer children cannot survive as orphans. Windows keeps child-only kill, stated as a limit in the docs.

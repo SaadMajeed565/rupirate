@@ -60,6 +60,7 @@ pub struct BackupConfig {
     pub max_storage_mb: u64,
 
     /// Deflate compression level for the zip archive, 0-9.
+    /// `0` stores entries uncompressed.
     #[env("BACKUP_COMPRESSION_LEVEL", default = 9)]
     pub compression_level: u32,
 

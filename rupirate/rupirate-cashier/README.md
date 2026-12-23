@@ -25,9 +25,9 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["cashier"] }
+rupirate = { version = "0.6.0", features = ["cashier"] }
 # For Paddle as well (Stripe stays compiled in; CASHIER_PROVIDER picks at runtime):
-# rupirate = { version = "0.5.1", features = ["cashier_paddle"] }
+# rupirate = { version = "0.6.0", features = ["cashier_paddle"] }
 ```
 
 ```bash
@@ -41,11 +41,11 @@ Or install the crate directly. Stripe is the default Cargo feature:
 
 ```toml
 [dependencies]
-rupirate-cashier = "0.5.1"
+rupirate-cashier = "0.6.0"
 # Both providers:
-# rupirate-cashier = { version = "0.5.1", features = ["paddle"] }
+# rupirate-cashier = { version = "0.6.0", features = ["paddle"] }
 # Paddle only, no Stripe code compiled in:
-# rupirate-cashier = { version = "0.5.1", default-features = false, features = ["paddle"] }
+# rupirate-cashier = { version = "0.6.0", default-features = false, features = ["paddle"] }
 ```
 
 At least one provider feature must be enabled. Enabling neither is a compile error that says so.

@@ -63,6 +63,21 @@ impl ServiceAccountCredentials {
     }
 
     pub fn from_json_value(value: &serde_json::Value) -> laravel::Result<Self> {
+        if let Some(kind) = value.get("type") {
+            if kind.as_str() != Some("service_account") {
+                return Err(laravel::Error::msg(
+                    "Analytics service account credentials type is not service_account",
+                ));
+            }
+        }
+        let token_uri = value
+            .get("token_uri")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string);
+        if let Some(uri) = &token_uri {
+            crate::endpoint::validate_token_uri(uri, "Analytics service account token_uri")?;
+        }
         let client_email = value
             .get("client_email")
             .and_then(|v| v.as_str())
@@ -93,17 +108,6 @@ impl ServiceAccountCredentials {
             return Err(laravel::Error::msg(
                 "Analytics service account client_email is not an email address",
             ));
-        }
-        let token_uri = value
-            .get("token_uri")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.trim().is_empty())
-            .map(str::to_string);
-        if let Some(uri) = &token_uri {
-            // The signed assertion is POSTed here. A credentials file
-            // must not be able to aim it at a plaintext or internal
-            // endpoint.
-            crate::endpoint::validate_endpoint_url(uri, "Analytics service account token_uri")?;
         }
         Ok(Self {
             client_email: client_email.to_string(),
@@ -155,5 +159,18 @@ mod tests {
             r#"{"client_email": "a@b.c", "private_key": "not a pem key"}"#
         )
         .is_err());
+    }
+
+    #[test]
+    fn rejects_wrong_type_and_foreign_token_uri() {
+        for json in [
+            r#"{"type": "authorized_user", "client_email": "a@b.c", "private_key": "x"}"#,
+            r#"{"type": "service_account", "client_email": "a@b.c", "private_key": "x", "token_uri": "https://evil.example/token"}"#,
+        ] {
+            assert!(
+                ServiceAccountCredentials::from_json_str(json).is_err(),
+                "{json}"
+            );
+        }
     }
 }

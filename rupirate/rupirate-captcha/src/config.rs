@@ -183,7 +183,14 @@ fn parse_score_permille(text: &str) -> Result<u16, CaptchaError> {
         let padded = format!("{fraction:0<3}");
         padded.parse().map_err(|_| invalid())?
     };
-    let permille = whole * 1000 + fraction_value;
+    // Checked: a large whole part (`4294968.0`) overflowed u32 here
+    // (panic in debug, wrap past the >1000 check in release).
+    let Some(permille) = whole
+        .checked_mul(1000)
+        .and_then(|whole| whole.checked_add(fraction_value))
+    else {
+        return Err(invalid());
+    };
     if permille > 1000 {
         return Err(invalid());
     }

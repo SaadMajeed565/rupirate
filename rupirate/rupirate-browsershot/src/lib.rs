@@ -45,6 +45,12 @@ use thiserror::Error;
 /// a hung binary can sit forever without it.
 const DEFAULT_PROCESS_TIMEOUT_MS: u64 = 60_000;
 
+/// Largest capture `screenshot_bytes`/`pdf_bytes` will load into
+/// memory, and largest stdout (`body_html`) kept.
+const MAX_CAPTURE_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_STDOUT_BYTES: usize = 64 * 1024 * 1024;
+const MAX_STDERR_BYTES: usize = 64 * 1024;
+
 /// JPEG quality used when the caller picks [`ScreenshotType::Jpeg`] without
 /// setting [`Browsershot::jpeg_quality`].
 const DEFAULT_JPEG_QUALITY: u8 = 90;
@@ -131,7 +137,11 @@ pub enum ScreenshotType {
 }
 
 /// Fluent builder for a headless-Chrome capture.
-#[derive(Debug, Clone)]
+///
+/// `Debug` is implemented by hand: the URL, raw HTML, proxy and
+/// environment values can carry credentials and page secrets, and a
+/// derived `Debug` would print them all into any log line.
+#[derive(Clone)]
 pub struct Browsershot {
     url: String,
     from_html: bool,
@@ -163,6 +173,21 @@ pub struct Browsershot {
     screenshot_type: ScreenshotType,
     jpeg_quality: u8,
     env_vars: Vec<(String, String)>,
+}
+
+impl std::fmt::Debug for Browsershot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Browsershot")
+            .field("from_html", &self.from_html)
+            .field("chrome_binary", &self.chrome_binary)
+            .field("window_width", &self.window_width)
+            .field("window_height", &self.window_height)
+            .field("timeout_ms", &self.timeout_ms)
+            .field("allow_private_network", &self.allow_private_network)
+            .field("allow_file_urls", &self.allow_file_urls)
+            .field("block_domains", &self.block_domains)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Browsershot {
@@ -537,22 +562,77 @@ impl Browsershot {
     /// Take a screenshot and return the image bytes instead of writing a
     /// file. Honors [`Browsershot::screenshot_type`].
     pub fn screenshot_bytes(&self) -> Result<Vec<u8>, BrowsershotError> {
-        let path = self.temp_output_path("png");
-        let result = self
-            .screenshot(&path)
-            .and_then(|p| std::fs::read(&p).map_err(BrowsershotError::from));
-        let _ = std::fs::remove_file(&path);
-        result
+        self.capture_bytes(OutputKind::Screenshot, "png")
     }
 
     /// Render a PDF and return the PDF bytes instead of writing a file.
     pub fn pdf_bytes(&self) -> Result<Vec<u8>, BrowsershotError> {
-        let path = self.temp_output_path("pdf");
-        let result = self
-            .pdf(&path)
-            .and_then(|p| std::fs::read(&p).map_err(BrowsershotError::from));
-        let _ = std::fs::remove_file(&path);
+        self.capture_bytes(OutputKind::Pdf, "pdf")
+    }
+
+    /// Capture into a fresh private temporary directory and read the
+    /// bytes back. A predictable temp file path in a shared directory
+    /// can be pre-planted as a symlink, redirecting Chrome's write
+    /// onto a victim file; a `create_dir`-claimed directory cannot.
+    fn capture_bytes(
+        &self,
+        kind: OutputKind,
+        extension: &str,
+    ) -> Result<Vec<u8>, BrowsershotError> {
+        let dir = self.create_temp_dir()?;
+        let path = dir.join(format!("capture.{extension}"));
+        let result = self.run(kind, &path).and_then(|p| {
+            // Cap what comes back into memory: a hostile page can
+            // make Chrome write an enormous PDF/PNG.
+            let meta = std::fs::metadata(&p)?;
+            if meta.len() > MAX_CAPTURE_BYTES {
+                return Err(BrowsershotError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!(
+                        "capture is {} bytes, over the {MAX_CAPTURE_BYTES} byte limit",
+                        meta.len()
+                    ),
+                )));
+            }
+            std::fs::read(&p).map_err(BrowsershotError::from)
+        });
+        let _ = std::fs::remove_dir_all(&dir);
         result
+    }
+
+    fn create_temp_dir(&self) -> Result<PathBuf, BrowsershotError> {
+        let base = match &self.output_confine_to {
+            Some(base) => base.clone(),
+            None => std::env::temp_dir(),
+        };
+        for _ in 0..100 {
+            let n = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let dir = base.join(format!(
+                "rupirate-browsershot-{}-{nanos}-{n}",
+                std::process::id()
+            ));
+            match std::fs::create_dir(&dir) {
+                Ok(()) => {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let _ =
+                            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+                    }
+                    return Ok(dir);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(BrowsershotError::Io(e)),
+            }
+        }
+        Err(BrowsershotError::Io(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "could not create a unique temporary capture directory",
+        )))
     }
 
     /// Take a screenshot and return it base64-encoded. No file is left
@@ -641,10 +721,45 @@ impl Browsershot {
                 self.window_width, self.window_height
             )));
         }
+        // Unbounded dimensions/scale are a memory-exhaustion knob:
+        // Chrome allocates the framebuffer the caller asks for.
+        if self.window_width > 16_384
+            || self.window_height > 16_384
+            || u64::from(self.window_width) * u64::from(self.window_height) > 100_000_000
+        {
+            return Err(BrowsershotError::DisallowedChromeArgument(format!(
+                "window size {}x{} exceeds the 16384px / 100M pixel limit",
+                self.window_width, self.window_height
+            )));
+        }
         if let Some(factor) = self.device_scale_factor {
-            if !factor.is_finite() || factor <= 0.0 {
+            if !factor.is_finite() || factor <= 0.0 || factor > 10.0 {
                 return Err(BrowsershotError::DisallowedChromeArgument(format!(
-                    "device scale factor must be finite and greater than zero, got {factor}"
+                    "device scale factor must be finite and between 0 and 10, got {factor}"
+                )));
+            }
+            // The framebuffer is window * scale in each dimension:
+            // cap the scaled pixel product, not just the window.
+            let scaled_pixels =
+                f64::from(self.window_width) * f64::from(self.window_height) * factor * factor;
+            if scaled_pixels > 100_000_000.0 {
+                return Err(BrowsershotError::DisallowedChromeArgument(format!(
+                    "window size {}x{} at device scale factor {factor} exceeds the 100M scaled-pixel limit",
+                    self.window_width, self.window_height
+                )));
+            }
+        }
+        if let Some(timeout) = self.timeout_ms {
+            if timeout == 0 || timeout > 3_600_000 {
+                return Err(BrowsershotError::DisallowedChromeArgument(format!(
+                    "timeout_ms must be between 1 and 3600000, got {timeout}"
+                )));
+            }
+        }
+        if let Some(delay) = self.delay_ms {
+            if delay > 3_600_000 {
+                return Err(BrowsershotError::DisallowedChromeArgument(format!(
+                    "delay_ms must be at most 3600000, got {delay}"
                 )));
             }
         }
@@ -656,22 +771,6 @@ impl Browsershot {
         validate_env_vars(&self.env_vars)?;
         validate_block_domains(&self.block_domains)?;
         validate_navigation_target(self)
-    }
-
-    /// A unique temporary path for a capture whose bytes the caller wants
-    /// back instead of a file. The file is removed after it is read. When
-    /// output confinement is configured the temp file lives under the
-    /// confined base, so the bytes methods keep working with confinement on.
-    fn temp_output_path(&self, extension: &str) -> PathBuf {
-        let n = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let name = format!(
-            "rupirate-browsershot-{}-{n}.{extension}",
-            std::process::id()
-        );
-        match &self.output_confine_to {
-            Some(base) => base.join(name),
-            None => std::env::temp_dir().join(name),
-        }
     }
 
     fn validate_output_path(&self, output: &Path) -> Result<PathBuf, BrowsershotError> {
@@ -743,15 +842,22 @@ impl Browsershot {
         // timeout.
         let stdout_pipe = child.stdout.take();
         let stderr_pipe = child.stderr.take();
-        let stdout_reader = std::thread::spawn(move || read_pipe_to_end(stdout_pipe));
-        let stderr_reader = std::thread::spawn(move || read_pipe_to_end(stderr_pipe));
+        let stdout_reader =
+            std::thread::spawn(move || read_pipe_capped(stdout_pipe, MAX_STDOUT_BYTES));
+        let stderr_reader =
+            std::thread::spawn(move || read_pipe_capped(stderr_pipe, MAX_STDERR_BYTES));
 
         let timeout_ms = self.process_timeout_ms();
-        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+        let deadline = Instant::now()
+            .checked_add(Duration::from_millis(timeout_ms))
+            .unwrap_or_else(Instant::now);
         loop {
             match child.try_wait() {
                 Ok(Some(_status)) => {
                     let status = child.wait()?;
+                    // Grandchildren can hold the pipes after Chrome
+                    // exits; kill the group so the joins cannot hang.
+                    kill_process_tree(&mut child);
                     let stdout = stdout_reader.join().unwrap_or_default();
                     let stderr = stderr_reader.join().unwrap_or_default();
                     return Ok(std::process::Output {
@@ -836,6 +942,12 @@ fn known_chrome_paths() -> &'static [&'static str] {
 fn find_in_path(name: &str) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path_var) {
+        // A relative or empty PATH entry means "current directory":
+        // never resolve Chrome from wherever the process happens to
+        // be standing.
+        if !dir.is_absolute() {
+            continue;
+        }
         let candidate = dir.join(name);
         if is_executable_path(&candidate) {
             return Some(candidate);
@@ -886,13 +998,27 @@ fn kill_process_tree(child: &mut std::process::Child) {
     let _ = child.kill();
 }
 
-/// Read a child pipe to the end. A missing pipe yields an empty buffer.
-fn read_pipe_to_end(pipe: Option<impl Read>) -> Vec<u8> {
-    let mut buf = Vec::new();
+/// Read a child pipe to the end, keeping at most `cap` bytes and
+/// draining the rest so the writer never blocks. A hostile page
+/// (`body_html`) or a flooding Chrome must not exhaust memory.
+fn read_pipe_capped(pipe: Option<impl Read>, cap: usize) -> Vec<u8> {
+    let mut kept = Vec::new();
     if let Some(mut pipe) = pipe {
-        let _ = pipe.read_to_end(&mut buf);
+        let mut buf = [0u8; 8192];
+        loop {
+            match pipe.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if kept.len() < cap {
+                        let take = (cap - kept.len()).min(n);
+                        kept.extend_from_slice(&buf[..take]);
+                    }
+                }
+                Err(_) => break,
+            }
+        }
     }
-    buf
+    kept
 }
 
 /// Chrome reported success, so the output file must exist and be non-empty.
@@ -943,6 +1069,11 @@ fn convert_png_to_jpeg(png: &[u8], quality: u8) -> Result<Vec<u8>, BrowsershotEr
 }
 
 fn validate_chrome_binary_path(binary: &str) -> Result<(), BrowsershotError> {
+    if binary.trim().is_empty() {
+        return Err(BrowsershotError::DisallowedChromeArgument(
+            "chrome binary path must not be empty".into(),
+        ));
+    }
     if binary.contains(['\0', '\n', '\r']) {
         return Err(BrowsershotError::DisallowedChromeArgument(
             "chrome binary path contains control characters".into(),
@@ -991,6 +1122,85 @@ fn validate_extra_arg(arg: &str) -> Result<(), BrowsershotError> {
             "capture flags cannot be overridden via arg(): {arg}"
         )));
     }
+    // Flags that would undo this package's guards (SSRF host checks,
+    // domain blocking, sandbox, profile isolation) or hand Chrome a
+    // different program to run. The typed builder methods are the
+    // way to set proxy/user-data-dir/no-sandbox deliberately.
+    const GUARD_DEFEATING: &[&str] = &[
+        // Typed capture caps: a later extra occurrence would
+        // override window/scale/timeout/virtual-time in Chrome.
+        "window-size",
+        "window-position",
+        "force-device-scale-factor",
+        "device-scale-factor",
+        "timeout",
+        "virtual-time-budget",
+        "screenshot",
+        "print-to-pdf",
+        "dump-dom",
+        "headless",
+        "hide-scrollbars",
+        "user-agent",
+        "default-background-color",
+        "run-all-compositor-stages-before-draw",
+        "replicate",
+        "screen-info",
+        "force-color-profile",
+        "disable-javascript",
+        "blink-settings",
+        "incognito",
+        "no-pdf-header-footer",
+        "print-to-pdf-no-header",
+        "host-resolver-rules",
+        "proxy-server",
+        "proxy-pac-url",
+        "proxy-bypass-list",
+        "remote-debugging-port",
+        "remote-debugging-pipe",
+        "remote-debugging-address",
+        "load-extension",
+        "disable-extensions-except",
+        "disable-web-security",
+        "allow-file-access-from-files",
+        "allow-file-access",
+        "user-data-dir",
+        "js-flags",
+        "utility-cmd-prefix",
+        "browser-subprocess-path",
+        "ignore-certificate-errors",
+        "no-sandbox",
+        "disable-setuid-sandbox",
+        "enable-features",
+        "disable-features",
+        "origin-trial-disabled-features",
+        "unsafely-treat-insecure-origin-as-secure",
+        "allow-insecure-localhost",
+        "single-process",
+        "renderer-cmd-prefix",
+        "gpu-launcher",
+        "zygote-cmd-prefix",
+    ];
+    // A bare positional argument is another navigation target for
+    // Chrome. Plain flag values (e.g. a language tag) pass; anything
+    // host/URL/path shaped does not.
+    if !arg.starts_with('-')
+        && (arg.contains("://")
+            || arg.contains('.')
+            || arg.contains('/')
+            || arg.contains('\\')
+            || arg.contains(':')
+            || arg.eq_ignore_ascii_case("localhost"))
+    {
+        return Err(BrowsershotError::DisallowedChromeArgument(format!(
+            "extra chrome argument looks like a navigation target: {arg}"
+        )));
+    }
+    let flag = lower.split('=').next().unwrap_or("");
+    if GUARD_DEFEATING.contains(&flag) {
+        return Err(BrowsershotError::DisallowedChromeArgument(format!(
+            "chrome argument would undo the capture guards: {arg}"
+        )));
+    }
     Ok(())
 }
 
@@ -998,7 +1208,7 @@ fn validate_env_vars(vars: &[(String, String)]) -> Result<(), BrowsershotError> 
     // std::process::Command::env panics on a NUL byte or an `=` in a key,
     // so reject those here with a normal error instead.
     for (key, value) in vars {
-        if key.contains(['=', '\0']) || value.contains('\0') {
+        if key.is_empty() || key.contains(['=', '\0']) || value.contains('\0') {
             return Err(BrowsershotError::DisallowedChromeArgument(format!(
                 "invalid environment variable: {key:?}"
             )));
@@ -1020,10 +1230,19 @@ fn normalize_block_domain(domain: &str) -> String {
 fn validate_block_domains(domains: &[String]) -> Result<(), BrowsershotError> {
     for domain in domains {
         let clean = normalize_block_domain(domain);
-        if clean.is_empty()
-            || clean.chars().any(|c| c.is_whitespace() || c.is_control())
-            || clean.contains([',', '~'])
-        {
+        // Strict hostname labels: the value is interpolated into
+        // --host-resolver-rules, where `=`, `/`, `:` or `*` would
+        // rewrite the rule (MAP x 127.0.0.1) instead of blocking.
+        let valid_labels = !clean.is_empty()
+            && clean.len() <= 253
+            && clean.split('.').all(|label| {
+                !label.is_empty()
+                    && label.len() <= 63
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+            });
+        if !valid_labels {
             return Err(BrowsershotError::DisallowedChromeArgument(format!(
                 "invalid blocked domain: {domain:?}"
             )));
@@ -1125,10 +1344,20 @@ fn decode_entity_at(s: &str) -> Option<(String, usize)> {
                 }
             })
             .count();
-        if digit_len == 0 || digit_len > 7 {
+        if digit_len == 0 || digit_len > 64 {
             return None;
         }
-        let code = u32::from_str_radix(&digits[..digit_len], radix).ok()?;
+        // Long zero-padded forms (&#0000000000106;) decode in
+        // browsers; judge the value, not the spelling length.
+        let significant = digits[..digit_len].trim_start_matches('0');
+        if significant.len() > 7 {
+            return None;
+        }
+        let code = if significant.is_empty() {
+            0
+        } else {
+            u32::from_str_radix(significant, radix).ok()?
+        };
         let ch = char::from_u32(code)?;
         let mut consumed = prefix_len + digit_len;
         if digits[digit_len..].starts_with(';') {
@@ -1136,7 +1365,7 @@ fn decode_entity_at(s: &str) -> Option<(String, usize)> {
         }
         return Some((ch.to_string(), consumed));
     }
-    const NAMED: [(&str, char); 7] = [
+    const NAMED: &[(&str, char)] = &[
         ("colon", ':'),
         ("sol", '/'),
         ("bsol", '\\'),
@@ -1144,9 +1373,44 @@ fn decode_entity_at(s: &str) -> Option<(String, usize)> {
         ("newline", '\n'),
         ("period", '.'),
         ("commat", '@'),
+        ("amp", '&'),
+        ("lt", '<'),
+        ("gt", '>'),
+        ("quot", '"'),
+        ("apos", '\''),
+        ("semi", ';'),
+        ("equals", '='),
+        ("quest", '?'),
+        ("num", '#'),
+        ("percnt", '%'),
+        ("plus", '+'),
+        ("minus", '-'),
+        ("hyphen", '-'),
+        ("dash", '-'),
+        ("lowbar", '_'),
+        ("grave", '`'),
+        ("vert", '|'),
+        ("excl", '!'),
+        ("dollar", '$'),
+        ("ast", '*'),
+        ("comma", ','),
+        ("lpar", '('),
+        ("rpar", ')'),
+        ("lsqb", '['),
+        ("rsqb", ']'),
+        ("lcub", '{'),
+        ("rcub", '}'),
+        ("nbsp", '\u{00a0}'),
+        ("ensp", '\u{2002}'),
+        ("emsp", '\u{2003}'),
+        ("thinsp", '\u{2009}'),
+        ("zwnj", '\u{200c}'),
+        ("zwj", '\u{200d}'),
+        ("lrm", '\u{200e}'),
+        ("rlm", '\u{200f}'),
     ];
     let after_amp = &s[1..];
-    for (name, ch) in NAMED {
+    for &(name, ch) in NAMED {
         if let Some(prefix) = after_amp.get(..name.len()) {
             if !prefix.eq_ignore_ascii_case(name) {
                 continue;
@@ -1154,6 +1418,14 @@ fn decode_entity_at(s: &str) -> Option<(String, usize)> {
             let mut consumed = 1 + name.len();
             if after_amp[name.len()..].starts_with(';') {
                 consumed += 1;
+            } else if after_amp[name.len()..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric())
+            {
+                // &table; is not &tab; + "le;": a named reference
+                // without ';' must not be a prefix of a longer name.
+                continue;
             }
             return Some((ch.to_string(), consumed));
         }
@@ -1161,8 +1433,14 @@ fn decode_entity_at(s: &str) -> Option<(String, usize)> {
     None
 }
 
-/// Find every `http://` / `https://` URL embedded in normalized HTML and
-/// reject the ones whose host is blocked. Public URLs pass untouched.
+/// Find every remote URL embedded in normalized HTML and reject
+/// the ones whose host is blocked. Browsers accept far more
+/// spellings than `scheme://host`: protocol-relative `//host`
+/// (img, CSS `url(//host)`, `@import`, meta refresh), slash
+/// variants (`https:host`, `https:/host`, `https:\\host`,
+/// `https:////host`), backslash authorities (`\\host`), and
+/// `ws:`/`wss:` sockets. All are judged by the same host check.
+/// Public URLs pass untouched.
 fn scan_html_remote_urls(
     normalized: &str,
     allow_private_network: bool,
@@ -1170,37 +1448,99 @@ fn scan_html_remote_urls(
     if allow_private_network {
         return Ok(());
     }
-    let mut cursor = 0;
-    while cursor < normalized.len() {
-        let slice = &normalized[cursor..];
-        let next = match (slice.find("http://"), slice.find("https://")) {
-            (Some(a), Some(b)) => Some(if a < b { (a, 7) } else { (b, 8) }),
-            (Some(a), None) => Some((a, 7)),
-            (None, Some(b)) => Some((b, 8)),
-            (None, None) => None,
-        };
-        let Some((pos, scheme_len)) = next else {
-            break;
-        };
-        let url_start = cursor + pos;
-        let after_scheme = &normalized[url_start + scheme_len..];
-        let end = after_scheme
-            .find(|c: char| {
-                matches!(
-                    c,
-                    '/' | '?' | '#' | '"' | '\'' | '<' | '>' | ' ' | '\t' | '\n' | '\r'
-                )
-            })
-            .unwrap_or(after_scheme.len());
-        let fragment = &normalized[url_start..url_start + scheme_len + end];
-        if let Some(host) = host_of_url(fragment) {
-            if host_is_blocked(&host) {
-                return Err(BrowsershotError::UnsafeNavigationTarget(format!(
-                    "HTML references a blocked host: {host}"
-                )));
-            }
+    // Scheme forms: scheme ':' then any run of '/'/'\' (including
+    // none) then the authority.
+    for scheme in ["https:", "http:", "wss:", "ws:"] {
+        let mut cursor = 0;
+        while let Some(pos) = normalized[cursor..].find(scheme) {
+            let after = cursor + pos + scheme.len();
+            let authority_start = after
+                + normalized[after..]
+                    .bytes()
+                    .take_while(|b| *b == b'/' || *b == b'\\')
+                    .count();
+            check_authority_at(normalized, authority_start)?;
+            cursor = after;
         }
-        cursor = url_start + scheme_len + end;
+    }
+    // Protocol-relative forms: '//authority' and '\\authority'
+    // anywhere (attributes, CSS url()/@import, meta refresh).
+    for marker in ["//", "\\\\"] {
+        let mut cursor = 0;
+        while let Some(pos) = normalized[cursor..].find(marker) {
+            let authority_start = cursor + pos + marker.len();
+            // Skip extra slashes: '////host' is still host.
+            let authority_start = authority_start
+                + normalized[authority_start..]
+                    .bytes()
+                    .take_while(|b| *b == b'/' || *b == b'\\')
+                    .count();
+            check_authority_at(normalized, authority_start)?;
+            cursor = cursor + pos + marker.len();
+        }
+    }
+    Ok(())
+}
+
+/// Extract the authority starting at `start` in normalized HTML
+/// and reject it when its host is blocked.
+fn check_authority_at(normalized: &str, start: usize) -> Result<(), BrowsershotError> {
+    let rest = &normalized[start..];
+    if rest.is_empty() {
+        return Ok(());
+    }
+    let end = if rest.starts_with('[') {
+        // IPv6 literal: authority runs to ']' plus an optional port.
+        match rest.find(']') {
+            Some(close) => {
+                let tail = &rest[close + 1..];
+                let port_len = if tail.starts_with(':') {
+                    1 + tail[1..].bytes().take_while(u8::is_ascii_digit).count()
+                } else {
+                    0
+                };
+                close + 1 + port_len
+            }
+            None => rest.len(),
+        }
+    } else {
+        rest.find(|c: char| {
+            matches!(
+                c,
+                '/' | '\\'
+                    | '?'
+                    | '#'
+                    | '"'
+                    | '\''
+                    | '<'
+                    | '>'
+                    | ' '
+                    | '\t'
+                    | '\n'
+                    | '\r'
+                    | ')'
+                    | '('
+                    | ';'
+                    | ','
+                    | '`'
+                    | '|'
+                    | '^'
+                    | '{'
+                    | '}'
+            )
+        })
+        .unwrap_or(rest.len())
+    };
+    let authority = &rest[..end];
+    if authority.is_empty() {
+        return Ok(());
+    }
+    if let Some(host) = host_of_url(&format!("http://{authority}")) {
+        if host_is_blocked(&host) {
+            return Err(BrowsershotError::UnsafeNavigationTarget(format!(
+                "HTML references a blocked host: {host}"
+            )));
+        }
     }
     Ok(())
 }
@@ -1238,17 +1578,23 @@ fn validate_http_url(
         ));
     }
     if !(lower.starts_with("http://") || lower.starts_with("https://")) {
-        return Err(BrowsershotError::UnsafeNavigationTarget(format!(
-            "only http(s):// navigation targets are allowed, got {:?}",
-            trimmed
-        )));
+        return Err(BrowsershotError::UnsafeNavigationTarget(
+            "only http(s):// navigation targets are allowed".into(),
+        ));
     }
     if allow_private_network {
         return Ok(());
     }
-    let host = host_of_url(trimmed).ok_or_else(|| {
-        BrowsershotError::UnsafeNavigationTarget(format!("malformed URL: {trimmed:?}"))
-    })?;
+    let host = host_of_url(trimmed)
+        .ok_or_else(|| BrowsershotError::UnsafeNavigationTarget("malformed URL".into()))?;
+    // Chrome/IDNA normalize fullwidth and other compatibility
+    // characters in hosts (１２７．０．０．１ is loopback); a
+    // non-ASCII host cannot be judged here, so require punycode.
+    if !host.is_ascii() {
+        return Err(BrowsershotError::UnsafeNavigationTarget(format!(
+            "non-ASCII host must be given in punycode form: {host}"
+        )));
+    }
     if host_is_blocked(&host) {
         return Err(BrowsershotError::UnsafeNavigationTarget(format!(
             "host is not allowed without allow_private_network(true): {host}"
@@ -1264,7 +1610,10 @@ fn validate_http_url(
 /// so they cannot hide the real host.
 fn host_of_url(url: &str) -> Option<String> {
     let (_, rest) = url.split_once("://")?;
-    let authority = rest.split(&['/', '?', '#'][..]).next().unwrap_or(rest);
+    let authority = rest
+        .split(&['/', '\\', '?', '#'][..])
+        .next()
+        .unwrap_or(rest);
     let host_part = authority.rsplit('@').next().unwrap_or(authority);
     if let Some(bracketed) = host_part.strip_prefix('[') {
         let end = bracketed.find(']')?;
@@ -1312,6 +1661,9 @@ fn hex_val(b: u8) -> Option<u8> {
 /// True when a hostname or IP must not be reached without
 /// `allow_private_network(true)`.
 fn host_is_blocked(host: &str) -> bool {
+    if !host.is_ascii() {
+        return true;
+    }
     let host = host.strip_suffix('.').unwrap_or(host);
     let host_lower = host.to_ascii_lowercase();
     if matches!(
@@ -1356,7 +1708,31 @@ fn ip_is_blocked(ip: IpAddr) -> bool {
             if let Some(v4) = v6.to_ipv4() {
                 return ipv4_is_blocked(v4);
             }
-            false
+            let seg = v6.segments();
+            // NAT64 64:ff9b::/96 and local-use 64:ff9b:1::/48 embed
+            // the IPv4 destination in the last 32 bits.
+            if seg[0] == 0x0064 && seg[1] == 0xff9b {
+                let v4 = Ipv4Addr::new(
+                    (seg[6] >> 8) as u8,
+                    seg[6] as u8,
+                    (seg[7] >> 8) as u8,
+                    seg[7] as u8,
+                );
+                return ipv4_is_blocked(v4);
+            }
+            // 6to4 2002::/16 embeds the IPv4 relay in bits 16-48.
+            if seg[0] == 0x2002 {
+                let v4 = Ipv4Addr::new(
+                    (seg[1] >> 8) as u8,
+                    seg[1] as u8,
+                    (seg[2] >> 8) as u8,
+                    seg[2] as u8,
+                );
+                return ipv4_is_blocked(v4);
+            }
+            // Teredo 2001::/32, documentation 2001:db8::/32,
+            // benchmarking 2001:2::/48: never public web hosts.
+            seg[0] == 0x2001 && (seg[1] == 0 || seg[1] == 0x0db8 || seg[1] == 2)
         }
     }
 }
@@ -1804,6 +2180,23 @@ mod tests {
             "<img src=\"http://127.0.0.1:9000/admin\">",
             "<script src=\"https://10.0.0.5/x.js\"></script>",
             "<img src=\"http://0x7f000001/\">",
+            "<img src=\"//127.0.0.1/admin\">",
+            "<img src=\"//169.254.169.254/latest\">",
+            "<style>@import url(//10.0.0.5/x.css);</style>",
+            "<style>@import '//192.168.1.1/x.css';</style>",
+            "<meta http-equiv=\"refresh\" content=\"0;url=//127.0.0.1/admin\">",
+            "<meta http-equiv=\"refresh\" content=\"0; url=https:127.0.0.1/admin\">",
+            "<img src=\"https:127.0.0.1/admin\">",
+            "<img src=\"https:/127.0.0.1/admin\">",
+            "<img src=\"https:\\\\127.0.0.1\\admin\">",
+            "<img src=\"https:////127.0.0.1/admin\">",
+            "<script>new WebSocket('ws://127.0.0.1:9000')</script>",
+            "<script>new WebSocket('wss://10.0.0.5/socket')</script>",
+            "<img src=\"\\\\127.0.0.1\\admin\">",
+            "<img src=\"//[::1]/admin\">",
+            "<img src=\"&#0000000000104;ttps://127.0.0.1/\">",
+            "<img src=\"https&colon;&sol;&sol;127.0.0.1/\">",
+            "<img src=\"https&colon;//127&period;0&period;0&period;1/\">",
         ] {
             let err = Browsershot::html(html)
                 .chrome_binary(fake_binary())
@@ -1818,6 +2211,9 @@ mod tests {
         // call fails only because the fake binary does not exist.
         assert!(guards_pass(&Browsershot::html(
             "<img src=\"https://example.com/a.png\">"
+        )));
+        assert!(guards_pass(&Browsershot::html(
+            "<img src=\"//example.com/a.png\">"
         )));
         // Opting in lifts the block for embedded private URLs too.
         assert!(guards_pass(
@@ -1993,7 +2389,7 @@ mod tests {
         let err = Browsershot::url("https://example.com")
             .timeout_ms(1234)
             .user_agent("DomAgent/1.0")
-            .arg("--no-sandbox")
+            .arg("--disable-gpu")
             .chrome_binary(fake_binary())
             .body_html()
             .unwrap_err();
@@ -2116,5 +2512,169 @@ mod tests {
             matches!(err, BrowsershotError::DisallowedOutputPath(_)),
             "got {err:?}"
         );
+    }
+
+    #[test]
+    fn security_backslash_and_unicode_hosts_cannot_dodge_ssrf_guard() {
+        // WHATWG URL parsing treats a backslash as a slash in special
+        // schemes, so Chrome's host here is the metadata address, not
+        // the userinfo-looking example.com the old parser extracted.
+        for url in [
+            r"http://169.254.169.254\@example.com/",
+            r"http://127.0.0.1\@example.com/",
+            "http://\u{ff11}\u{ff12}\u{ff17}\u{ff0e}\u{ff10}\u{ff0e}\u{ff10}\u{ff0e}\u{ff11}/",
+            "http://[64:ff9b::a9fe:a9fe]/",
+            "http://[64:ff9b:1::a9fe:a9fe]/",
+            "http://[2002:a9fe:a9fe::]/",
+        ] {
+            assert!(
+                validate_http_url(url, false, false).is_err(),
+                "{url} must be blocked"
+            );
+        }
+        assert!(validate_html_content(
+            r#"<img src="http://169.254.169.254\@example.com/">"#,
+            false,
+            false
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn security_guard_defeating_extra_args_and_block_domains_are_refused() {
+        for arg in [
+            "--host-resolver-rules=MAP example.com 127.0.0.1",
+            "--proxy-server=http://127.0.0.1:8080",
+            "--proxy-pac-url=http://127.0.0.1/pac",
+            "--remote-debugging-port=9222",
+            "--load-extension=/tmp/evil",
+            "--disable-web-security",
+            "--allow-file-access-from-files",
+            "--user-data-dir=/tmp/profile",
+            "--js-flags=--max-old-space-size=1",
+            "--utility-cmd-prefix=/tmp/evil",
+            "--browser-subprocess-path=/tmp/evil",
+            "--ignore-certificate-errors",
+            "--no-sandbox",
+        ] {
+            assert!(validate_extra_arg(arg).is_err(), "{arg} must be refused");
+        }
+        for domain in [
+            "example.com=127.0.0.1",
+            "a/b.example",
+            "a:b.example",
+            "a*b.example",
+            "-bad.example",
+            "bad-.example",
+            "a..example",
+        ] {
+            assert!(
+                validate_block_domains(&[domain.to_string()]).is_err(),
+                "{domain} must be refused"
+            );
+        }
+        assert!(validate_block_domains(&["ads.example.com".to_string()]).is_ok());
+    }
+
+    #[test]
+    fn security_huge_dimensions_scale_timeout_and_delay_are_refused() {
+        let base = || Browsershot::url("https://example.com").chrome_binary(fake_binary());
+        assert!(!guards_pass(&base().window_size(100_000, 100_000)));
+        assert!(!guards_pass(&base().device_scale_factor(1e9)));
+        assert!(!guards_pass(&base().timeout_ms(u64::MAX)));
+        assert!(!guards_pass(&base().delay_ms(u64::MAX)));
+        assert!(!guards_pass(&base().env("", "x")));
+        assert!(validate_chrome_binary_path("").is_err());
+    }
+
+    #[test]
+    fn security_debug_redacts_secrets_and_html() {
+        let shot = Browsershot::html("<p>secret-token-123</p>")
+            .proxy_server("http://user:hunter2secret@proxy.example:8080")
+            .env("API_KEY", "hunter2secret");
+        let debug = format!("{shot:?}");
+        assert!(!debug.contains("hunter2secret"), "{debug}");
+        assert!(!debug.contains("secret-token-123"), "{debug}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn security_temp_output_symlink_cannot_redirect_capture() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("browsershot-temp-symlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let victim = dir.join("victim.txt");
+        std::fs::write(&victim, b"keep").unwrap();
+        let fake = dir.join("fake-chrome.sh");
+        std::fs::write(&fake, "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in --screenshot=*) printf PNGDATA > \"${a#--screenshot=}\";; esac; done\n").unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let shot = Browsershot::url("https://example.com")
+            .chrome_binary(fake.display().to_string())
+            .confine_output_to(&dir);
+        // Plant symlinks at every predictable old-style temp name.
+        for n in 0..50 {
+            let predicted = dir.join(format!(
+                "rupirate-browsershot-{}-{}.png",
+                std::process::id(),
+                n
+            ));
+            let _ = std::os::unix::fs::symlink(&victim, &predicted);
+        }
+        let bytes = shot.screenshot_bytes().unwrap();
+        assert_eq!(bytes, b"PNGDATA");
+        assert_eq!(
+            std::fs::read(&victim).unwrap(),
+            b"keep",
+            "capture followed planted symlink"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn security_extra_args_cannot_override_caps() {
+        for arg in [
+            "--window-size=16384,16384",
+            "-window-size=16384,16384",
+            "--force-device-scale-factor=10",
+            "--timeout=3600000",
+            "--virtual-time-budget=3600000",
+            "--screenshot=/tmp/x.png",
+            "--print-to-pdf=/tmp/x.pdf",
+            "--dump-dom",
+            "http://127.0.0.1/admin",
+            "127.0.0.1",
+        ] {
+            let err = Browsershot::url("https://example.com")
+                .arg(arg)
+                .chrome_binary(fake_binary())
+                .screenshot("/tmp/out.png")
+                .unwrap_err();
+            assert!(
+                matches!(err, BrowsershotError::DisallowedChromeArgument(_)),
+                "{arg} must be rejected, got {err:?}"
+            );
+        }
+        assert!(guards_pass(
+            &Browsershot::url("https://example.com").arg("--disable-gpu")
+        ));
+    }
+
+    #[test]
+    fn security_scaled_pixel_product_is_capped() {
+        // 8000x8000 is under the raw cap; at scale 2 it is 256M px.
+        let err = Browsershot::url("https://example.com")
+            .window_size(8000, 8000)
+            .device_scale_factor(2.0)
+            .chrome_binary(fake_binary())
+            .screenshot("/tmp/out.png")
+            .unwrap_err();
+        assert!(matches!(err, BrowsershotError::DisallowedChromeArgument(_)));
+        assert!(guards_pass(
+            &Browsershot::url("https://example.com")
+                .window_size(1920, 1080)
+                .device_scale_factor(2.0)
+        ));
     }
 }

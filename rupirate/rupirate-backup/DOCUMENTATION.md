@@ -18,6 +18,14 @@
 - [Excluding Files](#excluding-files)
 - [Archive Encryption](#archive-encryption)
 - [Verifying an Archive](#verifying-an-archive)
+- [Restoring a Backup](#restoring-a-backup)
+  - [Listing contents and dry runs](#listing-contents-and-dry-runs)
+  - [Restoring in place](#restoring-in-place)
+  - [Restoring to a target directory](#restoring-to-a-target-directory)
+  - [Overwriting existing files](#overwriting-existing-files)
+  - [Restoring only the database or only the files](#restoring-only-the-database-or-only-the-files)
+  - [Restoring an encrypted archive](#restoring-an-encrypted-archive)
+  - [Applying a database dump](#applying-a-database-dump)
 - [Cleaning Up Old Backups](#cleaning-up-old-backups)
   - [The default strategy](#the-default-strategy)
   - [Writing your own strategy](#writing-your-own-strategy)
@@ -37,15 +45,16 @@
 
 ## Introduction
 
-`rupirate-backup` zips your app's files and a database dump into a timestamped archive, copies it to every destination you configure, prunes old archives, and tells you when a backup is missing or unhealthy. A backup that quietly omits the database, or a run that silently stopped weeks ago, is worse than a loud failure, so this package fails loudly in both cases.
+`rupirate-backup` zips your app's files and a database dump into a timestamped archive, copies it to every destination you configure, prunes old archives, tells you when a backup is missing or unhealthy, and restores an archive back when you need it. A backup that quietly omits the database, or a run that silently stopped weeks ago, is worse than a loud failure, so this package fails loudly in both cases.
 
-The package has five moving parts:
+The package has six moving parts:
 
 - `Backup` in `src/backup.rs` runs backups, lists archives, and cleans up old ones.
 - `DefaultStrategy` in `src/cleanup.rs` decides which old archives to delete.
 - `HealthReport` in `src/monitor.rs` answers whether your backups are healthy.
 - `Notifier` in `src/notifications.rs` sends mail and Slack notifications.
 - `BackupArchive` in `src/archive.rs` reads a finished archive back, entry by entry.
+- The restore code in `src/restore.rs` verifies an archive in full, then puts its files and database back.
 
 One run flows like this:
 
@@ -67,7 +76,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["backup"] }
+rupirate = { version = "0.6.0", features = ["backup"] }
 ```
 
 ```bash
@@ -79,7 +88,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-backup = "0.3.1"
+rupirate-backup = "0.4.0"
 ```
 
 Examples in this guide use the facade paths (`rupirate::backup::...`). If you installed the crate directly, use `rupirate_backup::...` instead. Everything else is identical.
@@ -97,7 +106,7 @@ fn register_provider() {
 }
 ```
 
-The provider registers the `Backup` service, the `Notifier` service, and the four commands. The package needs no migrations and no database tables of its own.
+The provider registers the `Backup` service, the `Notifier` service, and the five commands. The package needs no migrations and no database tables of its own.
 
 ## Getting Started
 
@@ -136,6 +145,7 @@ The commands live in `src/commands.rs` and are registered by the provider:
 | Command | What it does |
 |---|---|
 | `backup:run` | Zip the sources and the database dump into a new archive on every destination. |
+| `backup:restore <archive>` | Verify an archive and restore its files and database. Refuses to overwrite without `--force`. |
 | `backup:clean` | Delete old archives by the retention strategy, once per destination. |
 | `backup:list` | List every archive on every destination, newest first, with sizes. |
 | `backup:monitor` | Check backup health. Exits with an error when unhealthy. |
@@ -151,6 +161,18 @@ The commands live in `src/commands.rs` and are registered by the provider:
 | `--exclude <path>` | Leave a path out of this run. Repeatable. |
 | `--destination-path <dir>` | Write to this directory instead of the configured destinations. |
 | `--disable-notifications` | Skip mail and Slack notifications for this run. |
+
+`backup:restore` takes the archive path and these flags:
+
+| Flag | Effect |
+|---|---|
+| `--target <dir>` | Restore the files into this directory instead of the configured source. The live database is not touched. |
+| `--force` | Overwrite existing files. Required when anything the restore would write already exists. |
+| `--dry-run` | Verify the archive and print what would be restored, including what would be overwritten. Writes nothing. |
+| `--only-db` | Restore only the database, skipping the files. |
+| `--only-files` | Restore only the files, skipping the database. |
+| `--list` | List the archive's contents and exit, restoring nothing. |
+| `--disable-notifications` | Skip mail and Slack notifications for this restore. |
 
 ## Running a Backup
 
@@ -371,6 +393,149 @@ BACKUP_VERIFY=true
 
 Verification reads the whole archive once more, so it costs time proportional to the archive size. Turn it on for nightly backups, and off for large manual ones if the extra read is too slow.
 
+## Restoring a Backup
+
+You restore an archive with `backup:restore`. The restore code is in `src/restore.rs`. Before anything is written, the whole archive is verified: every entry is read to the end, which checks every checksum and the AES authentication of an encrypted archive, entry names must be plain relative paths, and a `database.sqlite` entry must carry a SQLite header. A corrupt archive, a hostile archive, or a wrong password restores nothing at all.
+
+Where each entry lands follows from how the archive was written. File entries are stored relative to their source root, so they restore under one target directory. The `database.sqlite` entry is the SQLite database. The `db-dumps/mysql-shop.sql`, `db-dumps/postgres-shop.sql`, and `db-dumps/mongo-shop.archive` entries are database dumps, extracted for their own tools to apply. See [Applying a database dump](#applying-a-database-dump).
+
+**Warning:** stop the application before restoring in place. Nothing should write to the files or the database while they are being replaced.
+
+### Listing contents and dry runs
+
+You look inside an archive before restoring it with `--list`:
+
+```bash
+cargo run -- backup:restore storage/app/backups/shop-20261208-013000.zip --list
+# invoices/2026-001.pdf (48213 bytes)
+# database.sqlite (65536 bytes)
+```
+
+You see the full plan, including every file that would be overwritten, with `--dry-run`. A dry run verifies the archive exactly like a real restore and writes nothing, not even the target directory:
+
+```bash
+cargo run -- backup:restore storage/app/backups/shop-20261208-013000.zip --dry-run
+# Would restore invoices/2026-001.pdf -> storage/app/invoices/2026-001.pdf (48213 bytes)
+# Would restore database.sqlite -> database/database.sqlite (65536 bytes)
+# Would overwrite: storage/app/invoices/2026-001.pdf
+# Would overwrite: database/database.sqlite
+# Dry run: 2 file(s), 113749 bytes would be restored to storage/app. Nothing was written.
+```
+
+### Restoring in place
+
+You restore in place by naming the archive and confirming the overwrite with `--force`. The files go back to the configured source, and the SQLite database replaces the file `DATABASE_URL` names:
+
+```bash
+cargo run -- backup:restore storage/app/backups/shop-20261208-013000.zip --force
+# Restore complete: 2 file(s), 113749 bytes restored from storage/app/backups/shop-20261208-013000.zip to storage/app.
+```
+
+Each file is extracted to a temporary sibling and renamed over its destination, so a destination never holds a half-written file. Restoring the database also removes stale `database.sqlite-wal`, `-shm`, and `-journal` sidecars, which SQLite would otherwise replay over the restored database. The restored database and any extracted dump are owner-only (`0600` on Unix), like the archive. Plain files are restored readable (`0644`).
+
+Restore merges into the target. Files that exist in the target but not in the archive are left alone, so restore never deletes anything. If you need an exact copy of the archived tree, restore to a fresh target directory and swap it in yourself.
+
+With several configured sources, an in-place restore is refused. Entries are stored relative to their root, and the archive does not record which root each file came from, so the package will not guess. Pass `--target` instead. A database-only restore of a SQLite archive needs no target: it goes straight to the configured database file.
+
+### Restoring to a target directory
+
+You restore into a staging directory with `--target`, to inspect a backup or recover one file without touching the live app:
+
+```bash
+cargo run -- backup:restore storage/app/backups/shop-20261208-013000.zip --target=/tmp/shop-restore
+# Restore complete: 2 file(s), 113749 bytes restored from storage/app/backups/shop-20261208-013000.zip to /tmp/shop-restore.
+```
+
+Everything extracts under the target, including `database.sqlite` and any `db-dumps/` dump. The live database is not touched. This is also how you restore an archive whose database you cannot place: a SQLite archive restored in place needs `DATABASE_URL` to name a SQLite file, and the restore is refused before writing anything when it does not.
+
+You restore from code by injecting the `Backup` service, with the same options the flags set:
+
+```rust
+use std::path::Path;
+
+use laravel::container::Inject;
+use rupirate::backup::{Backup, RestoreOptions};
+
+async fn restore_shop(backup: Inject<Backup>) -> laravel::Result<()> {
+    let archive = Path::new("storage/app/backups/shop-20261208-013000.zip");
+    // See the plan first. A dry run writes nothing.
+    let plan = backup.restore_with(
+        archive,
+        &RestoreOptions { dry_run: true, ..Default::default() },
+    )?;
+    for entry in &plan.entries {
+        println!("{} -> {}", entry.name, entry.destination.display());
+    }
+    for conflict in &plan.conflicts {
+        println!("Would overwrite: {}", conflict.display());
+    }
+    // Restore for real, replacing existing files.
+    let result = backup.restore_with(
+        archive,
+        &RestoreOptions { overwrite: true, ..Default::default() },
+    )?;
+    println!("Restored {} file(s), {} bytes", result.files, result.bytes);
+    Ok(())
+}
+```
+
+The result is a `RestoreResult` with `archive`, `target`, `files`, `bytes`, `dry_run`, `entries`, and `conflicts`. Each entry in `entries` is a `RestoreEntry` with `name`, `destination`, `size_bytes`, `is_database`, and `is_dir`. `backup.restore(path)` is the short form: in place, refusing to overwrite.
+
+### Overwriting existing files
+
+Existing files are never overwritten by accident. Without `--force`, a restore that would replace anything fails before writing, listing what is in the way:
+
+```bash
+cargo run -- backup:restore storage/app/backups/shop-20261208-013000.zip
+# Error: refusing to overwrite 2 existing file(s): storage/app/invoices/2026-001.pdf, database/database.sqlite; restore with overwrite enabled (--force) to replace them, or run a dry run (--dry-run) to see the full plan
+```
+
+The refusal covers the whole restore: no entry is written, not even the ones that would not conflict. A stale SQLite sidecar counts as a conflict too, because restoring over it would leave it beside the restored database. `--force` is the explicit confirmation that replaces all of them. In code the same confirmation is `overwrite: true` on `RestoreOptions`.
+
+Some things are refused even with `--force`. An entry that would overwrite the archive being restored, a directory where a file must land, a file where a directory must land, and a symlinked directory below the target (restoring through it would write outside the target) all fail the restore before anything is written.
+
+### Restoring only the database or only the files
+
+You restore just the database with `--only-db`, and just the files with `--only-files`, mirroring the `backup:run` flags:
+
+```bash
+cargo run -- backup:restore storage/app/backups/shop-20261208-013000.zip --only-db --force
+cargo run -- backup:restore storage/app/backups/shop-20261208-013000.zip --only-files --force
+```
+
+You cannot combine the two flags. Asking for a half the archive does not hold fails loudly: `--only-db` on a files-only archive reports that the archive contains no database dump, instead of restoring nothing and calling it success. The same options exist as `only_db` and `only_files` on `RestoreOptions`.
+
+### Restoring an encrypted archive
+
+An encrypted archive restores with the configured `BACKUP_ARCHIVE_PASSWORD`, the password it was created with. Entry names stay listable without it through `BackupArchive::entry_names`, but listing sizes and restoring need the password:
+
+```bash
+BACKUP_ARCHIVE_PASSWORD=a-long-random-password cargo run -- backup:restore storage/app/backups/shop-20261208-013000.zip --list
+```
+
+A wrong or missing password fails during verification, before anything is written, and the password never appears in the error. When you restore an archive made before the configured password changed, pass the old password in code as `password` on `RestoreOptions`. There is no `--password` flag: a password on the command line is visible in the process listing.
+
+### Applying a database dump
+
+A SQLite database is a file, so restore puts it back directly. MySQL, PostgreSQL, and MongoDB dumps are not applied to a live server by this package. The dump is extracted under the target, owner-only, and the command tells you where it landed:
+
+```bash
+cargo run -- backup:restore storage/app/backups/shop-20261208-013000.zip --force
+# Database dump extracted to storage/app/db-dumps/mysql-shop.sql. Apply it with your database tool (mysql, psql, or mongorestore).
+# Restore complete: 42 file(s), 512340 bytes restored from storage/app/backups/shop-20261208-013000.zip to storage/app.
+```
+
+You apply the dump with the database's own tool, against the database you choose:
+
+```bash
+mysql shop < storage/app/db-dumps/mysql-shop.sql
+psql shop < storage/app/db-dumps/postgres-shop.sql
+mongorestore --archive=storage/app/db-dumps/mongo-shop.archive
+```
+
+Delete the extracted dump when you are done with it. It holds the whole database. Remember what the dump does not hold: tables in `BACKUP_EXCLUDE_TABLES` were emptied or omitted when the backup was made, so sessions come back empty, and a PostgreSQL table that was omitted entirely is recreated by your migrations.
+
+
 ## Cleaning Up Old Backups
 
 You delete old backups with `backup:clean`. It applies the retention strategy once per destination, so a backup copied to two destinations is kept or deleted on each one independently:
@@ -483,7 +648,7 @@ The report is a `HealthReport` with `healthy`, `failures`, `newest`, `total_coun
 
 ## Notifications
 
-You get notified about backups through mail and Slack. The notifier is in `src/notifications.rs`. Failures and unhealthy backups are always notified when a channel is configured. Successes, cleanups, and healthy monitor runs are notified only when `BACKUP_NOTIFY_ON_SUCCESS=true`:
+You get notified about backups and restores through mail and Slack. The notifier is in `src/notifications.rs`. Failures and unhealthy backups are always notified when a channel is configured. Successes, cleanups, restores, and healthy monitor runs are notified only when `BACKUP_NOTIFY_ON_SUCCESS=true`:
 
 ```bash
 BACKUP_NOTIFICATION_MAIL_TO=ops@example.com
@@ -510,6 +675,8 @@ The commands dispatch events, in `src/events.rs`, that your application listens 
 | `BackupZipWasCreated` | The archive is written and copied to every destination, just before `BackupWasSuccessful`. | `path` |
 | `BackupWasSuccessful` | A backup finished. | `path`, `files`, `size_bytes` |
 | `BackupHasFailed` | A backup failed. | `error` |
+| `RestoreWasSuccessful` | A restore finished. | `path`, `target`, `files`, `size_bytes` |
+| `RestoreHasFailed` | A restore failed. | `error` |
 | `CleanupWasSuccessful` | A cleanup finished. | `removed` |
 | `CleanupHasFailed` | A cleanup failed. | `error` |
 | `HealthyBackupWasFound` | The monitor found every backup healthy. | `total_count`, `total_size_bytes` |
@@ -528,7 +695,7 @@ async fn alert_on_failed_backup(event: Event<BackupHasFailed>) -> laravel::Resul
 
 `BackupZipWasCreated` fires after the archive reaches every destination, just before `BackupWasSuccessful`. Use it to record or inspect the finished archive.
 
-**Note:** events fire from the commands. Calling `backup.run()` from your own code returns the result directly and dispatches no events or notifications.
+**Note:** events fire from the commands. Calling `backup.run()` or `backup.restore()` from your own code returns the result directly and dispatches no events or notifications. A `backup:restore --dry-run` or `--list` also dispatches nothing, because nothing was restored.
 
 ## Listing Backups
 
@@ -572,7 +739,7 @@ The config struct is `BackupConfig` in `src/config.rs`. Every setting is an env 
 | `BACKUP_KEEP_MONTHLY_MONTHS` | `4` | Then one per month for this many months. |
 | `BACKUP_KEEP_YEARLY_YEARS` | `2` | Then one per year for this many years. |
 | `BACKUP_MAX_STORAGE_MB` | `5000` | Then delete the oldest until under this many MB. `0` disables the cap. |
-| `BACKUP_COMPRESSION_LEVEL` | `9` | Deflate level for the zip archive, 0 to 9. |
+| `BACKUP_COMPRESSION_LEVEL` | `9` | Deflate level for the zip archive, 0 to 9. `0` stores entries uncompressed. |
 | `BACKUP_ARCHIVE_PASSWORD` | empty | AES archive password. Empty disables encryption. |
 | `BACKUP_ENCRYPTION` | `default` | `none`, `default`, `aes128`, `aes192`, or `aes256`. `default` means AES-256. Only applies when a password is set. |
 | `BACKUP_VERIFY` | `false` | Re-open the archive and check every entry's checksum after writing. |
@@ -596,6 +763,8 @@ The config struct is `BackupConfig` in `src/config.rs`. Every setting is an env 
 |---|---|
 | `run()` | Run a full backup with the configured settings. Returns a `BackupResult`. |
 | `run_with(&RunOptions)` | Run a backup with per-run options. |
+| `restore(archive)` | Restore an archive in place, refusing to overwrite. Returns a `RestoreResult`. |
+| `restore_with(archive, &RestoreOptions)` | Restore an archive with per-restore options: target, overwrite, dry run, only-db, only-files, password. |
 | `list()` / `list_in(destination)` | Existing archives, newest first, on every destination or one. |
 | `clean()` | Delete old archives by the default strategy. Returns how many were removed. |
 | `clean_with(&strategy)` | Delete old archives by your own `CleanupStrategy`. |
@@ -614,6 +783,9 @@ The config struct is `BackupConfig` in `src/config.rs`. Every setting is an env 
 | `RunOptions` | `only_db`, `only_files`, `filename`, `filename_suffix`, `exclude`, `destination_override`. Start from `RunOptions::default()`. |
 | `BackupResult` | `path`, `size_bytes`, `files`. |
 | `BackupFile` | `path`, `created_at`, `size_bytes`. |
+| `RestoreOptions` | `target`, `overwrite`, `dry_run`, `only_db`, `only_files`, `password`. Start from `RestoreOptions::default()`. Its debug output redacts the password. |
+| `RestoreResult` | `archive`, `target`, `files`, `bytes`, `dry_run`, `entries`, `conflicts`. |
+| `RestoreEntry` | `name`, `destination`, `size_bytes`, `is_database`, `is_dir`. |
 | `HealthReport` | `healthy`, `failures`, `newest`, `total_count`, `total_size_bytes`. |
 | `MonitorConfig` | `max_age_days`, `max_storage_mb`, `min_storage_mb`. |
 
@@ -625,7 +797,9 @@ The config struct is `BackupConfig` in `src/config.rs`. Every setting is an env 
 |---|---|
 | `BackupArchive::open(path)` | Open an archive for reading. |
 | `path()` | The archive path. |
-| `entry_names()` | Every entry name in the archive. |
+| `entry_names()` | Every entry name in the archive. Works on an encrypted archive. |
+| `entries()` | Every entry as an `ArchiveEntry` (`name`, `size_bytes`, `is_dir`). |
+| `entries_decrypt(password)` | The same listing for an encrypted archive. |
 | `read(name)` | One entry's bytes. Refuses entries over 512 MB. |
 | `read_decrypt(name, password)` | One encrypted entry's bytes. Refuses entries over 512 MB. |
 
@@ -641,7 +815,12 @@ The free functions `zip_entry_names`, `zip_entry_bytes`, and `zip_entry_bytes_de
 - There is one backup configuration. Several named configurations are not supported.
 - Notifications cover mail and Slack only. Other channels are not supported.
 - The database paths are verified on SQLite. MySQL, PostgreSQL, and MongoDB dumps are tested for command building and fail-closed behavior, not against live servers.
-- Events and notifications fire from the commands. Calling `backup.run()` from your own code dispatches neither.
+- Events and notifications fire from the commands. Calling `backup.run()` or `backup.restore()` from your own code dispatches neither.
+- Restore merges into the target and never deletes files the archive does not hold. It does not restore file permissions or ownership: plain files come back `0644`, the database and extracted dumps `0600`, directories with your umask.
+- MySQL, PostgreSQL, and MongoDB dumps are extracted, not applied. Applying one to a live server is your step, with `mysql`, `psql`, or `mongorestore`. Only the SQLite database restores in place.
+- With several configured sources, restore needs an explicit `--target`, because the archive does not record which source each file came from. A top-level `database.sqlite` entry and `db-dumps/mysql-*.sql`, `db-dumps/postgres-*.sql`, and `db-dumps/mongo-*.archive` entries are always read as the database, never as plain files.
+- Restore refuses entry names that are not plain relative paths, including names with backslashes. A source file with a backslash in its name is backed up, but restoring it takes a zip tool, not `backup:restore`.
+- The database restore paths are verified on SQLite. Extracting a MySQL, PostgreSQL, or MongoDB dump is verified; applying one is not, because the dumps are not verified against live servers.
 
 ## License
 

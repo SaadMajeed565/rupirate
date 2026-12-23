@@ -90,7 +90,7 @@ fn subscription_json(status: &str) -> Json {
         "status": status,
         "current_billing_period": {
             "starts_at": "2024-10-12T07:20:50Z",
-            "ends_at": "2024-11-12T07:20:50Z",
+            "ends_at": "2099-11-12T07:20:50Z",
         },
         "custom_data": { "user_id": "42" },
         "items": [{

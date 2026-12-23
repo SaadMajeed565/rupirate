@@ -1,7 +1,7 @@
 use laravel::config::{Config, Env};
 use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
-use laravel::http::middleware::Throttle;
+use laravel::http::middleware::{LimitBody, Throttle};
 
 use crate::cashier::Cashier;
 use crate::config::CashierConfig;
@@ -46,10 +46,12 @@ impl ServiceProvider for CashierServiceProvider {
             #[cfg(feature = "stripe")]
             route
                 .post("/stripe/webhook", crate::http::stripe_webhook)
+                .middleware(LimitBody::bytes(5 * 1024 * 1024))
                 .middleware(Throttle::per_minute(120).bucket("stripe-webhooks"));
             #[cfg(feature = "paddle")]
             route
                 .post("/paddle/webhook", crate::http::paddle_webhook)
+                .middleware(LimitBody::bytes(5 * 1024 * 1024))
                 .middleware(Throttle::per_minute(120).bucket("paddle-webhooks"));
         });
 

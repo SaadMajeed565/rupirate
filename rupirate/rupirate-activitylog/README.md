@@ -25,7 +25,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["activitylog"] }
+rupirate = { version = "0.6.0", features = ["activitylog"] }
 ```
 
 ```bash
@@ -37,7 +37,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-activitylog = "0.3.1"
+rupirate-activitylog = "0.4.0"
 ```
 
 Examples use the facade paths (`rupirate::activitylog::...`). If you installed the crate directly, use `rupirate_activitylog::...` instead.

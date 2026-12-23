@@ -202,7 +202,14 @@ async fn hostile_entries_are_bounded(app: Application) {
         .await
         .is_err());
     assert!(logger.log("x").event("").save().await.is_err());
-    assert!(logger.log("bad\u{1b}[31mred").save().await.is_err());
+    // A description's control characters (newline, escape) are
+    // stripped to spaces instead of forging a second log line.
+    let stripped = logger
+        .log("bad\u{1b}[31mred\nforged entry")
+        .save()
+        .await
+        .unwrap();
+    assert!(!stripped.description.chars().any(|c| c.is_control()));
     assert!(logger
         .log("x")
         .with_property("key\nforged", json!(1))
@@ -221,8 +228,8 @@ async fn hostile_entries_are_bounded(app: Application) {
         .await
         .is_err());
 
-    // Nothing hostile was stored.
-    assert_eq!(logger.query().count().await.unwrap(), 0);
+    // Nothing hostile was stored beyond the stripped description.
+    assert_eq!(logger.query().count().await.unwrap(), 1);
 }
 
 #[laravel::test(app = create)]

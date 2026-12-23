@@ -101,26 +101,95 @@ pub fn db_value_to_json(value: &DbValue<'_>) -> Value {
 }
 
 /// Whether an attribute name looks like a credential or other
-/// value that must never be copied into the audit table. Matched
-/// case-insensitively as a substring, so `password_hash`,
-/// `remember_token`, and `stripe_secret_key` all count.
-fn is_sensitive_name(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
+/// value that must never be copied into the audit table. The name
+/// is normalized first (camelCase split, `_`/`-`/`.` dropped,
+/// lowercased), so `privateKey`, `private_key`, and `private-key`
+/// all match, as do `creditCard` and `recoveryCode`. Short needles
+/// (`pin`, `pwd`, `seed`, `salt`, ...) must be a whole token, so
+/// `shipping_address` is not redacted for containing `pin`.
+pub(crate) fn is_sensitive_name(name: &str) -> bool {
+    let mut tokens: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut previous_lower = false;
+    for ch in name.chars() {
+        if ch.is_ascii_uppercase() && previous_lower && !current.is_empty() {
+            tokens.push(std::mem::take(&mut current));
+        }
+        if ch.is_ascii_alphanumeric() {
+            current.push(ch.to_ascii_lowercase());
+            previous_lower = ch.is_ascii_lowercase() || ch.is_ascii_digit();
+        } else {
+            if !current.is_empty() {
+                tokens.push(std::mem::take(&mut current));
+            }
+            previous_lower = false;
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    const SHORT: &[&str] = &["pwd", "pin", "cvv", "ssn", "otp", "seed", "salt"];
+    if tokens.iter().any(|token| SHORT.contains(&token.as_str())) {
+        return true;
+    }
+    let joined = tokens.concat();
     [
         "password",
         "passwd",
+        "passphrase",
         "secret",
         "token",
-        "api_key",
         "apikey",
-        "private_key",
-        "credit_card",
-        "card_number",
-        "cvv",
-        "ssn",
+        "privatekey",
+        "creditcard",
+        "cardnumber",
+        "authorization",
+        "credential",
+        "cookie",
+        "session",
+        "recoverycode",
+        "accesskey",
+        "signingkey",
+        "masterkey",
+        "mnemonic",
+        "bearer",
+        "verificationcode",
+        "backupcode",
+        "dsn",
+        "jwt",
     ]
     .iter()
-    .any(|needle| lower.contains(needle))
+    .any(|needle| joined.contains(needle))
+}
+
+/// Clone `value` with every credential-shaped object key, at
+/// any depth, replaced by `[redacted]`. Depth-capped so a
+/// hostile nested value cannot recurse without bound.
+pub(crate) fn redact_nested(value: &Value, depth: usize) -> Value {
+    if depth > 32 {
+        return Value::String("[redacted]".to_string());
+    }
+    match value {
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, value)| {
+                    let value = if is_sensitive_name(key) {
+                        Value::String("[redacted]".to_string())
+                    } else {
+                        redact_nested(value, depth + 1)
+                    };
+                    (key.clone(), value)
+                })
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| redact_nested(item, depth + 1))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
 }
 
 /// Per-model options for automatic event logging, in the shape of
@@ -326,25 +395,23 @@ impl LogOptions {
             }
             let redact = self.redact.iter().any(|name| name == key)
                 || (!self.allow_sensitive_values && is_sensitive_name(key));
+            // A nested object (a JSON column) can carry its own
+            // credential-shaped keys: redact those recursively
+            // instead of copying the whole value into the log.
+            let clean = |value: &Value| {
+                if redact {
+                    Value::String("[redacted]".to_string())
+                } else if self.allow_sensitive_values {
+                    value.clone()
+                } else {
+                    redact_nested(value, 0)
+                }
+            };
             if let Some(value) = old.get(key) {
-                old_filtered.insert(
-                    key.to_string(),
-                    if redact {
-                        Value::String("[redacted]".to_string())
-                    } else {
-                        value.clone()
-                    },
-                );
+                old_filtered.insert(key.to_string(), clean(value));
             }
             if let Some(value) = new.get(key) {
-                new_filtered.insert(
-                    key.to_string(),
-                    if redact {
-                        Value::String("[redacted]".to_string())
-                    } else {
-                        value.clone()
-                    },
-                );
+                new_filtered.insert(key.to_string(), clean(value));
             }
         }
         if self.dont_submit_empty_logs && new_filtered.is_empty() && old_filtered.is_empty() {
@@ -512,6 +579,7 @@ impl ActivityLogger {
         };
         let mut entry = self
             .log(options.description(event))
+            .allow_sensitive_properties(options.allow_sensitive_values)
             .performed_on(model.activity_subject_type(), model.activity_subject_id())
             .with_properties(properties)
             .event(event);
@@ -715,5 +783,69 @@ mod tests {
         let options =
             LogOptions::defaults().set_description_for_event(|event| format!("a post was {event}"));
         assert_eq!(options.description("created"), "a post was created");
+    }
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use super::*;
+
+    #[test]
+    fn sensitive_names_normalize_camel_case_and_separators() {
+        for name in [
+            "privateKey",
+            "accessKey",
+            "creditCard",
+            "cardNumber",
+            "recoveryCode",
+            "private-key",
+            "pwd",
+            "passphrase",
+            "user_pin",
+            "signing_key",
+            "masterKey",
+            "mnemonic",
+            "bearer",
+            "verification_code",
+            "backupCode",
+            "seed_phrase",
+            "password_salt",
+        ] {
+            assert!(is_sensitive_name(name), "{name}");
+        }
+        assert!(!is_sensitive_name("shipping_address"));
+        assert!(!is_sensitive_name("title"));
+        let cleaned = redact_nested(
+            &json!({"nested": {"privateKey": "x", "ok": 1}, "list": [{"pin": "1234"}]}),
+            0,
+        );
+        assert_eq!(cleaned["nested"]["privateKey"], json!("[redacted]"));
+        assert_eq!(cleaned["nested"]["ok"], json!(1));
+        assert_eq!(cleaned["list"][0]["pin"], json!("[redacted]"));
+    }
+
+    #[test]
+    fn audit_nested_sensitive_values_are_redacted() {
+        let options = LogOptions::defaults();
+        let mut new = Map::new();
+        new.insert(
+            "meta".to_string(),
+            json!({"password": "hunter2", "nested": {"api_token": "tok-123"}, "title": "ok"}),
+        );
+        new.insert("authorization".to_string(), json!("Bearer abc"));
+        new.insert("cookie".to_string(), json!("session=abc"));
+        new.insert("otp_code".to_string(), json!("123456"));
+        let changed: HashSet<String> = ["meta", "authorization", "cookie", "otp_code"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let (_, new) = options.filter(&Map::new(), &new, &changed).unwrap();
+        let rendered = new["meta"].to_string();
+        assert!(!rendered.contains("hunter2"), "{rendered}");
+        assert!(!rendered.contains("tok-123"), "{rendered}");
+        assert!(rendered.contains("ok"), "{rendered}");
+        assert_eq!(new["authorization"], json!("[redacted]"));
+        assert_eq!(new["cookie"], json!("[redacted]"));
+        assert_eq!(new["otp_code"], json!("[redacted]"));
     }
 }

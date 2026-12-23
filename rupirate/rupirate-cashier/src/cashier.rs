@@ -630,10 +630,29 @@ impl Cashier {
             self.config.webhook_tolerance,
         )?;
         let value: Json = serde_json::from_slice(payload)?;
+        // Test/live confusion: a test-mode event must never
+        // grant anything in a live app (or the reverse), even
+        // when the wrong endpoint secret was configured.
+        let livemode = value.get("livemode").and_then(Json::as_bool);
+        let key = &self.config.secret_key;
+        // Restricted keys (`rk_`) carry the same live/test split
+        // as secret keys. A missing `livemode` matches neither
+        // side and is refused for both: a test-mode event must
+        // not slip into a live app (or the reverse) by omitting
+        // the field.
+        let live_key = key.starts_with("sk_live_") || key.starts_with("rk_live_");
+        let test_key = key.starts_with("sk_test_") || key.starts_with("rk_test_");
+        if (live_key && livemode != Some(true)) || (test_key && livemode != Some(false)) {
+            log::warn!("cashier: webhook livemode does not match the secret key, rejecting it");
+            return Err(laravel::abort_with(
+                400,
+                "the webhook's livemode does not match this app's Stripe key",
+            ));
+        }
         let Some(event_id) = value
             .get("id")
             .and_then(Json::as_str)
-            .filter(|id| !id.is_empty())
+            .filter(|id| valid_event_id(id))
         else {
             log::warn!("cashier: verified webhook has no event id, rejecting it");
             return Err(laravel::abort_with(400, "a Stripe webhook needs an `id`"));
@@ -694,7 +713,7 @@ impl Cashier {
         let Some(event_id) = value
             .get("event_id")
             .and_then(Json::as_str)
-            .filter(|id| !id.is_empty())
+            .filter(|id| valid_event_id(id))
         else {
             log::warn!("cashier: verified Paddle webhook has no event id, rejecting it");
             return Err(laravel::abort_with(
@@ -726,6 +745,17 @@ impl Cashier {
     }
 }
 
+/// An event id that may enter a cache key and a log line:
+/// bounded, no controls, no `:` (which would let one provider's
+/// id collide with the other's dedup namespace).
+fn valid_event_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 255
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+}
+
 /// The shared webhook deduplication, identical for both providers.
 ///
 /// The handler claims the event id in the default cache store with
@@ -752,21 +782,37 @@ where
 {
     warn_about_nondurable_dedup_store();
     let lease = ExactDuration::from(PROCESSING_LEASE);
-    if !cache::add(key, "processing", lease).await? {
-        // `add` returning false means the key is already there, or
-        // the store never stores anything. Tell them apart: a
-        // non-storing store (discard) must fail loudly, not silently
-        // drop every webhook with a 200.
-        if !cache::has(key).await? {
+    // Claim with an owner token, not a fixed marker: on a database
+    // cache store, Laravel Rust 0.5 retries a lost-connection
+    // write once, so our own claim insert can commit and the
+    // retry then report `add == false`. Reading the value back
+    // distinguishes "I claimed it" (my token) from a real
+    // duplicate — otherwise the event would be swallowed as a
+    // duplicate and never dispatched.
+    let owner = {
+        use rand::RngCore as _;
+        let mut bytes = [0u8; 16];
+        rand::rng().fill_bytes(&mut bytes);
+        format!(
+            "processing:{}",
+            bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        )
+    };
+    if !cache::add(key, owner.as_str(), lease).await? {
+        let existing: Option<String> = cache::get(key).await?;
+        if existing.as_deref() == Some(owner.as_str()) {
+            // Our claim landed; fall through to dispatch.
+        } else if existing.is_none() {
             log::error!(
                 "cashier: the default cache store did not keep the webhook dedup key for {event_id}; refusing the webhook instead of dropping it silently (configure a durable shared cache store: database or redis)"
             );
             return Err(laravel::Error::msg(
                 "the webhook dedup store is not durable: configure a durable shared cache store (database or redis), never memory or discard",
             ));
+        } else {
+            log::info!("cashier: duplicate webhook {event_id}, dropping it");
+            return Ok(());
         }
-        log::info!("cashier: duplicate webhook {event_id}, dropping it");
-        return Ok(());
     }
 
     if let Err(error) = dispatch().await {

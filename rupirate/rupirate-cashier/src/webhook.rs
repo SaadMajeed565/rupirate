@@ -105,28 +105,91 @@ impl WebhookEvent {
             .cloned()
             .ok_or_else(|| laravel::abort_with(400, "a Stripe webhook needs `data.object`"))?;
 
+        // The event type and the object must agree. A typed
+        // variant is what listeners grant or revoke access on, so
+        // `invoice.paid` carrying an open invoice (or a deleted
+        // subscription that is still active) downgrades to
+        // Unknown instead of arriving as trusted fact. Essential
+        // ids must be present and non-empty too.
+        let unknown = |kind: &str, object: Json| WebhookEvent::Unknown {
+            kind: kind.to_owned(),
+            object,
+        };
+        let id_ok = |object: &Json| {
+            object
+                .get("id")
+                .and_then(Json::as_str)
+                .is_some_and(|id| !id.is_empty() && id.len() <= 255)
+        };
+        let customer_ok = |object: &Json| match object.get("customer") {
+            Some(Json::String(id)) => !id.is_empty(),
+            Some(Json::Object(map)) => map
+                .get("id")
+                .and_then(Json::as_str)
+                .is_some_and(|id| !id.is_empty()),
+            _ => false,
+        };
+        let status = object.get("status").and_then(Json::as_str);
+        // `invoice.paid` must carry amounts that agree: a present,
+        // non-negative `amount_paid` covering `amount_due` (or the
+        // `total` when no due is reported), and no negative total.
+        // A zero invoice (all amounts 0) is legitimately paid.
+        let amount = |field: &str| object.get(field).and_then(Json::as_i64);
+        let invoice_paid_ok = match amount("amount_paid") {
+            Some(paid) if paid >= 0 => {
+                amount("total").is_none_or(|total| total >= 0)
+                    && match amount("amount_due") {
+                        Some(due) => due >= 0 && paid >= due,
+                        None => amount("total").is_none_or(|total| paid >= total),
+                    }
+            }
+            _ => false,
+        };
         Ok(match kind {
-            "customer.created" => Self::CustomerCreated(serde_json::from_value(object)?),
-            "customer.updated" => Self::CustomerUpdated(serde_json::from_value(object)?),
-            "customer.deleted" => Self::CustomerDeleted(serde_json::from_value(object)?),
-            "customer.subscription.created" => {
+            "customer.created" if id_ok(&object) => {
+                Self::CustomerCreated(serde_json::from_value(object)?)
+            }
+            "customer.updated" if id_ok(&object) => {
+                Self::CustomerUpdated(serde_json::from_value(object)?)
+            }
+            "customer.deleted"
+                if id_ok(&object)
+                    && object.get("deleted").and_then(Json::as_bool) == Some(true) =>
+            {
+                Self::CustomerDeleted(serde_json::from_value(object)?)
+            }
+            "customer.subscription.created" if id_ok(&object) && customer_ok(&object) => {
                 Self::SubscriptionCreated(serde_json::from_value(object)?)
             }
-            "customer.subscription.updated" => {
+            "customer.subscription.updated" if id_ok(&object) && customer_ok(&object) => {
                 Self::SubscriptionUpdated(serde_json::from_value(object)?)
             }
-            "customer.subscription.deleted" => {
+            "customer.subscription.deleted"
+                if id_ok(&object) && customer_ok(&object) && status == Some("canceled") =>
+            {
                 Self::SubscriptionDeleted(serde_json::from_value(object)?)
             }
-            "invoice.paid" => Self::InvoicePaid(serde_json::from_value(object)?),
-            "invoice.payment_failed" => Self::InvoicePaymentFailed(serde_json::from_value(object)?),
-            "checkout.session.completed" => {
+            "invoice.paid"
+                if id_ok(&object)
+                    && customer_ok(&object)
+                    && status == Some("paid")
+                    && invoice_paid_ok =>
+            {
+                Self::InvoicePaid(serde_json::from_value(object)?)
+            }
+            "invoice.payment_failed"
+                if id_ok(&object)
+                    && customer_ok(&object)
+                    && matches!(status, Some("open" | "uncollectible")) =>
+            {
+                Self::InvoicePaymentFailed(serde_json::from_value(object)?)
+            }
+            "checkout.session.completed"
+                if id_ok(&object) && matches!(status, None | Some("complete")) =>
+            {
                 Self::CheckoutSessionCompleted(serde_json::from_value(object)?)
             }
-            other => Self::Unknown {
-                kind: other.to_owned(),
-                object,
-            },
+            other => unknown(other, object),
         })
     }
 }
@@ -146,9 +209,9 @@ pub fn verify_signature(
     secret: &str,
     tolerance_secs: u64,
 ) -> laravel::Result<()> {
-    if secret.is_empty() {
+    if secret.len() < 8 || secret.trim() != secret || secret.chars().any(char::is_control) {
         log::error!(
-            "cashier: refusing to verify a webhook: no webhook secret is configured (set STRIPE_WEBHOOK_SECRET)"
+            "cashier: refusing to verify a webhook: no usable webhook secret is configured (set STRIPE_WEBHOOK_SECRET)"
         );
         return Err(laravel::Error::msg(
             "no Stripe webhook secret is configured: set STRIPE_WEBHOOK_SECRET",
@@ -156,6 +219,12 @@ pub fn verify_signature(
     }
     let mut timestamp: Option<i64> = None;
     let mut raw_timestamp: Option<&str> = None;
+    if header.len() > 1024 {
+        return Err(laravel::abort_with(
+            400,
+            "the Stripe-Signature header is too long",
+        ));
+    }
     let mut signatures: Vec<&str> = Vec::new();
     for part in header.split(',') {
         let mut pair = part.splitn(2, '=');
@@ -164,7 +233,15 @@ pub fn verify_signature(
                 timestamp = value.parse().ok();
                 raw_timestamp = Some(value);
             }
-            (Some("v1"), Some(value)) => signatures.push(value),
+            (Some("v1"), Some(value)) => {
+                if signatures.len() >= 4 || value.len() != 64 {
+                    return Err(laravel::abort_with(
+                        400,
+                        "the Stripe-Signature header has too many signatures",
+                    ));
+                }
+                signatures.push(value);
+            }
             _ => {}
         }
     }
@@ -184,7 +261,9 @@ pub fn verify_signature(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
         .unwrap_or(0);
-    if (now - timestamp).unsigned_abs() > tolerance_secs {
+    // Tolerance is clamped: a misconfigured huge value must not
+    // turn replay protection off.
+    if (now - timestamp).unsigned_abs() > tolerance_secs.min(3600) {
         return Err(laravel::abort_with(
             400,
             "the webhook's timestamp is outside the tolerance window",
@@ -370,6 +449,61 @@ mod tests {
         .unwrap();
         assert_eq!(unknown.kind(), "payment_intent.succeeded");
         assert!(matches!(unknown, WebhookEvent::Unknown { .. }));
+    }
+
+    #[test]
+    fn inconsistent_typed_events_downgrade_to_unknown() {
+        // customer.deleted without deleted=true.
+        for object in [
+            json!({ "id": "cus_1" }),
+            json!({ "id": "cus_1", "deleted": false }),
+        ] {
+            let event = WebhookEvent::from_json(&json!({
+                "type": "customer.deleted",
+                "data": { "object": object },
+            }))
+            .unwrap();
+            assert!(matches!(event, WebhookEvent::Unknown { .. }), "{event:?}");
+        }
+        let event = WebhookEvent::from_json(&json!({
+            "type": "customer.deleted",
+            "data": { "object": { "id": "cus_1", "deleted": true } },
+        }))
+        .unwrap();
+        assert!(matches!(event, WebhookEvent::CustomerDeleted(_)));
+
+        // invoice.paid whose amounts do not cover the amount due,
+        // or are missing/negative, is not a trusted paid invoice.
+        for object in [
+            json!({ "id": "in_1", "customer": "cus_1", "status": "paid",
+                    "amount_due": 2000, "amount_paid": 0, "total": 2000 }),
+            json!({ "id": "in_1", "customer": "cus_1", "status": "paid",
+                    "amount_due": 2000, "amount_paid": 1999, "total": 2000 }),
+            json!({ "id": "in_1", "customer": "cus_1", "status": "paid" }),
+            json!({ "id": "in_1", "customer": "cus_1", "status": "paid",
+                    "amount_due": -5, "amount_paid": 0, "total": -5 }),
+        ] {
+            let event = WebhookEvent::from_json(&json!({
+                "type": "invoice.paid",
+                "data": { "object": object },
+            }))
+            .unwrap();
+            assert!(matches!(event, WebhookEvent::Unknown { .. }), "{event:?}");
+        }
+        for object in [
+            json!({ "id": "in_1", "customer": "cus_1", "status": "paid",
+                    "amount_due": 2000, "amount_paid": 2000, "total": 2000 }),
+            // A zero invoice is legitimately paid.
+            json!({ "id": "in_1", "customer": "cus_1", "status": "paid",
+                    "amount_due": 0, "amount_paid": 0, "total": 0 }),
+        ] {
+            let event = WebhookEvent::from_json(&json!({
+                "type": "invoice.paid",
+                "data": { "object": object },
+            }))
+            .unwrap();
+            assert!(matches!(event, WebhookEvent::InvoicePaid(_)), "{event:?}");
+        }
     }
 
     #[test]

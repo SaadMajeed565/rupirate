@@ -79,7 +79,7 @@ async fn webhook_dedup_on_live_redis_dispatches_once(app: Application) {
             .as_nanos()
     );
     let payload = format!(
-        r#"{{"id":"{event_id}","type":"customer.subscription.deleted","data":{{"object":{{"id":"sub_123","customer":"cus_123","status":"canceled","current_period_start":1,"current_period_end":2,"items":{{"data":[]}}}}}}}}"#
+        r#"{{"id":"{event_id}","livemode":false,"type":"customer.subscription.deleted","data":{{"object":{{"id":"sub_123","customer":"cus_123","status":"canceled","current_period_start":1,"current_period_end":2,"items":{{"data":[]}}}}}}}}"#
     );
     let signature = sign(payload.as_bytes());
 

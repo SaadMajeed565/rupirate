@@ -63,9 +63,9 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["cashier"] }
+rupirate = { version = "0.6.0", features = ["cashier"] }
 # For Paddle as well (CASHIER_PROVIDER picks the provider at runtime):
-# rupirate = { version = "0.5.1", features = ["cashier_paddle"] }
+# rupirate = { version = "0.6.0", features = ["cashier_paddle"] }
 ```
 
 ```bash
@@ -78,11 +78,11 @@ Or install the crate directly. Stripe is the default Cargo feature, so a plain i
 ```toml
 [dependencies]
 # Stripe (the default):
-rupirate-cashier = "0.5.1"
+rupirate-cashier = "0.6.0"
 # Both providers:
-# rupirate-cashier = { version = "0.5.1", features = ["paddle"] }
+# rupirate-cashier = { version = "0.6.0", features = ["paddle"] }
 # Paddle only:
-# rupirate-cashier = { version = "0.5.1", default-features = false, features = ["paddle"] }
+# rupirate-cashier = { version = "0.6.0", default-features = false, features = ["paddle"] }
 ```
 
 At least one provider feature must be enabled. Enabling neither is a compile error that says so.
@@ -670,7 +670,7 @@ sequenceDiagram
 
 The provider registers `POST /stripe/webhook` and `POST /paddle/webhook`, each when its feature is compiled in, with no middleware group, so no CSRF token or session is involved. Point your provider's webhook destination at the matching route and set the endpoint secret in the environment. That is the whole setup.
 
-Both routes are throttled at 120 requests a minute per client IP, in their own buckets, so a flood costs one cache counter per request instead of an HMAC and a parse each. Over-limit requests get a 429, which the provider retries.
+Both routes are throttled at 120 requests a minute per client network (IPv4 address, IPv6 /64), in their own buckets, so a flood costs one cache counter per request instead of an HMAC and a parse each. Over-limit requests get a 429, which the provider retries.
 
 Stripe signs every webhook with HMAC-SHA256 over the raw timestamp, a dot, and the raw payload bytes, using the endpoint secret. The signature arrives in the `Stripe-Signature` header as `t=<timestamp>,v1=<hex>`. Paddle signs the raw timestamp, a colon, and the raw payload bytes, using the notification destination secret. Its signature arrives in the `Paddle-Signature` header as `ts=<timestamp>;h1=<hex>`, and more than one `h1` may be present during secret rotation; any match verifies. Both verifications reject a missing or stale timestamp and any signature that does not match, and both compare in constant time, so a forged webhook cannot reach your app.
 

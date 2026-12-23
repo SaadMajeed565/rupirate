@@ -46,8 +46,8 @@ use crate::models::{
     Subscription, SubscriptionItem, SubscriptionItems, SubscriptionStatus,
 };
 use crate::support::{
-    metadata_from_custom_data, percent_encode, rfc3339_to_unix, validate_limit, validate_quantity,
-    validate_url,
+    metadata_from_custom_data, percent_encode, provider_client, rfc3339_to_unix, send_capped,
+    validate_id, validate_limit, validate_positive_quantity, validate_quantity, validate_url,
 };
 
 /// The Paddle API version this client sends in the `Paddle-Version`
@@ -173,6 +173,8 @@ pub struct PaddleTransaction {
     pub currency: String,
     /// The grand total (after tax and discount), in minor units.
     /// Paddle calculated the tax; this is what the customer pays.
+    /// `-1` means the provider amount was missing or malformed:
+    /// never treat it as a zero total.
     pub grand_total: i64,
     /// The tax portion of the grand total, in minor units.
     pub tax: i64,
@@ -190,7 +192,7 @@ impl PaddleTransaction {
     /// Whether the transaction is paid (`paid` or `completed`). A
     /// `billed` transaction is an issued invoice, not a payment.
     pub fn paid(&self) -> bool {
-        matches!(self.status.as_str(), "paid" | "completed")
+        matches!(self.status.as_str(), "paid" | "completed") && self.grand_total >= 0
     }
 }
 
@@ -293,22 +295,26 @@ impl PaddleClient {
     /// One API call, unwrapping Paddle's `{data, meta}` envelope.
     async fn call(&self, request: client::PendingRequest) -> laravel::Result<Json> {
         self.require_key()?;
-        let response = self.request(request).send().await?;
-        let response = response.ensure_successful().map_err(paddle_error)?;
-        let value: Json = response.json()?;
+        let (status, body) = send_capped(self.request(request)).await?;
+        if !(200..300).contains(&status) {
+            return Err(paddle_error(status, &body));
+        }
+        let value: Json = serde_json::from_slice(&body).map_err(laravel::Error::from)?;
         Ok(value.get("data").cloned().unwrap_or(Json::Null))
     }
 
     async fn get(&self, path: &str) -> laravel::Result<Json> {
-        self.call(client::get(self.url(path))).await
+        self.call(provider_client().get(self.url(path))).await
     }
 
     async fn post(&self, path: &str, body: Json) -> laravel::Result<Json> {
-        self.call(client::post(self.url(path)).json(body)).await
+        self.call(provider_client().post(self.url(path)).json(body))
+            .await
     }
 
     async fn patch(&self, path: &str, body: Json) -> laravel::Result<Json> {
-        self.call(client::patch(self.url(path)).json(body)).await
+        self.call(provider_client().patch(self.url(path)).json(body))
+            .await
     }
 
     // -- Customers ---------------------------------------------------------
@@ -330,6 +336,7 @@ impl PaddleClient {
 
     /// Retrieve a customer by id (`ctm_...`).
     pub async fn get_customer(&self, customer_id: &str) -> laravel::Result<Customer> {
+        validate_id(customer_id, "customer_id")?;
         let data = self
             .get(&format!("/customers/{}", percent_encode(customer_id)))
             .await?;
@@ -343,6 +350,7 @@ impl PaddleClient {
         email: Option<&str>,
         name: Option<&str>,
     ) -> laravel::Result<Customer> {
+        validate_id(customer_id, "customer_id")?;
         let mut body = json!({});
         if let Some(email) = email {
             body["email"] = json!(email);
@@ -364,6 +372,7 @@ impl PaddleClient {
 
     /// Retrieve a subscription by id (`sub_...`).
     pub async fn get_subscription(&self, subscription_id: &str) -> laravel::Result<Subscription> {
+        validate_id(subscription_id, "subscription_id")?;
         let data = self
             .get(&format!(
                 "/subscriptions/{}",
@@ -379,6 +388,7 @@ impl PaddleClient {
         customer_id: &str,
         limit: u64,
     ) -> laravel::Result<Vec<Subscription>> {
+        validate_id(customer_id, "customer_id")?;
         validate_limit(limit)?;
         let path = format!(
             "/subscriptions?customer_id={}&per_page={limit}",
@@ -499,12 +509,14 @@ impl PaddleClient {
         items: &[PaddleSubscriptionItem],
         proration: PaddleProrationMode,
     ) -> laravel::Result<Subscription> {
+        validate_id(subscription_id, "subscription_id")?;
         if items.is_empty() {
             return Err(laravel::Error::msg(
                 "a Paddle subscription update needs at least one item; cancel the subscription instead of emptying it",
             ));
         }
         for item in items {
+            validate_id(&item.price_id, "price_id")?;
             validate_quantity(item.quantity)?;
             if item.quantity == 0 {
                 return Err(laravel::Error::msg(
@@ -536,12 +548,14 @@ impl PaddleClient {
         items: &[PaddleSubscriptionItem],
         effective_from: PaddleEffectiveFrom,
     ) -> laravel::Result<PaddleTransaction> {
+        validate_id(subscription_id, "subscription_id")?;
         if items.is_empty() {
             return Err(laravel::Error::msg(
                 "a Paddle subscription charge needs at least one item",
             ));
         }
         for item in items {
+            validate_id(&item.price_id, "price_id")?;
             validate_quantity(item.quantity)?;
             if item.quantity == 0 {
                 return Err(laravel::Error::msg(
@@ -589,12 +603,11 @@ impl PaddleClient {
         checkout_url: Option<&str>,
         custom_data: Option<Json>,
     ) -> laravel::Result<PaddleTransaction> {
-        validate_quantity(quantity)?;
-        if quantity == 0 {
-            return Err(laravel::Error::msg(
-                "a Paddle checkout quantity must be at least 1",
-            ));
+        if let Some(customer_id) = customer_id {
+            validate_id(customer_id, "customer_id")?;
         }
+        validate_id(price_id, "price_id")?;
+        validate_positive_quantity(quantity)?;
         let mut body = json!({
             "items": [{ "price_id": price_id, "quantity": quantity }],
         });
@@ -649,6 +662,10 @@ impl PaddleClient {
         customer_id: &str,
         subscription_ids: &[&str],
     ) -> laravel::Result<PaddlePortalSession> {
+        validate_id(customer_id, "customer_id")?;
+        for subscription_id in subscription_ids {
+            validate_id(subscription_id, "subscription_id")?;
+        }
         if subscription_ids.len() > 25 {
             return Err(laravel::Error::msg(format!(
                 "a Paddle portal session takes at most 25 subscription ids, got {}",
@@ -673,6 +690,7 @@ impl PaddleClient {
         customer_id: &str,
         limit: u64,
     ) -> laravel::Result<Vec<PaddleTransaction>> {
+        validate_id(customer_id, "customer_id")?;
         validate_limit(limit)?;
         let path = format!(
             "/transactions?customer_id={}&per_page={limit}",
@@ -702,6 +720,7 @@ impl PaddleClient {
     /// link expires after an hour. Paddle is the seller on the
     /// invoice, not you.
     pub async fn transaction_invoice_url(&self, transaction_id: &str) -> laravel::Result<String> {
+        validate_id(transaction_id, "transaction_id")?;
         let data = self
             .get(&format!(
                 "/transactions/{}/invoice",
@@ -735,6 +754,7 @@ impl PaddleClient {
 
     /// Retrieve one invoice in the unified shape, by transaction id.
     pub async fn get_invoice(&self, transaction_id: &str) -> laravel::Result<Invoice> {
+        validate_id(transaction_id, "transaction_id")?;
         let transaction = self.get_transaction(transaction_id).await?;
         Ok(invoice_from_transaction(&transaction))
     }
@@ -754,12 +774,15 @@ fn unix_opt(value: &Json, field: &str) -> Option<i64> {
     text(value, field).and_then(rfc3339_to_unix)
 }
 
-/// A Paddle amount: a string in minor units (`"2000"`).
-fn amount(value: Option<&Json>) -> i64 {
+/// A Paddle amount: a string in minor units (`"2000"`), never
+/// negative. Anything else — a JSON number, a decimal string, an
+/// overflowing or negative value — is `None`, not zero: a paid
+/// transaction with a silently-zeroed total is a free order.
+fn amount(value: Option<&Json>) -> Option<i64> {
     value
         .and_then(Json::as_str)
-        .and_then(|text| text.parse().ok())
-        .unwrap_or(0)
+        .and_then(|text| text.parse::<i64>().ok())
+        .filter(|amount| *amount >= 0)
 }
 
 pub(crate) fn customer_from_paddle(data: &Json) -> Customer {
@@ -810,7 +833,7 @@ pub(crate) fn subscription_from_paddle(data: &Json) -> Subscription {
                             id: text(&price, "id").unwrap_or_default().to_owned(),
                             unit_amount: unit_price
                                 .and_then(|unit| unit.get("amount"))
-                                .map(|value| amount(Some(value))),
+                                .and_then(|value| amount(Some(value))),
                             currency: unit_price
                                 .and_then(|unit| text(unit, "currency_code"))
                                 .unwrap_or_default()
@@ -823,7 +846,11 @@ pub(crate) fn subscription_from_paddle(data: &Json) -> Subscription {
                                     .unwrap_or(1),
                             }),
                         },
-                        quantity: item.get("quantity").and_then(Json::as_i64).unwrap_or(1),
+                        quantity: item
+                            .get("quantity")
+                            .and_then(Json::as_i64)
+                            .filter(|quantity| (1..=1_000_000).contains(quantity))
+                            .unwrap_or(0),
                     }
                 })
                 .collect()
@@ -834,7 +861,15 @@ pub(crate) fn subscription_from_paddle(data: &Json) -> Subscription {
         customer: text(data, "customer_id").unwrap_or_default().to_owned(),
         status,
         current_period_start: period.map(|p| unix(p, "starts_at")).unwrap_or(0),
-        current_period_end: period.map(|p| unix(p, "ends_at")).unwrap_or(0),
+        // A present billing period whose `ends_at` is missing or
+        // malformed maps to 1 (long past), not 0: 0 means
+        // "unknown" to `Subscription::active`, so a garbled end
+        // would otherwise grant access forever. No period at
+        // all (a trial before its first period) stays 0.
+        current_period_end: match period {
+            Some(p) => unix_opt(p, "ends_at").unwrap_or(1),
+            None => 0,
+        },
         trial_start: None,
         trial_end: None,
         cancel_at_period_end: cancel_scheduled,
@@ -862,8 +897,8 @@ pub(crate) fn transaction_from_paddle(data: &Json) -> PaddleTransaction {
         currency: text(data, "currency_code")
             .unwrap_or_default()
             .to_ascii_lowercase(),
-        grand_total: amount(totals.and_then(|totals| totals.get("grand_total"))),
-        tax: amount(totals.and_then(|totals| totals.get("tax"))),
+        grand_total: amount(totals.and_then(|totals| totals.get("grand_total"))).unwrap_or(-1),
+        tax: amount(totals.and_then(|totals| totals.get("tax"))).unwrap_or(-1),
         checkout_url: data
             .get("checkout")
             .and_then(|checkout| text(checkout, "url"))
@@ -877,8 +912,12 @@ pub(crate) fn transaction_from_paddle(data: &Json) -> PaddleTransaction {
 /// the status maps onto the unified vocabulary (`paid`, `open`,
 /// `void`), and the PDF URL is fetched separately.
 pub(crate) fn invoice_from_transaction(transaction: &PaddleTransaction) -> Invoice {
+    // `paid` requires the transaction itself to be paid: a
+    // `paid`/`completed` status with a missing or malformed
+    // amount (the `-1` sentinel) is an open invoice, never a
+    // paid one — status alone must not grant anything.
     let status = match transaction.status.as_str() {
-        "paid" | "completed" => "paid",
+        "paid" | "completed" if transaction.paid() => "paid",
         "canceled" => "void",
         _ => "open",
     };
@@ -934,6 +973,18 @@ pub(crate) fn checkout_session_from_transaction(
         } else {
             CheckoutMode::Payment.as_str().to_string()
         },
+        status: Some(
+            if transaction.paid() {
+                "complete"
+            } else {
+                "open"
+            }
+            .to_string(),
+        ),
+        payment_status: Some(if transaction.paid() { "paid" } else { "unpaid" }.to_string()),
+        amount_total: (transaction.grand_total >= 0).then_some(transaction.grand_total),
+        currency: (!transaction.currency.is_empty()).then(|| transaction.currency.clone()),
+        client_reference_id: None,
         metadata: transaction.metadata.clone(),
     }
 }
@@ -977,24 +1028,22 @@ pub(crate) fn portal_session_from_paddle(data: &Json) -> PaddlePortalSession {
 /// answers a failed call with
 /// `{"error": {"type": "...", "code": "...", "detail": "..."}}`;
 /// surface the code and detail, never the API key.
-fn paddle_error(error: client::Error) -> laravel::Error {
-    if let Some(response) = error.response() {
-        if let Ok(value) = response.json::<Json>() {
-            let detail = value
+fn paddle_error(status: u16, body: &[u8]) -> laravel::Error {
+    if let Ok(value) = serde_json::from_slice::<Json>(body) {
+        let detail = value
+            .get("error")
+            .and_then(|error| error.get("detail"))
+            .and_then(Json::as_str);
+        if let Some(detail) = detail {
+            let code = value
                 .get("error")
-                .and_then(|error| error.get("detail"))
-                .and_then(Json::as_str);
-            if let Some(detail) = detail {
-                let code = value
-                    .get("error")
-                    .and_then(|error| error.get("code"))
-                    .and_then(Json::as_str)
-                    .unwrap_or("api_error");
-                return laravel::Error::msg(format!("Paddle ({code}): {detail}"));
-            }
+                .and_then(|error| error.get("code"))
+                .and_then(Json::as_str)
+                .unwrap_or("api_error");
+            return laravel::Error::msg(format!("Paddle ({code}): {detail}"));
         }
     }
-    laravel::Error::from(error)
+    laravel::Error::msg(format!("Paddle request failed with status {status}"))
 }
 
 // -- Webhooks ---------------------------------------------------------------
@@ -1092,26 +1141,70 @@ impl PaddleWebhookEvent {
             .cloned()
             .ok_or_else(|| laravel::abort_with(400, "a Paddle webhook needs `data`"))?;
 
+        // Type and object must agree, as on the Stripe side: a
+        // typed variant is what listeners act on. Inconsistent
+        // or id-less objects downgrade to Unknown.
+        let status = text(&data, "status");
+        let id_ok = text(&data, "id").is_some_and(|id| !id.is_empty() && id.len() <= 255);
+        let customer_ok =
+            text(&data, "customer_id").is_some_and(|id| !id.is_empty() && id.len() <= 255);
+        let transaction = transaction_from_paddle(&data);
+        let amount_ok = transaction.grand_total >= 0;
         Ok(match kind {
-            "customer.created" => Self::CustomerCreated(customer_from_paddle(&data)),
-            "customer.updated" => Self::CustomerUpdated(customer_from_paddle(&data)),
-            "subscription.created" => Self::SubscriptionCreated(subscription_from_paddle(&data)),
-            "subscription.trialing" => Self::SubscriptionTrialing(subscription_from_paddle(&data)),
-            "subscription.activated" => {
+            "customer.created" if id_ok => Self::CustomerCreated(customer_from_paddle(&data)),
+            "customer.updated" if id_ok => Self::CustomerUpdated(customer_from_paddle(&data)),
+            "subscription.created" if id_ok && customer_ok => {
+                Self::SubscriptionCreated(subscription_from_paddle(&data))
+            }
+            "subscription.trialing" if id_ok && customer_ok && status == Some("trialing") => {
+                Self::SubscriptionTrialing(subscription_from_paddle(&data))
+            }
+            "subscription.activated"
+                if id_ok && customer_ok && matches!(status, Some("active" | "trialing")) =>
+            {
                 Self::SubscriptionActivated(subscription_from_paddle(&data))
             }
-            "subscription.updated" => Self::SubscriptionUpdated(subscription_from_paddle(&data)),
-            "subscription.paused" => Self::SubscriptionPaused(subscription_from_paddle(&data)),
-            "subscription.resumed" => Self::SubscriptionResumed(subscription_from_paddle(&data)),
-            "subscription.past_due" => Self::SubscriptionPastDue(subscription_from_paddle(&data)),
-            "subscription.canceled" => Self::SubscriptionCanceled(subscription_from_paddle(&data)),
-            "transaction.paid" => Self::TransactionPaid(transaction_from_paddle(&data)),
-            "transaction.completed" => Self::TransactionCompleted(transaction_from_paddle(&data)),
-            "transaction.billed" => Self::TransactionBilled(transaction_from_paddle(&data)),
-            "transaction.payment_failed" => {
-                Self::TransactionPaymentFailed(transaction_from_paddle(&data))
+            "subscription.updated" if id_ok && customer_ok => {
+                Self::SubscriptionUpdated(subscription_from_paddle(&data))
             }
-            "transaction.past_due" => Self::TransactionPastDue(transaction_from_paddle(&data)),
+            "subscription.paused" if id_ok && customer_ok && status == Some("paused") => {
+                Self::SubscriptionPaused(subscription_from_paddle(&data))
+            }
+            "subscription.resumed"
+                if id_ok && customer_ok && matches!(status, Some("active" | "trialing")) =>
+            {
+                Self::SubscriptionResumed(subscription_from_paddle(&data))
+            }
+            "subscription.past_due" if id_ok && customer_ok && status == Some("past_due") => {
+                Self::SubscriptionPastDue(subscription_from_paddle(&data))
+            }
+            "subscription.canceled" if id_ok && customer_ok && status == Some("canceled") => {
+                Self::SubscriptionCanceled(subscription_from_paddle(&data))
+            }
+            "transaction.paid"
+                if id_ok && amount_ok && matches!(status, Some("paid" | "completed")) =>
+            {
+                Self::TransactionPaid(transaction)
+            }
+            "transaction.completed"
+                if id_ok && amount_ok && matches!(status, Some("paid" | "completed")) =>
+            {
+                Self::TransactionCompleted(transaction)
+            }
+            "transaction.billed" if id_ok && amount_ok && status == Some("billed") => {
+                Self::TransactionBilled(transaction)
+            }
+            // A payment failure carrying a paid/completed status
+            // is contradictory; it downgrades to Unknown rather
+            // than arriving as a typed fact either way.
+            "transaction.payment_failed"
+                if id_ok && !matches!(status, Some("paid" | "completed")) =>
+            {
+                Self::TransactionPaymentFailed(transaction)
+            }
+            "transaction.past_due" if id_ok && status == Some("past_due") => {
+                Self::TransactionPastDue(transaction)
+            }
             other => Self::Unknown {
                 kind: other.to_owned(),
                 data,
@@ -1139,9 +1232,9 @@ pub fn verify_paddle_signature(
     secret: &str,
     tolerance_secs: u64,
 ) -> laravel::Result<()> {
-    if secret.is_empty() {
+    if secret.len() < 8 || secret.trim() != secret || secret.chars().any(char::is_control) {
         log::error!(
-            "cashier: refusing to verify a Paddle webhook: no webhook secret is configured (set PADDLE_WEBHOOK_SECRET)"
+            "cashier: refusing to verify a Paddle webhook: no usable webhook secret is configured (set PADDLE_WEBHOOK_SECRET)"
         );
         return Err(laravel::Error::msg(
             "no Paddle webhook secret is configured: set PADDLE_WEBHOOK_SECRET",
@@ -1149,6 +1242,12 @@ pub fn verify_paddle_signature(
     }
     let mut timestamp: Option<i64> = None;
     let mut raw_timestamp: Option<&str> = None;
+    if header.len() > 1024 {
+        return Err(laravel::abort_with(
+            400,
+            "the Paddle-Signature header is too long",
+        ));
+    }
     let mut signatures: Vec<&str> = Vec::new();
     for part in header.split(';') {
         let mut pair = part.trim().splitn(2, '=');
@@ -1157,7 +1256,15 @@ pub fn verify_paddle_signature(
                 timestamp = value.parse().ok();
                 raw_timestamp = Some(value);
             }
-            (Some("h1"), Some(value)) => signatures.push(value),
+            (Some("h1"), Some(value)) => {
+                if signatures.len() >= 4 || value.len() != 64 {
+                    return Err(laravel::abort_with(
+                        400,
+                        "the Paddle-Signature header has too many signatures",
+                    ));
+                }
+                signatures.push(value);
+            }
             _ => {}
         }
     }
@@ -1177,7 +1284,7 @@ pub fn verify_paddle_signature(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
         .unwrap_or(0);
-    if (now - timestamp).unsigned_abs() > tolerance_secs {
+    if (now - timestamp).unsigned_abs() > tolerance_secs.min(3600) {
         return Err(laravel::abort_with(
             400,
             "the webhook's timestamp is outside the tolerance window",
@@ -1345,11 +1452,11 @@ mod tests {
             "status": "active",
             "current_billing_period": {
                 "starts_at": "2024-10-12T07:20:50Z",
-                "ends_at": "2024-11-12T07:20:50Z",
+                "ends_at": "2099-11-12T07:20:50Z",
             },
             "scheduled_change": {
                 "action": "cancel",
-                "effective_at": "2024-11-12T07:20:50Z",
+                "effective_at": "2099-11-12T07:20:50Z",
             },
             "custom_data": { "user_id": "42" },
             "items": [{
@@ -1410,6 +1517,68 @@ mod tests {
             session.url.as_deref(),
             Some("https://example.com/pay?_ptxn=txn_1")
         );
+    }
+
+    #[test]
+    fn a_paid_status_with_a_malformed_amount_is_not_a_paid_invoice() {
+        let transaction = transaction_from_paddle(&json!({
+            "id": "txn_1", "status": "completed", "customer_id": "ctm_1",
+            "currency_code": "USD",
+            "details": { "totals": { "grand_total": "not-a-number" } },
+        }));
+        assert_eq!(transaction.grand_total, -1);
+        assert!(!transaction.paid());
+        let invoice = invoice_from_transaction(&transaction);
+        assert!(!invoice.paid());
+        assert_eq!(invoice.status.as_deref(), Some("open"));
+        assert_eq!(invoice.amount_paid, 0);
+    }
+
+    #[test]
+    fn a_malformed_period_end_does_not_grant_access_forever() {
+        for ends_at in [json!("garbage"), json!(null)] {
+            let subscription = subscription_from_paddle(&json!({
+                "id": "sub_1", "customer_id": "ctm_1", "status": "active",
+                "current_billing_period": {
+                    "starts_at": "2024-10-12T07:20:50Z",
+                    "ends_at": ends_at,
+                },
+                "items": [],
+            }));
+            assert_eq!(subscription.current_period_end, 1);
+            assert!(!subscription.active());
+        }
+        // No period at all stays unknown (0), as before.
+        let trialing = subscription_from_paddle(&json!({
+            "id": "sub_1", "customer_id": "ctm_1", "status": "trialing",
+            "items": [],
+        }));
+        assert_eq!(trialing.current_period_end, 0);
+        assert!(trialing.active());
+    }
+
+    #[test]
+    fn a_payment_failure_with_a_paid_status_downgrades_to_unknown() {
+        for status in ["paid", "completed"] {
+            let event = PaddleWebhookEvent::from_json(&json!({
+                "event_type": "transaction.payment_failed",
+                "data": { "id": "txn_1", "status": status },
+            }))
+            .unwrap();
+            assert!(
+                matches!(event, PaddleWebhookEvent::Unknown { .. }),
+                "{status}: {event:?}"
+            );
+        }
+        let event = PaddleWebhookEvent::from_json(&json!({
+            "event_type": "transaction.payment_failed",
+            "data": { "id": "txn_1", "status": "past_due" },
+        }))
+        .unwrap();
+        assert!(matches!(
+            event,
+            PaddleWebhookEvent::TransactionPaymentFailed(_)
+        ));
     }
 
     #[test]

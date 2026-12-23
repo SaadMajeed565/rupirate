@@ -102,6 +102,16 @@ impl DriverCore {
         if let Some(ip) = request.remote_ip_value() {
             fields.push(("remoteip".to_string(), ip.to_string()));
         }
+        // Provider-specific fields (sitekey, idempotency key) are
+        // forwarded verbatim: bound them like the token.
+        for (_, value) in &extra_fields {
+            if value.is_empty()
+                || value.len() > 512
+                || value.chars().any(|c| c.is_whitespace() || c.is_control())
+            {
+                return Err(CaptchaError::InvalidToken);
+            }
+        }
         fields.extend(extra_fields);
         let answer = self
             .transport
@@ -153,7 +163,9 @@ pub(crate) fn parse_answer(
             if !score.is_finite() || !(0.0..=1.0).contains(&score) {
                 return Err(CaptchaError::MalformedResponse);
             }
-            Some((score * 1000.0).round() as u16)
+            // Floor, never round: 0.4996 must not become 500 and pass
+            // a 0.5 policy floor it is below.
+            Some((score * 1000.0).floor() as u16)
         }
     };
     Ok(Verification {
@@ -168,7 +180,7 @@ pub(crate) fn parse_answer(
 #[cfg(any(feature = "recaptcha", feature = "turnstile", feature = "hcaptcha"))]
 fn bounded_string(value: Option<&serde_json::Value>) -> Option<String> {
     let text = value?.as_str()?;
-    if text.len() > 255 || text.chars().any(char::is_control) {
+    if text.is_empty() || text.len() > 255 || text.chars().any(char::is_control) {
         return None;
     }
     Some(text.to_string())
