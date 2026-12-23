@@ -58,7 +58,7 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["scramble"] }
+rupirate = { version = "0.6.0", features = ["scramble"] }
 ```
 
 Or with cargo:
@@ -71,7 +71,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-scramble = "0.3.1"
+rupirate-scramble = "0.4.0"
 ```
 
 ```bash
@@ -137,7 +137,8 @@ async fn document_api(app: &laravel::Application) {
             .validation_error_response(),
     );
 
-    // Serve the document live at /docs/api.json and /docs/api.
+    // With SCRAMBLE_SERVE_DOCS=true, serve the document live
+    // at /docs/api.json and /docs/api.
     scramble.snapshot(app);
 }
 ```
@@ -388,7 +389,7 @@ Export in CI and commit the document, and API changes show up in review as docum
 
 ## Serving the document live
 
-The provider registers two routes by default: `GET /docs/api.json` serves the document as JSON, and `GET /docs/api` serves the Scalar page with the document embedded in it, so the page needs no separate file. Both answer with `Cache-Control: no-store`, because the document maps your whole API surface.
+With `SCRAMBLE_SERVE_DOCS=true`, the provider registers two routes: `GET /docs/api.json` serves the document as JSON, and `GET /docs/api` serves the Scalar page with the document embedded in it, so the page needs no separate file. Both answer with `Cache-Control: no-store`, because the document maps your whole API surface.
 
 The live routes serve a snapshot. The route table lives on `Application`, not in request handlers, so the application takes the snapshot in `main`, after booting and registering metadata:
 
@@ -409,9 +410,9 @@ Until the first snapshot, both routes answer `503` with a message naming the mis
 
 An application route on a docs path fails at startup, the same as any duplicate route. Move the docs path or the application route; the document never silently shadows your API.
 
-### Turning the live routes off
+### Turning the live routes on
 
-Set `SCRAMBLE_SERVE_DOCS=false` and no docs routes are registered. The export command and `Scramble::document` keep working. This is the production shape when the document is published as a file and the running application should not map its own API surface.
+Live docs are off by default. Set `SCRAMBLE_SERVE_DOCS=true` to register the docs routes; they are unauthenticated, so only serve them where mapping the API surface publicly is intended. The export command and `Scramble::document` keep working. This is the production shape when the document is published as a file and the running application should not map its own API surface.
 
 ## Building the document in code
 
@@ -462,7 +463,7 @@ async fn check_document(app: &laravel::Application) {
 | `SCRAMBLE_EXCLUDE_PATHS` | `/docs,/docs/*,/up` | Comma-separated excluded URI patterns |
 | `SCRAMBLE_BEARER_AUTH` | `false` | Require bearer auth on every operation |
 | `SCRAMBLE_UI_TITLE` | `API Documentation` | Docs page title |
-| `SCRAMBLE_SERVE_DOCS` | `true` | Register the live docs routes |
+| `SCRAMBLE_SERVE_DOCS` | `false` | Register the live docs routes (unauthenticated; opt in explicitly) |
 | `SCRAMBLE_DOCS_JSON_PATH` | `/docs/api.json` | Live JSON route path; empty disables it |
 | `SCRAMBLE_DOCS_UI_PATH` | `/docs/api` | Live docs page path; empty disables it |
 

@@ -215,6 +215,12 @@ const MAX_OCCURRENCES_PER_TERM: u32 = 10;
 /// ignored, so a pasted paragraph cannot blow up the posting lists.
 const MAX_QUERY_TERMS: usize = 32;
 
+/// Most documents scored for one query. A term matching the whole
+/// index must not make scoring/sorting cost unbounded; results
+/// beyond this are not ranked (materialization is separately
+/// limited to the requested page/limit).
+const MAX_SCORED_DOCS: usize = 10_000;
+
 /// Words in a snippet, centred on the first match.
 const SNIPPET_WORDS: usize = 40;
 
@@ -326,6 +332,11 @@ impl SiteSearch {
             // Bound what one document can hold, so a hostile or broken
             // page cannot bloat the index or every result that clones
             // it. Crawled pages are already far below these caps.
+            document.id = truncate_chars(&document.id, 1024);
+            document.kind = truncate_chars(&document.kind, 256);
+            document.date_modified = document
+                .date_modified
+                .map(|value| truncate_chars(&value, 128));
             document.title = truncate_chars(&document.title, 1000);
             document.content = truncate_chars(&document.content, 200_000);
             document.description = truncate_chars(&document.description, 2000);
@@ -341,17 +352,33 @@ impl SiteSearch {
                     document.extra.remove(&key);
                 }
             }
+            // Bound extra by serialized size too: 100 keys each holding
+            // a megabyte string would be cloned into every result.
+            {
+                let mut budget = 65_536usize;
+                document.extra.retain(|key, value| {
+                    let size =
+                        key.len() + serde_json::to_string(value).map_or(usize::MAX, |s| s.len());
+                    if size > budget {
+                        return false;
+                    }
+                    budget -= size;
+                    true
+                });
+            }
             document.url = sanitize_url(&document.url);
             self.remove_from(&mut index, &document.id);
             let mut title_terms_seen: Vec<String> = Vec::new();
+            let mut title_seen_set: HashSet<String> = HashSet::new();
             let mut content_terms_seen: Vec<String> = Vec::new();
+            let mut content_seen_set: HashSet<String> = HashSet::new();
             let mut title_text = document.title.clone();
             for entry in &document.entries {
                 title_text.push(' ');
                 title_text.push_str(&entry.heading);
             }
             for term in tokenize(&title_text, self.min_term_length) {
-                if !title_terms_seen.contains(&term) {
+                if title_seen_set.insert(term.clone()) {
                     title_terms_seen.push(term.clone());
                 }
                 let count = index
@@ -376,7 +403,7 @@ impl SiteSearch {
                 }
             }
             for term in tokenize(&content_text, self.min_term_length) {
-                if !content_terms_seen.contains(&term) {
+                if content_seen_set.insert(term.clone()) {
                     content_terms_seen.push(term.clone());
                 }
                 let count = index
@@ -474,6 +501,9 @@ impl SiteSearch {
     /// Search, with an explicit result limit.
     pub fn search_limited(&self, query: &str, limit: usize) -> Vec<SearchResult> {
         let (ranked, terms) = self.ranked_ids(query, None);
+        // Same bound as the configured results limit: an explicit
+        // huge limit must not materialize the whole index.
+        let limit = limit.min(1000);
         self.materialize(&ranked[..ranked.len().min(limit)], &terms)
     }
 
@@ -535,6 +565,13 @@ impl SiteSearch {
     fn ranked_ids(&self, query: &str, kind: Option<&str>) -> (Vec<(String, u32)>, Vec<String>) {
         let mut terms: Vec<String> = Vec::new();
         let mut seen_terms: HashSet<String> = HashSet::new();
+        // Cap scanned query bytes: tokenizing a multi-megabyte query
+        // to keep 32 terms is a CPU/allocation DoS on a public API.
+        let mut query_end = query.len().min(65_536);
+        while query_end > 0 && !query.is_char_boundary(query_end) {
+            query_end -= 1;
+        }
+        let query = &query[..query_end];
         for term in tokenize(query, self.min_term_length) {
             if seen_terms.insert(term.clone()) {
                 terms.push(term);
@@ -553,6 +590,9 @@ impl SiteSearch {
             let mut seen: HashSet<String> = HashSet::new();
             if let Some(postings) = index.title_terms.get(term) {
                 for (id, count) in postings {
+                    if scores.len() >= MAX_SCORED_DOCS && !scores.contains_key(id) {
+                        continue;
+                    }
                     let entry = scores.entry(id.clone()).or_default();
                     *entry = entry.saturating_add(count.saturating_mul(self.title_boost));
                     seen.insert(id.clone());
@@ -560,6 +600,9 @@ impl SiteSearch {
             }
             if let Some(postings) = index.content_terms.get(term) {
                 for (id, count) in postings {
+                    if scores.len() >= MAX_SCORED_DOCS && !scores.contains_key(id) {
+                        continue;
+                    }
                     let entry = scores.entry(id.clone()).or_default();
                     *entry = entry.saturating_add(*count);
                     seen.insert(id.clone());
@@ -833,7 +876,16 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
 /// template renders `url_with_anchor()` into an `href`.
 fn sanitize_url(url: &str) -> String {
     let trimmed = url.trim();
-    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if trimmed.is_empty()
+        || trimmed.len() > 4096
+        || trimmed
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '`' | '\\'))
+        // Protocol-relative and backslash spellings leave the site
+        // when rendered into an href, whatever the scheme check says.
+        || trimmed.starts_with("//")
+        || trimmed.starts_with("/\\")
+    {
         return "#".to_string();
     }
     let lower = trimmed.to_ascii_lowercase();

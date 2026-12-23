@@ -34,9 +34,23 @@ pub struct User {
 /// test-only login route (web), the provider's csrf-cookie route,
 /// and API routes behind the stateful middleware + the guard.
 fn create() -> Application {
-    Application::configure()
+    build(&[])
+}
+
+/// The same app with a wildcard stateful domain, the shape a
+/// production SPA on a subdomain uses.
+fn create_wildcard() -> Application {
+    build(&[("SANCTUM_STATEFUL_DOMAINS", "*.example.com,localhost:3000")])
+}
+
+fn build(extra_env: &[(&str, &str)]) -> Application {
+    let mut builder = Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_env("DATABASE_URL", "sqlite::memory:")
+        .with_env("DATABASE_URL", "sqlite::memory:");
+    for (key, value) in extra_env {
+        builder = builder.with_env(*key, *value);
+    }
+    builder
         .refresh_database()
         .with_providers(|providers| {
             providers.add(SanctumServiceProvider);
@@ -418,4 +432,52 @@ async fn bearer_token_still_works_without_an_origin(app: Application) {
         .await
         .assert_ok()
         .assert_see("taylor@example.com");
+}
+
+/// Security audit 2026-12-23: a wildcard stateful domain must match
+/// the request's host, never text an attacker controls in the
+/// Referer path, fragment, or userinfo. The attacker's page is on
+/// evil.com; only its URL path mentions the stateful domain.
+#[laravel::test(app = create_wildcard)]
+async fn spa_wildcard_domain_cannot_be_spoofed_by_referer_text(app: Application) {
+    let user = make_user("taylor@example.com").await;
+    let login_response = login(&app, &user).await;
+
+    // A genuine first-party subdomain still authenticates.
+    app.get("/api/me")
+        .with_cookies_from(&login_response)
+        .header("referer", "https://app.example.com/dashboard")
+        .await
+        .assert_ok()
+        .assert_see("taylor@example.com");
+
+    for referer in [
+        // The stateful domain appears only in the path.
+        "https://evil.com/.example.com/",
+        "https://evil.com/x.example.com/y",
+        // Only in the fragment.
+        "https://evil.com#@app.example.com/",
+        // Only as userinfo; the host is evil.com.
+        "https://app.example.com@evil.com/",
+        "https://app.example.com:443@evil.com/",
+        // A look-alike host that merely ends with the domain text.
+        "https://fakeexample.com/",
+        "https://app.example.com.evil.com/",
+    ] {
+        app.get("/api/me")
+            .with_cookies_from(&login_response)
+            .header("referer", referer)
+            .await
+            .assert_unauthorized();
+    }
+
+    // A third-party Origin is authoritative even when the Referer
+    // claims to be first-party: the browser sends both, and the
+    // session must not ride on the weaker claim.
+    app.get("/api/me")
+        .with_cookies_from(&login_response)
+        .header("origin", "https://evil.com")
+        .header("referer", "https://app.example.com/dashboard")
+        .await
+        .assert_unauthorized();
 }

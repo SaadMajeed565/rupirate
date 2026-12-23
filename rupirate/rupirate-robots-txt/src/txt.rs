@@ -96,8 +96,23 @@ pub struct Decision {
 struct RuleEntry {
     /// The path pattern (`*` matches any sequence, `$` anchors the end).
     pattern: String,
+    /// `pattern` with unreserved percent-escapes decoded, cached at
+    /// construction so `is_allowed` does not renormalize every rule
+    /// on every check.
+    normalized: String,
     /// `true` for Allow, `false` for Disallow.
     allow: bool,
+}
+
+impl RuleEntry {
+    fn new(pattern: String, allow: bool) -> Self {
+        let normalized = normalize_unreserved(&pattern);
+        Self {
+            pattern,
+            normalized,
+            allow,
+        }
+    }
 }
 
 /// One user-agent's rules. There is at most one group per agent string:
@@ -159,7 +174,17 @@ impl RobotsTxt {
 
     /// Parse robots.txt content without accessing the network or filesystem.
     pub fn new(content: impl Into<String>) -> Self {
-        let content = content.into();
+        // Direct parse gets the same source cap as file/URL reads:
+        // a hostile multi-megabyte string must not be cloned and
+        // scanned unbounded (RFC 9309's 500 KiB guidance).
+        let mut content = content.into();
+        if content.len() > crate::MAX_SOURCE_BYTES {
+            let mut end = crate::MAX_SOURCE_BYTES;
+            while !content.is_char_boundary(end) {
+                end -= 1;
+            }
+            content.truncate(end);
+        }
         let mut robots = RobotsTxt {
             content: content.clone(),
             ..Default::default()
@@ -180,6 +205,16 @@ impl RobotsTxt {
         let mut seen_sitemaps: HashSet<String> = HashSet::new();
         let mut seen_rule = false;
         let mut agent_list = false;
+        // Amplification caps: one rule line is cloned into every
+        // pending agent group, so group count, total stored rules,
+        // pattern length, and total cloned pattern bytes are all
+        // bounded regardless of source shape.
+        const MAX_GROUPS: usize = 1000;
+        const MAX_TOTAL_RULES: usize = 10_000;
+        const MAX_PATTERN_BYTES: usize = 2048;
+        const MAX_CLONED_RULE_BYTES: usize = 4 * 1024 * 1024;
+        let mut total_rules = 0usize;
+        let mut cloned_rule_bytes = 0usize;
 
         // A UTF-8 BOM must not swallow the first directive.
         let parse_text = content.strip_prefix('\u{feff}').unwrap_or(&content);
@@ -196,7 +231,10 @@ impl RobotsTxt {
             match key.as_str() {
                 "user-agent" => {
                     let agent = value.to_ascii_lowercase();
-                    if agent.is_empty() {
+                    if agent.is_empty() || agent.len() > 256 {
+                        continue;
+                    }
+                    if !group_index.contains_key(&agent) && robots.groups.len() >= MAX_GROUPS {
                         continue;
                     }
                     if seen_rule {
@@ -241,12 +279,19 @@ impl RobotsTxt {
                     }
                     seen_rule = true;
                     agent_list = false;
+                    if value.len() > MAX_PATTERN_BYTES {
+                        continue;
+                    }
                     for &index in &agents {
-                        let rule = RuleEntry {
-                            pattern: value.to_string(),
-                            allow: key == "allow",
-                        };
+                        if total_rules >= MAX_TOTAL_RULES
+                            || cloned_rule_bytes.saturating_add(value.len()) > MAX_CLONED_RULE_BYTES
+                        {
+                            break;
+                        }
+                        let rule = RuleEntry::new(value.to_string(), key == "allow");
                         if seen_rules.entry(index).or_default().insert(rule.clone()) {
+                            total_rules += 1;
+                            cloned_rule_bytes += value.len();
                             robots.groups[index].rules.push(rule);
                         }
                     }
@@ -262,7 +307,11 @@ impl RobotsTxt {
                 }
                 "sitemap" => {
                     agent_list = false;
-                    if !value.is_empty() && seen_sitemaps.insert(value.to_string()) {
+                    if !value.is_empty()
+                        && value.len() <= 2048
+                        && robots.sitemaps.len() < 1000
+                        && seen_sitemaps.insert(value.to_string())
+                    {
                         robots.sitemaps.push(value.to_string());
                     }
                 }
@@ -317,8 +366,15 @@ impl RobotsTxt {
     /// Returns [`Error::UnsupportedScheme`] for non-HTTP(S) sources, plus
     /// the same read errors as [`RobotsTxt::try_read_from`].
     pub fn try_read_from_url(source: &str) -> Result<Self, Error> {
-        crate::require_http_url(source)?;
-        Self::try_read_from(source)
+        crate::require_public_http_url(source)?;
+        Ok(Self::new(
+            crate::read_public_url_source(
+                source,
+                "rupirate-robots-txt",
+                std::time::Duration::from_secs(60),
+            )?
+            .0,
+        ))
     }
 
     /// Read only a local file, refusing URLs.
@@ -384,20 +440,15 @@ impl RobotsTxt {
     pub fn allows_for(&self, url: &str, user_agent: &str) -> bool {
         let agent = normalize_agent(user_agent);
         let uri = request_uri(url);
-        let allows: Vec<String> = self
-            .selected_rules(&agent, true)
-            .iter()
-            .map(|rule| normalize_unreserved(rule))
-            .collect();
+        let allows: Vec<&str> = self.selected_rules(&agent, true);
         // An Allow rule that equals the request URI exactly short-circuits
         // the decision, even against a longer Disallow rule.
-        if allows.iter().any(|rule| rule.as_str() == uri.as_ref()) {
+        if allows.iter().any(|rule| *rule == uri.as_ref()) {
             return true;
         }
         let denied = self
             .selected_rules(&agent, false)
             .iter()
-            .map(|rule| normalize_unreserved(rule))
             .filter(|rule| path_matches(&uri, rule))
             .map(|rule| rule.len())
             .max()
@@ -437,12 +488,12 @@ impl RobotsTxt {
         // Recompute with group attribution: longest match per kind.
         let mut best: Option<(usize, bool, String, String)> = None; // len, allow, pattern, group
         for (group_agent, rule) in self.governing_rules(&agent) {
-            let pattern = normalize_unreserved(&rule.pattern);
+            let pattern = &rule.normalized;
             if !path_matches(&uri, &pattern) {
                 continue;
             }
             // An exact Allow short-circuits, mirroring allows_for.
-            if rule.allow && pattern == uri.as_ref() {
+            if rule.allow && pattern.as_str() == uri.as_ref() {
                 return Decision {
                     allowed: true,
                     matched_rule: Some(Rule {
@@ -547,7 +598,7 @@ impl RobotsTxt {
         let mut reasons = Vec::new();
         for group in groups {
             for rule in group.rules.iter().filter(|r| !r.allow) {
-                if path_matches(&uri, &normalize_unreserved(&rule.pattern)) {
+                if path_matches(&uri, &rule.normalized) {
                     reasons.push(Disallow {
                         user_agent: group.agent.clone(),
                         base_path: rule.pattern.clone(),
@@ -620,7 +671,8 @@ impl RobotsTxt {
     pub fn crawl_delay_seconds_for(&self, user_agent: &str) -> Option<f64> {
         self.crawl_delay_for(user_agent)
             .and_then(|d| d.parse::<f64>().ok())
-            .filter(|d| d.is_finite() && *d >= 0.0)
+            // A hostile delay must not park a crawler for years.
+            .filter(|d| d.is_finite() && *d >= 0.0 && *d <= 86_400.0)
     }
 
     /// Agent names with a group in the document, lowercased, in order.
@@ -705,7 +757,7 @@ fn rules_of_kind(group: &Group, allow: bool) -> Vec<&str> {
         .rules
         .iter()
         .filter(|r| r.allow == allow)
-        .map(|r| r.pattern.as_str())
+        .map(|r| r.normalized.as_str())
         .collect()
 }
 
@@ -865,52 +917,48 @@ fn path_matches(path: &str, rule: &str) -> bool {
     } else {
         rule
     };
-    let path = path.as_bytes();
-    let segments: Vec<&[u8]> = pattern.as_bytes().split(|b| *b == b'*').collect();
+    let segments: Vec<&str> = pattern.split('*').collect();
     if !path.starts_with(segments[0]) {
         return false;
     }
     let mut pos = segments[0].len();
     if segments.len() == 1 {
         // PCRE's `$` also matches immediately before a final newline.
-        return !anchored || pos == path.len() || &path[pos..] == b"\n";
+        return !anchored || pos == path.len() || &path[pos..] == "\n";
     }
     for segment in &segments[1..segments.len() - 1] {
         match find_from(path, segment, pos) {
-            Some(at) if !path[pos..at].contains(&b'\n') => pos = at + segment.len(),
+            Some(at) if !path[pos..at].contains('\n') => pos = at + segment.len(),
             _ => return false,
         }
     }
     let last = segments[segments.len() - 1];
     if anchored {
         let mut ends = vec![path.len()];
-        if path.last() == Some(&b'\n') {
+        if path.ends_with('\n') {
             ends.push(path.len() - 1);
         }
         ends.iter().any(|&end| {
             end >= pos + last.len()
                 && &path[end - last.len()..end] == last
-                && !path[pos..end - last.len()].contains(&b'\n')
+                && !path[pos..end - last.len()].contains('\n')
         })
     } else {
         match find_from(path, last, pos) {
-            Some(at) => !path[pos..at].contains(&b'\n'),
+            Some(at) => !path[pos..at].contains('\n'),
             None => false,
         }
     }
 }
 
-/// First occurrence of `needle` in `haystack` at or after `from`.
-fn find_from(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+/// First occurrence of `needle` in `haystack` at or after `from`,
+/// via `str::find`'s efficient search (the naive windows scan is
+/// quadratic on repeated-prefix input).
+fn find_from(haystack: &str, needle: &str, from: usize) -> Option<usize> {
     if needle.is_empty() {
         return Some(from);
     }
-    if from + needle.len() > haystack.len() {
-        return None;
-    }
-    (from..=haystack.len() - needle.len())
-        .filter(|&at| haystack[at] == needle[0])
-        .find(|&at| &haystack[at..at + needle.len()] == needle)
+    haystack.get(from..)?.find(needle).map(|at| from + at)
 }
 
 /// Builder for generating a robots.txt document.
@@ -1121,7 +1169,7 @@ pub struct GroupBuilder {
 impl GroupBuilder {
     fn add_rule(mut self, pattern: String, allow: bool) -> Result<Self, BuildError> {
         check_pattern(&pattern, !allow)?;
-        let rule = RuleEntry { pattern, allow };
+        let rule = RuleEntry::new(pattern, allow);
         let group = &mut self.builder.groups[self.index];
         if !group.rules.contains(&rule) {
             group.rules.push(rule);
@@ -1181,7 +1229,7 @@ impl GroupBuilder {
     /// # Errors
     /// Returns [`BuildError`] if the delay is negative or not finite.
     pub fn try_crawl_delay(mut self, seconds: f64) -> Result<Self, BuildError> {
-        if !seconds.is_finite() || seconds < 0.0 {
+        if !seconds.is_finite() || seconds < 0.0 || seconds > 86_400.0 {
             return Err(BuildError::InvalidCrawlDelay(seconds));
         }
         self.builder.groups[self.index].delay = Some((seconds + 0.0).to_string());

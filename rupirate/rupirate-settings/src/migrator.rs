@@ -83,6 +83,15 @@ impl<'a> SettingsMigrator<'a> {
     pub async fn rename(&self, from: &str, to: &str) -> laravel::Result<()> {
         validate_key(from)?;
         validate_key(to)?;
+        if from == to {
+            // Renaming a key onto itself is a no-op, never a
+            // delete of the value it holds.
+            return if self.settings.has(from).await? {
+                Ok(())
+            } else {
+                Err(SettingsError::NotFound(from.to_owned()).into())
+            };
+        }
         let value = match self.settings.get_raw(from).await? {
             None => return Err(SettingsError::NotFound(from.to_owned()).into()),
             Some(value) => value,
@@ -218,7 +227,7 @@ impl<'a> SettingsMigrator<'a> {
             return Err(SettingsError::Locked(key.to_owned()).into());
         }
         let plain = encrypted::decrypt_value(key, &value)?;
-        self.settings.set_raw(key, plain).await?;
+        self.settings.set_raw_after_decrypt(key, plain).await?;
         Ok(())
     }
 

@@ -188,6 +188,7 @@ async fn my_docs() -> &'static str {
 
 #[test]
 fn an_app_route_on_the_docs_path_fails_at_startup() {
+    std::env::set_var("SCRAMBLE_SERVE_DOCS", "true");
     let error = Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_providers(|providers| {
@@ -211,6 +212,7 @@ fn an_app_route_on_the_docs_path_fails_at_startup() {
 
 #[test]
 fn an_app_route_on_the_docs_ui_path_fails_at_startup() {
+    std::env::set_var("SCRAMBLE_SERVE_DOCS", "true");
     let error = Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_providers(|providers| {

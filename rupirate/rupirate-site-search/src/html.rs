@@ -49,6 +49,12 @@ const MAX_SECTION_TEXT_CHARS: usize = 2000;
 /// Tags whose whole subtree is never indexed.
 const ALWAYS_SKIP_TAGS: &[&str] = &["script", "style", "nav", "footer", "template"];
 
+/// Elements with no close tag; they can never open a skipped subtree.
+const VOID_TAGS: &[&str] = &[
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
+    "track", "wbr",
+];
+
 /// HTML entities the decoder knows by name. Anything else is left
 /// literal, so an unknown entity can never corrupt the text.
 const NAMED_ENTITIES: &[(&str, char)] = &[
@@ -129,9 +135,16 @@ pub fn decode_entities(text: &str) -> String {
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let Some(semi) = rest.find(';') else {
-            out.push_str(rest);
-            break;
+        // Bound the ';' scan: searching the whole tail per '&'
+        // is quadratic on entity-free text with many ampersands.
+        let mut window = rest.len().min(12);
+        while window > 0 && !rest.is_char_boundary(window) {
+            window -= 1;
+        }
+        let Some(semi) = rest[..window].find(';') else {
+            out.push('&');
+            rest = &rest[1..];
+            continue;
         };
         // A `;` more than 10 chars out is not an entity reference.
         if semi > 10 {
@@ -309,10 +322,14 @@ impl<'a> Extractor<'a> {
             handle_meta(tag, &mut self.page);
             return;
         }
-        // Inside a skipped subtree, tags change nothing: the subtree
-        // stays skipped until its own close tag, and no heading or
-        // title can start there.
+        // Inside a skipped subtree, nested tags are pushed so an
+        // inner close tag cannot end the outer skip early and leak
+        // the rest of the subtree into the index. Void elements
+        // have no close tag, so they are not pushed.
         if self.skipped() {
+            if !VOID_TAGS.contains(&tag.name.as_str()) {
+                self.skip_stack.push(tag.name.clone());
+            }
             return;
         }
         // A `<body>` start tag closes an unclosed `<title>`, as in
@@ -333,12 +350,13 @@ impl<'a> Extractor<'a> {
             self.heading_text.clear();
             return;
         }
-        if ALWAYS_SKIP_TAGS.contains(&tag.name.as_str())
-            || tag.has_attr("data-no-index")
-            || self
-                .ignore_selectors
-                .iter()
-                .any(|selector| selector_matches(selector, tag))
+        if !VOID_TAGS.contains(&tag.name.as_str())
+            && (ALWAYS_SKIP_TAGS.contains(&tag.name.as_str())
+                || tag.has_attr("data-no-index")
+                || self
+                    .ignore_selectors
+                    .iter()
+                    .any(|selector| selector_matches(selector, tag)))
         {
             self.skip_stack.push(tag.name.clone());
         }
@@ -759,5 +777,30 @@ mod tests {
              <body><p>x</p></body>",
         );
         assert_eq!(page.description, "Fish & Chips");
+    }
+
+    #[test]
+    fn nested_skipped_subtree_does_not_leak() {
+        let page = extract("<body><nav><nav>inner</nav>leaked secret</nav><p>visible</p></body>");
+        assert_eq!(page.content, "visible");
+        let page =
+            extract("<body><div data-no-index><div>inner</div>leaked</div><p>visible</p></body>");
+        assert_eq!(page.content, "visible");
+        // Void elements inside a skip do not block its close.
+        let page = extract("<body><nav>menu<br><img src=x></nav><p>visible</p></body>");
+        assert_eq!(page.content, "visible");
+    }
+
+    #[test]
+    fn entity_scan_is_bounded() {
+        let raw = "&".repeat(50_000);
+        let t = std::time::Instant::now();
+        assert_eq!(decode_entities(&raw), raw);
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            t.elapsed()
+        );
+        assert_eq!(decode_entities("Fish &amp; Chips"), "Fish & Chips");
     }
 }

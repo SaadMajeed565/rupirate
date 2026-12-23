@@ -24,7 +24,7 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["robots_txt"] }
+rupirate = { version = "0.6.0", features = ["robots_txt"] }
 ```
 
 Or with cargo:
@@ -37,7 +37,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-robots-txt = "0.2.1"
+rupirate-robots-txt = "0.3.0"
 ```
 
 ```bash

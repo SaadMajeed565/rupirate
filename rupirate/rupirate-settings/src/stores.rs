@@ -162,8 +162,12 @@ impl SettingsStore for DatabaseStore {
                 json.len()
             )));
         }
+        // Atomic upsert, not update_or_insert (exists-check +
+        // insert): under Laravel Rust 0.5 lost-connection retry
+        // the insert half could commit then error on the unique
+        // key, reporting failure for a stored value.
         self.table()
-            .update_or_insert(db::values! { key: key }, db::values! { value: json })
+            .upsert(db::values! { key: key, value: json }, ["key"], ["value"])
             .await?;
         Ok(())
     }

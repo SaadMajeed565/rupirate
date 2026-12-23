@@ -165,7 +165,7 @@ impl ApnsProvider {
 
     fn provider_token(&self, force_refresh: bool) -> Secret {
         let now = unix_now();
-        let mut cache = self.cached_token.lock().expect("apns token cache lock");
+        let mut cache = self.cached_token.lock().unwrap_or_else(|e| e.into_inner());
         if !force_refresh {
             if let Some(cached) = cache.as_ref() {
                 // Apple refuses tokens older than 60 minutes and

@@ -24,7 +24,7 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["scramble"] }
+rupirate = { version = "0.6.0", features = ["scramble"] }
 ```
 
 Or with cargo:
@@ -37,7 +37,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-scramble = "0.3.1"
+rupirate-scramble = "0.4.0"
 ```
 
 ```bash
@@ -91,7 +91,7 @@ async fn document_api(app: &laravel::Application) {
             .validation_error_response(),
     );
 
-    // Serve the document live at /docs/api.json and /docs/api.
+    // With SCRAMBLE_SERVE_DOCS=true, serve it live at /docs/api.json and /docs/api.
     scramble.snapshot(app);
 }
 ```
@@ -117,7 +117,7 @@ The first command writes `openapi.json`; the second writes the JSON where you as
 | `SCRAMBLE_EXCLUDE_PATHS` | `/docs,/docs/*,/up` | Comma-separated excluded URI patterns |
 | `SCRAMBLE_BEARER_AUTH` | `false` | Require bearer auth on every operation |
 | `SCRAMBLE_UI_TITLE` | `API Documentation` | Docs page title |
-| `SCRAMBLE_SERVE_DOCS` | `true` | Register the live docs routes |
+| `SCRAMBLE_SERVE_DOCS` | `false` | Register the live docs routes (unauthenticated; opt in explicitly) |
 | `SCRAMBLE_DOCS_JSON_PATH` | `/docs/api.json` | Live JSON route path; empty disables it |
 | `SCRAMBLE_DOCS_UI_PATH` | `/docs/api` | Live docs page path; empty disables it |
 

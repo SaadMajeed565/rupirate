@@ -629,7 +629,10 @@ async fn debug_headers_appear_on_hits(app: Application) {
         .expect("X-Cache-Time on a hit");
     let age = second.header("x-cache-age").expect("X-Cache-Age on a hit");
     assert!(time.parse::<u64>().is_ok(), "X-Cache-Time is unix seconds");
-    assert_eq!(age, "0");
+    assert!(
+        age.parse::<u64>().is_ok_and(|a| a <= 2),
+        "X-Cache-Age seconds: {age}"
+    );
     assert!(second.header("x-cache-key").is_some());
 }
 

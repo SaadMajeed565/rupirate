@@ -15,9 +15,11 @@ use crate::Scramble;
 /// })
 /// ```
 ///
-/// The provider registers the [`Scramble`] service, the
-/// `scramble:export` command, and (unless `SCRAMBLE_SERVE_DOCS` is
-/// `false`) the live docs routes `GET /docs/api.json` and `GET /docs/api`.
+/// The provider registers the [`Scramble`] service and the
+/// `scramble:export` command. The live docs routes
+/// `GET /docs/api.json` and `GET /docs/api` are opt-in
+/// (`SCRAMBLE_SERVE_DOCS=true`); they are unauthenticated, so they
+/// are not served by default.
 /// The live routes serve a snapshot: the application takes one with
 /// `Scramble::snapshot(&app)` in `main`, after `Application::create()`,
 /// and the routes answer 503 until it does. The provider cannot generate

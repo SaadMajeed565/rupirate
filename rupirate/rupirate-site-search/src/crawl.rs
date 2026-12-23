@@ -487,6 +487,7 @@ fn last_modified(headers: &[(String, String)]) -> Option<String> {
 /// until the crawl succeeds.
 struct IndexingObserver<'a> {
     config: &'a CrawlConfig,
+    profile: SiteSearchProfile,
     profile_name: Option<&'a str>,
     staged: Vec<Document>,
     indexed_urls: Vec<String>,
@@ -511,6 +512,13 @@ impl<'a> IndexingObserver<'a> {
             self.skipped += 1;
             return;
         };
+        // page.url is the final URL after redirects: recheck it
+        // against origin/subtree/do-not-crawl policy, or a redirect
+        // off-site (or out of the subtree) gets indexed anyway.
+        if !self.profile.should_crawl(&page.url, "") {
+            self.skipped += 1;
+            return;
+        }
         if self
             .config
             .ignore_urls
@@ -576,6 +584,7 @@ pub(crate) fn crawl_into(
     };
     let mut observer = IndexingObserver {
         config,
+        profile: profile.clone(),
         profile_name,
         staged: Vec::new(),
         indexed_urls: Vec::new(),
@@ -766,5 +775,41 @@ mod tests {
             "application/pdf".to_string()
         )]));
         assert!(content_type_is_html(&[]));
+    }
+
+    #[test]
+    fn redirected_final_url_is_rechecked_against_profile() {
+        let config = CrawlConfig::new("https://example.com/docs").unwrap();
+        let profile = SiteSearchProfile {
+            start: Url::parse("https://example.com/docs").unwrap(),
+            start_path: "/docs".to_string(),
+            do_not_crawl: vec![],
+        };
+        let mut observer = IndexingObserver {
+            config: &config,
+            profile,
+            profile_name: None,
+            staged: Vec::new(),
+            indexed_urls: Vec::new(),
+            skipped: 0,
+        };
+        let page = |url: &str| Page {
+            url: url.to_string(),
+            status: 200,
+            body: "<html><title>T</title><body>hello</body></html>".to_string(),
+            links: vec![],
+            headers: vec![],
+            depth: 0,
+            found_on_url: None,
+            link_text: None,
+            resource_type: rupirate_crawler::ResourceType::Link,
+            response_time: Duration::ZERO,
+        };
+        observer.index_page(&page("https://evil.example/docs/page"));
+        observer.index_page(&page("https://example.com/other/page"));
+        assert_eq!(observer.staged.len(), 0);
+        assert_eq!(observer.skipped, 2);
+        observer.index_page(&page("https://example.com/docs/page"));
+        assert_eq!(observer.staged.len(), 1);
     }
 }

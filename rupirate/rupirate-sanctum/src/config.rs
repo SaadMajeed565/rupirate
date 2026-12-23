@@ -21,9 +21,10 @@ pub struct SanctumConfig {
 
     /// First-party origins that may use cookie (SPA) authentication,
     /// as a comma-separated list of `host` or `host:port` values.
-    /// A request counts as first-party when its `Referer` header,
-    /// else its `Origin` header, matches one of these as
-    /// `{domain}/*`. The default is upstream Laravel's list
+    /// A request counts as first-party when the host of its
+    /// `Origin` header, else its `Referer` header, matches one of
+    /// these (`*` is a wildcard, so `*.example.com` covers every
+    /// subdomain). Only the host is matched, never the path. The default is upstream Laravel's list
     /// (localhost and loopback, for local development). Add the
     /// production domain here, e.g.
     /// `SANCTUM_STATEFUL_DOMAINS=localhost,localhost:3000,app.example`.

@@ -25,7 +25,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["push_notifications"] }
+rupirate = { version = "0.6.0", features = ["push_notifications"] }
 ```
 
 ```bash
@@ -37,7 +37,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-push-notifications = "0.1.1"
+rupirate-push-notifications = "0.2.0"
 ```
 
 Examples use the facade paths (`rupirate::push_notifications::...`). If you installed the crate directly, use `rupirate_push_notifications::...` instead.
@@ -46,7 +46,7 @@ All three drivers are on by default. To compile only the drivers you use, instal
 
 ```toml
 [dependencies]
-rupirate-push-notifications = { version = "0.1.1", default-features = false, features = ["fcm"] }
+rupirate-push-notifications = { version = "0.2.0", default-features = false, features = ["fcm"] }
 ```
 
 Register the provider in your application:

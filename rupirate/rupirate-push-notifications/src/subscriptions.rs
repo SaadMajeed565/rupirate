@@ -57,7 +57,7 @@ impl SubscriptionStore for InMemorySubscriptions {
     fn targets_for(&self, owner: &str) -> Vec<PushTarget> {
         self.owners
             .lock()
-            .expect("subscription store lock")
+            .unwrap_or_else(|e| e.into_inner())
             .get(owner)
             .cloned()
             .unwrap_or_default()
@@ -65,7 +65,7 @@ impl SubscriptionStore for InMemorySubscriptions {
 
     fn register(&self, owner: &str, target: PushTarget) -> Result<()> {
         target.validate()?;
-        let mut owners = self.owners.lock().expect("subscription store lock");
+        let mut owners = self.owners.lock().unwrap_or_else(|e| e.into_inner());
         let targets = owners.entry(owner.to_string()).or_default();
         let identity = target.identity();
         if let Some(existing) = targets
@@ -85,7 +85,7 @@ impl SubscriptionStore for InMemorySubscriptions {
     }
 
     fn remove(&self, owner: &str, identity: &str) -> bool {
-        let mut owners = self.owners.lock().expect("subscription store lock");
+        let mut owners = self.owners.lock().unwrap_or_else(|e| e.into_inner());
         match owners.get_mut(owner) {
             Some(targets) => {
                 let before = targets.len();
@@ -99,7 +99,7 @@ impl SubscriptionStore for InMemorySubscriptions {
     fn remove_all(&self, owner: &str) -> usize {
         self.owners
             .lock()
-            .expect("subscription store lock")
+            .unwrap_or_else(|e| e.into_inner())
             .remove(owner)
             .map(|targets| targets.len())
             .unwrap_or(0)
@@ -206,4 +206,20 @@ fn check_owner(owner: &str) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn poisoned_store_lock_recovers_instead_of_panicking() {
+        let store = InMemorySubscriptions::new();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = store.owners.lock().unwrap();
+            panic!("poison the lock");
+        }));
+        assert!(store.targets_for("owner").is_empty());
+        assert_eq!(store.remove_all("owner"), 0);
+    }
 }

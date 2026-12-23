@@ -69,6 +69,244 @@ pub enum SettingsError {
 /// Largest setting value, as JSON bytes.
 pub const MAX_VALUE_BYTES: usize = 1024 * 1024;
 
+/// Serialize `value` to JSON, refusing non-finite floats anywhere
+/// inside it. Plain `serde_json::to_value` silently stores `NaN`
+/// and infinities as `null`, so a setting written as `NaN` would
+/// read back as a different value with no error anywhere.
+pub(crate) fn to_json_value<T: Serialize>(key: &str, value: &T) -> laravel::Result<Value> {
+    // Probe pass: serde_json silently writes NaN/inf as `null`
+    // without consulting the formatter, so walk the value with a
+    // serializer that only checks floats.
+    struct FiniteProbe;
+    #[derive(Debug)]
+    struct NonFinite;
+    impl std::fmt::Display for NonFinite {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "non-finite float")
+        }
+    }
+    impl std::error::Error for NonFinite {}
+    impl serde::ser::Error for NonFinite {
+        fn custom<T: std::fmt::Display>(_msg: T) -> Self {
+            NonFinite
+        }
+    }
+    macro_rules! compound {
+        ($name:ident, $method:ident) => {
+            struct $name;
+            impl serde::ser::$name for $name {
+                type Ok = ();
+                type Error = NonFinite;
+                fn $method<T: ?Sized + Serialize>(&mut self, v: &T) -> Result<(), NonFinite> {
+                    v.serialize(FiniteProbe)
+                }
+                fn end(self) -> Result<(), NonFinite> {
+                    Ok(())
+                }
+            }
+        };
+    }
+    compound!(SerializeSeq, serialize_element);
+    compound!(SerializeTuple, serialize_element);
+    compound!(SerializeTupleStruct, serialize_field);
+    compound!(SerializeTupleVariant, serialize_field);
+    struct SerializeMap;
+    impl serde::ser::SerializeMap for SerializeMap {
+        type Ok = ();
+        type Error = NonFinite;
+        fn serialize_key<T: ?Sized + Serialize>(&mut self, k: &T) -> Result<(), NonFinite> {
+            k.serialize(FiniteProbe)
+        }
+        fn serialize_value<T: ?Sized + Serialize>(&mut self, v: &T) -> Result<(), NonFinite> {
+            v.serialize(FiniteProbe)
+        }
+        fn end(self) -> Result<(), NonFinite> {
+            Ok(())
+        }
+    }
+    struct SerializeStruct;
+    impl serde::ser::SerializeStruct for SerializeStruct {
+        type Ok = ();
+        type Error = NonFinite;
+        fn serialize_field<T: ?Sized + Serialize>(
+            &mut self,
+            _key: &'static str,
+            v: &T,
+        ) -> Result<(), NonFinite> {
+            v.serialize(FiniteProbe)
+        }
+        fn end(self) -> Result<(), NonFinite> {
+            Ok(())
+        }
+    }
+    struct SerializeStructVariant;
+    impl serde::ser::SerializeStructVariant for SerializeStructVariant {
+        type Ok = ();
+        type Error = NonFinite;
+        fn serialize_field<T: ?Sized + Serialize>(
+            &mut self,
+            _key: &'static str,
+            v: &T,
+        ) -> Result<(), NonFinite> {
+            v.serialize(FiniteProbe)
+        }
+        fn end(self) -> Result<(), NonFinite> {
+            Ok(())
+        }
+    }
+    impl serde::Serializer for FiniteProbe {
+        type Ok = ();
+        type Error = NonFinite;
+        type SerializeSeq = SerializeSeq;
+        type SerializeTuple = SerializeTuple;
+        type SerializeTupleStruct = SerializeTupleStruct;
+        type SerializeTupleVariant = SerializeTupleVariant;
+        type SerializeMap = SerializeMap;
+        type SerializeStruct = SerializeStruct;
+        type SerializeStructVariant = SerializeStructVariant;
+        fn serialize_f32(self, v: f32) -> Result<(), NonFinite> {
+            if v.is_finite() {
+                Ok(())
+            } else {
+                Err(NonFinite)
+            }
+        }
+        fn serialize_f64(self, v: f64) -> Result<(), NonFinite> {
+            if v.is_finite() {
+                Ok(())
+            } else {
+                Err(NonFinite)
+            }
+        }
+        fn serialize_seq(self, _len: Option<usize>) -> Result<SerializeSeq, NonFinite> {
+            Ok(SerializeSeq)
+        }
+        fn serialize_tuple(self, _len: usize) -> Result<SerializeTuple, NonFinite> {
+            Ok(SerializeTuple)
+        }
+        fn serialize_tuple_struct(
+            self,
+            _name: &'static str,
+            _len: usize,
+        ) -> Result<SerializeTupleStruct, NonFinite> {
+            Ok(SerializeTupleStruct)
+        }
+        fn serialize_tuple_variant(
+            self,
+            _name: &'static str,
+            _idx: u32,
+            _variant: &'static str,
+            _len: usize,
+        ) -> Result<SerializeTupleVariant, NonFinite> {
+            Ok(SerializeTupleVariant)
+        }
+        fn serialize_map(self, _len: Option<usize>) -> Result<SerializeMap, NonFinite> {
+            Ok(SerializeMap)
+        }
+        fn serialize_struct(
+            self,
+            _name: &'static str,
+            _len: usize,
+        ) -> Result<SerializeStruct, NonFinite> {
+            Ok(SerializeStruct)
+        }
+        fn serialize_struct_variant(
+            self,
+            _name: &'static str,
+            _idx: u32,
+            _variant: &'static str,
+            _len: usize,
+        ) -> Result<SerializeStructVariant, NonFinite> {
+            Ok(SerializeStructVariant)
+        }
+        fn serialize_bool(self, _v: bool) -> Result<(), NonFinite> {
+            Ok(())
+        }
+        fn serialize_i8(self, _v: i8) -> Result<(), NonFinite> {
+            Ok(())
+        }
+        fn serialize_i16(self, _v: i16) -> Result<(), NonFinite> {
+            Ok(())
+        }
+        fn serialize_i32(self, _v: i32) -> Result<(), NonFinite> {
+            Ok(())
+        }
+        fn serialize_i64(self, _v: i64) -> Result<(), NonFinite> {
+            Ok(())
+        }
+        fn serialize_i128(self, _v: i128) -> Result<(), NonFinite> {
+            Ok(())
+        }
+        fn serialize_u8(self, _v: u8) -> Result<(), NonFinite> {
+            Ok(())
+        }
+        fn serialize_u16(self, _v: u16) -> Result<(), NonFinite> {
+            Ok(())
+        }
+        fn serialize_u32(self, _v: u32) -> Result<(), NonFinite> {
+            Ok(())
+        }
+        fn serialize_u64(self, _v: u64) -> Result<(), NonFinite> {
+            Ok(())
+        }
+        fn serialize_u128(self, _v: u128) -> Result<(), NonFinite> {
+            Ok(())
+        }
+        fn serialize_char(self, _v: char) -> Result<(), NonFinite> {
+            Ok(())
+        }
+        fn serialize_str(self, _v: &str) -> Result<(), NonFinite> {
+            Ok(())
+        }
+        fn serialize_bytes(self, _v: &[u8]) -> Result<(), NonFinite> {
+            Ok(())
+        }
+        fn serialize_none(self) -> Result<(), NonFinite> {
+            Ok(())
+        }
+        fn serialize_some<T: ?Sized + Serialize>(self, v: &T) -> Result<(), NonFinite> {
+            v.serialize(FiniteProbe)
+        }
+        fn serialize_unit(self) -> Result<(), NonFinite> {
+            Ok(())
+        }
+        fn serialize_unit_struct(self, _n: &'static str) -> Result<(), NonFinite> {
+            Ok(())
+        }
+        fn serialize_unit_variant(
+            self,
+            _n: &'static str,
+            _i: u32,
+            _v: &'static str,
+        ) -> Result<(), NonFinite> {
+            Ok(())
+        }
+        fn serialize_newtype_struct<T: ?Sized + Serialize>(
+            self,
+            _n: &'static str,
+            v: &T,
+        ) -> Result<(), NonFinite> {
+            v.serialize(FiniteProbe)
+        }
+        fn serialize_newtype_variant<T: ?Sized + Serialize>(
+            self,
+            _n: &'static str,
+            _i: u32,
+            _v: &'static str,
+            value: &T,
+        ) -> Result<(), NonFinite> {
+            value.serialize(FiniteProbe)
+        }
+    }
+    if value.serialize(FiniteProbe).is_err() {
+        return Err(laravel::Error::msg(format!(
+            "setting `{key}` can't be stored as JSON (non-finite floats are refused, not stored as null)"
+        )));
+    }
+    serde_json::to_value(value)
+        .map_err(|_| laravel::Error::msg(format!("setting `{key}` can't be stored as JSON")))
+}
+
 /// One cached snapshot: the values, and when they were loaded, so a
 /// cache TTL can expire them.
 struct CacheEntry {
@@ -381,8 +619,7 @@ impl Settings {
     /// serialized, or on a database error.
     pub async fn set<T: Serialize>(&self, key: &str, value: T) -> laravel::Result<()> {
         validate_key(key)?;
-        let value = serde_json::to_value(value)
-            .map_err(|_| laravel::Error::msg(format!("setting `{key}` can't be stored as JSON")))?;
+        let value = to_json_value(key, &value)?;
         self.set_raw(key, value).await
     }
 
@@ -405,10 +642,9 @@ impl Settings {
     /// encrypted key fails with a type error.
     pub async fn set_encrypted<T: Serialize>(&self, key: &str, value: T) -> laravel::Result<()> {
         validate_key(key)?;
-        let json = serde_json::to_value(value)
-            .map_err(|_| laravel::Error::msg(format!("setting `{key}` can't be stored as JSON")))?;
+        let json = to_json_value(key, &value)?;
         let stored = encrypted::encrypt_value(&json)?;
-        self.store_raw(key, stored).await
+        self.store_raw_inner(key, stored, true).await
     }
 
     /// The encrypted value for `key`, decoded as `T`, or `None` when
@@ -451,7 +687,45 @@ impl Settings {
     /// something that isn't a valid key fails here, not by writing a
     /// row that breaks every later read.
     async fn store_raw(&self, key: &str, value: Value) -> laravel::Result<()> {
+        self.store_raw_inner(key, value, false).await
+    }
+
+    /// Write a plain value over an encrypted one, for the migrator's
+    /// explicit `decrypt` only. Every other plain write refuses an
+    /// encrypted key (see [`Self::require_not_encrypted`]).
+    pub(crate) async fn set_raw_after_decrypt(
+        &self,
+        key: &str,
+        value: Value,
+    ) -> laravel::Result<()> {
         validate_key(key)?;
+        self.store_raw_inner(key, value, true).await
+    }
+
+    /// Refuse a plain write to a key that currently holds an
+    /// encrypted value: `set` / `set_raw` (and the console command
+    /// over them) must not silently downgrade a secret to
+    /// plaintext. Re-encrypt with `set_encrypted`, or decrypt
+    /// explicitly through the migrator first.
+    async fn require_not_encrypted(&self, key: &str) -> laravel::Result<()> {
+        if let Some(existing) = SettingsStore::get(&self.store, key).await? {
+            if encrypted::is_encrypted_value(&existing) {
+                return Err(SettingsError::AlreadyEncrypted(key.to_owned()).into());
+            }
+        }
+        Ok(())
+    }
+
+    async fn store_raw_inner(
+        &self,
+        key: &str,
+        value: Value,
+        allow_encrypted_transition: bool,
+    ) -> laravel::Result<()> {
+        validate_key(key)?;
+        if !allow_encrypted_transition {
+            self.require_not_encrypted(key).await?;
+        }
         // Settings are configuration, not blob storage: an unbounded
         // value would live in the database text column and in every
         // process's cache forever.
@@ -488,13 +762,21 @@ impl Settings {
     ) -> laravel::Result<()> {
         let mut prepared: Vec<(&str, Value)> = Vec::new();
         for (key, value) in items {
+            if prepared.len() >= 1000 {
+                return Err(laravel::Error::msg(
+                    "set_many accepts at most 1000 settings at once",
+                ));
+            }
             validate_key(key)?;
-            let value = serde_json::to_value(value).map_err(|_| {
-                laravel::Error::msg(format!("setting `{key}` can't be stored as JSON"))
-            })?;
+            let value = to_json_value(key, &value)?;
             check_value_size(key, &value)?;
             self.require_unlocked(key).await?;
-            prepared.push((key, value));
+            self.require_not_encrypted(key).await?;
+            if let Some(existing) = prepared.iter_mut().find(|(held, _)| *held == key) {
+                existing.1 = value;
+            } else {
+                prepared.push((key, value));
+            }
         }
         for (key, value) in prepared {
             self.store_raw(key, value).await?;
@@ -588,9 +870,7 @@ impl Settings {
                     None
                 } else {
                     Some(match guard.as_ref() {
-                        Some(entry) if entry.fresh(self.cache_ttl) => {
-                            Ok(entry.values.clone())
-                        }
+                        Some(entry) if entry.fresh(self.cache_ttl) => Ok(entry.values.clone()),
                         _ => {
                             *guard = Some(CacheEntry::new(loaded.clone()));
                             Ok(loaded)
@@ -729,12 +1009,7 @@ impl Settings {
     /// saved.
     pub async fn save_group<G: SettingsGroup>(&self, group: &G) -> laravel::Result<()> {
         crate::migrator::validate_group(G::group())?;
-        let object = serde_json::to_value(group).map_err(|_| {
-            laravel::Error::msg(format!(
-                "settings group `{}` can't be stored as JSON",
-                G::group()
-            ))
-        })?;
+        let object = to_json_value(G::group(), group)?;
         let object = object.as_object().ok_or_else(|| {
             laravel::Error::msg(format!(
                 "settings group `{}` didn't serialize to an object",
@@ -756,6 +1031,7 @@ impl Settings {
             }
             validate_key(&key)?;
             check_value_size(&key, value)?;
+            self.require_not_encrypted(&key).await?;
             prepared.push((key, value.clone()));
         }
         for (key, value) in prepared {
@@ -1082,13 +1358,15 @@ mod tests {
         // A key over the 255-byte cap is refused, not truncated.
         let long = "a".repeat(10_000);
         assert!(settings.set(&long, 1).await.is_err());
-        // Non-finite floats store as JSON null: that is serde_json's
-        // behavior, not an error, so a NaN round-trips as null.
-        settings.set("f", f64::NAN).await.unwrap();
-        assert_eq!(
-            settings.get::<serde_json::Value>("f").await.unwrap(),
-            Some(serde_json::Value::Null)
-        );
+        // Non-finite floats are refused, not silently stored as
+        // JSON null.
+        assert!(settings.set("f", f64::NAN).await.is_err());
+        assert!(settings.set("f", f64::INFINITY).await.is_err());
+        assert!(settings
+            .set("f", vec![1.0, f64::NEG_INFINITY])
+            .await
+            .is_err());
+        assert!(!settings.has("f").await.unwrap());
         // A bad group name fails before anything runs.
         assert!(settings.migrator().in_group("").is_err());
         assert!(settings.migrator().in_group("a b").is_err());
@@ -1142,6 +1420,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn plain_set_refuses_to_downgrade_an_encrypted_key() {
+        let settings = Settings::in_memory();
+        settings
+            .set_raw(
+                "auth.token",
+                serde_json::json!({"__rupirate_encrypted": "ciphertext"}),
+            )
+            .await
+            .unwrap();
+        assert!(settings.set("auth.token", "plaintext").await.is_err());
+        assert!(settings
+            .set_raw("auth.token", serde_json::json!("plaintext"))
+            .await
+            .is_err());
+        assert!(settings
+            .set_many([("auth.token", "plaintext")])
+            .await
+            .is_err());
+        // The encrypted value is untouched.
+        assert!(settings.is_encrypted("auth.token").await.unwrap());
+    }
+
+    #[tokio::test]
     async fn oversized_values_are_refused() {
         let settings = Settings::in_memory();
         let big = "x".repeat(MAX_VALUE_BYTES + 1);
@@ -1184,5 +1485,18 @@ mod tests {
             driver: "bogus".to_string(),
             ..Default::default()
         });
+    }
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn audit_set_many_is_bounded() {
+        let settings = Settings::in_memory();
+        let keys: Vec<String> = (0..20_000).map(|i| format!("key.{i}")).collect();
+        let items: Vec<(&str, i64)> = keys.iter().map(|k| (k.as_str(), 1)).collect();
+        assert!(settings.set_many(items).await.is_err());
     }
 }

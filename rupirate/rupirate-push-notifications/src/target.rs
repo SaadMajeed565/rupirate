@@ -408,35 +408,51 @@ pub(crate) fn validate_endpoint(endpoint: &str) -> Result<()> {
     if authority.contains('@') {
         return Err(refuse("it must not carry credentials"));
     }
-    let host = if let Some(bracketed) = authority.strip_prefix('[') {
-        bracketed.split(']').next().unwrap_or("")
+    // Split host and port properly, brackets included, and
+    // validate the port: an unchecked `:0`, `:99999`, or `:abc`
+    // tail is how a refused host shape smuggles past a check
+    // that only looked at the part before the colon.
+    let (host, port) = if let Some(bracketed) = authority.strip_prefix('[') {
+        let Some((host, tail)) = bracketed.split_once(']') else {
+            return Err(refuse("the host is malformed"));
+        };
+        let port = match tail.strip_prefix(':') {
+            Some(port) => Some(port),
+            None if tail.is_empty() => None,
+            None => return Err(refuse("the host is malformed")),
+        };
+        (host, port)
     } else {
-        authority.split(':').next().unwrap_or("")
+        match authority.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        }
     };
+    if let Some(port) = port {
+        match port.parse::<u32>() {
+            Ok(1..=65535) => {}
+            _ => return Err(refuse("the port is not valid")),
+        }
+    }
     if host.is_empty() {
         return Err(refuse("it has no host"));
     }
+    // One trailing dot is the DNS root and changes nothing about
+    // where the name resolves: `localhost.` is localhost. Strip
+    // it before the local-name checks; a second one leaves an
+    // empty label, refused below.
+    let host = host.strip_suffix('.').unwrap_or(host);
     if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-        let blocked = match ip {
-            std::net::IpAddr::V4(v4) => {
-                v4.is_private()
-                    || v4.is_loopback()
-                    || v4.is_link_local()
-                    || v4.is_unspecified()
-                    || v4.is_broadcast()
-                    || v4.is_documentation()
-            }
-            std::net::IpAddr::V6(v6) => {
-                v6.is_loopback()
-                    || v6.is_unspecified()
-                    || v6.is_unique_local()
-                    || v6.is_unicast_link_local()
-            }
-        };
-        if blocked {
+        if is_non_public_ip(ip) {
             return Err(refuse("the host is a private or local address"));
         }
         return Ok(());
+    }
+    // Numeric host forms the URL parser still resolves as IPv4
+    // (`0x7f.0.0.1`, `0177.0.0.1`, `127.1`) never parse as an
+    // IpAddr here, so refuse anything that looks like one.
+    if looks_like_numeric_host(host) {
+        return Err(refuse("the host is a numeric address form"));
     }
     let lower = host.to_ascii_lowercase();
     if lower == "localhost"
@@ -453,6 +469,16 @@ pub(crate) fn validate_endpoint(endpoint: &str) -> Result<()> {
         .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
     {
         return Err(refuse("the host contains invalid characters"));
+    }
+    // No empty labels (`a..example.com`, a leading dot, or a
+    // doubled trailing dot), no overlong labels or host, and no
+    // label starting or ending with a hyphen.
+    if lower.len() > 253
+        || lower.split('.').any(|label| {
+            label.is_empty() || label.len() > 63 || label.starts_with('-') || label.ends_with('-')
+        })
+    {
+        return Err(refuse("the host is malformed"));
     }
     Ok(())
 }
@@ -491,4 +517,91 @@ mod tests {
         assert_eq!(fingerprint("abc"), "ba7816bf8f01");
         assert_eq!(fingerprint(""), "e3b0c44298fc");
     }
+}
+
+/// Whether an IP literal is anything but a plain public address:
+/// private, loopback, link-local, CGNAT shared space,
+/// benchmarking, documentation, multicast, reserved, or an
+/// IPv4-mapped/compatible IPv6 form of one of those.
+fn is_non_public_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || v4.is_multicast()
+                || a == 0
+                || a >= 240
+                // 100.64.0.0/10 shared address space.
+                || (a == 100 && (64..=127).contains(&b))
+                // 192.0.0.0/24 and 198.18.0.0/15 benchmarking.
+                || (a == 192 && b == 0)
+                || (a == 198 && (18..=19).contains(&b))
+        }
+        std::net::IpAddr::V6(v6) => {
+            let seg = v6.segments();
+            let embedded = |hi: u16, lo: u16| {
+                is_non_public_ip(std::net::IpAddr::V4(std::net::Ipv4Addr::new(
+                    (hi >> 8) as u8,
+                    hi as u8,
+                    (lo >> 8) as u8,
+                    lo as u8,
+                )))
+            };
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_unique_local()
+                || v6.is_unicast_link_local()
+                || v6.is_multicast()
+                // Deprecated site-local fec0::/10.
+                || (seg[0] & 0xffc0) == 0xfec0
+                // IPv4-mapped and IPv4-compatible forms, judged
+                // by the embedded address.
+                || v6
+                    .to_ipv4()
+                    .is_some_and(|v4| is_non_public_ip(std::net::IpAddr::V4(v4)))
+                // IPv4-translated ::ffff:0:0/96, judged embedded.
+                || (seg[0..4] == [0, 0, 0, 0] && seg[4] == 0xffff && seg[5] == 0
+                    && embedded(seg[6], seg[7]))
+                // NAT64 well-known 64:ff9b::/96, judged embedded;
+                // local-use 64:ff9b:1::/48 is never public.
+                || (seg[0] == 0x0064 && seg[1] == 0xff9b && seg[2..6] == [0, 0, 0, 0]
+                    && embedded(seg[6], seg[7]))
+                || (seg[0] == 0x0064 && seg[1] == 0xff9b && seg[2] == 0x0001)
+                // 6to4 2002::/16, judged by its embedded relay.
+                || (seg[0] == 0x2002 && embedded(seg[1], seg[2]))
+                // Teredo 2001::/32, benchmarking 2001:2::/48,
+                // ORCHID 2001:20::/28, documentation
+                // 2001:db8::/32 and 3fff::/20, discard-only
+                // 100::/64, and SRv6 SIDs 5f00::/16 are never
+                // public destinations.
+                || (seg[0] == 0x2001 && seg[1] == 0x0000)
+                || (seg[0] == 0x2001 && seg[1] == 0x0002)
+                || (seg[0] == 0x2001 && (0x0010..=0x003f).contains(&seg[1]))
+                || (seg[0] == 0x2001 && seg[1] == 0x0db8)
+                || (seg[0] == 0x3fff && seg[1] < 0x1000)
+                || (seg[0] == 0x0100 && seg[1..4] == [0, 0, 0])
+                || seg[0] == 0x5f00
+        }
+    }
+}
+
+/// Whether every label of `host` is a number in decimal, octal,
+/// or hex dress: the forms URL parsers resolve as IPv4 even
+/// though `IpAddr` parsing rejects them.
+fn looks_like_numeric_host(host: &str) -> bool {
+    let labels: Vec<&str> = host.split('.').filter(|label| !label.is_empty()).collect();
+    !labels.is_empty()
+        && labels.iter().all(|label| {
+            let label = label.to_ascii_lowercase();
+            if let Some(hex) = label.strip_prefix("0x") {
+                !hex.is_empty() && hex.chars().all(|c| c.is_ascii_hexdigit())
+            } else {
+                label.chars().all(|c| c.is_ascii_digit())
+            }
+        })
 }

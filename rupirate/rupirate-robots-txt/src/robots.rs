@@ -92,8 +92,11 @@ impl Robots {
 
     fn fetch_page(&self, url: &str) -> Result<(RobotsMeta, RobotsHeaders), Error> {
         self.check_source(url)?;
-        let (html, headers) =
-            crate::read_source_with_timeout(url, self.http_user_agent(), self.timeout)?;
+        let (html, headers) = if self.allow_local_files {
+            crate::read_source_with_timeout(url, self.http_user_agent(), self.timeout)?
+        } else {
+            crate::read_public_url_source(url, self.http_user_agent(), self.timeout)?
+        };
         Ok((RobotsMeta::parse(&html), RobotsHeaders::parse(headers)))
     }
 
@@ -138,7 +141,12 @@ impl Robots {
             // robots.txt discovery uses the origin, not page credentials.
             let _ = robots_url.set_username("");
             let _ = robots_url.set_password(None);
-            discovered = RobotsTxt::read_from(robots_url.as_str());
+            discovered = if self.allow_local_files {
+                RobotsTxt::read_from(robots_url.as_str())
+            } else {
+                RobotsTxt::try_read_from_url(robots_url.as_str())
+                    .unwrap_or_else(|_| RobotsTxt::parse(""))
+            };
             &discovered
         };
 

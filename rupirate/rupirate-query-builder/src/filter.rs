@@ -366,7 +366,7 @@ impl<M: Model> AllowedFilter<M> {
 
     fn partial_on(name: impl Into<String>, column_name: &'static str) -> Self {
         Self::new(name, move |query, filter, values, limits| {
-            let values = expand_values(filter, values, limits)?;
+            let values = expand_text_values(filter, values, limits)?;
             let condition = values
                 .iter()
                 .map(|value| col(column_name).contains(value.as_str()))
@@ -383,7 +383,7 @@ impl<M: Model> AllowedFilter<M> {
     pub fn begins_with(name: impl Into<String>, column: Column<M, String>) -> Self {
         let column_name = column.name();
         Self::new(name, move |query, filter, values, limits| {
-            let values = expand_values(filter, values, limits)?;
+            let values = expand_text_values(filter, values, limits)?;
             let condition = values
                 .iter()
                 .map(|value| col(column_name).starts_with(value.as_str()))
@@ -400,7 +400,7 @@ impl<M: Model> AllowedFilter<M> {
     pub fn ends_with(name: impl Into<String>, column: Column<M, String>) -> Self {
         let column_name = column.name();
         Self::new(name, move |query, filter, values, limits| {
-            let values = expand_values(filter, values, limits)?;
+            let values = expand_text_values(filter, values, limits)?;
             let condition = values
                 .iter()
                 .map(|value| col(column_name).ends_with(value.as_str()))
@@ -567,7 +567,7 @@ impl<M: Model> AllowedFilter<M> {
     {
         let column_name = column.name();
         Self::new(name, move |query, filter, values, limits| {
-            let values = expand_values(filter, values, limits)?;
+            let values = expand_text_values(filter, values, limits)?;
             let condition = values
                 .iter()
                 .map(|value| col(column_name).contains(value.as_str()))
@@ -648,16 +648,42 @@ fn expand_values(
             expected: "a value".to_string(),
         });
     }
-    let expanded: Vec<String> = values
-        .iter()
-        .flat_map(|value| value.split(','))
-        .map(str::to_string)
+    // Stop at limit+1 instead of materializing every comma-split
+    // value first (a raised query-length limit must not reopen this).
+    let mut expanded: Vec<String> = Vec::new();
+    for value in values {
+        for part in value.split(',') {
+            expanded.push(part.to_string());
+            if expanded.len() > limits.max_filter_values {
+                return Err(QueryBuilderError::TooManyValues {
+                    filter: filter.to_string(),
+                    count: expanded.len(),
+                    max: limits.max_filter_values,
+                });
+            }
+        }
+    }
+    Ok(expanded)
+}
+
+/// Like [`expand_values`] for text-match filters, dropping empty
+/// alternatives: `filter[title]=hello,` must not OR in a
+/// contains("") that matches every row. All-empty is an error,
+/// never an unfiltered query.
+fn expand_text_values(
+    filter: &str,
+    values: &[String],
+    limits: &Limits,
+) -> QueryBuilderResult<Vec<String>> {
+    let expanded: Vec<String> = expand_values(filter, values, limits)?
+        .into_iter()
+        .filter(|value| !value.is_empty())
         .collect();
-    if expanded.len() > limits.max_filter_values {
-        return Err(QueryBuilderError::TooManyValues {
+    if expanded.is_empty() {
+        return Err(QueryBuilderError::InvalidFilterValue {
             filter: filter.to_string(),
-            count: expanded.len(),
-            max: limits.max_filter_values,
+            value: String::new(),
+            expected: "a non-empty value".to_string(),
         });
     }
     Ok(expanded)

@@ -310,10 +310,25 @@ async fn settings_migrator_flows(app: Application) {
         Some("Renamed".to_owned())
     );
     assert!(!settings.has("general.site_name").await.unwrap());
-    assert!(migrator
+    // Renaming onto itself is a no-op that keeps the value, and
+    // renaming onto an existing key refuses instead of overwriting.
+    migrator
         .rename("general.name", "general.name")
         .await
+        .unwrap();
+    assert_eq!(
+        settings.get::<String>("general.name").await.unwrap(),
+        Some("Renamed".to_owned())
+    );
+    migrator.add("general.other", "Other").await.unwrap();
+    assert!(migrator
+        .rename("general.other", "general.name")
+        .await
         .is_err());
+    assert_eq!(
+        settings.get::<String>("general.name").await.unwrap(),
+        Some("Renamed".to_owned())
+    );
 
     migrator.add("general.users", 41).await.unwrap();
     migrator

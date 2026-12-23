@@ -296,45 +296,37 @@ impl Sanctum {
     }
 
     /// Whether the request comes from a first-party frontend: its
-    /// `Referer` header, else its `Origin` header, matches one of
-    /// the configured stateful domains. The header's scheme is
-    /// stripped, a trailing `/` is ensured, and it is matched
-    /// against each stateful domain as a `{domain}/*` glob (`*`
-    /// matches any run of characters, so `*.example.com` covers
-    /// every subdomain). The placeholder
+    /// `Origin` header, else its `Referer` header, names a host
+    /// matching one of the configured stateful domains. Only the
+    /// header's authority (`host` or `host:port`) is matched,
+    /// against the domain as a glob (`*` matches any run of
+    /// characters, so `*.example.com` covers every subdomain).
+    /// The path, query, fragment, and userinfo never take part:
+    /// they are text an attacker controls on their own page, so
+    /// matching them would let `https://evil.com/.example.com/`
+    /// claim a wildcard domain. `Origin` wins over `Referer` when
+    /// both are present, because the browser sets `Origin` from
+    /// the page's real origin while a referer can be shaped by
+    /// the page's URL. The placeholder
     /// `__SANCTUM_CURRENT_REQUEST_HOST__` in a stateful domain is
     /// replaced by the request's own host before matching. No
     /// header, or no match, means the request is not from a
     /// frontend: the guard must not consult the session for it, or
     /// a third-party site could ride a logged-in user's session.
     pub fn from_frontend(&self, request: &Request) -> bool {
-        let Some(origin) = request
-            .header("referer")
-            .or_else(|| request.header("origin"))
+        let Some(header) = request
+            .header("origin")
+            .or_else(|| request.header("referer"))
         else {
             return false;
         };
-        let origin = origin.trim();
-        if origin.is_empty() {
+        let Some(authority) = authority_of(header) else {
             return false;
-        }
-        // Strip the scheme (`https://app.example/x` -> `app.example/x`).
-        let origin = match origin.split_once("://") {
-            Some((_, rest)) => rest,
-            None => origin,
         };
-        // Ensure a trailing `/` so a bare `Origin: http://host`
-        // matches the `{domain}/*` glob too.
-        let origin = if origin.ends_with('/') {
-            origin.to_owned()
-        } else {
-            format!("{origin}/")
-        };
-        let host = Self::current_request_host(request);
+        let host = authority_of(&Self::current_request_host(request)).unwrap_or_default();
         self.config.stateful_domains.iter().any(|domain| {
             let domain = domain.replace("__SANCTUM_CURRENT_REQUEST_HOST__", &host);
-            let pattern = format!("{domain}/*");
-            glob_matches(&pattern, &origin)
+            stateful_domain_matches(&domain, header, &authority)
         })
     }
 
@@ -398,14 +390,20 @@ impl Sanctum {
             }
             None => None,
         };
-        let token = create!(PersonalAccessToken {
-            tokenable_type: std::any::type_name::<U>().to_owned(),
-            tokenable_id: id_string(&user.auth_id()),
-            name: name.to_owned(),
-            token: hash_secret(&secret),
-            abilities: serde_json::to_string(abilities)?,
-            last_used_at: None,
-            expires_at,
+        // Transaction-wrapped: a lost-connection retry hitting
+        // the unique token hash would error while the row stays
+        // live and the plaintext is never returned.
+        let token = laravel::db::transaction(async |_tx| {
+            create!(PersonalAccessToken {
+                tokenable_type: std::any::type_name::<U>().to_owned(),
+                tokenable_id: id_string(&user.auth_id()),
+                name: name.to_owned(),
+                token: hash_secret(&secret),
+                abilities: serde_json::to_string(abilities)?,
+                last_used_at: None,
+                expires_at,
+            })
+            .await
         })
         .await?;
         log::info!(
@@ -452,6 +450,9 @@ impl Sanctum {
             return Ok(None);
         };
         let Some(mut token) = PersonalAccessToken::find(id).await? else {
+            // Spend the same hash a wrong secret spends, so the
+            // response time does not say whether the id exists.
+            let _ = verify_hash(DUMMY_TOKEN_HASH, secret);
             log::warn!("sanctum: authentication failed for unknown token id {id}");
             return Ok(None);
         };
@@ -642,23 +643,201 @@ fn verify_hash(stored: &str, secret: &str) -> bool {
         == 1
 }
 
-/// Serialize a user id the way the framework's session stores it: a
-/// plain string for string ids, JSON for anything else.
+/// Tag for a string id whose plain form would be ambiguous: one
+/// that itself parses as JSON (`"victim"` with the quotes, `42`,
+/// `true`, `[1]`) or that starts with the tag. Such ids are
+/// stored as the tag plus their JSON encoding, so the stored
+/// form round-trips to exactly the same string and can never
+/// collide with another user's id. The control character cannot
+/// appear in a plain id a database would hand back unchanged
+/// from the old encoding without being this tag.
+const TAGGED_STRING_ID_PREFIX: &str = "\u{1}json:";
+
+/// Serialize a user id for storage: a plain string for ordinary
+/// string ids (so existing rows and the Laravel-shaped column
+/// keep their meaning), JSON for non-string ids, and the tagged
+/// JSON form for string ids whose plain form would parse as
+/// JSON — `"victim"` (quotes included) must not store, or read
+/// back, as the different user `victim`.
 pub(crate) fn id_string<Id: Serialize>(id: &Id) -> String {
     match serde_json::to_value(id) {
-        Ok(serde_json::Value::String(id)) => id,
+        Ok(serde_json::Value::String(id)) => {
+            if id.starts_with(TAGGED_STRING_ID_PREFIX)
+                || serde_json::from_str::<serde_json::Value>(&id).is_ok()
+            {
+                format!("{TAGGED_STRING_ID_PREFIX}{}", serde_json::Value::String(id))
+            } else {
+                id
+            }
+        }
         Ok(id) => id.to_string(),
         Err(_) => String::new(),
     }
 }
 
-/// Parse an id back from [`id_string`]: JSON first, then a bare string.
+/// Parse an id back from [`id_string`]. A tagged value is JSON.
+/// Anything else is first read as the literal string it is —
+/// legacy rows stored string ids raw, so a legacy `"victim"`
+/// (quotes included) is that quoted user, never `victim` — and
+/// only when the target type cannot be a string (a numeric key)
+/// is the value read as JSON, which is how legacy numeric ids
+/// (`42`) still parse.
 pub(crate) fn id_from_string<Id: DeserializeOwned>(value: &str) -> laravel::Result<Id> {
-    match serde_json::from_str(value) {
+    if let Some(json) = value.strip_prefix(TAGGED_STRING_ID_PREFIX) {
+        return Ok(serde_json::from_str(json)?);
+    }
+    match serde_json::from_value::<Id>(serde_json::Value::String(value.to_owned())) {
         Ok(id) => Ok(id),
-        Err(_) => Ok(serde_json::from_value(serde_json::Value::String(
-            value.to_owned(),
-        ))?),
+        Err(_) => Ok(serde_json::from_str(value)?),
+    }
+}
+
+/// The authority (`host` or `host:port`, lowercased, IPv6 brackets
+/// removed, port normalized) of an `Origin`/`Referer` header value
+/// or a bare host. `None` for anything a browser would not send as
+/// an origin: a non-HTTP scheme, userinfo, a percent-encoded or
+/// backslashed authority, a bad port, or an overlong value. The
+/// path, query, and fragment are discarded unread.
+fn authority_of(value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() || value.len() > 2048 {
+        return None;
+    }
+    if value
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+    {
+        return None;
+    }
+    let rest = match value.split_once("://") {
+        Some((scheme, rest)) => {
+            if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+                return None;
+            }
+            rest
+        }
+        None => value,
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    // Userinfo (`https://app.example@evil.com/`) means the host is
+    // the part after the `@`; a serialized origin never carries
+    // it, so refuse the value instead of guessing.
+    if authority.is_empty() || authority.contains('@') || authority.contains('%') {
+        return None;
+    }
+    normalize_authority(authority)
+}
+
+/// The scheme of a header value or configured domain, when it
+/// carries one: `Some("https")` for `https://…`, `None` for a
+/// bare host. Only http/https count; anything else is refused
+/// by [`authority_of`] before matching.
+fn scheme_of(value: &str) -> Option<String> {
+    let (scheme, _) = value.trim().split_once("://")?;
+    if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") {
+        Some(scheme.to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
+/// Whether one configured stateful `domain` matches a request
+/// whose `Origin`/`Referer` is `header` (authority already
+/// extracted). A domain configured WITH a scheme
+/// (`https://app.example.com`) matches only that scheme: an
+/// `http://` origin must not ride a session the operator
+/// scoped to https. A schemeless domain keeps matching both,
+/// as upstream Sanctum's host-only list does.
+fn stateful_domain_matches(domain: &str, header: &str, authority: &str) -> bool {
+    match domain_authority(domain) {
+        Some((scheme, pattern)) => {
+            scheme.is_none_or(|scheme| scheme_of(header).as_deref() == Some(&scheme))
+                && glob_matches(&pattern, authority)
+        }
+        None => false,
+    }
+}
+
+/// A configured stateful domain as a matchable authority pattern:
+/// the same normalization as [`authority_of`], with `*` allowed in
+/// the host part for wildcard domains. The configured scheme, if
+/// any, travels with the pattern so it is not discarded.
+fn domain_authority(domain: &str) -> Option<(Option<String>, String)> {
+    let domain = domain.trim();
+    if domain.is_empty() || domain.len() > 320 {
+        return None;
+    }
+    if !domain.contains('*') {
+        return authority_of(domain).map(|authority| (scheme_of(domain), authority));
+    }
+    if domain
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || c == '\\' || c == '@' || c == '%')
+    {
+        return None;
+    }
+    let rest = match domain.split_once("://") {
+        Some((scheme, rest)) => {
+            if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+                return None;
+            }
+            rest
+        }
+        None => domain,
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty()
+        || !authority.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '*' | ':' | '[' | ']')
+        })
+    {
+        return None;
+    }
+    Some((scheme_of(domain), authority.to_ascii_lowercase()))
+}
+
+/// Normalize one authority: lowercase host, one trailing dot
+/// removed, IPv6 brackets removed, and a port that is digits in
+/// range or absent.
+fn normalize_authority(authority: &str) -> Option<String> {
+    let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
+        let (host, after) = rest.split_once(']')?;
+        match after.strip_prefix(':') {
+            Some(port) => (host, Some(port)),
+            None if after.is_empty() => (host, None),
+            None => return None,
+        }
+    } else if authority.matches(':').count() == 1 {
+        let (host, port) = authority.split_once(':')?;
+        (host, Some(port))
+    } else {
+        // No colon (a plain host) or several (a bare IPv6 literal
+        // such as the default `::1` stateful domain).
+        (authority, None)
+    };
+    let host = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
+    if host.is_empty()
+        || host.len() > 253
+        || host.starts_with('.')
+        || host.contains("..")
+        || !host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | ':'))
+    {
+        return None;
+    }
+    match port {
+        None => Some(host),
+        Some(port) => {
+            if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let port: u32 = port.parse().ok()?;
+            if port == 0 || port > 65_535 {
+                return None;
+            }
+            Some(format!("{host}:{port}"))
+        }
     }
 }
 
@@ -705,6 +884,11 @@ const MAX_ABILITY_LEN: usize = 255;
 /// a few digits, a `|`, and the secret (40 random characters plus
 /// an 8-character checksum).
 const MAX_PLAIN_TEXT_TOKEN_LEN: usize = 256;
+
+/// The SHA-256 hex of a fixed non-secret, verified against when a
+/// presented token id is unknown so that path costs the same hash
+/// as a wrong secret.
+const DUMMY_TOKEN_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
 fn validate_token_inputs(name: &str, abilities: &[&str]) -> laravel::Result<()> {
     if name.len() > MAX_TOKEN_NAME_LEN {
@@ -816,6 +1000,76 @@ mod tests {
     }
 
     #[test]
+    fn quoted_string_id_is_not_the_unquoted_user() {
+        // SECURITY: the user whose id is `"victim"` (quotes
+        // included) used to store raw and read back through JSON
+        // parsing as the different user `victim`.
+        let quoted = "\"victim\"".to_owned();
+        let stored = id_string(&quoted);
+        assert_ne!(stored, id_string(&"victim".to_owned()));
+        assert_eq!(id_from_string::<String>(&stored).unwrap(), quoted);
+        // A legacy raw row for the quoted user also reads back
+        // as the quoted user, never as `victim`.
+        assert_eq!(id_from_string::<String>("\"victim\"").unwrap(), quoted);
+        // Other JSON-shaped string ids round-trip and stay
+        // distinct from the non-string values they resemble.
+        for id in ["42", "true", "null", "[1]", "{\"a\":1}", "\u{1}json:\"x\""] {
+            let stored = id_string(&id.to_owned());
+            assert_eq!(id_from_string::<String>(&stored).unwrap(), id, "{id}");
+        }
+        assert_ne!(id_string(&"42".to_owned()), id_string(&42i64));
+        assert_eq!(
+            id_from_string::<String>(&id_string(&"42".to_owned())).unwrap(),
+            "42"
+        );
+    }
+
+    #[test]
+    fn authority_of_reads_only_the_host() {
+        assert_eq!(
+            authority_of("https://app.example.com/dashboard").as_deref(),
+            Some("app.example.com")
+        );
+        assert_eq!(
+            authority_of("http://localhost:3000").as_deref(),
+            Some("localhost:3000")
+        );
+        assert_eq!(
+            authority_of("https://APP.Example.COM.:0443/x").as_deref(),
+            Some("app.example.com:443")
+        );
+        assert_eq!(
+            authority_of("http://[::1]:8000/").as_deref(),
+            Some("::1:8000")
+        );
+        assert_eq!(authority_of("::1").as_deref(), Some("::1"));
+        // Attacker-shaped values never yield the claimed host.
+        for bad in [
+            "https://evil.com/.example.com/",
+            "https://app.example.com@evil.com/",
+            "https://app.example.com:443@evil.com/",
+            "javascript://app.example.com/",
+            "https://app.example.com:99999/",
+            "https://app.example.com:abc/",
+            "https:///app.example.com/",
+            "null",
+            "",
+        ] {
+            assert_ne!(
+                authority_of(bad).as_deref(),
+                Some("app.example.com"),
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            authority_of("https://evil.com/.example.com/").as_deref(),
+            Some("evil.com")
+        );
+        assert!(authority_of("https://app.example.com@evil.com/").is_none());
+        assert!(authority_of(&format!("https://{}.example.com/", "a".repeat(3000))).is_none());
+    }
+
+    #[test]
     fn glob_matches_basics() {
         assert!(glob_matches("localhost:3000/*", "localhost:3000/"));
         assert!(glob_matches("localhost:3000/*", "localhost:3000/dashboard"));
@@ -826,6 +1080,43 @@ mod tests {
         assert!(!glob_matches("app.example/*", "app.example.evil.com/"));
         assert!(glob_matches("app.example/*", "app.example/"));
         assert!(!glob_matches("app.example/*", "other.example/"));
+    }
+
+    #[test]
+    fn stateful_domain_scheme_is_enforced_when_configured() {
+        // SECURITY: `https://app.example.com` used to match an
+        // `http://` Origin because the scheme was discarded.
+        assert!(stateful_domain_matches(
+            "https://app.example.com",
+            "https://app.example.com",
+            "app.example.com"
+        ));
+        assert!(!stateful_domain_matches(
+            "https://app.example.com",
+            "http://app.example.com",
+            "app.example.com"
+        ));
+        assert!(!stateful_domain_matches(
+            "https://*.example.com",
+            "http://app.example.com",
+            "app.example.com"
+        ));
+        assert!(stateful_domain_matches(
+            "https://*.example.com",
+            "https://app.example.com",
+            "app.example.com"
+        ));
+        // Schemeless config keeps matching both schemes.
+        assert!(stateful_domain_matches(
+            "app.example.com",
+            "http://app.example.com",
+            "app.example.com"
+        ));
+        assert!(stateful_domain_matches(
+            "app.example.com",
+            "https://app.example.com",
+            "app.example.com"
+        ));
     }
 
     #[test]

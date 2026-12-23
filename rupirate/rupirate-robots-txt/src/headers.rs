@@ -107,9 +107,14 @@ impl RobotsHeaders {
     /// Returns [`Error::UnsupportedScheme`] for non-HTTP(S) sources, or a
     /// read error.
     pub fn read_from(source: &str) -> Result<Self, Error> {
-        crate::require_http_url(source)?;
+        crate::require_public_http_url(source)?;
         Ok(Self::parse(
-            crate::read_source(source, "rupirate-robots-txt")?.1,
+            crate::read_public_url_source(
+                source,
+                "rupirate-robots-txt",
+                std::time::Duration::from_secs(60),
+            )?
+            .1,
         ))
     }
 

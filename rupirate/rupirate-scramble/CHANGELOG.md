@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0 — 2026-12-23
+
+- Security hardening from the ecosystem-wide wild-attacker audit (two waves, plus a reattack of the upgraded tree): stricter input validation and resource bounds, fail-closed error paths, and regression tests for the holes found in this package. Inputs that were previously accepted and could crash, hang, leak, or bypass a check are now refused, so treat this as a breaking release even where the API shape is unchanged.
+- Moved to Laravel Rust 0.5.
+- **Breaking:** live docs routes are off by default (`SCRAMBLE_SERVE_DOCS=false`). Set `SCRAMBLE_SERVE_DOCS=true` to serve them; the export command and `Scramble::document` keep working either way.
+
 ## 0.3.1 — 2026-12-19
 
 Documentation refresh: README and guide rewritten in the rupirate house style with complete, verified examples; package description corrected where it overclaimed. No behaviour change.

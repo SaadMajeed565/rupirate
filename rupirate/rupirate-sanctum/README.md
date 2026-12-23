@@ -25,7 +25,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["sanctum"] }
+rupirate = { version = "0.6.0", features = ["sanctum"] }
 ```
 
 ```bash
@@ -36,7 +36,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-sanctum = "0.5.1"
+rupirate-sanctum = "0.6.0"
 ```
 
 Examples use the facade paths (`rupirate::sanctum::`). If you installed the crate directly, use `rupirate_sanctum::` instead.

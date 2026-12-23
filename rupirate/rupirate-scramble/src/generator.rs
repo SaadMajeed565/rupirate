@@ -71,12 +71,12 @@ pub fn generate(
     document.servers = config
         .server_urls()
         .into_iter()
-        // A server URL is where API clients send credentials. Only
-        // http(s) and relative URLs belong in the document; anything
-        // else (`javascript:`, `data:`, a typo'd scheme) is dropped.
-        .filter(|url| {
-            url.starts_with('/') || url.starts_with("https://") || url.starts_with("http://")
-        })
+        // A server URL is where API clients send credentials.
+        // Only https, loopback http, and single-slash relative
+        // URLs belong in the document: protocol-relative URLs,
+        // userinfo, and plaintext remote hosts would aim those
+        // credentials at another origin or expose them on the wire.
+        .filter(|url| valid_server_url(url))
         .map(|url| Server {
             url,
             variables: BTreeMap::new(),
@@ -191,20 +191,54 @@ fn normalize_uri(uri: &str) -> String {
 
 fn excluded(uri: &str, pattern: &str) -> bool {
     let uri = normalize_path_for_exclude(&normalize_uri(uri));
-    let pattern = &normalize_uri(pattern);
+    let pattern = normalize_uri(pattern);
     match pattern.strip_suffix("/*") {
-        Some(prefix) => uri == prefix || uri.starts_with(&format!("{prefix}/")),
-        None => uri == pattern.trim_end_matches('/'),
+        Some(prefix) => {
+            let prefix = normalize_path_for_exclude(prefix);
+            uri == prefix || uri.starts_with(&format!("{prefix}/"))
+        }
+        None => uri == normalize_path_for_exclude(&pattern),
     }
 }
 
+/// Collapse `//`, `/./`, and `/../` so an excluded path cannot be
+/// evaded by spelling it with redundant segments.
 fn normalize_path_for_exclude(uri: &str) -> String {
-    let trimmed = uri.trim_end_matches('/');
-    if trimmed.is_empty() {
-        "/".to_owned()
-    } else {
-        trimmed.to_owned()
+    let mut parts: Vec<&str> = Vec::new();
+    for segment in uri.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            segment => parts.push(segment),
+        }
     }
+    format!("/{}", parts.join("/"))
+}
+
+/// Whether a configured server URL may enter the document.
+pub(crate) fn valid_server_url(url: &str) -> bool {
+    if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return false;
+    }
+    if let Some(rest) = url.strip_prefix("https://") {
+        let authority = rest.split('/').next().unwrap_or_default();
+        return !authority.is_empty() && !authority.contains('@');
+    }
+    if let Some(rest) = url.strip_prefix("http://") {
+        let authority = rest.split('/').next().unwrap_or_default();
+        if authority.contains('@') {
+            return false;
+        }
+        let host = if let Some(end) = authority.find(']') {
+            &authority[..=end]
+        } else {
+            authority.split(':').next().unwrap_or_default()
+        };
+        return matches!(host, "localhost" | "127.0.0.1" | "[::1]");
+    }
+    url.starts_with('/') && !url.starts_with("//") && !url.contains('\\')
 }
 
 /// Expand optional path segments (`{id?}`) into one URI per combination:
@@ -615,7 +649,10 @@ mod tests {
     fn excluded_paths_are_skipped() {
         let routes = [
             route(&["GET"], "/up", "health"),
-            route(&["GET"], "/docs/api.json", "docs::json"),
+            route(&["GET"], "//up", "health2"),
+            route(&["GET"], "/./up", "health3"),
+            route(&["GET"], "/x/../up", "health4"),
+            route(&["GET"], "/docs//api.json", "docs::json"),
             route(&["GET"], "/api/users", "users::index"),
         ];
         let document = generate(&routes, &HashMap::new(), &config());
@@ -788,12 +825,19 @@ mod tests {
         let mut routes = [route(&["GET"], "/api/users", "users::index")];
         routes[0].domain = Some("expected.example@evil.example".to_owned());
         let mut config = config();
-        config.servers = "javascript:alert(1),https://api.example.com,/relative".to_owned();
+        config.servers = "javascript:alert(1),https://api.example.com,/relative,//evil.example,https://user:pass@api.example.com,http://api.example.com,http://127.0.0.1:8000".to_owned();
         let document = generate(&routes, &HashMap::new(), &config);
         let operation = document.paths["/api/users"].get.as_ref().unwrap();
         assert!(operation.servers.is_empty());
         let urls: Vec<&str> = document.servers.iter().map(|s| s.url.as_str()).collect();
-        assert_eq!(urls, ["https://api.example.com", "/relative"]);
+        assert_eq!(
+            urls,
+            [
+                "https://api.example.com",
+                "/relative",
+                "http://127.0.0.1:8000"
+            ]
+        );
     }
 
     #[test]

@@ -73,8 +73,26 @@ impl Export {
 /// Write via a sibling temp file and rename, so a reader (or a crash
 /// mid-export) never sees a half-written document.
 fn write_atomically(path: &std::path::Path, contents: &str) -> laravel::Result<()> {
-    let temp = path.with_extension("tmp");
-    std::fs::write(&temp, contents)?;
+    use std::io::Write;
+    // Unpredictable name + create_new: a pre-planted symlink at a
+    // guessable temp path must not redirect the export.
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
+    let temp = path.with_extension(format!("tmp-{}-{nonce}", std::process::id()));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)?;
+    let written = file
+        .write_all(contents.as_bytes())
+        .and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error.into());
+    }
     std::fs::rename(&temp, path)?;
     Ok(())
 }

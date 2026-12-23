@@ -24,7 +24,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["settings"] }
+rupirate = { version = "0.6.0", features = ["settings"] }
 ```
 
 ```bash
@@ -37,7 +37,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-settings = "0.3.1"
+rupirate-settings = "0.4.0"
 ```
 
 Examples use the facade paths (`rupirate::settings::`). If you installed the crate directly, use `rupirate_settings::` instead.

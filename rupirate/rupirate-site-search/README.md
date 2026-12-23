@@ -25,7 +25,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["site_search"] }
+rupirate = { version = "0.6.0", features = ["site_search"] }
 ```
 
 ```bash
@@ -36,7 +36,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-site-search = "0.3.1"
+rupirate-site-search = "0.4.0"
 ```
 
 Examples use the facade paths (`rupirate::site_search::`). If you installed the crate directly, use `rupirate_site_search::` instead.

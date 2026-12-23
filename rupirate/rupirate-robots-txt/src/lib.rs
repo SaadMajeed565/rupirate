@@ -65,6 +65,10 @@ pub enum Error {
     /// The value is the rejected source.
     #[error("unsupported source (expected an http(s) URL or a local file as documented): {0}")]
     UnsupportedScheme(String),
+    /// A strict URL entry point was given a private, loopback, or
+    /// otherwise non-public destination (SSRF guard).
+    #[error("blocked private or non-public destination: {0}")]
+    BlockedAddress(String),
     /// The configured HTTP User-Agent cannot be sent as a header value
     /// (control characters are header injection).
     #[error("invalid HTTP user agent")]
@@ -177,6 +181,86 @@ pub(crate) fn require_http_url(source: &str) -> Result<(), Error> {
     }
 }
 
+/// Whether a URL's host is a non-public literal (private, loopback,
+/// link-local incl. cloud metadata, CGNAT, reserved, multicast,
+/// IPv4-mapped/transition IPv6) or a localhost name. Hostnames that
+/// resolve to private addresses (DNS rebinding) cannot be judged
+/// here; see the strict entry points' docs.
+pub(crate) fn url_host_is_non_public(url: &url::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Ipv4(ip)) => ip_is_non_public(std::net::IpAddr::V4(ip)),
+        Some(url::Host::Ipv6(ip)) => ip_is_non_public(std::net::IpAddr::V6(ip)),
+        Some(url::Host::Domain(domain)) => {
+            let domain = domain.trim_end_matches('.').to_ascii_lowercase();
+            domain == "localhost" || domain.ends_with(".localhost")
+        }
+        None => true,
+    }
+}
+
+fn ip_is_non_public(addr: std::net::IpAddr) -> bool {
+    match addr {
+        std::net::IpAddr::V4(ip) => {
+            let o = ip.octets();
+            ip.is_private()
+                || ip.is_loopback()
+                || ip.is_link_local()
+                || ip.is_multicast()
+                || ip.is_broadcast()
+                || ip.is_unspecified()
+                || ip.is_documentation()
+                || o[0] == 0
+                || (o[0] == 100 && (64..128).contains(&o[1]))
+                || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+                || (o[0] == 198 && (o[1] == 18 || o[1] == 19))
+                || (o[0] == 192 && o[1] == 88 && o[2] == 99) // 192.88.99.0/24 6to4 relay
+                || o[0] >= 240
+        }
+        std::net::IpAddr::V6(ip) => {
+            if let Some(v4) = ip.to_ipv4_mapped() {
+                return ip_is_non_public(std::net::IpAddr::V4(v4));
+            }
+            let seg = ip.segments();
+            // 6to4 embedding a non-public IPv4 (2002:7f00:1::).
+            if seg[0] == 0x2002 {
+                let v4 = std::net::Ipv4Addr::new(
+                    (seg[1] >> 8) as u8,
+                    seg[1] as u8,
+                    (seg[2] >> 8) as u8,
+                    seg[2] as u8,
+                );
+                if ip_is_non_public(std::net::IpAddr::V4(v4)) {
+                    return true;
+                }
+            }
+            ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_multicast()
+                || (seg[0] & 0xfe00) == 0xfc00
+                || (seg[0] & 0xffc0) == 0xfe80
+                || (seg[0] & 0xffc0) == 0xfec0
+                || (seg[0] == 0x2001 && seg[1] == 0x0db8)
+                || (seg[0] == 0x2001 && seg[1] == 0x0000)
+                || (seg[0] == 0x2001 && seg[1] == 0x0002)
+                || (seg[0] == 0x2001 && (seg[1] & 0xfff0) == 0x0010) // ORCHID /28
+                || (seg[0] == 0x2001 && (seg[1] & 0xfff0) == 0x0020) // ORCHIDv2 /28
+                || (seg[0] == 0x3fff && (seg[1] & 0xf000) == 0) // documentation 3fff::/20
+                || (seg[0] == 0x0064 && seg[1] == 0xff9b)
+                || (seg[0] & 0xe000) != 0x2000
+        }
+    }
+}
+
+/// Strict-URL guard: HTTP(S) only, and no non-public literal host.
+pub(crate) fn require_public_http_url(source: &str) -> Result<(), Error> {
+    require_http_url(source)?;
+    let parsed = url::Url::parse(source)?;
+    if url_host_is_non_public(&parsed) {
+        return Err(Error::BlockedAddress(source.to_string()));
+    }
+    Ok(())
+}
+
 /// The pre-0.2 name of [`Error`], kept so existing code keeps compiling.
 #[deprecated(since = "0.2.0", note = "use Error")]
 pub type RobotsTxtError = Error;
@@ -193,18 +277,57 @@ pub(crate) fn read_source(source: &str, user_agent: &str) -> Result<(String, Vec
     read_source_with_timeout(source, user_agent, std::time::Duration::from_secs(60))
 }
 
+/// Like [`read_source`], but for caller-supplied URLs: non-public
+/// literal hosts are refused, and every redirect hop is re-checked
+/// so a public URL cannot bounce the fetch onto a private address.
+pub(crate) fn read_public_url_source(
+    source: &str,
+    user_agent: &str,
+    timeout: std::time::Duration,
+) -> Result<(String, Vec<String>), Error> {
+    require_public_http_url(source)?;
+    read_source_inner(source, user_agent, timeout, true)
+}
+
 pub(crate) fn read_source_with_timeout(
     source: &str,
     user_agent: &str,
     timeout: std::time::Duration,
 ) -> Result<(String, Vec<String>), Error> {
+    read_source_inner(source, user_agent, timeout, false)
+}
+
+fn read_source_inner(
+    source: &str,
+    user_agent: &str,
+    timeout: std::time::Duration,
+    block_private: bool,
+) -> Result<(String, Vec<String>), Error> {
     if user_agent.chars().any(|c| c.is_control()) {
         return Err(Error::InvalidUserAgent);
     }
     if is_http_url(source) {
+        let redirect = if block_private {
+            reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() > 10
+                    || !matches!(attempt.url().scheme(), "http" | "https")
+                    || url_host_is_non_public(attempt.url())
+                {
+                    attempt.error("blocked redirect to a private or non-public destination")
+                } else {
+                    attempt.follow()
+                }
+            })
+        } else {
+            reqwest::redirect::Policy::limited(10)
+        };
         let response = reqwest::blocking::Client::builder()
             .user_agent(user_agent)
-            .timeout(timeout)
+            .timeout(timeout.clamp(
+                std::time::Duration::from_millis(1),
+                std::time::Duration::from_secs(600),
+            ))
+            .redirect(redirect)
             .build()?
             .get(source)
             .send()?

@@ -43,10 +43,13 @@ pub struct ScrambleConfig {
     pub ui_title: String,
 
     /// Serve the live documentation routes (`/docs/api.json` and
-    /// `/docs/api`, or the paths below). The JSON route serves a document
-    /// snapshot: the application takes one with `Scramble::snapshot`
-    /// before serving, and the routes answer 503 until it does.
-    #[env("SCRAMBLE_SERVE_DOCS", default = true)]
+    /// `/docs/api`, or the paths below). Off by default: the routes
+    /// are unauthenticated, so serving them maps the whole API
+    /// surface for anyone who asks. Turn it on explicitly
+    /// (`SCRAMBLE_SERVE_DOCS=true`) where that is intended, and
+    /// take a snapshot with `Scramble::snapshot`; the routes
+    /// answer 503 until then.
+    #[env("SCRAMBLE_SERVE_DOCS", default = false)]
     pub serve_docs: bool,
 
     /// The path of the live JSON route, when `serve_docs` is on. Empty

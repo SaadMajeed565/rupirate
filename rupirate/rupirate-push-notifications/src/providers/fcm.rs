@@ -155,7 +155,7 @@ impl FcmProvider {
     async fn access_token(&self) -> Result<Secret> {
         let now = unix_now();
         {
-            let cache = self.cached_token.lock().expect("fcm token cache lock");
+            let cache = self.cached_token.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(cached) = cache.as_ref() {
                 if cached.expires_at > now + 60 {
                     return Ok(cached.token.clone());
@@ -208,7 +208,7 @@ impl FcmProvider {
             .unwrap_or(3600)
             .clamp(60, 86_400);
         let secret = Secret::new(token);
-        let mut cache = self.cached_token.lock().expect("fcm token cache lock");
+        let mut cache = self.cached_token.lock().unwrap_or_else(|e| e.into_inner());
         *cache = Some(CachedToken {
             token: secret.clone(),
             expires_at: now + lifetime,
@@ -371,7 +371,7 @@ impl PushProvider for FcmProvider {
                     // The cached token may have been revoked early;
                     // drop it so the next send re-exchanges, but
                     // fail this send closed.
-                    *self.cached_token.lock().expect("fcm token cache lock") = None;
+                    *self.cached_token.lock().unwrap_or_else(|e| e.into_inner()) = None;
                     Err(PushError::Authentication {
                         provider: ProviderKind::Fcm,
                         reason: safe_reason(

@@ -139,8 +139,10 @@ impl OpenApi {
 }
 
 fn check_server_url(url: &str, problems: &mut Vec<String>) {
-    if !(url.starts_with('/') || url.starts_with("https://") || url.starts_with("http://")) {
-        problems.push(format!("server URL {url:?} is not http(s) or relative"));
+    if !crate::generator::valid_server_url(url) {
+        problems.push(format!(
+            "server URL {url:?} is not https, loopback http, or a local relative path"
+        ));
     }
 }
 

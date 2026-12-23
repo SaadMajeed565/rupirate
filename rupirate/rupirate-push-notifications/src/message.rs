@@ -327,13 +327,70 @@ impl PushMessage {
             }
         }
         if let Some(url) = &self.image_url {
-            if !url.starts_with("https://") || url.chars().any(|c| c.is_control() || c == ' ') {
-                return Err(bad("image_url must be an https URL".to_string()));
-            }
             check_text("image_url", Some(url), 2048)?;
+            // Parsed and policed like a Web Push endpoint, not
+            // prefix-matched: https only, no credentials or
+            // fragment, no private/local host, valid port. A
+            // device or service worker fetches this URL, so a
+            // private host here is the same SSRF shape.
+            if crate::target::validate_endpoint(url).is_err() {
+                return Err(bad(
+                    "image_url must be a public https URL without credentials".to_string(),
+                ));
+            }
         }
         check_text("click_action", self.click_action.as_deref(), 2048)?;
+        if let Some(action) = &self.click_action {
+            if !click_action_allowed(action) {
+                return Err(bad(
+                    "click_action must be an https/http URL, an app route, or an app scheme"
+                        .to_string(),
+                ));
+            }
+        }
         Ok(())
+    }
+}
+
+/// Whether a click action is safe to hand a device or service
+/// worker. Allowed: `https`/`http` URLs, in-app routes (a path
+/// or a plain route name, as FCM activity actions look), and
+/// custom app schemes (`myapp://...`). Refused: script, data,
+/// file, and intent schemes and their kin, scheme-relative
+/// `//host` values, backslash tricks, and anything with
+/// whitespace a parser might trim into a different scheme.
+fn click_action_allowed(action: &str) -> bool {
+    if action.is_empty()
+        || action.trim() != action
+        || action
+            .chars()
+            .any(|c| c.is_control() || c == ' ' || c == '\\')
+        || action.starts_with("//")
+    {
+        return false;
+    }
+    // A scheme is present when a colon comes before any `/`,
+    // `?`, or `#` and what precedes it is scheme-shaped.
+    let scheme = action.split_once(':').and_then(|(head, _)| {
+        let shaped = !head.is_empty()
+            && head.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+            && head
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+        shaped.then(|| head.to_ascii_lowercase())
+    });
+    match scheme.as_deref() {
+        // No scheme: an in-app route or activity name.
+        None => true,
+        Some("https" | "http") => action
+            .split_once("://")
+            .is_some_and(|(_, rest)| !rest.is_empty() && !rest.starts_with('/')),
+        Some(
+            "javascript" | "data" | "file" | "intent" | "vbscript" | "blob" | "about" | "content"
+            | "chrome" | "view-source" | "android-app",
+        ) => false,
+        // Any other scheme is an app deep link.
+        Some(_) => true,
     }
 }
 

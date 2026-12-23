@@ -59,7 +59,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["response_cache"] }
+rupirate = { version = "0.6.0", features = ["response_cache"] }
 ```
 
 ```bash
@@ -71,7 +71,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-response-cache = "0.3.1"
+rupirate-response-cache = "0.4.0"
 ```
 
 Examples in this guide use the facade paths (`rupirate::response_cache::...`). If you installed the crate directly, use `rupirate_response_cache::...` instead. Everything else is identical.

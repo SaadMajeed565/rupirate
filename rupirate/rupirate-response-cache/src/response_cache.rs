@@ -256,7 +256,34 @@ impl CachedResponse {
     /// `true` when the request carries the same values for every varied
     /// header as the request that stored this entry. A mismatch means
     /// the stored variant is not this request's variant.
+    /// The `Vary` names the stored headers declare, normalized
+    /// the way [`Self::capture_vary`] normalizes them.
+    pub fn declared_vary_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("vary"))
+            .flat_map(|(_, value)| value.split(','))
+            .map(|name| name.trim().to_ascii_lowercase())
+            .filter(|name| {
+                !name.is_empty()
+                    && name != "*"
+                    && http::header::HeaderName::from_bytes(name.as_bytes()).is_ok()
+            })
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
     pub fn vary_matches(&self, request_headers: &http::HeaderMap) -> bool {
+        // An entry whose headers declare `Vary` but whose captured
+        // vary set does not cover it (stored directly, bypassing
+        // the middleware's capture) matches nobody: serving it
+        // would hand one variant to every request.
+        if self.declared_vary_names() != self.vary {
+            return false;
+        }
         if self.vary.len() != self.vary_values.len() {
             return false;
         }
@@ -373,7 +400,7 @@ fn split_path_and_query(url: &str) -> (&str, &str) {
 /// removed, the rest sorted, so `?b=2&a=1` and `?a=1&b=2` are one
 /// entry. `None` when nothing is left to key on. Secrets in the query
 /// never appear in the key, only their hash does.
-fn percent_decode(value: &str) -> String {
+fn percent_decode(value: &str) -> Vec<u8> {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -402,7 +429,7 @@ fn percent_decode(value: &str) -> String {
             }
         }
     }
-    String::from_utf8_lossy(&out).into_owned()
+    out
 }
 
 fn canonical_query_hash(query: &str, ignored: &[String]) -> Option<String> {
@@ -413,17 +440,20 @@ fn canonical_query_hash(query: &str, ignored: &[String]) -> Option<String> {
     // `utm%5Fsource=x` is still a tracking parameter and `a=%31` keys
     // with `a=1`. Pairs are length-prefixed in the hash input so
     // `a=b=c` cannot collide with `a=b&c=`.
-    let mut pairs: Vec<(String, String)> = query
+    // Decoded bytes, not lossy text: `?a=%ff` and `?a=%fe` are
+    // different requests and must not share an entry, and a bare
+    // `?a` differs from `?a=`.
+    let mut pairs: Vec<(Vec<u8>, Option<Vec<u8>>)> = query
         .split('&')
         .filter(|pair| !pair.is_empty())
         .map(|pair| match pair.split_once('=') {
-            Some((name, value)) => (percent_decode(name), percent_decode(value)),
-            None => (percent_decode(pair), String::new()),
+            Some((name, value)) => (percent_decode(name), Some(percent_decode(value))),
+            None => (percent_decode(pair), None),
         })
         .filter(|(name, _)| {
             !ignored
                 .iter()
-                .any(|ignored| ignored.eq_ignore_ascii_case(name))
+                .any(|ignored| ignored.as_bytes().eq_ignore_ascii_case(name))
         })
         .collect();
     if pairs.is_empty() {
@@ -433,9 +463,15 @@ fn canonical_query_hash(query: &str, ignored: &[String]) -> Option<String> {
     let mut hasher = Sha256::new();
     for (name, value) in &pairs {
         hasher.update(name.len().to_le_bytes());
-        hasher.update(name.as_bytes());
-        hasher.update(value.len().to_le_bytes());
-        hasher.update(value.as_bytes());
+        hasher.update(name);
+        match value {
+            Some(value) => {
+                hasher.update([1_u8]);
+                hasher.update(value.len().to_le_bytes());
+                hasher.update(value);
+            }
+            None => hasher.update([0_u8]),
+        }
     }
     Some(format!("{:x}", hasher.finalize()))
 }
@@ -477,9 +513,9 @@ fn normalize_key_url(url: &str) -> String {
     let mut segments: Vec<String> = Vec::new();
     for segment in path.split('/') {
         let decoded = percent_decode(segment);
-        match decoded.as_str() {
-            "" | "." => {}
-            ".." => {
+        match decoded.as_slice() {
+            b"" | b"." => {}
+            b".." => {
                 segments.pop();
             }
             _ => segments.push(decode_unreserved(segment)),
@@ -496,7 +532,7 @@ fn normalize_key_url(url: &str) -> String {
 /// (`%7E` to `~`, `%41` to `A`); leave the rest as written.
 fn decode_unreserved(segment: &str) -> String {
     let bytes = segment.as_bytes();
-    let mut out: Vec<u8> = Vec::with_capacity(segment.len());
+    let mut out = String::with_capacity(segment.len());
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' && i + 2 < bytes.len() {
@@ -504,16 +540,19 @@ fn decode_unreserved(segment: &str) -> String {
                 u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""), 16)
             {
                 if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
-                    out.push(byte);
+                    out.push(byte as char);
                     i += 3;
                     continue;
                 }
             }
         }
-        out.push(bytes[i]);
-        i += 1;
+        // Copy the whole UTF-8 scalar, not one byte of it.
+        let rest = &segment[i..];
+        let ch = rest.chars().next().unwrap_or('\u{fffd}');
+        out.push(ch);
+        i += ch.len_utf8();
     }
-    String::from_utf8_lossy(&out).into_owned()
+    out
 }
 
 /// Full-page response cache, backed by the application's cache store.
@@ -711,15 +750,8 @@ impl ResponseCache {
         if request.ajax() {
             return true;
         }
-        // Credential-bearing headers beyond Authorization/Cookie: a
-        // response to an API-key request is that caller's data.
-        for name in ["x-api-key", "api-key", "x-auth-token", "x-access-token"] {
-            if request
-                .header(name)
-                .is_some_and(|value| !value.trim().is_empty())
-            {
-                return true;
-            }
+        if credential_header_present(request.headers()) {
+            return true;
         }
         // A range request wants a slice, not the whole cached page.
         if request.header("range").is_some() {
@@ -801,6 +833,26 @@ impl ResponseCache {
             return Ok(());
         }
         if response.body.len() > self.max_body_bytes || !response.is_cacheable() {
+            return Ok(());
+        }
+        // Direct stores get the middleware's guards too: a `Vary`
+        // the captured set does not cover, or a content-encoded
+        // body that does not vary by `Accept-Encoding`, would be
+        // served to requests it was never produced for.
+        // (`is_cacheable` already refuses set-cookie/private.)
+        if response.declared_vary_names() != response.vary
+            || response.vary.len() != response.vary_values.len()
+        {
+            return Ok(());
+        }
+        let encoded_without_vary = response
+            .header("content-encoding")
+            .is_some_and(|value| !value.trim().eq_ignore_ascii_case("identity"))
+            && !response
+                .declared_vary_names()
+                .iter()
+                .any(|name| name == "accept-encoding");
+        if encoded_without_vary {
             return Ok(());
         }
         // Refuse a response produced before the last invalidation of
@@ -936,9 +988,59 @@ impl ResponseCache {
     }
 }
 
-/// Dispatch a hit event for a served entry, and a miss event for a
-/// cacheable request that ran its handler. Failures are swallowed by
-/// [`dispatch_best_effort`]; cache observability never fails a request.
+/// Whether the headers carry a credential-shaped header with a
+/// presented value.
+fn credential_header_present(headers: &http::HeaderMap) -> bool {
+    // Credential-bearing headers beyond Authorization/Cookie: a
+    // response to an API-key request is that caller's data.
+    // Matched by name shape, not a fixed list, so proxy and
+    // identity-aware-proxy headers (`proxy-authorization`,
+    // `cf-access-jwt-assertion`, `x-session-id`, ...) bypass
+    // too. A false bypass only costs a cache hit.
+    for (name, value) in headers.iter() {
+        let name = name.as_str();
+        let credential_shaped = [
+            "token",
+            "secret",
+            "session",
+            "auth",
+            "api-key",
+            "apikey",
+            "credential",
+            "password",
+            "jwt",
+            "cookie",
+            "x-key",
+            "access-key",
+            "x-signature",
+            "x-hmac",
+            "x-bearer",
+            "x-user-id",
+            "x-tenant-id",
+            "x-forwarded-user",
+            "x-remote-user",
+            "x-client-id",
+            "assertion",
+            "sso",
+            "on-behalf-of",
+            "impersonate",
+            "dpop",
+        ]
+        .iter()
+        .any(|needle| name.contains(needle));
+        // A non-UTF8 value is still a presented credential:
+        // `to_str` failing must bypass, not fall through.
+        let presented = match value.to_str() {
+            Ok(value) => !value.trim().is_empty(),
+            Err(_) => !value.as_bytes().is_empty(),
+        };
+        if credential_shaped && presented {
+            return true;
+        }
+    }
+    false
+}
+
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
@@ -964,6 +1066,9 @@ fn redact_url(url: &str) -> String {
     }
 }
 
+/// Dispatch a hit event for a served entry, and a miss event for a
+/// cacheable request that ran its handler. Failures are swallowed by
+/// [`dispatch_best_effort`]; cache observability never fails a request.
 pub(crate) async fn dispatch_hit(key: &str, url: &str, age_secs: u64) {
     dispatch_best_effort(ResponseCacheHit {
         key: key.to_string(),
@@ -1173,5 +1278,51 @@ mod tests {
         assert!(!cache.is_enabled());
         cache.enable();
         assert!(cache.is_enabled());
+    }
+
+    #[test]
+    fn credential_header_shapes_bypass_including_non_utf8() {
+        for name in [
+            "x-key",
+            "access-key",
+            "x-signature",
+            "x-hmac",
+            "x-bearer",
+            "x-user-id",
+            "x-tenant-id",
+            "x-forwarded-user",
+            "x-remote-user",
+            "x-client-id",
+            "x-assertion",
+            "x-sso-user",
+            "on-behalf-of",
+            "x-impersonate-user",
+            "dpop",
+        ] {
+            let mut headers = http::HeaderMap::new();
+            headers.insert(
+                http::header::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                http::header::HeaderValue::from_static("presented"),
+            );
+            assert!(credential_header_present(&headers), "{name}");
+        }
+        let mut headers = http::HeaderMap::new();
+        headers.insert(
+            "x-api-key",
+            http::header::HeaderValue::from_bytes(&[0xff, 0xfe]).unwrap(),
+        );
+        assert!(credential_header_present(&headers));
+        let mut headers = http::HeaderMap::new();
+        headers.insert("x-api-key", http::header::HeaderValue::from_static("  "));
+        assert!(!credential_header_present(&headers));
+    }
+
+    #[test]
+    fn uncaptured_vary_matches_nobody() {
+        let lang = make_response(vec![("vary", "Accept-Language")]);
+        assert_eq!(lang.declared_vary_names(), vec!["accept-language"]);
+        assert!(!lang.vary_matches(&http::HeaderMap::new()));
+        let plain = make_response(vec![]);
+        assert!(plain.vary_matches(&http::HeaderMap::new()));
     }
 }

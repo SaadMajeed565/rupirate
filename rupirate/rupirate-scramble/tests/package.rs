@@ -19,6 +19,7 @@ async fn store_user() -> &'static str {
 /// Minimal test application: testing env, the scramble provider, and three
 /// API routes (one with a path parameter).
 fn create() -> Application {
+    std::env::set_var("SCRAMBLE_SERVE_DOCS", "true");
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_providers(|providers| {

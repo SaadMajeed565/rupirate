@@ -54,6 +54,24 @@ pub async fn api_docs(scramble: Inject<Scramble>) -> Response {
                     HeaderValue::from_static("nosniff"),
                 );
                 headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+                // The Scalar script is the only third-party code this
+                // page may load; everything else stays same-origin or
+                // inline styles the UI injects. No SRI hash is pinned
+                // for the CDN build, so the CSP is the containment.
+                headers.insert(
+                    header::CONTENT_SECURITY_POLICY,
+                    HeaderValue::from_static(
+                        "default-src 'none'; script-src https://cdn.jsdelivr.net; \
+                     style-src 'unsafe-inline' https://cdn.jsdelivr.net; \
+                     img-src data: https:; font-src https://cdn.jsdelivr.net data:; \
+                     connect-src 'self'; worker-src blob:; base-uri 'none'; \
+                     form-action 'none'; frame-ancestors 'none'",
+                    ),
+                );
+                headers.insert(
+                    header::REFERRER_POLICY,
+                    HeaderValue::from_static("no-referrer"),
+                );
                 Response::new((
                     headers,
                     crate::ui::docs_page_inline(&json, scramble.config().ui_title.as_str()),

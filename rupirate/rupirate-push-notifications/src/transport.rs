@@ -346,7 +346,7 @@ impl PushFake {
     pub fn queue(&self, answer: Result<ProviderAnswer>) {
         self.queued
             .lock()
-            .expect("push fake lock")
+            .unwrap_or_else(|e| e.into_inner())
             .push_back(answer);
     }
 
@@ -371,13 +371,13 @@ impl PushFake {
     /// Every call sent through this fake, in order.
     #[must_use]
     pub fn sent(&self) -> Vec<ProviderCall> {
-        self.sent.lock().expect("push fake lock").clone()
+        self.sent.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// How many calls were sent.
     #[must_use]
     pub fn sent_count(&self) -> usize {
-        self.sent.lock().expect("push fake lock").len()
+        self.sent.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 }
 
@@ -387,10 +387,13 @@ impl PushTransport for PushFake {
         call: ProviderCall,
     ) -> Pin<Box<dyn Future<Output = Result<ProviderAnswer>> + Send + '_>> {
         let answer = {
-            self.sent.lock().expect("push fake lock").push(call);
+            self.sent
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(call);
             self.queued
                 .lock()
-                .expect("push fake lock")
+                .unwrap_or_else(|e| e.into_inner())
                 .pop_front()
                 .unwrap_or_else(|| {
                     Ok(ProviderAnswer {

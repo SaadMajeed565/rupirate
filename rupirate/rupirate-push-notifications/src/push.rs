@@ -157,13 +157,13 @@ impl PushProviderFake {
     /// Make every send fail with this error, such as a
     /// [`PushError::Gone`] to test pruning.
     pub fn fail_with(&self, error: PushError) {
-        *self.failure.lock().expect("push fake lock") = Some(error);
+        *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(error);
     }
 
     /// Everything the fake was asked to send, in order.
     #[must_use]
     pub fn sent(&self) -> Vec<(PushTarget, PushMessage)> {
-        self.sent.lock().expect("push fake lock").clone()
+        self.sent.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
@@ -181,9 +181,14 @@ impl PushProvider for PushProviderFake {
         Box::pin(async move {
             self.sent
                 .lock()
-                .expect("push fake lock")
+                .unwrap_or_else(|e| e.into_inner())
                 .push((target.clone(), message.clone()));
-            if let Some(error) = self.failure.lock().expect("push fake lock").clone() {
+            if let Some(error) = self
+                .failure
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+            {
                 return Err(error);
             }
             Ok(DeliveryReceipt {

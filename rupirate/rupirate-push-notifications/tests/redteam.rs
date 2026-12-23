@@ -294,3 +294,125 @@ fn credentials_stay_out_of_debug_output() {
     let debug = format!("{subscription:?}");
     assert!(!debug.contains("secret-capability"), "{debug}");
 }
+
+// --- Security audit 2026-12-23 (group G) ---
+
+#[test]
+fn audit_subscription_endpoint_numeric_and_mapped_loopback_refused() {
+    let key = b64(&[&[0x04][..], &[7u8; 64][..]].concat());
+    let auth = b64(&[9u8; 16]);
+    for refused in [
+        "https://0x7f.0.0.1/sub",
+        "https://0177.0.0.1/sub",
+        "https://127.1/sub",
+        "https://[::ffff:127.0.0.1]/sub",
+        "https://[::ffff:10.0.0.1]/sub",
+        "https://100.64.0.1/sub",
+        "https://198.18.0.1/sub",
+        "https://240.0.0.1/sub",
+        "https://224.0.0.1/sub",
+    ] {
+        let sub = WebPushSubscription::new(refused, key.clone(), auth.clone());
+        assert!(
+            sub.is_err() || sub.unwrap().validate().is_err(),
+            "{refused} accepted"
+        );
+    }
+}
+
+#[test]
+fn subscription_endpoint_trailing_dots_ports_and_labels_are_policed() {
+    for refused in [
+        "https://localhost./sub",
+        "https://service.local./sub",
+        "https://service.internal./sub",
+        "https://push.example.com:0/sub",
+        "https://push.example.com:99999/sub",
+        "https://push.example.com:abc/sub",
+        "https://push.example.com:443:extra/sub",
+        "https://[2606:4700:4700::1111]:0/sub",
+        "https://[2606:4700:4700::1111]junk/sub",
+        "https://a..example.com/sub",
+        "https://.example.com/sub",
+        "https://example.com../sub",
+        "https://-bad.example.com/sub",
+    ] {
+        let result = WebPushSubscription::new(refused, public_key(), b64(&[1u8; 16]));
+        assert!(result.is_err(), "accepted endpoint {refused}");
+    }
+    for allowed in [
+        "https://push.example.com/sub",
+        "https://push.example.com./sub",
+        "https://push.example.com:8443/sub",
+        "https://[2606:4700:4700::1111]/sub",
+    ] {
+        let result = WebPushSubscription::new(allowed, public_key(), b64(&[1u8; 16]));
+        assert!(result.is_ok(), "refused endpoint {allowed}: {result:?}");
+    }
+}
+
+#[test]
+fn subscription_endpoint_special_ipv6_ranges_are_refused() {
+    for refused in [
+        "https://[fec0::1]/sub",           // site-local
+        "https://[64:ff9b::7f00:1]/sub",   // NAT64 loopback
+        "https://[64:ff9b:1::7f00:1]/sub", // local-use NAT64
+        "https://[2002:7f00:1::]/sub",     // 6to4 loopback
+        "https://[2001::1]/sub",           // Teredo
+        "https://[2001:2::1]/sub",         // benchmarking
+        "https://[2001:20::1]/sub",        // ORCHID
+        "https://[100::1]/sub",            // discard-only
+        "https://[5f00::1]/sub",           // SRv6 SIDs
+        "https://[2001:db8::1]/sub",       // documentation
+        "https://[3fff::1]/sub",           // documentation
+        "https://[::127.0.0.1]/sub",       // IPv4-compatible
+        "https://[::ffff:0:7f00:1]/sub",   // IPv4-translated
+    ] {
+        let result = WebPushSubscription::new(refused, public_key(), b64(&[1u8; 16]));
+        assert!(result.is_err(), "accepted endpoint {refused}");
+    }
+}
+
+#[test]
+fn click_action_and_image_url_are_policed() {
+    for refused in [
+        "javascript:alert(1)",
+        "JaVaScRiPt:alert(1)",
+        "data:text/html,<script>alert(1)</script>",
+        "file:///etc/passwd",
+        "intent://scan/#Intent;scheme=zxing;end",
+        "//evil.example/phish",
+        " javascript:alert(1)",
+    ] {
+        let message = PushMessage::alert("Hi", "There").click_action(refused);
+        assert!(
+            message.validate().is_err(),
+            "accepted click_action {refused}"
+        );
+    }
+    for allowed in [
+        "https://example.com/orders/42",
+        "http://example.com/orders/42",
+        "/orders/42",
+        "orders/42",
+        "OPEN_ORDER_ACTIVITY",
+        "myapp://orders/42",
+    ] {
+        let message = PushMessage::alert("Hi", "There").click_action(allowed);
+        assert!(message.validate().is_ok(), "refused click_action {allowed}");
+    }
+    for refused in [
+        "https://user:pass@example.com/x.png",
+        "https://127.0.0.1/x.png",
+        "https://localhost./x.png",
+        "https://[::1]/x.png",
+        "https://example.com:99999/x.png",
+        "https://example.com/x.png#frag",
+        "https:///x.png",
+    ] {
+        let message = PushMessage::alert("Hi", "There").image_url(refused);
+        assert!(message.validate().is_err(), "accepted image_url {refused}");
+    }
+    let message = PushMessage::alert("Hi", "There").image_url("https://cdn.example.com/x.png?v=2");
+    assert!(message.validate().is_ok());
+}

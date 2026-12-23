@@ -43,9 +43,20 @@ impl PersonalAccessToken {
     /// abilities (fail-closed), and the corruption is logged so it is
     /// visible instead of silently masking a broken row.
     pub fn abilities_list(&self) -> Vec<String> {
-        match serde_json::from_str(&self.abilities) {
-            Ok(abilities) => abilities,
-            Err(_) => {
+        // A real row holds at most 100 short abilities (what
+        // `create_token` accepts). Anything far larger is a
+        // corrupt or hostile row; parsing it on every ability
+        // check would be unbounded work, so it grants nothing.
+        if self.abilities.len() > 64 * 1024 {
+            log::warn!(
+                "sanctum: token {} has an oversized abilities value; treating as no abilities",
+                self.id
+            );
+            return Vec::new();
+        }
+        match serde_json::from_str::<Vec<String>>(&self.abilities) {
+            Ok(abilities) if abilities.len() <= 1000 => abilities,
+            _ => {
                 log::warn!(
                     "sanctum: token {} has unparsable abilities JSON; treating as no abilities",
                     self.id

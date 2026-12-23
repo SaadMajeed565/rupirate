@@ -137,6 +137,8 @@ fn posts_builder() -> QueryBuilder<Post> {
     QueryBuilder::<Post>::for_model()
         .allowed_filters([
             AllowedFilter::partial("title", Post::title),
+            AllowedFilter::begins_with("title_prefix", Post::title),
+            AllowedFilter::ends_with("title_suffix", Post::title),
             AllowedFilter::exact("status", Post::status),
             AllowedFilter::exact("author_id", Post::author_id),
             AllowedFilter::exact("published", Post::published),
@@ -215,6 +217,21 @@ async fn partial_and_exact_filters(app: Application) {
     );
     assert_eq!(titles("filter[published]=true&sort=title").await.len(), 2);
     assert_eq!(titles("filter[published]=0").await, vec!["Hello Draft"]);
+    // Empty alternatives must not widen a text match to all rows.
+    assert_eq!(
+        titles("filter[title]=hello,&sort=title").await,
+        vec!["Hello Draft", "Hello World"]
+    );
+    assert_eq!(
+        titles("filter[title_prefix]=Hello,&sort=title").await,
+        vec!["Hello Draft", "Hello World"]
+    );
+    assert_eq!(
+        titles("filter[title_suffix]=,World").await,
+        vec!["Hello World"]
+    );
+    assert!(posts_builder().get("filter[title]=").await.is_err());
+    assert!(posts_builder().get("filter[title_prefix]=,").await.is_err());
     let _ = seed.taylor;
 }
 

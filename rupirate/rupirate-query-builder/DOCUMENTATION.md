@@ -98,7 +98,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.5.1", features = ["query_builder"] }
+rupirate = { version = "0.6.0", features = ["query_builder"] }
 ```
 
 ```bash
@@ -110,7 +110,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-query-builder = "0.1.1"
+rupirate-query-builder = "0.2.0"
 ```
 
 Examples in this guide use the facade paths (`rupirate::query_builder::...`). If you installed the crate directly, use `rupirate_query_builder::...` instead. Everything else is identical.

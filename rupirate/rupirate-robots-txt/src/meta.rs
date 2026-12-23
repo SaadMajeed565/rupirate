@@ -59,46 +59,63 @@ fn meta_tags(html: &str) -> Vec<(String, RobotsDirectives)> {
     let bytes = lower.as_bytes();
     let mut tags = Vec::new();
     let mut pos = 0;
+    // Single pass over '<' positions: searching the whole tail for
+    // each of comment/meta/raw-text needles on every iteration is
+    // quadratic when most needles are absent.
     while pos < bytes.len() {
-        // The next interesting thing: a comment, a raw-text element,
-        // or a meta tag, whichever comes first.
-        let comment = find_subslice(&bytes[pos..], b"<!--").map(|at| pos + at);
-        let meta = find_subslice(&bytes[pos..], b"<meta").map(|at| pos + at);
-        let raw = RAW_TEXT_TAGS
-            .iter()
-            .filter_map(|tag| find_subslice(&bytes[pos..], tag).map(|at| (pos + at, *tag)))
-            .min_by_key(|(at, _)| *at);
-        let next = [comment, meta, raw.map(|(at, _)| at)]
-            .into_iter()
-            .flatten()
-            .min();
-        let Some(next) = next else { break };
-        if Some(next) == comment {
-            // Skip HTML comments: a commented-out tag is not a directive.
-            match find_subslice(&bytes[next + 4..], b"-->") {
-                Some(end) => pos = next + 4 + end + 3,
+        let Some(rel) = bytes[pos..].iter().position(|b| *b == b'<') else {
+            break;
+        };
+        let at = pos + rel;
+        let tail = &bytes[at..];
+        if tail.starts_with(b"<!--") {
+            match find_subslice(&bytes[at + 4..], b"-->") {
+                Some(end) => pos = at + 4 + end + 3,
                 None => break,
             }
             continue;
         }
-        if let Some((at, tag)) = raw.filter(|(at, _)| *at == next) {
-            // Skip to the matching close tag.
+        // Raw-text element, with a tag-name boundary: `<scriptx>`
+        // is not a script and must not swallow following meta tags.
+        let raw = RAW_TEXT_TAGS.iter().find(|tag| {
+            tail.starts_with(tag)
+                && tail
+                    .get(tag.len())
+                    .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>' || *b == b'/')
+        });
+        if let Some(tag) = raw {
             let close = format!("</{}", String::from_utf8_lossy(&tag[1..]));
-            match find_subslice(&bytes[at..], close.as_bytes()) {
-                Some(end) => pos = at + end + close.len(),
+            // Close tag also needs a name boundary (`</scriptx>`
+            // does not close a script).
+            let mut search = at + tag.len();
+            let mut closed = None;
+            while let Some(end) = find_subslice(&bytes[search..], close.as_bytes()) {
+                let close_at = search + end;
+                if bytes
+                    .get(close_at + close.len())
+                    .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>' || *b == b'/')
+                {
+                    closed = Some(close_at + close.len());
+                    break;
+                }
+                search = close_at + close.len();
+            }
+            match closed {
+                Some(end) => pos = end,
                 None => break,
             }
             continue;
         }
-        let start = next;
-        let after = start + 5;
-        // `<metadata>` is not a meta tag.
-        if after < bytes.len()
-            && !(bytes[after].is_ascii_whitespace() || bytes[after] == b'>' || bytes[after] == b'/')
+        if !tail.starts_with(b"<meta")
+            || !tail
+                .get(5)
+                .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>' || *b == b'/')
         {
-            pos = after;
+            pos = at + 1;
             continue;
         }
+        let start = at;
+        let after = start + 5;
         // Tag runs to the first `>` outside quotes.
         let mut i = after;
         let mut quote = None;
@@ -236,10 +253,11 @@ fn parse_attributes(body: &str) -> HashMap<String, String> {
 }
 
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.len() > haystack.len() {
-        return None;
-    }
-    haystack.windows(needle.len()).position(|w| w == needle)
+    // Haystack is lowercased HTML (valid UTF-8) and needles are
+    // ASCII; str::find avoids the naive windows scan.
+    let haystack = std::str::from_utf8(haystack).ok()?;
+    let needle = std::str::from_utf8(needle).ok()?;
+    haystack.find(needle)
 }
 
 impl RobotsMeta {
@@ -280,8 +298,15 @@ impl RobotsMeta {
     /// # Errors
     /// Returns [`Error::UnsupportedScheme`] for non-HTTP(S) sources.
     pub fn read_from_url(source: &str) -> Result<Self, Error> {
-        crate::require_http_url(source)?;
-        Self::read_from(source)
+        crate::require_public_http_url(source)?;
+        Ok(Self::parse(
+            &crate::read_public_url_source(
+                source,
+                "rupirate-robots-txt",
+                std::time::Duration::from_secs(60),
+            )?
+            .0,
+        ))
     }
 
     /// The global `robots` directives.

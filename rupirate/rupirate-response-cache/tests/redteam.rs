@@ -315,3 +315,25 @@ async fn events_still_work_with_a_fake(app: Application) {
     app.get("/counted").await.assert_ok();
     events.assert_dispatched_times::<ResponseCacheHit>(1);
 }
+
+// --- Security audit 2026-12-23 (group G) ---
+
+#[test]
+fn audit_cache_key_distinguishes_lossy_utf8_and_bare_params() {
+    let cache = ResponseCache::new(&rupirate_response_cache::ResponseCacheConfig::default());
+    // Distinct invalid-UTF8 query values must not share an entry.
+    assert_ne!(
+        cache.key_for_url("GET", "https://example.com/p?a=%ff"),
+        cache.key_for_url("GET", "https://example.com/p?a=%fe")
+    );
+    // `?a` and `?a=` are different requests to many frameworks.
+    assert_ne!(
+        cache.key_for_url("GET", "https://example.com/p?a"),
+        cache.key_for_url("GET", "https://example.com/p?a=")
+    );
+    // Canonicalization that must keep working.
+    assert_eq!(
+        cache.key_for_url("GET", "https://example.com/p?b=2&a=1"),
+        cache.key_for_url("GET", "https://example.com/p?a=1&b=2")
+    );
+}

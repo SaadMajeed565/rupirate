@@ -44,7 +44,9 @@ struct QueryParams(Vec<(String, String)>);
 impl QueryParams {
     fn from(query: &str) -> Self {
         let mut params = Vec::new();
-        for pair in query.split('&') {
+        // Bound pairs scanned/decoded: an unbounded query string with
+        // first-value-wins dedupe is quadratic.
+        for pair in query.split('&').take(100) {
             let Some((key, value)) = pair.split_once('=') else {
                 continue;
             };
