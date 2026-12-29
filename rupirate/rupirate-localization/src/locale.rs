@@ -138,22 +138,58 @@ impl Locale {
         })
     }
 
-    /// The parent locale with the last subtag dropped: `zh-Hant-TW`
-    /// falls back to `zh-Hant`, then `zh`; `de-DE-1996` to `de-DE`.
-    /// `None` for a bare language. Fallback chains walk parents
-    /// before they jump to the configured fallback.
+    /// The parent locale with the last subtag dropped:
+    /// `zh-Hant-TW` to `zh-Hant`, `de-DE-1996` to `de-DE`.
+    /// `None` for a bare language. This is structural only;
+    /// fallback walks [`ancestors`](Self::ancestors), which is
+    /// script-aware for Chinese.
     pub fn parent(&self) -> Option<Self> {
         self.0
             .rsplit_once('-')
             .map(|(parent, _)| Self(parent.to_owned()))
     }
 
-    /// This locale and each parent, most specific first:
-    /// `zh-Hant-TW`, `zh-Hant`, `zh`.
+    /// The script subtag, such as `Hant`, when present.
+    pub(crate) fn script(&self) -> Option<&str> {
+        self.0
+            .split('-')
+            .nth(1)
+            .filter(|part| part.len() == 4 && part.bytes().all(|b| b.is_ascii_alphabetic()))
+    }
+
+    /// Whether this is Traditional Chinese: an explicit `Hant`
+    /// script, or a region that writes Traditional (`TW`, `HK`,
+    /// `MO`) with no script named.
+    pub(crate) fn is_traditional_chinese(&self) -> bool {
+        self.language() == "zh"
+            && (self.script() == Some("Hant")
+                || (self.script().is_none() && matches!(self.region(), Some("TW" | "HK" | "MO"))))
+    }
+
+    /// The next fallback locale, script-aware for Chinese:
+    /// `zh-TW`/`zh-HK`/`zh-MO` fall back to `zh-Hant`, and
+    /// `zh-Hant` has no parent, because bare `zh` is Simplified
+    /// Chinese. `zh-Hans-CN` falls back to `zh-Hans`, then `zh`.
+    /// Every other locale drops its last subtag.
+    pub(crate) fn fallback_parent(&self) -> Option<Self> {
+        if self.language() == "zh" {
+            if self.as_str() == "zh-Hant" {
+                return None;
+            }
+            if self.script().is_none() && matches!(self.region(), Some("TW" | "HK" | "MO")) {
+                return Some(Self("zh-Hant".to_owned()));
+            }
+        }
+        self.parent()
+    }
+
+    /// This locale and each fallback parent, most specific
+    /// first: `zh-Hant-TW`, `zh-Hant` (never bare `zh`, which is
+    /// Simplified); `zh-TW`, `zh-Hant`; `pt-BR`, `pt`.
     pub fn ancestors(&self) -> Vec<Self> {
         let mut chain = vec![self.clone()];
         let mut current = self.clone();
-        while let Some(parent) = current.parent() {
+        while let Some(parent) = current.fallback_parent() {
             chain.push(parent.clone());
             current = parent;
         }
@@ -427,9 +463,9 @@ mod tests {
             locale
                 .ancestors()
                 .iter()
-                .map(Locale::as_str)
+                .map(|l| l.as_str().to_owned())
                 .collect::<Vec<_>>(),
-            vec!["zh-Hant-TW", "zh-Hant", "zh"]
+            vec!["zh-Hant-TW", "zh-Hant"]
         );
         assert!(Locale::parse("en").unwrap().parent().is_none());
         // Region is found even when a variant follows it, and the
@@ -437,6 +473,32 @@ mod tests {
         let variant = Locale::parse("de-DE-1996").unwrap();
         assert_eq!(variant.region(), Some("DE"));
         assert_eq!(variant.parent().unwrap().as_str(), "de-DE");
+    }
+
+    #[test]
+    fn traditional_chinese_never_falls_back_to_simplified() {
+        let chain = |tag: &str| {
+            Locale::parse(tag)
+                .unwrap()
+                .ancestors()
+                .iter()
+                .map(|l| l.as_str().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(chain("zh-TW"), vec!["zh-TW", "zh-Hant"]);
+        assert_eq!(chain("zh-HK"), vec!["zh-HK", "zh-Hant"]);
+        assert_eq!(chain("zh-MO"), vec!["zh-MO", "zh-Hant"]);
+        assert_eq!(chain("zh-Hant"), vec!["zh-Hant"]);
+        assert_eq!(chain("zh-Hans-CN"), vec!["zh-Hans-CN", "zh-Hans", "zh"]);
+        assert_eq!(chain("zh-CN"), vec!["zh-CN", "zh"]);
+        // A configured fallback still applies after the script chain.
+        let resolved: Vec<String> = FallbackChain::to("en")
+            .unwrap()
+            .resolve(&Locale::parse("zh-TW").unwrap())
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(resolved, vec!["zh-TW", "zh-Hant", "en"]);
     }
 
     #[test]

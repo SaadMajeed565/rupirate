@@ -44,7 +44,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.6.0", features = ["mcp"] }
+rupirate = { version = "0.7.0", features = ["mcp"] }
 ```
 
 ```bash
@@ -56,7 +56,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-mcp = "0.2.0"
+rupirate-mcp = "0.3.0"
 ```
 
 Examples use the facade paths (`rupirate::mcp::...`). If you installed the crate directly, use `rupirate_mcp::...` instead.
@@ -64,7 +64,7 @@ Examples use the facade paths (`rupirate::mcp::...`). If you installed the crate
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-mcp = "0.2.0"
+rupirate-mcp = "0.3.0"
 ```
 
 
@@ -253,7 +253,7 @@ Tokens must be at least 16 characters and are compared in constant time. Generat
 
 ### Your own authenticator
 
-Implement `Authenticator` over your own user or token store to give each caller its own principal: Sanctum-style personal access tokens, Passport OAuth tokens, or an API key table all fit. `TokenLookup` covers the common case of a closure from bearer token to principal:
+Implement `Authenticator` over your own user or token store to give each caller its own principal: Laravel Rust framework personal access tokens, Passport OAuth tokens, or an API key table all fit. `TokenLookup` covers the common case of a closure from bearer token to principal:
 
 ```rust
 server.set_authenticator(Arc::new(TokenLookup::new(|token| async move {

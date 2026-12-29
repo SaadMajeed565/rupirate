@@ -42,7 +42,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.6.0", features = ["localization"] }
+rupirate = { version = "0.7.0", features = ["localization"] }
 ```
 
 ```bash
@@ -56,19 +56,19 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-localization = "0.3.0"
+rupirate-localization = "0.4.0"
 ```
 
-With per-locale model attributes, the direct install is `rupirate-localization = { version = "0.3.0", features = ["translatable"] }`. A plain install touches no database.
+With per-locale model attributes, the direct install is `rupirate-localization = { version = "0.4.0", features = ["translatable"] }`. A plain install touches no database.
 
 Examples use the facade paths (`rupirate::localization::...`). If you installed the crate directly, use `rupirate_localization::...` instead.
 
 ```toml
 # Or install the crate directly:
 [dependencies]
-rupirate-localization = "0.3.0"
+rupirate-localization = "0.4.0"
 # With per-locale model attributes:
-# rupirate-localization = { version = "0.3.0", features = ["translatable"] }
+# rupirate-localization = { version = "0.4.0", features = ["translatable"] }
 ```
 
 
@@ -150,7 +150,7 @@ assert_eq!(locale.parent(), Some(Locale::parse("pt")?));
 
 Parsing accepts `-` or `_` and any case, and normalizes to BCP 47 casing, so `PT_br` and `pt-BR` are the same locale. Subtags must arrive in BCP 47 order, language, script, region, variants, and extensions and private use (`en-US-u-ca-buddhist`, `en-x-private`) are refused. Validation is strict because a locale becomes a URL segment, a cookie value, a catalog key, and a JSON key and path segment: slashes, dots, whitespace, quotes, and over-long parts are refused, so a tag can never carry a path traversal or break out of a query. `ancestors` gives the locale and each parent, most specific first; `Locale` serializes as its tag and deserializes through the same validation.
 
-`parent` drops the last subtag: `zh-Hant-TW` falls back to `zh-Hant`, then `zh`. `is_rtl` and `direction` report text direction by language, for the `dir` attribute:
+`parent` drops the last subtag structurally. Fallback (`ancestors`, catalogs, negotiation) is script-aware for Chinese: `zh-TW`, `zh-HK`, and `zh-MO` fall back to `zh-Hant`, and `zh-Hant` never falls back to bare `zh`, because `zh` is Simplified Chinese. `zh-Hans-CN` falls back to `zh-Hans`, then `zh`. Do not set a configured fallback of `zh` if Traditional readers must never see Simplified strings. `is_rtl` and `direction` report text direction by language, for the `dir` attribute:
 
 ```rust
 let dir = Locale::parse("ar")?.direction(); // "rtl"
@@ -225,7 +225,7 @@ let negotiated = negotiator.negotiate(
 
 Every source is checked against the allowlist. A path segment must match a supported tag exactly after normalization: `/fr-CA/posts` does not silently serve `fr` under a URL you never minted. A cookie naming an unsupported or malformed value is ignored, not honored and not an error.
 
-`Accept-Language` ranges are read in quality order. A range with `q=0` is a refusal and is never chosen, `*` accepts the default unless it was refused, and malformed entries are skipped. Matching tries the exact tag, then its parents, then any supported locale with the same language, so `fr-CA` finds `fr`. The header is bounded: over 2048 bytes it is ignored whole, and at most 32 ranges are read.
+`Accept-Language` ranges are read in quality order. A range with `q=0` is a refusal and is never chosen, `*` accepts the default unless it was refused, and malformed entries are skipped. Matching tries the exact tag, then its fallback parents, then any supported locale with the same language, so `fr-CA` finds `fr`. Chinese matching is script-aware: `zh-TW` finds `zh-Hant`, never bare `zh`. The header is bounded: over 2048 bytes it is ignored whole, and at most 32 ranges are read.
 
 `negotiate` also reports where the locale came from (`LocaleSource`), for logging and for deciding whether to set the cookie.
 
@@ -500,7 +500,7 @@ Configuration names locales; it does not carry translations. Catalogs are added 
 
 | Before | After |
 | --- | --- |
-| `rupirate-translatable = "0.1"` | `rupirate-localization = { version = "0.3", features = ["translatable"] }` |
+| `rupirate-translatable = "0.1"` | `rupirate-localization = { version = "0.4.0", features = ["translatable"] }` |
 | `rupirate_translatable::` imports | `rupirate_localization::` |
 | `TranslatableError` / `TranslatableResult` | `LocalizationError` / `LocalizationResult` |
 | `InvalidOptions(..)` | `InvalidConfiguration(..)` |

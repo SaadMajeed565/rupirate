@@ -111,7 +111,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.6.0", features = ["passport"] }
+rupirate = { version = "0.7.0", features = ["passport"] }
 ```
 
 ```bash
@@ -124,7 +124,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-passport = "0.5.0"
+rupirate-passport = "0.6.0"
 ```
 
 ### Register the provider
@@ -1317,7 +1317,7 @@ A resource server that only validates tokens, with no database and no server cod
 
 ```toml
 [dependencies]
-rupirate-passport = { version = "0.5.0", default-features = false, features = ["verify-only"] }
+rupirate-passport = { version = "0.6.0", default-features = false, features = ["verify-only"] }
 ```
 
 ```rust

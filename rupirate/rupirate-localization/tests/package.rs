@@ -149,6 +149,46 @@ fn negotiation_priority_and_matching() {
 }
 
 #[test]
+fn traditional_chinese_never_matches_simplified() {
+    // Catalog: a key only in Simplified `zh` must not answer zh-TW.
+    let mut translator = Translator::new(locale("en"));
+    let mut zh = Catalog::new();
+    zh.text("welcome", "simplified").unwrap();
+    translator.add_catalog(locale("zh"), zh);
+    let mut hant = Catalog::new();
+    hant.text("hello", "traditional").unwrap();
+    translator.add_catalog(locale("zh-Hant"), hant);
+    assert_eq!(
+        translator.try_translate(&locale("zh-TW"), "welcome", &[]),
+        None
+    );
+    assert_eq!(
+        translator.translate(&locale("zh-TW"), "hello", &[]),
+        "traditional"
+    );
+    assert_eq!(
+        translator.translate(&locale("zh-CN"), "welcome", &[]),
+        "simplified"
+    );
+
+    // Negotiation: zh-TW matches zh-Hant, never bare zh; reverse too.
+    let simplified_only =
+        LocaleNegotiator::new(vec![locale("en"), locale("zh")], locale("en")).unwrap();
+    assert_eq!(simplified_only.match_supported(&locale("zh-TW")), None);
+    let traditional =
+        LocaleNegotiator::new(vec![locale("en"), locale("zh-Hant")], locale("en")).unwrap();
+    assert_eq!(
+        traditional.match_supported(&locale("zh-TW")),
+        Some(locale("zh-Hant"))
+    );
+    assert_eq!(traditional.match_supported(&locale("zh-CN")), None);
+    assert_eq!(
+        traditional.from_accept_language(Some("zh-TW, zh;q=0.9")),
+        Some(locale("zh-Hant"))
+    );
+}
+
+#[test]
 fn localized_paths_and_alternates() {
     let routes = LocalizedRoutes::new(supported(), locale("en")).unwrap();
     assert_eq!(

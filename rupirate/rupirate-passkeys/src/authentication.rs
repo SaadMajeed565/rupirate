@@ -29,7 +29,8 @@ use crate::verify;
 ///
 /// That composition is deliberate: this package proves who holds
 /// the passkey, the framework guard owns the session, and
-/// `rupirate-fortify` flows (throttling, two-factor) compose around
+/// `rupirate-fortify` flows (distributed login budgets, the
+/// two-factor gate over the framework challenge) compose around
 /// both instead of being duplicated here.
 #[derive(Debug, Clone)]
 pub struct AuthenticatedPasskey {

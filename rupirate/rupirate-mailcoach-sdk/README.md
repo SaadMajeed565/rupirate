@@ -23,7 +23,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.6.0", features = ["mailcoach_sdk"] }
+rupirate = { version = "0.7.0", features = ["mailcoach_sdk"] }
 ```
 
 ```bash
@@ -37,10 +37,10 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-mailcoach-sdk = "0.5.0"
+rupirate-mailcoach-sdk = "0.6.0"
 ```
 
-With the mail transport, the direct install is `rupirate-mailcoach-sdk = { version = "0.5.0", features = ["mailer"] }`. A plain install is the API client only and compiles no mail-transport code.
+With the mail transport, the direct install is `rupirate-mailcoach-sdk = { version = "0.6.0", features = ["mailer"] }`. A plain install is the API client only and compiles no mail-transport code.
 
 Examples use the facade paths (`rupirate::mailcoach_sdk::...`). If you installed the crate directly, use `rupirate_mailcoach_sdk::...` instead.
 

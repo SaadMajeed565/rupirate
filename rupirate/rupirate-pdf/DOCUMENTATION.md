@@ -52,9 +52,9 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.6.0", features = ["pdf"] }
+rupirate = { version = "0.7.0", features = ["pdf"] }
 # Both engines:
-# rupirate = { version = "0.6.0", features = ["pdf_printpdf"] }
+# rupirate = { version = "0.7.0", features = ["pdf_printpdf"] }
 ```
 
 ```bash
@@ -67,11 +67,11 @@ Or install the crate directly. A plain install is the framework-free core only: 
 
 ```toml
 [dependencies]
-rupirate-pdf = { version = "0.5.0", features = ["chrome", "laravel"] }
+rupirate-pdf = { version = "0.6.0", features = ["chrome", "laravel"] }
 # No browser instead:
-# rupirate-pdf = { version = "0.5.0", features = ["printpdf", "laravel"] }
+# rupirate-pdf = { version = "0.6.0", features = ["printpdf", "laravel"] }
 # Framework-free, both engines:
-# rupirate-pdf = { version = "0.5.0", features = ["chrome", "printpdf"] }
+# rupirate-pdf = { version = "0.6.0", features = ["chrome", "printpdf"] }
 ```
 
 | Feature | What it adds |

@@ -81,7 +81,7 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.6.0", features = ["opening_hours"] }
+rupirate = { version = "0.7.0", features = ["opening_hours"] }
 ```
 
 ```bash
@@ -792,7 +792,7 @@ The holidays integration needs the `holidays` feature, which adds a dependency o
 
 ```toml
 [dependencies]
-rupirate = { version = "0.6.0", features = ["opening_hours_holidays"] }
+rupirate = { version = "0.7.0", features = ["opening_hours_holidays"] }
 ```
 
 Or enable it on the direct crate install:

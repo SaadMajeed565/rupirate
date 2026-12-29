@@ -77,16 +77,19 @@ impl LocaleNegotiator {
     /// supported locale with the same language (`fr-CA` to
     /// `fr-FR` when that is what is served).
     pub fn match_supported(&self, requested: &Locale) -> Option<Locale> {
-        let mut current = Some(requested.clone());
-        while let Some(candidate) = current {
+        for candidate in requested.ancestors() {
             if let Some(found) = self.supported.iter().find(|s| *s == &candidate) {
                 return Some(found.clone());
             }
-            current = candidate.parent();
         }
         self.supported
             .iter()
-            .find(|s| s.language() == requested.language())
+            .find(|s| {
+                s.language() == requested.language()
+                    // Traditional Chinese never matches Simplified
+                    // (`zh`/`zh-Hans`), and the reverse holds too.
+                    && s.is_traditional_chinese() == requested.is_traditional_chinese()
+            })
             .cloned()
     }
 

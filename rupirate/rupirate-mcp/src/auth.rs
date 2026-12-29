@@ -93,7 +93,7 @@ impl std::fmt::Debug for Credentials {
 /// missing or invalid credentials; the endpoint answers 401
 /// without saying which part failed.
 ///
-/// Implement this over your own user or token store (Sanctum-style
+/// Implement this over your own user or token store (framework
 /// personal access tokens, Passport OAuth tokens, an API key
 /// table) to give each caller its own principal and scopes.
 pub trait Authenticator: Send + Sync {

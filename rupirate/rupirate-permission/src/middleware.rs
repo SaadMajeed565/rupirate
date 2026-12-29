@@ -56,8 +56,8 @@
 //!
 //! The middleware resolves the logged-in user through the framework's
 //! auth (`request.user::<U>()`), so the user type must be registered
-//! with a guard (the session guard, or a request guard such as
-//! sanctum's). Its id may be an integer or a string id (a UUID, a
+//! with a guard (the session guard, or the framework token
+//! guard). Its id may be an integer or a string id (a UUID, a
 //! ULID): the middleware passes it through as a [`ModelId`]. With
 //! teams enabled, attach [`SetTeam`](crate::teams::SetTeam) before
 //! these middleware, so the checks see the request's team. A denied

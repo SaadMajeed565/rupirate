@@ -76,7 +76,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.6.0", features = ["pulse"] }
+rupirate = { version = "0.7.0", features = ["pulse"] }
 ```
 
 ```bash
@@ -88,7 +88,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-pulse = "0.3.0"
+rupirate-pulse = "0.4.0"
 ```
 
 Examples in this guide use the facade paths (`rupirate::pulse::...`). If you installed the crate directly, use `rupirate_pulse::...` instead. Everything else is identical.
@@ -127,7 +127,7 @@ A queue-only install records no routes or queries. It is a direct install with t
 
 ```toml
 [dependencies]
-rupirate-pulse = { version = "0.3.0", default-features = false, features = ["queues"] }
+rupirate-pulse = { version = "0.4.0", default-features = false, features = ["queues"] }
 ```
 
 An application-only install drops `queues` the same way. Every combination carries the same dependency tree. The features gate the code surface, not the install size.

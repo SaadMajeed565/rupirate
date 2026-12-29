@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0 — 2026-12-27
+
+- Moved to Laravel Rust 0.7 (skipping the 0.6 pin; includes 0.6 behavioral changes). Breaking for applications still on Laravel Rust 0.5: upgrade the framework first. Check default table-name inflection (0.6), login throttling (0.6), and `ASSET_URL` asset serving (0.7) where they apply.
+- Traditional Chinese fallback aligns with Laravel Rust 0.6/0.7: `zh-TW`, `zh-HK`, and `zh-MO` fall back to `zh-Hant`, and `zh-Hant` no longer falls back to bare `zh` (Simplified Chinese). Add `zh-Hant` translations for Traditional Chinese readers; `zh-Hans` still falls back to `zh`.
+
 ## 0.3.0 — 2026-12-23
 
 - Security hardening from the ecosystem-wide wild-attacker audit (two waves, plus a reattack of the upgraded tree): stricter input validation and resource bounds, fail-closed error paths, and regression tests for the holes found in this package. Inputs that were previously accepted and could crash, hang, leak, or bypass a check are now refused, so treat this as a breaking release even where the API shape is unchanged.
