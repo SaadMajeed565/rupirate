@@ -598,14 +598,18 @@ impl SuspiciousLoginMonitor {
             None => {
                 self.record_failed(identifier, &context, LoginOptions::new())
                     .await?;
-                // Re-run through the guard so the caller gets the
-                // framework's own validation error (one extra provider
-                // lookup on failed logins).
-                let user = auth
-                    .attempt(identifier, password)
-                    .remember(remember)
-                    .await?;
-                self.success_path(auth, &user, &context).await
+                // One credential check only: since Laravel Rust 0.6
+                // `validate` and `attempt` each count toward the
+                // five-per-minute login throttle, so re-running
+                // through the guard would double-count failures.
+                // Return the framework-shaped validation error.
+                let _ = remember;
+                Err(laravel::validation::InvalidInput::new()
+                    .with(
+                        U::LOGIN_FIELD,
+                        "These credentials do not match our records.",
+                    )
+                    .into())
             }
         }
     }

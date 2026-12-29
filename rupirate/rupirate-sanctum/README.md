@@ -1,136 +1,53 @@
-# rupirate-sanctum
+# rupirate-sanctum — deprecated, use framework tokens
 
 [![crates.io](https://img.shields.io/crates/v/rupirate-sanctum.svg)](https://crates.io/crates/rupirate-sanctum)
 [![downloads](https://img.shields.io/crates/d/rupirate-sanctum.svg)](https://crates.io/crates/rupirate-sanctum)
 [![license](https://img.shields.io/crates/l/rupirate-sanctum.svg)](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-sanctum/LICENSE)
-[![docs.rs](https://docs.rs/rupirate-sanctum/badge.svg)](https://docs.rs/rupirate-sanctum)
 
-Sanctum gives your Laravel Rust application personal access tokens and first-party SPA cookie authentication. A user creates a token with named abilities and an optional expiry, shows it once, and then calls your API with it as a bearer token. Your own single-page app signs in through the normal session login and calls the same API with the session cookie. Only the hash of each token secret is stored, so a leaked database never reveals a usable token.
+**This crate is deprecated and retired.** Laravel Rust 0.6 added framework personal access tokens and SPA session API authentication — issue/list/find/revoke, scopes, expiry, last-used tracking, pruning, token prefix, bearer authentication, and cookie-based SPA auth — duplicating about 90% of what this package did. Rupirate fills gaps in the framework; it does not fight it, so this package ends here instead of remaining a second token system.
 
-## Features
+This final 0.8.0 release is a **pointer only**. It carries no API, no provider, no guard, no middleware, and no migrations. Code importing `rupirate_sanctum::` (or `rupirate::sanctum::` through the facade) will not compile against 0.8.0. That break is deliberate: nobody should upgrade into a silently empty authentication layer. There is no re-export shim, because the survivor is the framework itself and its vocabulary (scopes, `RequireScopes`, `token_can`) is not this crate's vocabulary (abilities, `CheckAbilities`, `can`) — a fake-compatible shim would keep the parallel vocabulary alive.
 
-- Personal access tokens with abilities, expiry, listing, and revocation.
-- A bearer-token guard that only authenticates the user type a token was minted for.
-- Abilities middleware for "all of these" and "at least one of these" checks.
-- Cookie-based SPA authentication for first-party origins, with a `csrf-cookie` endpoint and a CSRF check on state-changing requests.
-- A transient token for session-authenticated requests, so ability checks work the same way in both modes.
-- Token hooks for custom token retrieval and custom authentication decisions.
-- A `TokenAuthenticated` event and audit logging through the `log` facade.
-- `acting_as` test helpers that authenticate a test without issuing a real token.
-- A `sanctum:prune-expired` command for deleting expired tokens.
+This is the final release. After a ~90-day grace window from publishing, all versions of this crate will be yanked on the maintainer's word. Yanking stops new resolutions; existing `Cargo.lock` files keep building. Crates.io names cannot be deleted, so the yanked tombstone is the floor — there will be no new releases, fixes, or maintenance here.
 
-## Installation
+## Migrate
 
-Recommended: install through the rupirate facade, one dependency with only the features you enable.
+Remove this crate (and the `sanctum` facade feature, if you used it), move to Laravel Rust 0.6 or newer, and use the framework:
 
 ```toml
-[dependencies]
-rupirate = { version = "0.6.0", features = ["sanctum"] }
+# Before (last API release; do not upgrade this line to 0.8)
+rupirate-sanctum = "=0.6.0"
+# or: rupirate = { version = "0.6", features = ["sanctum"] }
+
+# After: no token crate at all — tokens are in laravel-rust 0.6+
+laravel-rust = "0.7"
 ```
-
-```bash
-cargo add rupirate --features sanctum
-```
-
-Or install the crate directly:
-
-```toml
-[dependencies]
-rupirate-sanctum = "0.6.0"
-```
-
-Examples use the facade paths (`rupirate::sanctum::`). If you installed the crate directly, use `rupirate_sanctum::` instead.
-
-Register the provider:
 
 ```rust
-use laravel::Application;
-
-Application::configure().with_providers(|providers| {
-    providers.add(rupirate::sanctum::SanctumServiceProvider);
-});
-```
-
-Then run your application's `migrate` command once. The package ships two migrations: one creates the `personal_access_tokens` table, and one adds its indexes. There is no config file to write. Every setting comes from an environment variable and has a default.
-
-## Quick Start
-
-Register the guard for your user model, and protect a route with the guard and an abilities check:
-
-```rust
-use laravel::Application;
-use laravel::auth::{Authenticate, Authenticated};
-use rupirate::sanctum::{CheckAbilities, SanctumGuard};
-
-async fn list_notes(Authenticated(user): Authenticated<User>) -> String {
-    format!("notes for {}", user.email)
-}
-
+// Enable framework tokens alongside your session guard:
 Application::configure()
-    .with_providers(|providers| {
-        providers.add(rupirate::sanctum::SanctumServiceProvider);
-    })
-    .with_services(|services| {
-        services.singleton(|_| async move {
-            Ok(SanctumGuard::<User>::new())
-        });
-    })
-    .with_routing(|routing, _| {
-        routing.api(|route| {
-            route
-                .middleware(Authenticate::via::<SanctumGuard<User>>())
-                .middleware(CheckAbilities::new(["notes:read"]))
-                .group(|route| {
-                    route.get("/notes", list_notes);
-                });
-        });
+    .with_auth(|auth, _| {
+        auth.session::<model::Users<User>>();
+        auth.tokens(); // .prefix("acme_") if you used SANCTUM_TOKEN_PREFIX
     });
 ```
 
-Create a token for a signed-in user. The plaintext is shown once and cannot be recovered later:
+Abilities become scopes. The strings can stay exactly as they are (`"notes:read"` is a fine scope name); only the checking code changes: `CheckAbilities::new([...])` becomes `RequireScopes::all([...])`, `CheckAbility::new([...])` becomes `RequireScopes::any([...])`, and `token.can("...")` becomes `user.token_can("...")`. For SPA cookie auth, replace `EnsureFrontendRequestsAreStateful` and the provider's `csrf-cookie` route with the framework's `stateful_api()` middleware config and your own `GET /csrf-cookie` route.
 
-```rust
-use rupirate::sanctum::Sanctum;
+Two warnings, both breaking:
 
-let sanctum = app.resolve::<Sanctum>().await;
-let created = sanctum
-    .create_token(&user, "laptop", &["notes:read", "notes:write"], None)
-    .await?;
-// Show created.plain_text_token to the user now, for example
-// "7|aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY3zA5bC7dE9fG0hJ2".
+- **Same table name, incompatible schema.** Both systems call the table `personal_access_tokens`, but this crate stored `tokenable_type` / `tokenable_id` / `abilities` and the framework stores `user_id` / `scopes`. Do not enable both migrations. Rename or drop the old table, then create the framework table with the `laravel::auth::tokens_table!()` migration.
+- **Tokens cannot migrate; reissue is required.** The stored hashes were computed over different inputs, so the framework cannot verify a token this crate issued, and there is no import path. Every holder — users, scripts, API clients, MCP clients — must be issued a fresh framework token with the same scopes the old token's abilities granted. Old tokens stop working at cutover, so schedule it and tell holders first.
+
+One behaviour trap: a sanctum token created with an empty ability list could do nothing, but a framework token created without `.scopes(...)` can do **everything**. Always pass `.scopes([...])` explicitly for restricted tokens, and validate the list against your application's allowed scopes.
+
+The full guide — call-by-call mapping, schema migration steps, the reissue procedure, SPA changes, what has no framework equivalent (multi-model tokens, token callbacks, the stateful-domain allowlist, the `TokenAuthenticated` event), and notes for API/MCP clients — is in [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-sanctum/DOCUMENTATION.md).
+
+If you must stay on the old API for now, pin the last published API release and plan the migration; do not start new work on it:
+
+```toml
+rupirate-sanctum = "=0.6.0" # Laravel Rust 0.5 line; unmaintained
 ```
-
-The client sends the token as a bearer token:
-
-```shell
-curl -H "Authorization: Bearer 7|aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY3zA5bC7dE9fG0hJ2" \
-  http://localhost:8000/api/notes
-```
-
-A request with no token, or a token the guard cannot authenticate, gets a 401. A request whose token lacks the ability the route demands gets a 403. A state-changing SPA request that fails the CSRF check gets a 403 with an `X-CSRF-Error: token-mismatch` header, so your frontend can tell the two 403 responses apart.
-
-## Configuration
-
-| Env var | Default | Description |
-|---|---|---|
-| `SANCTUM_EXPIRATION` | `0` | Token lifetime in minutes for new tokens. `0` means tokens never expire. |
-| `SANCTUM_REFRESH_LAST_USED_AT` | `true` | Refresh `last_used_at` on each successful authentication. |
-| `SANCTUM_STATEFUL_DOMAINS` | `localhost,localhost:3000,127.0.0.1,127.0.0.1:8000,::1` | First-party origins for SPA authentication, comma-separated. |
-| `SANCTUM_TOKEN_PREFIX` | `` (empty) | Prefix added to every new token secret. |
-| `SANCTUM_ROUTES` | `true` | Register the `csrf-cookie` route. |
-| `SANCTUM_PREFIX` | `sanctum` | URL prefix for the `csrf-cookie` route. |
-| `APP_URL` | `` (empty) | The application URL, used by `current_application_url_with_port`. |
-
-## Documentation
-
-See [DOCUMENTATION.md](https://github.com/SaadMajeed565/rupirate/blob/main/rupirate/rupirate-sanctum/DOCUMENTATION.md) for the full guide: tokens, abilities, expiry, SPA authentication, the guard, middleware, events, hooks, testing, and pruning.
-
-## Limitations
-
-- There is no custom token model. `PersonalAccessToken` is a concrete struct. The token hooks are the way to customise token authentication.
-- The guard loads model users only. Users stored another way need their own guard built on `Sanctum::find_token`.
-- There is no rate limiting on the bearer path and no token binding. A stolen bearer token is fully usable until it expires or is revoked.
-- The migrations and the test suite run against SQLite. Other databases are untested.
 
 ## License
 

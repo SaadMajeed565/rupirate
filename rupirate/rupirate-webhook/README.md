@@ -23,7 +23,7 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.6.0", features = ["webhook"] }
+rupirate = { version = "0.7.0", features = ["webhook"] }
 ```
 
 ```bash
@@ -37,11 +37,11 @@ Or install the crate directly. Both directions compile by default, with no frame
 
 ```toml
 [dependencies]
-rupirate-webhook = "0.2.0"
+rupirate-webhook = "0.3.0"
 # Laravel Rust integration:
-# rupirate-webhook = { version = "0.2.0", features = ["laravel"] }
+# rupirate-webhook = { version = "0.3.0", features = ["laravel"] }
 # One direction only, framework-free:
-# rupirate-webhook = { version = "0.2.0", default-features = false, features = ["receive"] }
+# rupirate-webhook = { version = "0.3.0", default-features = false, features = ["receive"] }
 ```
 
 Register the provider:

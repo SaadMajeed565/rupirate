@@ -79,7 +79,7 @@ pub enum Command {
     /// (or, with --direct, as standalone crates).
     #[command(alias = "install")]
     Add {
-        /// Package names, e.g. `sanctum query-builder`.
+        /// Package names, e.g. `permission query-builder`.
         #[arg(required = true, value_name = "PACKAGE")]
         packages: Vec<String>,
         /// Add the standalone `rupirate-<name>` crates instead of
@@ -97,7 +97,7 @@ pub enum Command {
     /// (or, with --direct, remove standalone crates).
     #[command(alias = "uninstall")]
     Remove {
-        /// Package names, e.g. `sanctum query-builder`.
+        /// Package names, e.g. `permission query-builder`.
         #[arg(required = true, value_name = "PACKAGE")]
         packages: Vec<String>,
         /// Remove the standalone crates instead of facade features.
@@ -109,7 +109,7 @@ pub enum Command {
     /// that package; with `--to`, set it to a chosen version line
     /// instead (pinning and downgrades included).
     Update {
-        /// Only update this package, e.g. `sanctum`. Omit to
+        /// Only update this package, e.g. `permission`. Omit to
         /// update everything.
         #[arg(value_name = "PACKAGE")]
         package: Option<String>,
@@ -123,7 +123,7 @@ pub enum Command {
     Outdated,
     /// Show everything about one package, including both install forms.
     Info {
-        /// Package name, e.g. `sanctum`.
+        /// Package name, e.g. `permission`.
         #[arg(value_name = "PACKAGE")]
         package: String,
     },

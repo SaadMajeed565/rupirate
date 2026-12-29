@@ -610,7 +610,10 @@ fn parse_desired(text: &str, flag: &str) -> Result<DesiredVersion> {
     // One leading `v` is tolerated; a second one is not a version
     // (`version::parse` would strip it again and accept `vv0.5`).
     let trimmed = text.trim();
-    if trimmed.strip_prefix('v').is_some_and(|rest| rest.starts_with('v')) {
+    if trimmed
+        .strip_prefix('v')
+        .is_some_and(|rest| rest.starts_with('v'))
+    {
         return Err(Error::user(format!(
             "{flag} `{text}` is not a version this command can set; \
              use a release version like `0.4` or `0.4.1`"

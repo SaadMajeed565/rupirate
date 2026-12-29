@@ -4,7 +4,7 @@ use crate::registry::{self, PACKAGES};
 
 /// Close matches for an unknown package name, best first. Compares
 /// against the short name, module form, and crate name, and also
-/// catches prefix/substring slips (`sanct`, `query`).
+/// catches prefix/substring slips (`permiss`, `query`).
 pub fn suggestions(query: &str) -> Vec<&'static str> {
     let q = query.trim().to_ascii_lowercase();
     // Package names are short; a huge query is not a typo. Without
@@ -41,8 +41,8 @@ pub fn unknown_package(query: &str) -> String {
     // get the same capability now.
     if let Some(r) = registry::find_removed(query) {
         return format!(
-            "`{}` was merged into `{}` in rupirate 0.5.0 and is removed; {}",
-            r.name, r.survivor, r.hint
+            "`{}` was {} `{}` in rupirate {} and is removed; {}",
+            r.name, r.fate, r.survivor, r.removed_in, r.hint
         );
     }
     let close = suggestions(query);
@@ -96,11 +96,18 @@ mod tests {
         assert!(msg.contains("merged into `webhook`"), "{msg}");
         let msg = unknown_package("socialite_providers");
         assert!(msg.contains("merged into `socialite`"), "{msg}");
+        // Sanctum was not merged into a package: the framework took
+        // it over, and the message must say so, with the migration.
+        let msg = unknown_package("sanctum");
+        assert!(msg.contains("superseded by `laravel-rust`"), "{msg}");
+        assert!(msg.contains("in rupirate 0.7.0"), "{msg}");
+        assert!(msg.contains("framework personal access tokens"), "{msg}");
+        assert!(msg.contains("must be reissued"), "{msg}");
     }
 
     #[test]
     fn typo_suggests_the_real_package() {
-        assert_eq!(suggestions("sanctun").first(), Some(&"sanctum"));
+        assert_eq!(suggestions("permisson").first(), Some(&"permission"));
         assert!(suggestions("query").contains(&"query-builder"));
         assert!(suggestions("zzzzqqqq").is_empty());
     }

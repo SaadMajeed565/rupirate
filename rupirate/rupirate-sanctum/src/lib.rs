@@ -1,89 +1,51 @@
-//! API-token and SPA-cookie authentication for Laravel Rust.
+//! Deprecated: use Laravel Rust's framework tokens instead.
 //!
-//! This package is the gap the framework leaves: Laravel Rust 0.1.4
-//! has session auth and the `RequestGuard` pattern, but no
-//! personal-access-token model and no first-party SPA mode. So this
-//! crate adds both — tokens with abilities and expiry, a bearer-token
-//! guard, abilities middleware, and cookie-based SPA auth
-//! (stateful domains, a csrf-cookie endpoint, a stateful middleware,
-//! and a dual-mode guard) — plus test helpers (`acting_as`) and the
-//! token hooks upstream exposes.
+//! `rupirate-sanctum` is retired. Laravel Rust 0.6 added framework
+//! personal access tokens (issue/list/find/revoke, scopes, expiry,
+//! last-used, prune, token prefix, bearer authentication) and SPA
+//! cookie session API authentication, duplicating about 90% of
+//! this package. Keeping a second token system would fight the
+//! framework, so this final 0.8.0 release is a pointer only: it
+//! carries no API, no provider, no guard, no middleware, and no
+//! migrations. Code that imports `rupirate_sanctum::` (or
+//! `rupirate::sanctum::` through the facade) will not compile
+//! against 0.8.0; that break is deliberate, so nobody upgrades
+//! into a silently empty authentication layer.
 //!
-//! ```no_run
-//! # use laravel::Application;
-//! # use laravel::auth::Authenticatable;
-//! # use rupirate_sanctum::Sanctum;
-//! # async fn issue<U: Authenticatable>(app: &Application, user: &U) -> laravel::Result<()> {
-//! let sanctum = app.resolve::<Sanctum>().await;
-//! let created = sanctum
-//!     .create_token(user, "ci-deploy", &["read"], None)
-//!     .await?;
-//! // show created.plain_text_token once — it cannot be recovered later
-//! # Ok(())
-//! # }
-//! ```
+//! Migrate to the framework (Laravel Rust 0.6 or newer):
 //!
-//! Protect API routes with the guard (registered as a service by the
-//! application, since it is per user type), then check abilities:
+//! - Enable tokens with `auth.tokens()` in `with_auth`, create the
+//!   framework `personal_access_tokens` table with the
+//!   `laravel::auth::tokens_table!()` migration, and protect API
+//!   routes with the framework `Authenticate` middleware.
+//! - Abilities become scopes: `CheckAbilities` / `CheckAbility`
+//!   become `RequireScopes::all` / `RequireScopes::any`, and
+//!   `token.can("...")` becomes `user.token_can("...")`. The scope
+//!   strings themselves can stay exactly as they are.
+//! - For SPA cookie auth, use `stateful_api()` middleware config
+//!   plus your own `GET /csrf-cookie` route.
 //!
-//! ```no_run
-//! # use laravel::Application;
-//! # use laravel::auth::{Authenticatable, Authenticate, Authenticated, RememberToken};
-//! # use laravel::hash::PasswordHash;
-//! # use laravel::model::model;
-//! # use laravel::time::Timestamp;
-//! # use rupirate_sanctum::{CheckAbilities, SanctumGuard};
-//! # #[model]
-//! # #[derive(Authenticatable)]
-//! # pub struct User {
-//! #     pub id: i64,
-//! #     pub email: String,
-//! #     #[serde(skip)]
-//! #     pub password: PasswordHash,
-//! #     #[serde(skip)]
-//! #     pub remember_token: Option<RememberToken>,
-//! #     pub created_at: Timestamp,
-//! #     pub updated_at: Timestamp,
-//! # }
-//! # async fn store(user: Authenticated<User>) -> String {
-//! #     format!("server for {}", user.0.email)
-//! # }
-//! Application::configure()
-//!     .with_services(|services| {
-//!         services.singleton(|_| async move {
-//!             Ok(SanctumGuard::<User>::new())
-//!         });
-//!     })
-//!     .with_routing(|routing, _| {
-//!         routing.api(|route| {
-//!             route
-//!                 .middleware(Authenticate::via::<SanctumGuard<User>>())
-//!                 .middleware(CheckAbilities::new(["servers:create"]))
-//!                 .group(|route| {
-//!                     route.post("/servers", store);
-//!                 });
-//!         });
-//!     });
-//! ```
-
-pub mod commands;
-pub mod config;
-pub mod events;
-pub mod guard;
-pub mod middleware;
-pub mod models;
-pub mod provider;
-pub mod sanctum;
-
-mod crc;
-
-pub use config::SanctumConfig;
-pub use events::TokenAuthenticated;
-pub use guard::SanctumGuard;
-pub use middleware::{CheckAbilities, CheckAbility, EnsureFrontendRequestsAreStateful};
-pub use models::PersonalAccessToken;
-pub use provider::SanctumServiceProvider;
-pub use sanctum::{
-    NewAccessToken, Sanctum, TokenAuthenticationCallback, TokenRetrievalCallback,
-    SANCTUM_TOKEN_ID_KEY, SANCTUM_TRANSIENT_TOKEN_KEY,
-};
+//! Two warnings before you switch:
+//!
+//! - Both systems use a table named `personal_access_tokens`, but
+//!   the schemas are incompatible (`tokenable_type` /
+//!   `tokenable_id` / `abilities` here, `user_id` / `scopes` in
+//!   the framework). Do not enable both migrations; rename or
+//!   drop the old table before creating the framework one.
+//! - Existing tokens cannot migrate. The stored hashes were
+//!   computed over different inputs, so no framework lookup can
+//!   verify a sanctum token. Every token holder must be issued a
+//!   fresh framework token; old tokens stop working at cutover.
+//!
+//! The full migration guide — call-by-call mapping, schema steps,
+//! reissue procedure, and what has no framework equivalent — is
+//! in `DOCUMENTATION.md` in this crate.
+//!
+//! This is the final release. After a ~90-day grace window from
+//! publishing, all versions of this crate will be yanked on the
+//! maintainer's word. Yanking stops new resolutions; existing
+//! `Cargo.lock` files keep building. There will be no new
+//! releases, fixes, or maintenance here. If you must stay on the
+//! old API for now, pin `rupirate-sanctum = "=0.6.0"` (the last
+//! published API release, on Laravel Rust 0.5) and plan the
+//! migration; do not start new work on it.

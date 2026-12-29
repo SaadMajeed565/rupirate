@@ -62,7 +62,7 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.6.0", features = ["webhook"] }
+rupirate = { version = "0.7.0", features = ["webhook"] }
 ```
 
 ```bash
@@ -76,7 +76,7 @@ Or install the crate directly. Both directions compile by default, with no frame
 
 ```toml
 [dependencies]
-rupirate-webhook = "0.2.0"
+rupirate-webhook = "0.3.0"
 ```
 
 Register the provider in `src/app.rs`:
@@ -104,9 +104,9 @@ Framework integration is never a default feature. Without `laravel` the core sti
 
 ```toml
 # Receive only, framework-free:
-rupirate-webhook = { version = "0.2.0", default-features = false, features = ["receive"] }
+rupirate-webhook = { version = "0.3.0", default-features = false, features = ["receive"] }
 # Both directions in Laravel Rust (what the facade's `webhook` feature enables):
-rupirate-webhook = { version = "0.2.0", features = ["laravel"] }
+rupirate-webhook = { version = "0.3.0", features = ["laravel"] }
 ```
 
 ## Getting Started
@@ -485,8 +485,8 @@ Every default can also be set in code: on `Webhooks` (`secret`, `secrets`, `retr
 
 | Before | After |
 |---|---|
-| `rupirate-webhook-client = "0.1.0"` | `rupirate-webhook = { version = "0.2.0", features = ["laravel"] }` (add `default-features = false, features = ["receive", "laravel"]` for receive-only) |
-| `rupirate-webhook-server = "0.1.0"` | `rupirate-webhook = { version = "0.2.0", features = ["laravel"] }` (or `default-features = false, features = ["send", "laravel"]` for send-only) |
+| `rupirate-webhook-client = "0.1.0"` | `rupirate-webhook = { version = "0.3.0", features = ["laravel"] }` (add `default-features = false, features = ["receive", "laravel"]` for receive-only) |
+| `rupirate-webhook-server = "0.1.0"` | `rupirate-webhook = { version = "0.3.0", features = ["laravel"] }` (or `default-features = false, features = ["send", "laravel"]` for send-only) |
 | facade `webhook_client` / `webhook_server` features and modules | facade `webhook` feature and `rupirate::webhook::` module |
 | `rupirate_webhook_client::X` | `rupirate_webhook::receive::X` (shared types at `rupirate_webhook::`) |
 | `rupirate_webhook_server::X` | `rupirate_webhook::send::X` (shared types at `rupirate_webhook::`) |

@@ -24,7 +24,7 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.6.0", features = ["robots_txt"] }
+rupirate = { version = "0.7.0", features = ["robots_txt"] }
 ```
 
 Or with cargo:

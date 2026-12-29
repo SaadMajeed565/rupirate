@@ -1,7 +1,7 @@
 //! Tenant lifecycle events, so applications can react to tenant
 //! changes without wrapping the service methods.
 //!
-//! The three events follow the sanctum `TokenAuthenticated` pattern
+//! The three events follow the ecosystem's audit-event pattern
 //! exactly: `#[derive(Clone, Debug, Event)]` structs dispatched with
 //! `laravel::event::dispatch(...)`. An event with no listeners
 //! dispatches successfully, and a listener that fails does not fail

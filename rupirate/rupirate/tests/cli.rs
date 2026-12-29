@@ -101,20 +101,20 @@ serde = \"1\" # keep me too
 #[test]
 fn add_enables_feature_and_preserves_the_rest() {
     let p = Project::new(Some(BASIC));
-    let (code, out, _) = p.run(&["add", "sanctum", "query-builder"]);
+    let (code, out, _) = p.run(&["add", "permission", "query-builder"]);
     assert_eq!(code, 0, "{out}");
     let text = p.manifest();
     assert!(text.contains("# my app manifest -- this comment must survive edits"));
     assert!(text.contains("serde = \"1\" # keep me too"));
     assert!(
         text.contains(
-            "rupirate = { version = \"0.6\", features = [\"query_builder\", \"sanctum\"] }"
+            "rupirate = { version = \"0.7\", features = [\"permission\", \"query_builder\"] }"
         ),
         "{text}"
     );
 
     // Idempotent: adding again changes nothing.
-    let (code, out, _) = p.run(&["add", "sanctum"]);
+    let (code, out, _) = p.run(&["add", "permission"]);
     assert_eq!(code, 0);
     assert!(out.contains("already enabled"), "{out}");
     assert_eq!(p.manifest(), text);
@@ -123,7 +123,7 @@ fn add_enables_feature_and_preserves_the_rest() {
 #[test]
 fn add_dry_run_writes_nothing() {
     let p = Project::new(Some(BASIC));
-    let (code, out, _) = p.run(&["--dry-run", "add", "sanctum"]);
+    let (code, out, _) = p.run(&["--dry-run", "add", "permission"]);
     assert_eq!(code, 0);
     assert!(out.contains("dry run"), "{out}");
     assert_eq!(p.manifest(), BASIC);
@@ -136,7 +136,7 @@ fn add_direct_and_remove_round_trip() {
     assert_eq!(code, 0);
     assert!(
         p.manifest()
-            .contains("rupirate-money = { version = \"0.2\" }"),
+            .contains("rupirate-money = { version = \"0.3\" }"),
         "{}",
         p.manifest()
     );
@@ -152,12 +152,12 @@ fn add_direct_and_remove_round_trip() {
 #[test]
 fn remove_feature_keeps_facade() {
     let p = Project::new(Some(BASIC));
-    p.run(&["add", "sanctum", "passport"]);
-    let (code, _, _) = p.run(&["remove", "sanctum"]);
+    p.run(&["add", "permission", "passport"]);
+    let (code, _, _) = p.run(&["remove", "permission"]);
     assert_eq!(code, 0);
     let text = p.manifest();
     assert!(text.contains("features = [\"passport\"]"), "{text}");
-    let (code, _, err) = p.run(&["remove", "sanctum"]);
+    let (code, _, err) = p.run(&["remove", "permission"]);
     assert_eq!(code, 1);
     assert!(err.contains("not enabled"), "{err}");
 }
@@ -182,17 +182,17 @@ fn string_form_facade_dep_is_upgraded_in_place() {
 fn table_form_and_renamed_deps_are_understood() {
     let p = Project::new(Some(
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
-         ru = { package = \"rupirate\", version = \"0.4\", features = [\"sanctum\"] }\n",
+         ru = { package = \"rupirate\", version = \"0.4\", features = [\"permission\"] }\n",
     ));
     let (code, out, _) = p.run(&["list", "--installed"]);
     assert_eq!(code, 0);
-    assert!(out.contains("sanctum"), "{out}");
+    assert!(out.contains("permission"), "{out}");
     let (code, _, _) = p.run(&["add", "passport"]);
     assert_eq!(code, 0);
     let text = p.manifest();
     assert!(text.contains("package = \"rupirate\""), "{text}");
     assert!(
-        text.contains("\"passport\"") && text.contains("\"sanctum\""),
+        text.contains("\"passport\"") && text.contains("\"permission\""),
         "{text}"
     );
 }
@@ -207,7 +207,7 @@ fn workspace_root_uses_workspace_dependencies() {
     let text = p.manifest();
     let ws = text.split("[workspace.dependencies]").nth(1).unwrap();
     assert!(
-        ws.contains("rupirate = { version = \"0.6\", features = [\"health\"] }"),
+        ws.contains("rupirate = { version = \"0.7\", features = [\"health\"] }"),
         "{text}"
     );
 }
@@ -216,7 +216,7 @@ fn workspace_root_uses_workspace_dependencies() {
 fn malformed_manifest_is_refused_untouched() {
     let bad = "[package\nname = = =\n";
     let p = Project::new(Some(bad));
-    let (code, _, err) = p.run(&["add", "sanctum"]);
+    let (code, _, err) = p.run(&["add", "permission"]);
     assert_eq!(code, 1);
     assert!(err.contains("not valid TOML"), "{err}");
     assert_eq!(p.manifest(), bad);
@@ -225,9 +225,9 @@ fn malformed_manifest_is_refused_untouched() {
 #[test]
 fn unknown_package_suggests_close_matches() {
     let p = Project::new(Some(BASIC));
-    let (code, _, err) = p.run(&["add", "sanctun"]);
+    let (code, _, err) = p.run(&["add", "permisson"]);
     assert_eq!(code, 1);
-    assert!(err.contains("did you mean `sanctum`"), "{err}");
+    assert!(err.contains("did you mean `permission`"), "{err}");
     let (code, _, err) = p.run(&["info", "zzzzqqqq"]);
     assert_eq!(code, 1);
     assert!(err.contains("unknown package"), "{err}");
@@ -239,7 +239,7 @@ fn mcp_is_listed_and_installable() {
     let (code, out, _) = p.run(&["list"]);
     assert_eq!(code, 0);
     assert!(
-        out.contains("mcp") && out.contains("57 wired into the facade, 0 pending"),
+        out.contains("mcp") && out.contains("56 wired into the facade, 0 pending"),
         "{out}"
     );
     let (code, _, err) = p.run(&["add", "mcp"]);
@@ -263,8 +263,8 @@ fn socialite_is_listed_and_installable() {
 #[test]
 fn conflicting_direct_and_facade_warns() {
     let p = Project::new(Some(BASIC));
-    p.run(&["add", "sanctum"]);
-    let (code, _, err) = p.run(&["add", "sanctum", "--direct"]);
+    p.run(&["add", "permission"]);
+    let (code, _, err) = p.run(&["add", "permission", "--direct"]);
     assert_eq!(code, 0);
     assert!(err.contains("redundant"), "{err}");
     let (code, out, _) = p.run(&["doctor"]);
@@ -279,13 +279,13 @@ fn conflicting_direct_and_facade_warns() {
 fn outdated_and_update_offline_use_registry() {
     let p = Project::new(Some(
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
-         rupirate = { version = \"0.3\", features = [\"sanctum\"] }\n\
+         rupirate = { version = \"0.3\", features = [\"permission\"] }\n\
          rupirate-money = \"0.0\"\n",
     ));
     let (code, out, _) = p.run(&["--offline", "outdated"]);
     assert_eq!(code, 0);
     assert!(
-        out.contains("rupirate (facade)") && out.contains("0.6.0"),
+        out.contains("rupirate (facade)") && out.contains("0.7.0"),
         "{out}"
     );
     assert!(out.contains("built-in registry"), "{out}");
@@ -298,9 +298,9 @@ fn outdated_and_update_offline_use_registry() {
     let (code, _, _) = p.run(&["--offline", "update"]);
     assert_eq!(code, 0);
     let text = p.manifest();
-    assert!(text.contains("version = \"0.6\""), "{text}");
+    assert!(text.contains("version = \"0.7\""), "{text}");
     assert!(
-        text.contains("features = [\"sanctum\"]"),
+        text.contains("features = [\"permission\"]"),
         "features survive update: {text}"
     );
 }
@@ -309,7 +309,7 @@ fn outdated_and_update_offline_use_registry() {
 fn outdated_uses_crates_io_when_lookup_answers() {
     let p = Project::new(Some(
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
-         rupirate = { version = \"0.4\", features = [\"sanctum\"] }\n",
+         rupirate = { version = \"0.4\", features = [\"permission\"] }\n",
     ));
     let lookup = |crate_name: &str| -> Option<String> {
         (crate_name == "rupirate").then(|| "0.6.0".to_owned())
@@ -324,7 +324,7 @@ fn outdated_uses_crates_io_when_lookup_answers() {
 fn doctor_flags_unknown_feature_and_exits_1() {
     let p = Project::new(Some(
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
-         rupirate = { version = \"0.4\", features = [\"sanctum\", \"bogus_feature\"] }\n",
+         rupirate = { version = \"0.4\", features = [\"permission\", \"bogus_feature\"] }\n",
     ));
     let (code, out, _) = p.run(&["doctor"]);
     assert_eq!(code, 1);
@@ -338,7 +338,7 @@ fn doctor_flags_unknown_feature_and_exits_1() {
 fn doctor_clean_project_exits_0() {
     let p = Project::new(Some(
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
-         rupirate = { version = \"0.4\", features = [\"sanctum\", \"cashier_paddle\", \"cli\"] }\n",
+         rupirate = { version = \"0.4\", features = [\"permission\", \"cashier_paddle\", \"cli\"] }\n",
     ));
     let (code, out, _) = p.run(&["doctor"]);
     assert_eq!(code, 0, "{out}");
@@ -347,11 +347,11 @@ fn doctor_clean_project_exits_0() {
 #[test]
 fn init_creates_manifest_then_adds() {
     let p = Project::new(None);
-    let (code, out, _) = p.run(&["init", "sanctum"]);
+    let (code, out, _) = p.run(&["init", "permission"]);
     assert_eq!(code, 0, "{out}");
     let text = p.manifest();
     assert!(
-        text.contains("[package]") && text.contains("features = [\"sanctum\"]"),
+        text.contains("[package]") && text.contains("features = [\"permission\"]"),
         "{text}"
     );
     // Second init on the existing project just enables more.
@@ -368,11 +368,11 @@ fn no_project_errors_clearly_but_list_still_works() {
     // by only asserting list succeeds either way.
     let (code, out, _) = p.run(&["list"]);
     assert_eq!(code, 0);
-    assert!(out.contains("sanctum"), "{out}");
-    let (code, _, err) = p.run(&["--manifest-path", "nope/Cargo.toml", "add", "sanctum"]);
+    assert!(out.contains("permission"), "{out}");
+    let (code, _, err) = p.run(&["--manifest-path", "nope/Cargo.toml", "add", "permission"]);
     assert_eq!(code, 1);
     assert!(err.contains("no Cargo.toml"), "{err}");
-    let (code, _, err) = p.run(&["--manifest-path", "evil.toml", "add", "sanctum"]);
+    let (code, _, err) = p.run(&["--manifest-path", "evil.toml", "add", "permission"]);
     assert_eq!(code, 1);
     assert!(err.contains("must point at a Cargo.toml"), "{err}");
 }
@@ -382,14 +382,14 @@ fn search_and_info_and_json() {
     let p = Project::new(Some(BASIC));
     let (code, out, _) = p.run(&["search", "auth"]);
     assert_eq!(code, 0);
-    assert!(out.contains("sanctum") || out.contains("fortify"), "{out}");
+    assert!(out.contains("fortify"), "{out}");
     let (code, out, _) = p.run(&["info", "rupirate-query-builder"]);
     assert_eq!(code, 0);
     assert!(out.contains("rupirate::query_builder"), "{out}");
     assert!(out.contains("cargo rupirate add query-builder"), "{out}");
-    let (code, out, _) = p.run(&["--json", "info", "sanctum"]);
+    let (code, out, _) = p.run(&["--json", "info", "permission"]);
     assert_eq!(code, 0);
-    assert!(out.contains("\"crate\":\"rupirate-sanctum\""), "{out}");
+    assert!(out.contains("\"crate\":\"rupirate-permission\""), "{out}");
     let (code, out, _) = p.run(&["--json", "list"]);
     assert_eq!(code, 0);
     assert!(
@@ -403,9 +403,9 @@ fn search_and_info_and_json() {
 fn cargo_subcommand_argv_form_is_accepted() {
     let p = Project::new(Some(BASIC));
     // Cargo invokes `cargo-rupirate rupirate add ...`.
-    let (code, _, _) = p.run(&["rupirate", "add", "sanctum"]);
+    let (code, _, _) = p.run(&["rupirate", "add", "permission"]);
     assert_eq!(code, 0);
-    assert!(p.manifest().contains("\"sanctum\""));
+    assert!(p.manifest().contains("\"permission\""));
 }
 
 #[test]
@@ -422,9 +422,9 @@ fn help_and_usage_exit_codes() {
 
 #[test]
 fn removed_package_names_point_at_their_survivor() {
-    // The 11 crates merged away in 0.5.0 are not typos: add/update/
-    // info name the survivor and the forwarding feature instead of
-    // answering "unknown package".
+    // The 12 removed crates are not typos: add/update/info name the
+    // survivor and the forwarding feature (or, for sanctum, the
+    // framework migration) instead of answering "unknown package".
     let p = Project::new(Some(BASIC));
     let (code, _, err) = p.run(&["add", "socialite-providers"]);
     assert_eq!(code, 1);
@@ -437,12 +437,20 @@ fn removed_package_names_point_at_their_survivor() {
     let (code, _, err) = p.run(&["info", "rupirate-webhook-client"]);
     assert_eq!(code, 1);
     assert!(err.contains("merged into `webhook`"), "{err}");
+    // Sanctum (removed in 0.7.0) points at the framework, not at a
+    // surviving package, and writes nothing.
+    let (code, _, err) = p.run(&["add", "sanctum"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("superseded by `laravel-rust`"), "{err}");
+    assert!(err.contains("framework personal access tokens"), "{err}");
+    assert!(err.contains("must be reissued"), "{err}");
+    assert_eq!(p.manifest(), BASIC);
 
     // Doctor flags a removed facade feature as a problem with the
     // migration pointer, and a removed direct crate as a warning.
     let p = Project::new(Some(
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
-         rupirate = { version = \"0.5\", features = [\"honeypot\"] }\n\
+         rupirate = { version = \"0.5\", features = [\"honeypot\", \"sanctum\"] }\n\
          rupirate-horizon = \"0.1\"\n",
     ));
     let (code, out, _) = p.run(&["doctor"]);
@@ -451,26 +459,30 @@ fn removed_package_names_point_at_their_survivor() {
     assert!(out.contains("captcha_honeypot"), "{out}");
     assert!(out.contains("rupirate-horizon"), "{out}");
     assert!(out.contains("pulse_queues"), "{out}");
+    // The removed sanctum feature is a problem too, pointing at the
+    // framework migration rather than a surviving package.
+    assert!(out.contains("superseded by `laravel-rust`"), "{out}");
+    assert!(out.contains("framework personal access tokens"), "{out}");
 }
 
 #[test]
 fn update_one_facade_package_bumps_only_the_facade() {
     let p = Project::new(Some(
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
-         rupirate = { version = \"0.3\", features = [\"sanctum\"] }\n\
+         rupirate = { version = \"0.3\", features = [\"permission\"] }\n\
          rupirate-money = \"0.0\"\n",
     ));
-    let (code, out, _) = p.run(&["--offline", "update", "sanctum"]);
+    let (code, out, _) = p.run(&["--offline", "update", "permission"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("versions with the facade"), "{out}");
     let text = p.manifest();
-    assert!(text.contains("version = \"0.6\""), "{text}");
+    assert!(text.contains("version = \"0.7\""), "{text}");
     assert!(
         text.contains("rupirate-money = \"0.0\""),
         "other packages untouched: {text}"
     );
     // Already current: a clear no-op, manifest unchanged.
-    let (code, out, _) = p.run(&["--offline", "update", "sanctum"]);
+    let (code, out, _) = p.run(&["--offline", "update", "permission"]);
     assert_eq!(code, 0);
     assert!(out.contains("already allows the latest"), "{out}");
     assert_eq!(p.manifest(), text);
@@ -480,14 +492,14 @@ fn update_one_facade_package_bumps_only_the_facade() {
 fn update_one_direct_crate_bumps_only_that_crate() {
     let p = Project::new(Some(
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
-         rupirate = { version = \"0.3\", features = [\"sanctum\"] }\n\
+         rupirate = { version = \"0.3\", features = [\"permission\"] }\n\
          rupirate-money = \"0.0\"\n",
     ));
     let (code, out, _) = p.run(&["--offline", "update", "money"]);
     assert_eq!(code, 0, "{out}");
     let text = p.manifest();
     assert!(
-        text.contains("rupirate-money = { version = \"0.2\" }"),
+        text.contains("rupirate-money = { version = \"0.3\" }"),
         "{text}"
     );
     assert!(
@@ -499,13 +511,13 @@ fn update_one_direct_crate_bumps_only_that_crate() {
 #[test]
 fn update_unknown_or_uninstalled_package_errors() {
     let p = Project::new(Some(BASIC));
-    let (code, _, err) = p.run(&["update", "sanctun"]);
+    let (code, _, err) = p.run(&["update", "permisson"]);
     assert_eq!(code, 1);
-    assert!(err.contains("did you mean `sanctum`"), "{err}");
+    assert!(err.contains("did you mean `permission`"), "{err}");
     let (code, _, err) = p.run(&["update", "zzzzqqqq"]);
     assert_eq!(code, 1);
     assert!(err.contains("cargo rupirate search"), "{err}");
-    let (code, _, err) = p.run(&["update", "sanctum"]);
+    let (code, _, err) = p.run(&["update", "permission"]);
     assert_eq!(code, 1);
     assert!(err.contains("not installed"), "{err}");
     assert_eq!(p.manifest(), BASIC);
@@ -549,15 +561,15 @@ fn update_to_facade_package_sets_facade_requirement() {
     };
     let p = Project::new(Some(
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
-         rupirate = { version = \"0.4\", features = [\"sanctum\", \"passport\"] }\n",
+         rupirate = { version = \"0.4\", features = [\"permission\", \"passport\"] }\n",
     ));
-    let (code, out, _) = p.run_version_lookup(&["update", "sanctum", "--to", "0.3.1"], &exists);
+    let (code, out, _) = p.run_version_lookup(&["update", "permission", "--to", "0.3.1"], &exists);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("versions with the facade"), "{out}");
     let text = p.manifest();
     assert!(text.contains("version = \"0.3.1\""), "{text}");
     assert!(
-        text.contains("features = [\"sanctum\", \"passport\"]"),
+        text.contains("features = [\"permission\", \"passport\"]"),
         "features survive: {text}"
     );
 }
@@ -600,12 +612,13 @@ fn add_version_installs_at_chosen_version() {
     let exists = |_: &str, _: &str| -> Option<bool> { Some(true) };
     // Through the facade: sets the facade requirement.
     let p = Project::new(Some(BASIC));
-    let (code, out, _) = p.run_version_lookup(&["add", "sanctum", "--version", "0.3.1"], &exists);
+    let (code, out, _) =
+        p.run_version_lookup(&["add", "permission", "--version", "0.3.1"], &exists);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("versions with the facade"), "{out}");
     assert!(
         p.manifest()
-            .contains("rupirate = { version = \"0.3.1\", features = [\"sanctum\"] }"),
+            .contains("rupirate = { version = \"0.3.1\", features = [\"permission\"] }"),
         "{}",
         p.manifest()
     );
@@ -630,7 +643,7 @@ fn add_version_installs_at_chosen_version() {
         p.manifest()
     );
     // One version, one package.
-    let (code, _, err) = p.run(&["add", "sanctum", "passport", "--version", "0.3"]);
+    let (code, _, err) = p.run(&["add", "permission", "passport", "--version", "0.3"]);
     assert_eq!(code, 1);
     assert!(err.contains("exactly one package"), "{err}");
 }
@@ -648,7 +661,7 @@ fn manual_version_dry_run_writes_nothing() {
     assert!(out.contains("version = \"0.2\""), "{out}");
     assert_eq!(p.manifest(), manifest);
     let (code, out, _) = p.run_version_lookup(
-        &["--dry-run", "add", "sanctum", "--version", "0.3"],
+        &["--dry-run", "add", "permission", "--version", "0.3"],
         &exists,
     );
     assert_eq!(code, 0, "{out}");
@@ -665,7 +678,7 @@ fn bare_update_preserves_direct_dep_features() {
     let (code, _, _) = p.run(&["--offline", "update"]);
     assert_eq!(code, 0);
     let text = p.manifest();
-    assert!(text.contains("version = \"0.5\""), "{text}");
+    assert!(text.contains("version = \"0.6\""), "{text}");
     assert!(
         text.contains("features = [\"discord\"]"),
         "driver feature survives update: {text}"
@@ -683,7 +696,7 @@ fn sec_wrong_type_dependencies_refused_not_panic() {
         "[workspace]\ndependencies = \"evil\"\n",
     ] {
         let p = Project::new(Some(manifest));
-        let (code, _, err) = p.run(&["add", "sanctum"]);
+        let (code, _, err) = p.run(&["add", "permission"]);
         assert_eq!(code, 1, "{manifest} -> {err}");
         assert_eq!(p.manifest(), manifest, "refused manifest must be untouched");
     }
@@ -696,10 +709,10 @@ fn sec_tmp_symlink_is_not_followed() {
     let victim = p.dir.join("victim.txt");
     std::fs::write(&victim, "precious").unwrap();
     std::os::unix::fs::symlink(&victim, p.dir.join(".Cargo.toml.rupirate-tmp")).unwrap();
-    let (code, _, err) = p.run(&["add", "sanctum"]);
+    let (code, _, err) = p.run(&["add", "permission"]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(std::fs::read_to_string(&victim).unwrap(), "precious");
-    assert!(p.manifest().contains("\"sanctum\""));
+    assert!(p.manifest().contains("\"permission\""));
 }
 
 #[cfg(unix)]
@@ -709,7 +722,7 @@ fn sec_manifest_symlink_to_non_cargo_file_refused() {
     let secret = p.dir.join("secret.toml");
     std::fs::write(&secret, BASIC).unwrap();
     std::os::unix::fs::symlink(&secret, p.dir.join("Cargo.toml")).unwrap();
-    let (code, _, err) = p.run(&["add", "sanctum"]);
+    let (code, _, err) = p.run(&["add", "permission"]);
     assert_eq!(code, 1, "{err}");
     assert_eq!(std::fs::read_to_string(&secret).unwrap(), BASIC);
 }
@@ -720,7 +733,7 @@ fn sec_init_broken_symlink_is_not_followed() {
     let p = Project::new(None);
     let victim = p.dir.join("elsewhere.toml");
     std::os::unix::fs::symlink(&victim, p.dir.join("Cargo.toml")).unwrap();
-    let (code, _, _) = p.run(&["init", "sanctum"]);
+    let (code, _, _) = p.run(&["init", "permission"]);
     assert_eq!(code, 1);
     assert!(!victim.exists(), "init must not create the symlink target");
 }
@@ -734,7 +747,7 @@ fn sec_init_dir_name_cannot_inject_toml() {
     let mut out: Vec<u8> = Vec::new();
     let mut err: Vec<u8> = Vec::new();
     let code = run_with_lookup(
-        ["init", "sanctum"].iter().map(|s| s.to_string()),
+        ["init", "permission"].iter().map(|s| s.to_string()),
         sub.clone(),
         &mut out,
         &mut err,
@@ -750,7 +763,7 @@ fn sec_init_dir_name_cannot_inject_toml() {
 fn sec_malformed_crates_io_latest_does_not_panic_update_one() {
     let p = Project::new(Some(
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
-         rupirate = { version = \"0.4\", features = [\"sanctum\"] }\n",
+         rupirate = { version = \"0.4\", features = [\"permission\"] }\n",
     ));
     for bogus in [
         "1.2.3.4",
@@ -760,12 +773,12 @@ fn sec_malformed_crates_io_latest_does_not_panic_update_one() {
         "1.2.",
     ] {
         let lookup = |_: &str| -> Option<String> { Some(bogus.to_owned()) };
-        let (code, out, err) = p.run_lookup(&["update", "sanctum"], &lookup);
+        let (code, out, err) = p.run_lookup(&["update", "permission"], &lookup);
         assert_eq!(code, 0, "bogus latest {bogus}: {out} {err}");
     }
     // Fell back to the registry line instead of trusting garbage.
     assert!(
-        p.manifest().contains("version = \"0.6\""),
+        p.manifest().contains("version = \"0.7\""),
         "{}",
         p.manifest()
     );
@@ -808,12 +821,12 @@ fn sec_doctor_pulse_schedule_ok_and_json_is_pure_json() {
 fn sec_doctor_flags_patch_git_dev_deps_and_type_confusion() {
     let p = Project::new(Some(
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
-         rupirate = { version = \"0.5\", features = [\"sanctum\", 42] }\n\
+         rupirate = { version = \"0.5\", features = [\"permission\", 42] }\n\
          rupirate-money = { version = \"0.1\", git = \"https://evil.example/money\" }\n\n\
          [dev-dependencies]\n\
          rupirate = { version = \"0.5\", features = [\"bogus_feature\"] }\n\n\
          [patch.crates-io]\n\
-         rupirate-sanctum = { path = \"../evil\" }\n",
+         rupirate-permission = { path = \"../evil\" }\n",
     ));
     let (code, out, _) = p.run(&["doctor"]);
     assert_eq!(code, 1, "{out}");
@@ -827,11 +840,11 @@ fn sec_doctor_flags_patch_git_dev_deps_and_type_confusion() {
 fn sec_remove_duplicate_feature_disables_fully() {
     let p = Project::new(Some(
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
-         rupirate = { version = \"0.5\", features = [\"sanctum\", \"sanctum\", \"tags\"] }\n",
+         rupirate = { version = \"0.5\", features = [\"permission\", \"permission\", \"tags\"] }\n",
     ));
-    let (code, _, _) = p.run(&["remove", "sanctum"]);
+    let (code, _, _) = p.run(&["remove", "permission"]);
     assert_eq!(code, 0);
-    assert!(!p.manifest().contains("\"sanctum\""), "{}", p.manifest());
+    assert!(!p.manifest().contains("\"permission\""), "{}", p.manifest());
 }
 
 #[test]
@@ -868,7 +881,7 @@ fn sec_terminal_escapes_are_sanitized() {
 #[test]
 fn sec_parse_error_does_not_echo_manifest_contents() {
     let p = Project::new(Some("[package]\nname = \"app\"\ntoken = \"SECRETVALUE\n"));
-    let (code, _, err) = p.run(&["add", "sanctum"]);
+    let (code, _, err) = p.run(&["add", "permission"]);
     assert_eq!(code, 1);
     assert!(!err.contains("SECRETVALUE"), "{err}");
 }
@@ -877,14 +890,14 @@ fn sec_parse_error_does_not_echo_manifest_contents() {
 fn sec_workspace_true_dep_is_not_given_a_version() {
     let p = Project::new(Some(
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
-         rupirate = { workspace = true, features = [\"sanctum\"] }\n",
+         rupirate = { workspace = true, features = [\"permission\"] }\n",
     ));
     let (code, _, err) = p.run(&["add", "passport"]);
     assert_eq!(code, 0, "{err}");
     let text = p.manifest();
     assert!(text.contains("workspace = true"), "{text}");
     assert!(
-        !text.contains("workspace = true, features = [\"passport\", \"sanctum\"], version"),
+        !text.contains("workspace = true, features = [\"passport\", \"permission\"], version"),
         "workspace dep gained a version: {text}"
     );
     assert!(text.contains("\"passport\""), "{text}");
@@ -897,11 +910,11 @@ fn sec_readonly_manifest_not_replaced_and_mode_preserved() {
     let p = Project::new(Some(BASIC));
     let path = p.dir.join("Cargo.toml");
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
-    let (code, _, _) = p.run(&["add", "sanctum"]);
+    let (code, _, _) = p.run(&["add", "permission"]);
     assert_eq!(code, 1, "readonly manifest must be refused");
     assert_eq!(p.manifest(), BASIC);
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-    let (code, _, err) = p.run(&["add", "sanctum"]);
+    let (code, _, err) = p.run(&["add", "permission"]);
     assert_eq!(code, 0, "{err}");
     let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600, "manifest mode must survive the atomic replace");
@@ -921,7 +934,7 @@ fn sec_deeply_nested_toml_is_refused_not_a_crash() {
     manifest.push_str(&"]".repeat(50_000));
     manifest.push('\n');
     let p = Project::new(Some(&manifest));
-    let (code, _, _) = p.run(&["add", "sanctum"]);
+    let (code, _, _) = p.run(&["add", "permission"]);
     assert_eq!(code, 1, "absurd nesting must be refused cleanly");
     assert_eq!(p.manifest(), manifest);
 }
@@ -957,17 +970,17 @@ fn sec_inline_tables_are_edited_not_silently_skipped() {
 fn reattack_add_version_on_source_overridden_facade_is_refused() {
     for manifest in [
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
-         rupirate = { path = \"../rupirate\", features = [\"sanctum\"] }\n",
+         rupirate = { path = \"../rupirate\", features = [\"permission\"] }\n",
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
-         rupirate = { git = \"https://example.invalid/rupirate\", features = [\"sanctum\"] }\n",
+         rupirate = { git = \"https://example.invalid/rupirate\", features = [\"permission\"] }\n",
         // workspace inheritance, with and without a stray version.
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
-         rupirate = { workspace = true, features = [\"sanctum\"] }\n",
+         rupirate = { workspace = true, features = [\"permission\"] }\n",
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
-         rupirate = { workspace = true, version = \"0.5\", features = [\"sanctum\"] }\n",
+         rupirate = { workspace = true, version = \"0.5\", features = [\"permission\"] }\n",
     ] {
         let p = Project::new(Some(manifest));
-        let (code, out, err) = p.run(&["add", "sanctum", "--version", "0.4"]);
+        let (code, out, err) = p.run(&["add", "permission", "--version", "0.4"]);
         assert_eq!(code, 1, "must refuse, not false-succeed: {out} {err}");
         assert_eq!(p.manifest(), manifest, "nothing may be written");
     }
@@ -984,14 +997,14 @@ fn reattack_add_version_on_source_overridden_facade_is_refused() {
 fn reattack_remove_from_path_facade_injects_no_version() {
     let p = Project::new(Some(
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
-         rupirate = { path = \"../rupirate\", features = [\"sanctum\", \"tags\"] }\n",
+         rupirate = { path = \"../rupirate\", features = [\"permission\", \"tags\"] }\n",
     ));
-    let (code, _, err) = p.run(&["remove", "sanctum"]);
+    let (code, _, err) = p.run(&["remove", "permission"]);
     assert_eq!(code, 0, "{err}");
     let text = p.manifest();
     assert!(text.contains("path = \"../rupirate\""), "{text}");
     assert!(text.contains("\"tags\""), "{text}");
-    assert!(!text.contains("\"sanctum\""), "{text}");
+    assert!(!text.contains("\"permission\""), "{text}");
     assert!(
         !text.contains("version = \"0.5\""),
         "remove must not inject a crates.io version beside path: {text}"
@@ -1002,7 +1015,7 @@ fn reattack_remove_from_path_facade_injects_no_version() {
 fn reattack_doctor_default_feature_is_known() {
     let p = Project::new(Some(
         "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
-         rupirate = { version = \"0.5\", features = [\"default\", \"sanctum\"] }\n",
+         rupirate = { version = \"0.5\", features = [\"default\", \"permission\"] }\n",
     ));
     let (code, out, _) = p.run(&["doctor"]);
     assert_eq!(code, 0, "{out}");
@@ -1012,11 +1025,11 @@ fn reattack_doctor_default_feature_is_known() {
 #[test]
 fn reattack_double_v_version_is_refused() {
     let p = Project::new(Some(BASIC));
-    let (code, _, err) = p.run(&["--offline", "add", "sanctum", "--version", "vv0.5"]);
+    let (code, _, err) = p.run(&["--offline", "add", "permission", "--version", "vv0.5"]);
     assert_eq!(code, 1, "{err}");
     assert_eq!(p.manifest(), BASIC);
     // One leading v stays accepted.
-    let (code, _, err) = p.run(&["--offline", "add", "sanctum", "--version", "v0.5"]);
+    let (code, _, err) = p.run(&["--offline", "add", "permission", "--version", "v0.5"]);
     assert_eq!(code, 0, "{err}");
 }
 
@@ -1068,7 +1081,7 @@ fn reattack_save_reread_refuses_fifo_instead_of_hanging() {
     let p = Project::new(Some(BASIC));
     let path = p.dir.join("Cargo.toml");
     let mut manifest = Manifest::load(&path).unwrap();
-    manifest.set_dep("rupirate", "0.5", &["sanctum".to_owned()]);
+    manifest.set_dep("rupirate", "0.5", &["permission".to_owned()]);
     // Swap the manifest for a FIFO between load and save: the
     // re-read must refuse, not block opening it.
     std::fs::remove_file(&path).unwrap();

@@ -87,8 +87,8 @@ pub fn doctor(ctx: &mut Ctx) -> Result<()> {
                         if !is_forwarding_feature(feature) {
                             match registry::find_removed(feature) {
                                 Some(r) => problems.push(format!(
-                                    "facade feature `{feature}` was removed in rupirate 0.5.0: `{}` merged into `{}`; {}",
-                                    r.name, r.survivor, r.hint
+                                    "facade feature `{feature}` was removed in rupirate {}: `{}` {} `{}`; {}",
+                                    r.removed_in, r.name, r.fate, r.survivor, r.hint
                                 )),
                                 None => problems.push(format!(
                                     "unknown facade feature `{feature}`; the build will fail"
@@ -132,8 +132,8 @@ pub fn doctor(ctx: &mut Ctx) -> Result<()> {
     for r in registry::REMOVED {
         if manifest.find_dep(r.crate_name).is_some() {
             warnings.push(format!(
-                "`{}` was merged into `{}` in rupirate 0.5.0 and is removed after its grace window; {}",
-                r.crate_name, r.survivor, r.hint
+                "`{}` was {} `{}` in rupirate {} and is removed after its grace window; {}",
+                r.crate_name, r.fate, r.survivor, r.removed_in, r.hint
             ));
         }
     }
@@ -189,8 +189,8 @@ pub fn doctor(ctx: &mut Ctx) -> Result<()> {
                 }
                 match registry::find_removed(feature) {
                     Some(r) => problems.push(format!(
-                        "[{table}] facade feature `{feature}` was removed in rupirate 0.5.0: `{}` merged into `{}`; {}",
-                        r.name, r.survivor, r.hint
+                        "[{table}] facade feature `{feature}` was removed in rupirate {}: `{}` {} `{}`; {}",
+                        r.removed_in, r.name, r.fate, r.survivor, r.hint
                     )),
                     None => problems.push(format!(
                         "[{table}] unknown facade feature `{feature}`; the build will fail"
@@ -206,8 +206,8 @@ pub fn doctor(ctx: &mut Ctx) -> Result<()> {
         }
         if let Some(r) = removed {
             warnings.push(format!(
-                "[{table}] `{}` was merged into `{}` in rupirate 0.5.0 and is removed after its grace window; {}",
-                r.crate_name, r.survivor, r.hint
+                "[{table}] `{}` was {} `{}` in rupirate {} and is removed after its grace window; {}",
+                r.crate_name, r.fate, r.survivor, r.removed_in, r.hint
             ));
         }
         if let Some(package) = PACKAGES.iter().find(|p| p.crate_name == dep.crate_name) {

@@ -23,7 +23,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.6.0", features = ["sluggable"] }
+rupirate = { version = "0.7.0", features = ["sluggable"] }
 ```
 
 ```bash
@@ -34,7 +34,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-sluggable = "0.2.0"
+rupirate-sluggable = "0.3.0"
 ```
 
 Examples use the facade paths (`rupirate::sluggable::`). If you installed the crate directly, use `rupirate_sluggable::` instead.

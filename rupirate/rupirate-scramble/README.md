@@ -24,7 +24,7 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.6.0", features = ["scramble"] }
+rupirate = { version = "0.7.0", features = ["scramble"] }
 ```
 
 Or with cargo:
@@ -37,7 +37,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-scramble = "0.4.0"
+rupirate-scramble = "0.5.0"
 ```
 
 ```bash

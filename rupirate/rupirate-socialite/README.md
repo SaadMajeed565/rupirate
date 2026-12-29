@@ -26,7 +26,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.6.0", features = ["socialite", "socialite_discord", "socialite_gitlab"] }
+rupirate = { version = "0.7.0", features = ["socialite", "socialite_discord", "socialite_gitlab"] }
 ```
 
 ```bash
@@ -37,14 +37,14 @@ Or install the crate directly. The default features are the routes and the Faceb
 
 ```toml
 [dependencies]
-rupirate-socialite = { version = "0.5.0", features = ["discord", "gitlab"] }
+rupirate-socialite = { version = "0.6.0", features = ["discord", "gitlab"] }
 ```
 
 A driver-only install compiles no package routes:
 
 ```toml
 [dependencies]
-rupirate-socialite = { version = "0.5.0", default-features = false, features = ["discord"] }
+rupirate-socialite = { version = "0.6.0", default-features = false, features = ["discord"] }
 ```
 
 Examples use the facade paths (`rupirate::socialite::`). If you installed the crate directly, use `rupirate_socialite::` instead.

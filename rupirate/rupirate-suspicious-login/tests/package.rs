@@ -507,13 +507,21 @@ async fn block_policy_blocks_and_logs_out_through_the_helper(app: Application) {
         .await
         .assert_successful()
         .assert_see("logged in, score 0");
+    // Record the five failures directly: since Laravel Rust 0.6 the
+    // framework throttles credential attempts to five per minute, so
+    // five HTTP failures plus the blocked login cannot happen inside
+    // one minute through the helper. The failures still count in the
+    // check's 15-minute window, as they would spread over minutes.
+    let monitor = app.resolve::<SuspiciousLoginMonitor>().await;
     for _ in 0..5 {
-        app.post("/test-login")
-            .from("/test-login")
-            .header("user-agent", CHROME_MAC)
-            .form([("email", "user@example.com"), ("password", "wrong")])
+        monitor
+            .record_failed(
+                "user@example.com",
+                &ctx("127.0.0.1", CHROME_MAC),
+                LoginOptions::new(),
+            )
             .await
-            .assert_redirect_back_with_errors(&["email"]);
+            .unwrap();
     }
     let events = laravel::event::fake();
     let _mail = laravel::mail::fake();

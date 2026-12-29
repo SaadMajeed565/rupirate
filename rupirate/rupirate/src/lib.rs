@@ -1,32 +1,32 @@
 //! rupirate: the front door to the rupirate Laravel Rust packages.
 //!
-//! rupirate is a collection of 57 native Rust packages for the
+//! rupirate is a collection of 56 native Rust packages for the
 //! Laravel Rust framework: auth, billing, permissions, media,
 //! tenancy, PDFs, spreadsheets, and more. This crate re-exports
 //! every package as a module, so one dependency covers the whole
 //! ecosystem:
 //!
 //! ```toml
-//! rupirate = { version = "0.6.0", features = ["sanctum", "passport"] }
+//! rupirate = { version = "0.7.0", features = ["permission", "passport"] }
 //! ```
 //!
 //! ```ignore
-//! use rupirate::sanctum::{Sanctum, SanctumConfig};
+//! use rupirate::permission::{Permissions, Roles};
 //! ```
 //!
 //! Nothing is enabled by default. Each package sits behind its own
 //! feature, named after the package with `-` turned into `_`, so you
 //! only download and compile what you ask for. A bare
-//! `rupirate = "0.6.0"` dependency enables no package at all. There is
+//! `rupirate = "0.7.0"` dependency enables no package at all. There is
 //! deliberately no `all` feature.
 //!
 //! Every package still works on its own as its own crate
-//! (`rupirate-sanctum`, `rupirate-passport`, and so on). The facade
+//! (`rupirate-permission`, `rupirate-passport`, and so on). The facade
 //! adds a single front door; it does not replace the individual crates.
 //!
 //! The crate also ships a dependency manager. Install it with
 //! `cargo install rupirate --features cli`, then run
-//! `cargo rupirate list`, `cargo rupirate add sanctum`,
+//! `cargo rupirate list`, `cargo rupirate add permission`,
 //! `cargo rupirate doctor`, and friends in any project. The command
 //! modules live behind the `cli` feature, so library users who never
 //! enable it never compile them. The package table both sides share
@@ -160,6 +160,20 @@ pub use rupirate_pdf_to_text as pdf_to_text;
 #[cfg(feature = "period")]
 pub use rupirate_period as period;
 
+/// Database-backed roles and permissions with middleware.
+///
+/// ```
+/// use rupirate::permission::PermissionConfig;
+///
+/// let config = PermissionConfig {
+///     default_guard: "web".to_owned(),
+///     create_on_assign: false,
+///     enable_wildcard: false,
+///     cache_ttl_seconds: 3600,
+///     enable_teams: false,
+/// };
+/// assert_eq!(config.default_guard, "web");
+/// ```
 #[cfg(feature = "permission")]
 pub use rupirate_permission as permission;
 
@@ -180,28 +194,6 @@ pub use rupirate_response_cache as response_cache;
 
 #[cfg(feature = "robots_txt")]
 pub use rupirate_robots_txt as robots_txt;
-
-/// API-token authentication: personal access tokens with abilities and expiry.
-/// Personal access tokens with abilities and expiry, on the
-/// framework's RequestGuard.
-///
-/// ```
-/// use rupirate::sanctum::{Sanctum, SanctumConfig};
-///
-/// let config = SanctumConfig {
-///     expiration_minutes: 0,
-///     refresh_last_used_at: true,
-///     stateful_domains: vec![],
-///     token_prefix: String::new(),
-///     routes: true,
-///     prefix: "sanctum".to_owned(),
-///     app_url: "https://app.example".to_owned(),
-/// };
-/// let sanctum = Sanctum::new(config);
-/// assert_eq!(sanctum.config().prefix, "sanctum");
-/// ```
-#[cfg(feature = "sanctum")]
-pub use rupirate_sanctum as sanctum;
 
 #[cfg(feature = "scramble")]
 pub use rupirate_scramble as scramble;

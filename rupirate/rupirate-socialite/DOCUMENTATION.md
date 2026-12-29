@@ -67,7 +67,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.6.0", features = ["socialite", "socialite_discord", "socialite_gitlab"] }
+rupirate = { version = "0.7.0", features = ["socialite", "socialite_discord", "socialite_gitlab"] }
 ```
 
 ```bash
@@ -78,14 +78,14 @@ Or install the crate directly. The default features are the routes and the Faceb
 
 ```toml
 [dependencies]
-rupirate-socialite = { version = "0.5.0", features = ["discord", "gitlab"] }
+rupirate-socialite = { version = "0.6.0", features = ["discord", "gitlab"] }
 ```
 
 A driver-only install compiles no package routes:
 
 ```toml
 [dependencies]
-rupirate-socialite = { version = "0.5.0", default-features = false, features = ["discord"] }
+rupirate-socialite = { version = "0.6.0", default-features = false, features = ["discord"] }
 ```
 
 Examples use the facade paths (`rupirate::socialite::`). If you installed the crate directly, use `rupirate_socialite::` instead.
@@ -575,9 +575,9 @@ The six extra drivers moved into this crate in 0.4.0, and `rupirate-socialite-pr
 # before
 rupirate-socialite-providers = { version = "0.1", features = ["discord"] }
 # after (driver-only, no package routes)
-rupirate-socialite = { version = "0.5.0", default-features = false, features = ["discord"] }
+rupirate-socialite = { version = "0.6.0", default-features = false, features = ["discord"] }
 # or keep the defaults and gain the routes covering discord too:
-rupirate-socialite = { version = "0.5.0", features = ["discord"] }
+rupirate-socialite = { version = "0.6.0", features = ["discord"] }
 ```
 
 `DiscordDriver`, `GitLabDriver`, `LinkedInDriver`, `SpotifyDriver`, `TwitchDriver`, and `BitbucketDriver` keep their names, now at `rupirate_socialite::DiscordDriver` and so on. `SocialiteProvidersServiceProvider` becomes `SocialiteServiceProvider`, `SocialiteProvidersConfig` becomes `SocialiteConfig` (its `gitlab_url` field and `gitlab_base_url()` method move with it), and `Providers::names()` becomes `Socialite::drivers()`, which also lists the framework built-ins and Facebook. `Providers::register` is gone: the one service provider registers every enabled driver, and manual registration stays possible per driver with `app.social().extend(name, ...)`. `GITLAB_URL` and the `{PROVIDER}_CLIENT_ID` variables are unchanged. If you had both crates, delete one dependency and one provider registration, and the package routes cover the extra drivers for free.

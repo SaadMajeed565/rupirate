@@ -67,7 +67,7 @@ Recommended, through the rupirate facade (one dependency, enable only what you n
 
 ```toml
 [dependencies]
-rupirate = { version = "0.6.0", features = ["tenancy"] }
+rupirate = { version = "0.7.0", features = ["tenancy"] }
 ```
 
 ```bash
@@ -81,7 +81,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-tenancy = "0.7.0"
+rupirate-tenancy = "0.8.0"
 ```
 
 
@@ -509,9 +509,9 @@ With this crate's `redis` feature enabled, `TenantRedis` also runs commands, pre
 
 ```toml
 # Direct install:
-rupirate-tenancy = { version = "0.7.0", features = ["redis"] }
+rupirate-tenancy = { version = "0.8.0", features = ["redis"] }
 # Or through the facade:
-rupirate = { version = "0.6.0", features = ["tenancy_redis"] }
+rupirate = { version = "0.7.0", features = ["tenancy_redis"] }
 ```
 
 ```rust

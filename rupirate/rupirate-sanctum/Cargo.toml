@@ -1,22 +1,28 @@
 [package]
 name = "rupirate-sanctum"
-# Standalone: version, edition, and license are set here, not inherited
-# from the workspace, so this crate publishes on its own with
-# `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.6.0"
+# Final deprecation release only: a pointer crate with no API and no
+# dependencies. Laravel Rust 0.6+ ships personal access tokens,
+# scopes, expiry, and SPA session API authentication in the
+# framework, duplicating about 90% of this package, so the package
+# is retired rather than kept as a second token system.
+#
+# Version: 0.6.0 is the last published release. 0.7.0 was prepared
+# (pin-only Laravel Rust 0.7 wave) but never published; reusing it
+# for this breaking pointer would silently satisfy existing
+# `version = "0.7"` requirements (including the facade's) with a
+# crate whose API is gone. 0.8.0 is the breaking minor bump past
+# the prepared 0.7.0, so adopting it is always an explicit choice.
+version = "0.8.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/SaadMajeed565/rupirate"
-description = "API-token authentication for Laravel Rust: personal access tokens with abilities and expiry, on the framework's RequestGuard."
-keywords = ["laravel", "laravel-rust", "sanctum", "api-tokens", "auth"]
-# What ships in the published crate. `build.rs` is real (it tells
-# cargo to re-run when the migrations change); `database/` holds
-# the migrations (embedded at compile time by `migrations!`).
-# `tests/` is not shipped: consumers do not run this crate's tests.
+description = "Deprecated: use Laravel Rust 0.6+ framework personal access tokens and SPA auth instead. This final release is a pointer only and carries no API."
+keywords = ["laravel", "laravel-rust", "sanctum", "api-tokens", "deprecated"]
+# What ships in the published crate: the pointer lib.rs and the
+# deprecation/migration docs. The old src modules, migrations,
+# build.rs, and tests were removed with the API.
 include = [
     "src/**/*",
-    "database/**/*",
-    "build.rs",
     "README.md",
     "CHANGELOG.md",
     "DOCUMENTATION.md",
@@ -28,14 +34,3 @@ name = "rupirate_sanctum"
 path = "src/lib.rs"
 
 [dependencies]
-laravel-rust = { version = "0.5", default-features = false, features = ["database", "database-sqlite"] }
-log = "0.4"
-rand = "0.9"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sha2 = "0.11"
-subtle = "2"
-
-[dev-dependencies]
-laravel-rust = { version = "0.5", default-features = false, features = ["database-sqlite"] }
-serde = { version = "1", features = ["derive"] }
