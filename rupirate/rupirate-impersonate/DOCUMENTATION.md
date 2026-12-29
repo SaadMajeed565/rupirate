@@ -31,7 +31,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.6.0", features = ["impersonate"] }
+rupirate = { version = "0.7.0", features = ["impersonate"] }
 ```
 
 ```bash
@@ -43,7 +43,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-impersonate = "0.2.0"
+rupirate-impersonate = "0.3.0"
 ```
 
 Examples use the facade paths (`rupirate::impersonate::...`). If you installed the crate directly, use `rupirate_impersonate::...` instead.
@@ -308,7 +308,7 @@ The session key and guard name must be plain names (letters, digits, `-`, `_`, s
 - No routes are registered. Which URL takes or leaves an impersonation, and who may reach it, is your application's decision.
 - The guard setting is a name for the audit trail. The framework session guard is per user type; when an application runs several, build one `Impersonation` per guard from its own configuration and inject the right one.
 - An impersonated session is a real session for that user, and anyone holding it can leave back into the impersonator. Treat it as being as sensitive as the impersonator's own session: protect sensitive routes with the middleware, show the banner, expire it, and treat the audit trail as part of the feature, not an extra.
-- Session data other than the impersonation state carries across the take and the leave, as it does across a login, because the framework regenerates the session ID and keeps its data. Clear keys that must not cross accounts, such as a tenant or team selection, in your take and leave handlers. Password confirmations from `rupirate-fortify` are bound to the user who confirmed, so they do not carry.
+- Session data other than the impersonation state carries across the take and the leave, as it does across a login, because the framework regenerates the session ID and keeps its data. Clear keys that must not cross accounts, such as a tenant or team selection, in your take and leave handlers. Framework password confirmations (the layer `rupirate-fortify` gates) are bound to the user who confirmed, so they do not carry.
 - With the framework `cookie` session driver, a copy of an earlier session cookie still works until it expires, because nothing is stored on the server to destroy. Session ID rotation at the take and leave cannot revoke copies under that driver; use a server-side driver where impersonation matters.
 - The recorded user type is the Rust type name at take time. Renaming or moving the user type in a deploy makes running impersonations refuse to leave with `GuardMismatch`; `force_leave` and expiry still end them.
 - Two concurrent requests on one session race as framework sessions do: the request that finishes last overwrites the other's session changes. A take racing a leave can therefore lose one of the two state changes; the audit trail records both, and `force_leave` ends any session left in a doubtful state.

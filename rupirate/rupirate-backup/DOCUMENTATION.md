@@ -76,7 +76,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.6.0", features = ["backup"] }
+rupirate = { version = "0.7.0", features = ["backup"] }
 ```
 
 ```bash
@@ -88,7 +88,7 @@ Or install the crate directly:
 
 ```toml
 [dependencies]
-rupirate-backup = "0.4.0"
+rupirate-backup = "0.5.0"
 ```
 
 Examples in this guide use the facade paths (`rupirate::backup::...`). If you installed the crate directly, use `rupirate_backup::...` instead. Everything else is identical.

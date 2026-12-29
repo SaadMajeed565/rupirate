@@ -3,6 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use laravel::auth::{
     Auth, Authenticatable, EmailVerification, MustVerifyEmail, Passwords, RememberToken,
+    RequirePassword, TwoFactor, TwoFactorAuthenticatable, TwoFactorCredentials, TwoFactorUpdate,
     UserProvider,
 };
 use laravel::container::Inject;
@@ -15,14 +16,18 @@ use laravel::testing::MakesHttpRequests;
 use laravel::time::Timestamp;
 use laravel::validation::{ValidRequest, Validate};
 use laravel::Application;
-use rupirate_fortify::login::{PendingTwoFactor, PENDING_TWO_FACTOR_KEY};
-use rupirate_fortify::password_confirmation::{Confirmation, CONFIRMED_KEY};
 use rupirate_fortify::{
-    require_password_confirmation, CreateUserError, Fortify, FortifyServiceProvider, LoginCodes,
-    LoginOutcome, RegistrationInput, StoredTwoFactor, TotpSecret,
+    CreateUserError, Fortify, FortifyServiceProvider, LoginCodes, LoginOutcome, RegistrationInput,
 };
 
-#[derive(Clone, Debug, Authenticatable, MustVerifyEmail)]
+/// The test user holds framework two-factor credentials directly.
+/// A model user would declare
+/// `two_factor: Option<Encrypted<TwoFactorCredentials>>` and derive
+/// `Authenticatable`; this in-memory user implements the traits by
+/// hand so the provider below can store credentials without a
+/// database column, which is also the shape a custom provider
+/// uses.
+#[derive(Clone, Debug, MustVerifyEmail)]
 struct User {
     id: i64,
     name: String,
@@ -30,6 +35,35 @@ struct User {
     email_verified_at: Option<Timestamp>,
     password: Option<PasswordHash>,
     remember_token: Option<RememberToken>,
+    two_factor: Option<TwoFactorCredentials>,
+}
+
+impl Authenticatable for User {
+    type Id = i64;
+
+    const TWO_FACTOR_FIELD: Option<&'static str> = Some("two_factor");
+
+    fn two_factor(&self) -> Option<&TwoFactorCredentials> {
+        self.two_factor.as_ref()
+    }
+
+    fn auth_id(&self) -> i64 {
+        self.id
+    }
+
+    fn auth_password(&self) -> Option<&PasswordHash> {
+        self.password.as_ref()
+    }
+
+    fn remember_token(&self) -> Option<&str> {
+        self.remember_token.as_ref().map(|token| token.as_str())
+    }
+}
+
+impl TwoFactorAuthenticatable for User {
+    fn two_factor_account(&self) -> &str {
+        &self.email
+    }
 }
 
 impl From<&User> for Address {
@@ -40,7 +74,6 @@ impl From<&User> for Address {
 
 struct Record {
     user: User,
-    two_factor: Option<StoredTwoFactor>,
 }
 
 static STORE: Mutex<Vec<Record>> = Mutex::new(Vec::new());
@@ -93,6 +126,33 @@ impl UserProvider for Users {
         Ok(())
     }
 
+    async fn update_two_factor(
+        &self,
+        user: &User,
+        update: TwoFactorUpdate<'_>,
+    ) -> laravel::Result<Option<User>> {
+        // Compare-and-swap on the password hash and the current
+        // credentials, as the framework requires, so two requests
+        // cannot spend the same code.
+        let mut store = STORE.lock().unwrap();
+        let Some(record) = store.iter_mut().find(|r| r.user.id == user.id) else {
+            return Ok(None);
+        };
+        if record.user.password != user.password || record.user.two_factor != user.two_factor {
+            return Ok(None);
+        }
+        match update {
+            TwoFactorUpdate::Store(credentials) => {
+                record.user.two_factor = Some(credentials.clone());
+            }
+            TwoFactorUpdate::Disable(token) => {
+                record.user.two_factor = None;
+                record.user.remember_token = Some(token.clone());
+            }
+        }
+        Ok(Some(record.user.clone()))
+    }
+
     async fn mark_email_as_verified(&self, user: &User) -> laravel::Result<()> {
         let mut store = STORE.lock().unwrap();
         if let Some(record) = store.iter_mut().find(|r| r.user.id == user.id) {
@@ -128,7 +188,7 @@ struct LoginForm {
 #[validate(anyone)]
 struct CodeForm {
     #[validate(required)]
-    code: String,
+    code: Password,
 }
 
 #[derive(serde::Deserialize, Validate)]
@@ -215,80 +275,46 @@ async fn register(
                 email_verified_at: None,
                 password: Some(prepared.password_hash),
                 remember_token: None,
-            };
-            store.push(Record {
-                user: user.clone(),
                 two_factor: None,
-            });
+            };
+            store.push(Record { user: user.clone() });
             Ok(user)
         })
         .await?;
-    auth.login(&user).await?;
+    auth.login(&user).with_two_factor().await?;
     Ok(Response::new(format!("registered {}", user.id)))
 }
 
 async fn login(
     fortify: Inject<Fortify>,
     auth: Auth<User>,
-    session: Session,
     input: ValidRequest<LoginForm>,
 ) -> laravel::Result<Response> {
     let ip = input.request().ip().to_string();
     let outcome = fortify
         .authentication()
-        .attempt(
-            &auth,
-            &session,
-            &input.email,
-            &input.password,
-            &ip,
-            false,
-            |user| {
-                let id = user.id;
-                async move {
-                    Ok(STORE
-                        .lock()
-                        .unwrap()
-                        .iter()
-                        .find(|r| r.user.id == id)
-                        .and_then(|r| r.two_factor.clone()))
-                }
-            },
-        )
+        .attempt(&auth, &input.email, &input.password, &ip, false)
         .await?;
     Ok(Response::new(match outcome {
         LoginOutcome::Authenticated(user) => format!("logged in {}", user.id),
-        LoginOutcome::TwoFactorRequired { .. } => "two-factor required".to_owned(),
+        LoginOutcome::TwoFactorRequired => "two-factor required".to_owned(),
     }))
+}
+
+#[laravel::auth::page(two_factor_challenge)]
+async fn show_challenge(_two_factor: TwoFactor<User>) -> laravel::Result<Response> {
+    Ok(Response::new("two-factor challenge"))
 }
 
 async fn challenge(
     fortify: Inject<Fortify>,
-    auth: Auth<User>,
-    session: Session,
+    two_factor: TwoFactor<User>,
     input: ValidRequest<CodeForm>,
 ) -> laravel::Result<Response> {
-    let pending = fortify
-        .authentication()
-        .pending(&session)
-        .ok_or_else(|| laravel::abort(403))?;
-    let id = pending.user_id.as_i64().unwrap_or(0);
-    let user = find_user(id).ok_or_else(|| laravel::abort(404))?;
-    let stored = STORE
-        .lock()
-        .unwrap()
-        .iter()
-        .find(|r| r.user.id == id)
-        .and_then(|r| r.two_factor.clone())
-        .ok_or_else(|| laravel::abort(404))?;
-    let updated = fortify
-        .authentication()
-        .complete_two_factor(&auth, &session, &user, &stored, &input.code)
+    let user = fortify
+        .two_factor()
+        .challenge(&two_factor, &input.code)
         .await?;
-    let mut store = STORE.lock().unwrap();
-    if let Some(record) = store.iter_mut().find(|r| r.user.id == id) {
-        record.two_factor = Some(updated);
-    }
     Ok(Response::new(format!("logged in {}", user.id)))
 }
 
@@ -297,62 +323,54 @@ async fn whoami(auth: Auth<User>) -> laravel::Result<Response> {
     Ok(Response::new(format!("user {me}")))
 }
 
-async fn logout(
-    fortify: Inject<Fortify>,
-    auth: Auth<User>,
-    session: Session,
-) -> laravel::Result<Response> {
-    fortify.authentication().logout(&auth, &session).await?;
+async fn logout(fortify: Inject<Fortify>, auth: Auth<User>) -> laravel::Result<Response> {
+    fortify.authentication().logout(&auth).await?;
     Ok(Response::new("logged out"))
 }
 
-async fn two_factor_begin(fortify: Inject<Fortify>, auth: Auth<User>) -> laravel::Result<Response> {
-    let user = auth.user().await?.ok_or_else(|| laravel::abort(403))?;
-    let enrollment = fortify.two_factor().begin(&user.email)?;
-    let mut store = STORE.lock().unwrap();
-    if let Some(record) = store.iter_mut().find(|r| r.user.id == user.id) {
-        record.two_factor = Some(enrollment.stored.clone());
-    }
+async fn two_factor_begin(
+    fortify: Inject<Fortify>,
+    two_factor: TwoFactor<User>,
+) -> laravel::Result<Response> {
+    fortify.two_factor().enable(&two_factor).await?;
+    let pending = fortify
+        .two_factor()
+        .pending(&two_factor)?
+        .ok_or_else(|| laravel::abort(409))?;
     Ok(Response::new(format!(
-        "{} codes:{}",
-        enrollment.otpauth_uri,
-        enrollment.recovery_codes.join(",")
+        "{} key:{}",
+        pending.otpauth_url(),
+        pending.secret()
     )))
 }
 
 async fn two_factor_confirm(
     fortify: Inject<Fortify>,
     auth: Auth<User>,
+    two_factor: TwoFactor<User>,
     input: ValidRequest<CodeForm>,
 ) -> laravel::Result<Response> {
     let user = auth.user().await?.ok_or_else(|| laravel::abort(403))?;
-    let stored = STORE
-        .lock()
-        .unwrap()
-        .iter()
-        .find(|r| r.user.id == user.id)
-        .and_then(|r| r.two_factor.clone())
-        .ok_or_else(|| laravel::abort(404))?;
-    let confirmed = fortify
+    fortify
         .two_factor()
-        .confirm(&user, &stored, &input.code)
+        .confirm(&two_factor, &user, &input.code)
         .await?;
-    let mut store = STORE.lock().unwrap();
-    if let Some(record) = store.iter_mut().find(|r| r.user.id == user.id) {
-        record.two_factor = Some(confirmed);
-    }
     Ok(Response::new("two-factor enabled"))
+}
+
+#[laravel::auth::page(confirm_password)]
+async fn show_confirm_password(_session: Session) -> laravel::Result<Response> {
+    Ok(Response::new("confirm password"))
 }
 
 async fn confirm_password(
     fortify: Inject<Fortify>,
     auth: Auth<User>,
-    session: Session,
     input: ValidRequest<PasswordForm>,
 ) -> laravel::Result<Response> {
     fortify
         .password_confirmation()
-        .confirm(&auth, &session, &input.password)
+        .confirm(&auth, &input.password)
         .await?;
     Ok(Response::new("confirmed"))
 }
@@ -361,37 +379,57 @@ async fn sensitive(_session: Session) -> laravel::Result<Response> {
     Ok(Response::new("sensitive ok"))
 }
 
-/// Test-only: plant a password confirmation dated in the far
-/// future, as a corrupted or clock-skewed session could hold.
-async fn plant_future_confirmation(
-    auth: Auth<User>,
-    session: Session,
+/// Test-only: burn a login's distributed account budget the way a
+/// rotating-address stuffing run would, so the next login is
+/// refused by fortify's budget before the framework pair throttle.
+async fn plant_distributed_failures(
+    fortify: Inject<Fortify>,
+    input: ValidRequest<EmailForm>,
 ) -> laravel::Result<Response> {
-    let user = auth.user().await?.ok_or_else(|| laravel::abort(403))?;
-    session.put(
-        CONFIRMED_KEY,
-        Confirmation {
-            user_id: serde_json::json!(user.id),
-            confirmed_at: u64::MAX,
-        },
-    );
+    let ip = input.request().ip().to_string();
+    let attempts = fortify.login_attempts();
+    for _ in 0..20 {
+        attempts.record_failure(&input.email, &ip).await?;
+    }
     Ok(Response::new("planted"))
 }
 
-/// Test-only: plant a pending two-factor login that never expires.
-async fn plant_future_pending(auth: Auth<User>, session: Session) -> laravel::Result<Response> {
+#[derive(serde::Deserialize, Validate)]
+#[validate(authenticated)]
+struct ProfileForm {
+    #[validate(required)]
+    name: String,
+    #[validate(required)]
+    email: String,
+}
+
+async fn update_profile(
+    fortify: Inject<Fortify>,
+    auth: Auth<User>,
+    input: ValidRequest<ProfileForm>,
+) -> laravel::Result<Response> {
     let user = auth.user().await?.ok_or_else(|| laravel::abort(403))?;
-    session.put(
-        PENDING_TWO_FACTOR_KEY,
-        PendingTwoFactor {
-            user_id: serde_json::json!(user.id),
-            login: user.email.clone(),
-            remember: false,
-            expires_at: u64::MAX,
-            attempts_left: 5,
-        },
-    );
-    Ok(Response::new("planted"))
+    let prepared = fortify
+        .profile()
+        .update(&user.email, &input.name, &input.email, |prepared| {
+            let id = user.id;
+            async move {
+                let mut store = STORE.lock().unwrap();
+                if let Some(record) = store.iter_mut().find(|r| r.user.id == id) {
+                    record.user.name = prepared.name.clone();
+                    if prepared.email_changed {
+                        record.user.email = prepared.email.clone();
+                        record.user.email_verified_at = None;
+                    }
+                }
+                Ok(())
+            }
+        })
+        .await?;
+    Ok(Response::new(format!(
+        "profile {} email_changed:{}",
+        prepared.email, prepared.email_changed
+    )))
 }
 
 async fn update_password(
@@ -464,35 +502,22 @@ async fn login_code_request(
 async fn login_code_verify(
     fortify: Inject<Fortify>,
     auth: Auth<User>,
-    session: Session,
     input: ValidRequest<LoginCodeForm>,
 ) -> laravel::Result<Response> {
     let outcome = fortify
         .login_codes()
         .verify(
             &auth,
-            &session,
             &input.email,
             &input.code,
             &input.request().ip().to_string(),
             false,
             |login| async move { Ok(find_by_email(&login)) },
-            |user| {
-                let id = user.id;
-                async move {
-                    Ok(STORE
-                        .lock()
-                        .unwrap()
-                        .iter()
-                        .find(|r| r.user.id == id)
-                        .and_then(|r| r.two_factor.clone()))
-                }
-            },
         )
         .await?;
     Ok(Response::new(match outcome {
         LoginOutcome::Authenticated(user) => format!("logged in {}", user.id),
-        LoginOutcome::TwoFactorRequired { .. } => "two-factor required".to_owned(),
+        LoginOutcome::TwoFactorRequired => "two-factor required".to_owned(),
     }))
 }
 
@@ -533,6 +558,10 @@ fn create_login_code_disabled() -> Application {
     build(&[("FORTIFY_LOGIN_CODE_ENABLED", "false")])
 }
 
+fn create_two_factor_disabled() -> Application {
+    build(&[("FORTIFY_TWO_FACTOR_ENABLED", "false")])
+}
+
 fn build(extra_env: &[(&str, &str)]) -> Application {
     let mut builder = Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
@@ -558,17 +587,21 @@ fn build(extra_env: &[(&str, &str)]) -> Application {
             routing.web(|routes: &mut Router| {
                 routes.post("/register", register);
                 routes.post("/login", login);
+                routes.get("/two-factor-challenge", show_challenge);
                 routes.post("/login/two-factor", challenge);
                 routes.post("/logout", logout);
                 routes.get("/whoami", whoami);
                 routes.post("/two-factor/begin", two_factor_begin);
                 routes.post("/two-factor/confirm", two_factor_confirm);
+                routes.get("/confirm-password", show_confirm_password);
                 routes.post("/confirm-password", confirm_password);
-                routes.post("/plant-future-confirmation", plant_future_confirmation);
-                routes.post("/plant-future-pending", plant_future_pending);
+                routes.post("/plant-distributed-failures", plant_distributed_failures);
                 routes
                     .post("/sensitive", sensitive)
-                    .middleware(require_password_confirmation);
+                    .middleware(RequirePassword::default());
+                routes
+                    .post("/profile", update_profile)
+                    .middleware(RequirePassword::default());
                 routes.post("/password", update_password);
                 routes.post("/forgot-password", forgot);
                 routes.post("/login-code/request", login_code_request);
@@ -714,6 +747,7 @@ async fn login_failures_are_generic_and_throttled(app: Application) {
     // Five failures recorded: even the right password is refused.
     let throttled = app
         .post("/login")
+        .header("accept", "application/json")
         .form([
             ("email", "throttle@example.com"),
             ("password", "correct horse battery"),
@@ -724,6 +758,9 @@ async fn login_failures_are_generic_and_throttled(app: Application) {
 
 #[laravel::test(app = create)]
 async fn two_factor_enrollment_and_challenge(app: Application) {
+    // Delegation: enrollment, the challenge, replay refusal, and
+    // recovery codes are the framework's; fortify's gate only
+    // checks the toggle and dispatches audit events.
     let r1 = register_user(&app, "twofactor@example.com").await;
     let begin = app
         .post("/two-factor/begin")
@@ -731,41 +768,48 @@ async fn two_factor_enrollment_and_challenge(app: Application) {
         .form([("x", "y")])
         .await;
     begin.assert_ok();
-    let body = begin.text().to_owned();
-    let secret = body
-        .split("secret=")
-        .nth(1)
-        .and_then(|rest| rest.split('&').next())
-        .expect("secret in uri")
-        .to_owned();
-    let recovery = body
-        .split("codes:")
-        .nth(1)
-        .expect("recovery codes")
-        .split(',')
-        .next()
-        .expect("first recovery code")
-        .trim()
-        .to_owned();
-    let totp = TotpSecret::parse(&secret).unwrap();
+    assert!(begin.text().contains("otpauth://totp/"), "{}", begin.text());
+    let confirming_code = begin.two_factor_code();
 
     // Wrong confirmation code does not enable two-factor.
     let bad = app
         .post("/two-factor/confirm")
+        .header("accept", "application/json")
         .with_cookies_from(&r1)
-        .form([("code", "000000")])
+        .with_cookies_from(&begin)
+        .form([("code", wrong_code(&confirming_code))])
         .await;
-    if totp.code_at(now()) != "000000" {
-        bad.assert_status(422);
-    }
+    bad.assert_status(422);
+    assert!(find_by_email("twofactor@example.com")
+        .unwrap()
+        .two_factor
+        .is_none());
+
     let confirm = app
         .post("/two-factor/confirm")
         .with_cookies_from(&r1)
-        .form([("code", totp.code_at(now()).as_str())])
+        .with_cookies_from(&begin)
+        .form([("code", confirming_code.as_str())])
         .await;
     confirm.assert_ok().assert_see("two-factor enabled");
+    let recovery = find_by_email("twofactor@example.com")
+        .unwrap()
+        .two_factor
+        .unwrap()
+        .recovery_codes()[0]
+        .clone();
+    assert_eq!(
+        find_by_email("twofactor@example.com")
+            .unwrap()
+            .two_factor
+            .unwrap()
+            .recovery_codes()
+            .len(),
+        8
+    );
 
-    // Password login now stops at the challenge, not logged in.
+    // Password login now stops at the framework challenge, not
+    // logged in.
     let login = app
         .post("/login")
         .form([
@@ -780,8 +824,9 @@ async fn two_factor_enrollment_and_challenge(app: Application) {
     // The confirming code cannot be replayed as the challenge.
     let replay = app
         .post("/login/two-factor")
+        .header("accept", "application/json")
         .with_cookies_from(&login)
-        .form([("code", totp.code_at(now()).as_str())])
+        .form([("code", confirming_code.as_str())])
         .await;
     replay.assert_status(422);
 
@@ -805,6 +850,7 @@ async fn two_factor_enrollment_and_challenge(app: Application) {
     login2.assert_ok().assert_see("two-factor required");
     let spent = app
         .post("/login/two-factor")
+        .header("accept", "application/json")
         .with_cookies_from(&login2)
         .form([("code", recovery.as_str())])
         .await;
@@ -813,13 +859,22 @@ async fn two_factor_enrollment_and_challenge(app: Application) {
 
 #[laravel::test(app = create)]
 async fn password_confirmation_gates_sensitive_routes(app: Application) {
+    // Delegation: the route is guarded by the framework
+    // RequirePassword middleware and the confirmation is recorded
+    // by Auth::confirm_password through fortify's throttled gate.
     let r1 = register_user(&app, "confirm@example.com").await;
     let refused = app
         .post("/sensitive")
         .with_cookies_from(&r1)
         .form([("x", "y")])
         .await;
-    refused.assert_status(403);
+    refused.assert_redirect();
+    app.post("/sensitive")
+        .with_cookies_from(&r1)
+        .header("accept", "application/json")
+        .form([("x", "y")])
+        .await
+        .assert_status(423);
 
     let wrong = app
         .post("/confirm-password")
@@ -841,6 +896,44 @@ async fn password_confirmation_gates_sensitive_routes(app: Application) {
         .form([("x", "y")])
         .await;
     allowed.assert_ok().assert_see("sensitive ok");
+}
+
+#[laravel::test(app = create)]
+async fn profile_email_change_sits_behind_require_password(app: Application) {
+    // Kept flow, rewired: the email-change route is guarded by the
+    // framework middleware; fortify validates and reports the
+    // change, the application clears verification.
+    let r1 = register_user(&app, "profile@example.com").await;
+    app.post("/profile")
+        .with_cookies_from(&r1)
+        .header("accept", "application/json")
+        .form([
+            ("name", "Ada Lovelace"),
+            ("email", "profile-new@example.com"),
+        ])
+        .await
+        .assert_status(423);
+    assert!(find_by_email("profile@example.com").is_some());
+
+    let confirmed = app
+        .post("/confirm-password")
+        .with_cookies_from(&r1)
+        .form([("password", "correct horse battery")])
+        .await;
+    confirmed.assert_ok();
+    let updated = app
+        .post("/profile")
+        .with_cookies_from(&r1)
+        .with_cookies_from(&confirmed)
+        .form([
+            ("name", "Ada Lovelace"),
+            ("email", "profile-new@example.com"),
+        ])
+        .await;
+    updated
+        .assert_ok()
+        .assert_see("profile profile-new@example.com email_changed:true");
+    assert!(find_by_email("profile-new@example.com").is_some());
 }
 
 #[laravel::test(app = create)]
@@ -1105,7 +1198,14 @@ async fn login_code_expired_is_refused(app: Application) {
 }
 
 #[laravel::test(app = create)]
-async fn login_code_failures_count_toward_the_login_throttle(app: Application) {
+async fn login_code_failures_count_toward_distributed_budgets(app: Application) {
+    // Failed code verifications count against fortify's
+    // distributed budgets. They no longer share the framework's
+    // pair-throttle bucket (that counts password attempts only),
+    // so five wrong codes destroy the code without locking the
+    // password form from this address; the per-code attempt
+    // limit, per-account verification budget, and request budget
+    // bound code guessing instead.
     register_user(&app, "codethrottle@example.com").await;
     app.post("/login-code/request")
         .form([("email", "codethrottle@example.com")])
@@ -1121,19 +1221,40 @@ async fn login_code_failures_count_toward_the_login_throttle(app: Application) {
             .await
             .assert_status(422);
     }
-    // The same bucket as failed passwords: the right password and
-    // the right code are both refused until it decays.
+    // The code is destroyed, and the password login still works:
+    // the framework pair throttle was never fed by code failures.
+    app.post("/login-code/verify")
+        .form([
+            ("email", "codethrottle@example.com"),
+            ("code", code.as_str()),
+        ])
+        .await
+        .assert_status(422);
     app.post("/login")
         .form([
             ("email", "codethrottle@example.com"),
             ("password", "correct horse battery"),
         ])
         .await
-        .assert_status(429);
-    app.post("/login-code/verify")
+        .assert_ok()
+        .assert_see("logged in");
+}
+
+#[laravel::test(app = create)]
+async fn distributed_account_budget_refuses_before_the_pair_throttle(app: Application) {
+    // The kept distributed budget: failures recorded across
+    // addresses (planted here as a rotating-address run would
+    // record them) refuse even the correct password, before the
+    // framework pair throttle is consulted.
+    register_user(&app, "distributed@example.com").await;
+    app.post("/plant-distributed-failures")
+        .form([("email", "distributed@example.com")])
+        .await
+        .assert_ok();
+    app.post("/login")
         .form([
-            ("email", "codethrottle@example.com"),
-            ("code", code.as_str()),
+            ("email", "distributed@example.com"),
+            ("password", "correct horse battery"),
         ])
         .await
         .assert_status(429);
@@ -1141,35 +1262,7 @@ async fn login_code_failures_count_toward_the_login_throttle(app: Application) {
 
 #[laravel::test(app = create)]
 async fn login_code_does_not_bypass_two_factor(app: Application) {
-    let r1 = register_user(&app, "code2fa@example.com").await;
-    let begin = app
-        .post("/two-factor/begin")
-        .with_cookies_from(&r1)
-        .form([("x", "y")])
-        .await;
-    begin.assert_ok();
-    let body = begin.text().to_owned();
-    let secret = body
-        .split("secret=")
-        .nth(1)
-        .and_then(|rest| rest.split('&').next())
-        .expect("secret in uri")
-        .to_owned();
-    let recovery = body
-        .split("codes:")
-        .nth(1)
-        .expect("recovery codes")
-        .split(',')
-        .next()
-        .expect("first recovery code")
-        .trim()
-        .to_owned();
-    let totp = TotpSecret::parse(&secret).unwrap();
-    app.post("/two-factor/confirm")
-        .with_cookies_from(&r1)
-        .form([("code", totp.code_at(now()).as_str())])
-        .await
-        .assert_ok();
+    let (_r1, recovery) = enroll_two_factor(&app, "code2fa@example.com").await;
 
     app.post("/login-code/request")
         .form([("email", "code2fa@example.com")])
@@ -1247,12 +1340,12 @@ async fn login_code_works_for_long_logins(app: Application) {
         .assert_see("logged in");
 }
 
-/// Enroll `email` in two-factor and return (register response,
-/// secret, first recovery code).
+/// Enroll `email` in framework two-factor through fortify's gate
+/// and return (register response, first recovery code).
 async fn enroll_two_factor(
     app: &Application,
     email: &str,
-) -> (laravel::testing::TestResponse, TotpSecret, String) {
+) -> (laravel::testing::TestResponse, String) {
     let r1 = register_user(app, email).await;
     let begin = app
         .post("/two-factor/begin")
@@ -1260,51 +1353,44 @@ async fn enroll_two_factor(
         .form([("x", "y")])
         .await;
     begin.assert_ok();
-    let body = begin.text().to_owned();
-    let secret = body
-        .split("secret=")
-        .nth(1)
-        .and_then(|rest| rest.split('&').next())
-        .expect("secret in uri")
-        .to_owned();
-    let recovery = body
-        .split("codes:")
-        .nth(1)
-        .expect("recovery codes")
-        .split(',')
-        .next()
-        .expect("first recovery code")
-        .trim()
-        .to_owned();
-    let totp = TotpSecret::parse(&secret).unwrap();
+    let code = begin.two_factor_code();
     app.post("/two-factor/confirm")
         .with_cookies_from(&r1)
-        .form([("code", totp.code_at(now()).as_str())])
+        .with_cookies_from(&begin)
+        .form([("code", code.as_str())])
         .await
         .assert_ok();
-    (r1, totp, recovery)
+    let recovery = find_by_email(email)
+        .unwrap()
+        .two_factor
+        .unwrap()
+        .recovery_codes()[0]
+        .clone();
+    (r1, recovery)
 }
 
-fn wrong_totp(totp: &TotpSecret) -> &'static str {
-    let valid = [
-        totp.code_at(now().saturating_sub(30)),
-        totp.code_at(now()),
-        totp.code_at(now() + 30),
-    ];
+fn wrong_totp(email: &str) -> &'static str {
+    let current = find_by_email(email)
+        .unwrap()
+        .two_factor
+        .unwrap()
+        .current_code();
     ["000000", "111111", "222222", "333333"]
         .into_iter()
-        .find(|code| !valid.iter().any(|held| held == code))
+        .find(|code| *code != current)
         .unwrap()
 }
 
-/// Security audit 2026-12-23: the two-factor attempt budget must
-/// not reset when the attacker simply logs in with the password
-/// again. Five wrong codes burn the budget for the window, across
-/// sessions, not five per pending login forever.
+/// Delegation: the framework's per-account code budget (five
+/// attempts per minute) must not reset when the attacker simply
+/// logs in with the password again. Five wrong codes burn the
+/// budget for the window, across sessions, not five per pending
+/// login forever. Fortify's own budget code is gone; this proves
+/// the framework one is what the gate reaches.
 #[laravel::test(app = create)]
 async fn two_factor_attempt_budget_survives_new_password_logins(app: Application) {
-    let (_r1, totp, _recovery) = enroll_two_factor(&app, "audit2fa@example.com").await;
-    let wrong = wrong_totp(&totp);
+    let (_r1, _recovery) = enroll_two_factor(&app, "audit2fa@example.com").await;
+    let wrong = wrong_totp("audit2fa@example.com");
 
     // First pending login: five wrong codes, each refused.
     let login = app
@@ -1319,6 +1405,7 @@ async fn two_factor_attempt_budget_survives_new_password_logins(app: Application
     for _ in 0..5 {
         let attempt = app
             .post("/login/two-factor")
+            .header("accept", "application/json")
             .with_cookies_from(&cookies)
             .form([("code", wrong)])
             .await;
@@ -1338,6 +1425,7 @@ async fn two_factor_attempt_budget_survives_new_password_logins(app: Application
     login2.assert_ok().assert_see("two-factor required");
     let throttled = app
         .post("/login/two-factor")
+        .header("accept", "application/json")
         .with_cookies_from(&login2)
         .form([("code", wrong)])
         .await;
@@ -1391,35 +1479,57 @@ async fn password_checks_are_throttled_per_account(app: Application) {
         .assert_status(429);
 }
 
-/// Security audit 2026-12-23: a confirmation dated in the future
-/// is not fresh forever, and a pending challenge with a far-future
-/// expiry is not valid forever.
+/// Fail closed: with two-factor turned off in configuration, an
+/// enrolled account cannot log in and cannot complete the pending
+/// framework challenge through fortify's gate, and new enrollment
+/// is refused. The second factor is never silently dropped.
 #[laravel::test(app = create)]
-async fn future_dated_session_state_is_refused(app: Application) {
-    let (r1, _totp, recovery) = enroll_two_factor(&app, "auditfuture@example.com").await;
+async fn two_factor_toggle_off_refuses_enrolled_login_and_challenge(app: Application) {
+    let (_r1, recovery) = enroll_two_factor(&app, "toggleoff@example.com").await;
 
-    let planted = app
-        .post("/plant-future-confirmation")
-        .with_cookies_from(&r1)
-        .form([("x", "y")])
+    let disabled = create_two_factor_disabled();
+    let login = disabled
+        .post("/login")
+        .form([
+            ("email", "toggleoff@example.com"),
+            ("password", "correct horse battery"),
+        ])
         .await;
-    planted.assert_ok();
-    app.post("/sensitive")
-        .with_cookies_from(&r1)
-        .with_cookies_from(&planted)
-        .form([("x", "y")])
-        .await
-        .assert_status(403);
+    login.assert_status(403);
+    let whoami = disabled.get("/whoami").with_cookies_from(&login).await;
+    whoami.assert_ok().assert_see("user 0");
 
-    let planted = app
-        .post("/plant-future-pending")
-        .with_cookies_from(&r1)
-        .form([("x", "y")])
-        .await;
-    planted.assert_ok();
-    app.post("/login/two-factor")
-        .with_cookies_from(&planted)
+    // Even holding the pending framework challenge session and a
+    // valid recovery code, the gate refuses completion.
+    let challenge = disabled
+        .post("/login/two-factor")
+        .with_cookies_from(&login)
         .form([("code", recovery.as_str())])
+        .await;
+    challenge.assert_status(403);
+    let whoami = disabled
+        .get("/whoami")
+        .with_cookies_from(&login)
+        .with_cookies_from(&challenge)
+        .await;
+    whoami.assert_ok().assert_see("user 0");
+    // The recovery code was not spent by the refused challenge.
+    assert_eq!(
+        find_by_email("toggleoff@example.com")
+            .unwrap()
+            .two_factor
+            .unwrap()
+            .recovery_codes()
+            .len(),
+        8
+    );
+
+    // New enrollment is refused while the toggle is off.
+    let r2 = register_user(&disabled, "toggleoff-new@example.com").await;
+    disabled
+        .post("/two-factor/begin")
+        .with_cookies_from(&r2)
+        .form([("x", "y")])
         .await
         .assert_status(403);
 }

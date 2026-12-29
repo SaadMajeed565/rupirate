@@ -4,9 +4,8 @@ use std::fmt;
 
 /// Why a fortify flow was refused.
 ///
-/// Messages are deliberately generic. A failed login, a refused
-/// registration, and a failed two-factor challenge never say whether
-/// an account exists, which field was wrong beyond what the caller
+/// Messages are deliberately generic. A failed login and a refused
+/// registration never say whether an account exists, which field was wrong beyond what the caller
 /// typed, or what was stored, so a refusal shown to a browser leaks
 /// nothing an attacker can enumerate with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,20 +35,12 @@ pub enum FortifyError {
         /// Seconds until another attempt is allowed.
         retry_after_seconds: u64,
     },
-    /// No two-factor challenge is pending in this session, or it
-    /// expired, or its attempts ran out. Start again with the
-    /// password.
-    ChallengeExpired,
-    /// The two-factor code or recovery code did not match.
-    InvalidTwoFactorCode,
     /// The one-time login code did not match. The same refusal
     /// covers an unknown login, no code pending, a wrong code, an
     /// expired code, and a code whose attempts ran out.
     InvalidLoginCode,
     /// The current password did not match, or nobody is logged in.
     PasswordConfirmationFailed,
-    /// A sensitive action needs a fresh password confirmation.
-    PasswordConfirmationRequired,
 }
 
 impl FortifyError {
@@ -60,11 +51,9 @@ impl FortifyError {
             Self::InvalidInput(_)
             | Self::RegistrationFailed
             | Self::InvalidCredentials
-            | Self::InvalidTwoFactorCode
             | Self::InvalidLoginCode
             | Self::PasswordConfirmationFailed => 422,
             Self::TooManyAttempts { .. } => 429,
-            Self::ChallengeExpired | Self::PasswordConfirmationRequired => 403,
         }
     }
 
@@ -90,15 +79,8 @@ impl fmt::Display for FortifyError {
                 f,
                 "too many attempts; try again in {retry_after_seconds} seconds"
             ),
-            Self::ChallengeExpired => {
-                f.write_str("this two-factor challenge has expired; log in again")
-            }
-            Self::InvalidTwoFactorCode => f.write_str("this code is invalid"),
             Self::InvalidLoginCode => f.write_str("this code is invalid"),
             Self::PasswordConfirmationFailed => f.write_str("the password is incorrect"),
-            Self::PasswordConfirmationRequired => {
-                f.write_str("please confirm your password to continue")
-            }
         }
     }
 }

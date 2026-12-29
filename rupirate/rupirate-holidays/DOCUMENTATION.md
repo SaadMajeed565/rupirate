@@ -53,7 +53,7 @@ Examples use the facade paths (`rupirate::holidays::`). If you installed the cra
 
 ```toml
 [dependencies]
-rupirate = { version = "0.6.0", features = ["holidays"] }
+rupirate = { version = "0.7.0", features = ["holidays"] }
 ```
 
 ```bash

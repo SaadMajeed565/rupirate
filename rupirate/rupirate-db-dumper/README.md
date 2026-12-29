@@ -33,7 +33,7 @@ Recommended: install through the rupirate facade, one dependency with only the f
 
 ```toml
 [dependencies]
-rupirate = { version = "0.6.0", features = ["db_dumper"] }
+rupirate = { version = "0.7.0", features = ["db_dumper"] }
 ```
 
 ```bash

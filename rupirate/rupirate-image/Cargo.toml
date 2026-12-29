@@ -3,7 +3,7 @@ name = "rupirate-image"
 # Standalone: version, edition, and license are set here, not inherited
 # from the workspace, so this crate publishes on its own with
 # `cargo publish`. Keep them in step with the workspace when it changes.
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 license = "MIT"
 description = "One image package for Rust: manipulate, optimize, draw text, and render Open Graph images. Framework-free by default; Laravel Rust provider and config behind the laravel feature."
@@ -57,7 +57,7 @@ laravel = ["dep:laravel-rust", "manipulate"]
 [dependencies]
 ab_glyph = { version = "0.2.33", optional = true }
 image = { version = "0.25", optional = true }
-laravel-rust = { version = "0.5", default-features = false, optional = true }
+laravel-rust = { version = "0.7", default-features = false, optional = true }
 log = { version = "0.4", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }

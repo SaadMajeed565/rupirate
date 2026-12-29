@@ -49,7 +49,6 @@ not started; the user picks the order):
 - **rupirate-scramble** — auto OpenAPI docs (dedoc/scramble)
 - **rupirate-tenancy** — multi-tenancy (stancl/tenancy)
 - **rupirate-settings** — typed DB-backed settings (spatie/laravel-settings)
-- **rupirate-sanctum** — API-token auth (laravel/sanctum; check Laravel Rust's built-in auth first)
 
 Also planned — Spatie's already-ported packages, rebuilt under rupirate
 (our own implementations, alongside Spatie's official Rust crates):
@@ -70,7 +69,7 @@ Laravel Rust family:
 
 Framework-agnostic Rust crates (plain Rust libraries, not Laravel packages):
 - **rupirate-browsershot**, **rupirate-crawler**, **rupirate-db-dumper**, **rupirate-holidays**, **rupirate-opening-hours**, **rupirate-pdf-to-text**, **rupirate-period**, **rupirate-robots-txt**, **rupirate-ssl-certificate**
-- One package for one purpose (unified-merge program, facade 0.5.0): 57 packages + facade. The 11 merged-away crates (socialite-providers, mailcoach-mailer, spreadsheet-ods, webhook-client, webhook-server, dompdf, horizon, honeypot, translatable, image-optimizer, og-image) live under `deprecation/` as final deprecation releases, not workspace members; yank after the ~90-day grace window on the user's word.
+- One package for one purpose (unified-merge program, facade 0.5.0): 56 packages + facade. The 11 merged-away crates (socialite-providers, mailcoach-mailer, spreadsheet-ods, webhook-client, webhook-server, dompdf, horizon, honeypot, translatable, image-optimizer, og-image) live under `deprecation/` as final deprecation releases, not workspace members; yank after the ~90-day grace window on the user's word. `rupirate-sanctum` was removed from the facade in 0.7.0, superseded by Laravel Rust 0.6+ framework personal access tokens and SPA session auth; its 0.8.0 release is a final pointer deprecation with the migration guide, yanked after the same grace window on the user's word.
 
 ## Rules (from the Laravel Rust docs)
 

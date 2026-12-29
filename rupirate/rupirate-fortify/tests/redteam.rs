@@ -4,21 +4,23 @@
 //! `package.rs` through a real test application.
 
 use rupirate_fortify::{
-    normalize_email, normalize_name, FortifyConfig, FortifyError, LoginAttempts, LoginCode,
-    LoginCodes, PasswordPolicy, RecoveryCodes, StoredTwoFactor, TotpSecret,
+    normalize_email, normalize_name, Fortify, FortifyConfig, FortifyError, LoginAttempts,
+    LoginCode, LoginCodes, PasswordPolicy,
 };
 
 #[test]
-fn login_throttle_key_never_contains_the_login() {
-    let key = LoginAttempts::key("Ada@Example.com", "203.0.113.7");
-    assert!(!key.contains("ada"));
-    assert!(!key.contains("example"));
-    assert!(!key.contains("203.0.113.7"));
-    // Case and whitespace do not create a fresh bucket.
-    assert_eq!(key, LoginAttempts::key("  ada@example.com ", "203.0.113.7"));
-    // A different address is a different bucket, so one attacker
-    // cannot lock the account for everyone.
-    assert_ne!(key, LoginAttempts::key("ada@example.com", "198.51.100.9"));
+fn distributed_budget_keys_never_contain_the_login_or_address() {
+    // The pair throttle is the framework guard's bucket now;
+    // fortify's remaining keys are the distributed account and
+    // address budgets, hashed so the cache holds no login.
+    let account = LoginAttempts::account_key("Ada@Example.com");
+    assert!(!account.contains("ada"));
+    assert!(!account.contains("example"));
+    assert_eq!(account, LoginAttempts::account_key("  ada@example.com "));
+    assert_ne!(account, LoginAttempts::account_key("grace@example.com"));
+    let ip = LoginAttempts::ip_key("203.0.113.7");
+    assert!(!ip.contains("203.0.113.7"));
+    assert_ne!(ip, LoginAttempts::ip_key("198.51.100.9"));
 }
 
 #[test]
@@ -46,61 +48,6 @@ fn error_messages_reveal_no_account_existence() {
     assert!(!code.contains("attempt"));
     assert_eq!(FortifyError::InvalidLoginCode.status(), 422);
     assert_eq!(FortifyError::LoginCodeDisabled.status(), 403);
-}
-
-#[test]
-fn totp_secret_parsing_refuses_weak_and_malformed() {
-    assert!(TotpSecret::parse("").is_err());
-    assert!(TotpSecret::parse("JBSWY3DPEBLW").is_err()); // too short
-    assert!(TotpSecret::parse("!!!!not-base32!!!!").is_err());
-    let secret = TotpSecret::generate();
-    let parsed = TotpSecret::parse(&secret.expose().to_lowercase()).unwrap();
-    assert_eq!(parsed.expose(), secret.expose());
-    // Debug never carries the secret.
-    assert!(!format!("{secret:?}").contains(secret.expose()));
-}
-
-#[test]
-fn otpauth_uri_encodes_issuer_and_account() {
-    let secret = TotpSecret::generate();
-    let uri = secret.otpauth_uri("Evil&secret=HACKED", "a@b.com?x=1#frag");
-    assert!(uri.contains("issuer=Evil%26secret%3DHACKED"), "{uri}");
-    assert!(!uri.contains("a@b.com?x=1"), "{uri}");
-    assert_eq!(uri.matches("secret=").count(), 1, "{uri}");
-}
-
-#[test]
-fn totp_window_and_replay() {
-    let secret = TotpSecret::generate();
-    let at = 1_700_000_100u64;
-    let previous = secret.code_at(at - 30);
-    // Inside the window, the previous step verifies.
-    let counter = secret.verify(&previous, at, 1, None).unwrap();
-    // Replayed after acceptance, it does not.
-    assert!(secret.verify(&previous, at, 1, Some(counter)).is_none());
-    // Outside the window, an old code does not verify.
-    let old = secret.code_at(at - 300);
-    assert!(secret.verify(&old, at, 1, None).is_none());
-    // Oversized and padded codes are refused, not trimmed into shape.
-    assert!(secret
-        .verify(&format!("{}0", secret.code_at(at)), at, 1, None)
-        .is_none());
-}
-
-#[test]
-fn recovery_codes_have_entropy_and_no_plaintext_storage() {
-    let codes = RecoveryCodes::generate(8);
-    assert_eq!(codes.len(), 8);
-    let unique: std::collections::HashSet<_> = codes.iter().collect();
-    assert_eq!(unique.len(), 8);
-    let hashes = RecoveryCodes::hash_all(&codes);
-    for (code, hash) in codes.iter().zip(&hashes) {
-        assert!(!hash.contains(code));
-        assert_eq!(hash.len(), 64);
-    }
-    // Typing without the hyphen and in upper case still spends it.
-    let typed = codes[0].replace('-', "").to_uppercase();
-    assert!(RecoveryCodes::spend(&hashes, &typed).is_some());
 }
 
 #[test]
@@ -143,21 +90,6 @@ fn email_and_name_normalization_hostile_inputs() {
 }
 
 #[test]
-fn stored_two_factor_malformed_data_is_an_error_not_a_bypass() {
-    assert!(StoredTwoFactor::from_json("not json").is_err());
-    assert!(StoredTwoFactor::from_json("{}").is_err());
-    assert!(StoredTwoFactor::from_json("null").is_err());
-    let stored = StoredTwoFactor {
-        encrypted_secret: "ciphertext".to_owned(),
-        recovery_hashes: vec!["abc".to_owned()],
-        confirmed: true,
-        last_counter: Some(42),
-    };
-    let round_trip = StoredTwoFactor::from_json(&stored.to_json().unwrap()).unwrap();
-    assert_eq!(round_trip, stored);
-}
-
-#[test]
 fn config_validation_is_fail_closed() {
     let baseline = FortifyConfig::default();
     assert!(baseline.validate().is_ok());
@@ -167,18 +99,6 @@ fn config_validation_is_fail_closed() {
     assert!(bad.validate().is_err());
     let mut bad = baseline.clone();
     bad.password_min_length = 4;
-    assert!(bad.validate().is_err());
-    let mut bad = baseline.clone();
-    bad.two_factor_window = 10;
-    assert!(bad.validate().is_err());
-    let mut bad = baseline.clone();
-    bad.recovery_code_count = 1;
-    assert!(bad.validate().is_err());
-    let mut bad = baseline.clone();
-    bad.two_factor_max_attempts = 0;
-    assert!(bad.validate().is_err());
-    let mut bad = baseline.clone();
-    bad.issuer = "evil\nissuer".to_owned();
     assert!(bad.validate().is_err());
     let mut bad = baseline.clone();
     bad.login_code_expires_seconds = 30;
@@ -210,39 +130,6 @@ fn login_code_key_and_debug_leak_nothing() {
     let _ = std::any::type_name::<LoginCode>();
 }
 
-/// Security audit 2026-12-23: recovery-code generation is bounded,
-/// an oversized typed code cannot normalize into a valid one, the
-/// stored form does not leak through Debug, and stored JSON is
-/// size-capped.
-#[test]
-fn recovery_codes_and_stored_form_are_bounded_and_redacted() {
-    assert!(RecoveryCodes::generate(100_000).len() <= 64);
-
-    let codes = RecoveryCodes::generate(8);
-    let hashes = RecoveryCodes::hash_all(&codes);
-    let padded = format!("{}{}", codes[0], "!".repeat(100_000));
-    assert!(RecoveryCodes::spend(&hashes, &padded).is_none());
-
-    let stored = StoredTwoFactor {
-        encrypted_secret: "ciphertext-that-must-not-log".to_owned(),
-        recovery_hashes: hashes.clone(),
-        confirmed: true,
-        last_counter: Some(1),
-    };
-    let debug = format!("{stored:?}");
-    assert!(!debug.contains("ciphertext-that-must-not-log"), "{debug}");
-    assert!(!debug.contains(&hashes[0]), "{debug}");
-
-    let many = StoredTwoFactor {
-        encrypted_secret: "x".to_owned(),
-        recovery_hashes: vec!["a".repeat(64); 10_000],
-        confirmed: true,
-        last_counter: None,
-    };
-    assert!(StoredTwoFactor::from_json(&many.to_json().unwrap()).is_err());
-    assert!(StoredTwoFactor::from_json(&"x".repeat(1_000_000)).is_err());
-}
-
 /// Security audit 2026-12-23: bidi/format characters and HTML
 /// metacharacters do not normalize into stored identities.
 #[test]
@@ -264,11 +151,13 @@ fn email_and_name_reject_spoofing_characters() {
 
 #[test]
 fn ipv6_rotation_inside_one_64_does_not_mint_fresh_throttle_buckets() {
-    // Laravel Rust 0.5 limits by IPv6 /64; fortify's own budgets
-    // must do the same or rotating host bits defeats them.
-    let a = LoginAttempts::key("ada@example.com", "2001:db8:1:2::1");
-    let b = LoginAttempts::key("ada@example.com", "2001:0db8:0001:0002:ffff:ffff:ffff:ffff");
-    assert_eq!(a, b);
+    // The framework limits by IPv6 /64; fortify's distributed
+    // address budget must do the same or rotating host bits
+    // defeats it.
+    assert_eq!(
+        LoginAttempts::ip_key("2001:db8:1:2::1"),
+        LoginAttempts::ip_key("2001:0db8:0001:0002:ffff:ffff:ffff:ffff")
+    );
     assert_eq!(
         LoginAttempts::ip_key("2001:db8:1:2::1"),
         LoginAttempts::ip_key("[2001:DB8:1:2::9999]")
@@ -288,4 +177,33 @@ fn ipv6_rotation_inside_one_64_does_not_mint_fresh_throttle_buckets() {
         LoginAttempts::ip_key("203.0.113.7"),
         LoginAttempts::ip_key("203.0.113.8")
     );
+}
+
+#[test]
+fn two_factor_gate_toggle_fails_closed() {
+    // The kept toggle: the gate refuses while off and allows
+    // while on. Enrollment/challenge behavior itself is the
+    // framework's and is covered in package.rs.
+    let mut config = FortifyConfig::default();
+    assert!(Fortify::new(config.clone())
+        .two_factor()
+        .ensure_enabled()
+        .is_ok());
+    config.two_factor_enabled = false;
+    let error = Fortify::new(config)
+        .two_factor()
+        .ensure_enabled()
+        .unwrap_err();
+    assert_eq!(error.status().as_u16(), 403);
+}
+
+#[test]
+fn password_confirmation_delegates_to_framework_middleware() {
+    // Construction only: RequirePassword is opaque, and its
+    // behavior (redirect/423, freshness) is the framework's,
+    // covered through a real application in package.rs. The
+    // configured timeout is what fortify hands it.
+    let fortify = Fortify::new(FortifyConfig::default());
+    let _middleware = fortify.password_confirmation().require_password();
+    assert_eq!(fortify.config().confirmation_timeout_seconds, 10_800);
 }

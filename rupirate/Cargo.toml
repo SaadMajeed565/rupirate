@@ -1,7 +1,10 @@
 [workspace]
 resolver = "2"
-# 57 packages + the `rupirate` facade. The 11 crates merged away in
-# the unified-merge program live under deprecation/ as final
+# 56 wired packages + the `rupirate` facade + `rupirate-sanctum`,
+# kept as a workspace member only so its final 0.8.0 pointer
+# deprecation release builds and publishes from here (it is not
+# wired into the facade). The 11 crates merged away in the
+# unified-merge program live under deprecation/ as final
 # deprecation releases; they are deliberately not workspace members.
 members = [
     "rupirate", "rupirate-activitylog", "rupirate-analytics", "rupirate-backup",

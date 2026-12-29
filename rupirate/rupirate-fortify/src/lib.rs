@@ -1,35 +1,41 @@
-//! Fortify: headless authentication flows for Laravel Rust.
+//! Fortify: the authentication flows Laravel Rust does not ship,
+//! and thin gates over the ones it now does.
 //!
-//! The framework provides the primitives: the session guard with
-//! timing-equalized credential checks and session regeneration,
-//! bcrypt hashing, [`Passwords`](laravel::auth::Passwords) reset
-//! tokens, [`EmailVerification`](laravel::auth::EmailVerification)
-//! signed links, rate limiting, and encryption. What it does not
-//! provide is the flows every application hand-wires on top:
-//! registration, throttled login, password confirmation, profile
-//! and password update, and two-factor authentication. This package
-//! is those flows, one concept per type:
+//! Since Laravel Rust 0.6/0.7 the framework itself provides the
+//! session guard with login throttling, TOTP two-factor
+//! authentication with recovery codes, and password confirmation
+//! (`RequirePassword`). Fortify 0.4.0 therefore owns none of that:
+//! no TOTP implementation, no secret or recovery-code storage, no
+//! pending-challenge session state, no confirmation session state
+//! or middleware, and no per-login-and-address throttle bucket.
+//! What remains is what the framework still leaves to every
+//! application, one concept per type:
 //!
 //! - [`Fortify`]: the entry point, one accessor per concept.
 //! - [`RegisteredUsers`]: validate, hash, and store a new account
 //!   through your closure; fortify owns no user table.
-//! - [`Authentication`] and [`LoginAttempts`]: throttled login with
-//!   a generic refusal, and the two-factor challenge in front of
-//!   the session login.
+//! - [`Authentication`] and [`LoginAttempts`]: login through the
+//!   framework guard (its pair throttle, its two-factor challenge)
+//!   with fortify's distributed budgets — per login across
+//!   addresses, per address across logins — a generic refusal, the
+//!   fail-closed two-factor toggle, and audit events.
 //! - [`LoginCodes`]: passwordless login with a one-time code the
 //!   application delivers by email, SMS, or any other channel,
-//!   hashed at rest, single-use, and still behind the two-factor
-//!   challenge for enrolled accounts.
+//!   hashed at rest, single-use, and still behind the framework
+//!   two-factor challenge for enrolled accounts.
 //! - [`PasswordReset`] and [`Verification`]: the framework token
 //!   and link flows with request throttling, the password policy,
 //!   and enumeration-safe responses.
-//! - [`TwoFactor`], [`TotpSecret`], [`RecoveryCodes`],
-//!   [`StoredTwoFactor`]: TOTP enrollment and challenge, encrypted
-//!   secrets, hashed single-use recovery codes, replay refusal.
-//! - [`PasswordConfirmation`]: confirm the password before a
-//!   sensitive action, with route middleware.
-//! - [`Profile`]: profile changes and password update.
-//! - [`PasswordPolicy`]: the rules every new password satisfies.
+//! - [`TwoFactorGate`]: the fail-closed toggle and audit events in
+//!   front of the framework's `laravel::auth::TwoFactor`
+//!   enrollment, challenge, and recovery codes.
+//! - [`PasswordConfirmation`]: the shared current-password failure
+//!   budget and configured timeout in front of the framework's
+//!   `Auth::confirm_password` and `RequirePassword` middleware.
+//! - [`Profile`]: profile changes (email change behind
+//!   `RequirePassword`) and password update.
+//! - [`PasswordPolicy`]: the rules every new password satisfies,
+//!   including the identity checks the framework does not make.
 //! - [`FortifyConfig`], [`FortifyError`], and the audit events in
 //!   [`event`].
 //!
@@ -61,15 +67,13 @@ pub use event::{
     PasswordUpdated, RecoveryCodeUsed, Registered, TwoFactorDisabled, TwoFactorEnabled,
 };
 pub use fortify::Fortify;
-pub use login::{Authentication, LoginAttempts, LoginOutcome, PendingTwoFactor};
+pub use login::{Authentication, LoginAttempts, LoginOutcome};
 pub use login_code::{LoginCode, LoginCodes, LOGIN_CODE_DIGITS, LOGIN_CODE_SENT};
-pub use password_confirmation::{
-    require_password_confirmation, Confirmation, PasswordConfirmation,
-};
+pub use password_confirmation::PasswordConfirmation;
 pub use password_policy::{normalize_email, normalize_name, PasswordPolicy};
 pub use password_reset::{PasswordReset, RESET_LINK_SENT};
 pub use profile::{PreparedProfile, Profile};
 pub use provider::FortifyServiceProvider;
 pub use registration::{CreateUserError, PreparedRegistration, RegisteredUsers, RegistrationInput};
-pub use two_factor::{Enrollment, RecoveryCodes, StoredTwoFactor, TotpSecret, TwoFactor};
+pub use two_factor::TwoFactorGate;
 pub use verification::{Verification, VERIFICATION_LINK_SENT};

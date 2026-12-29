@@ -70,8 +70,9 @@ pub enum CreateUserError {
 /// Fortify owns no user table: it validates and hashes, the
 /// application stores. That keeps registration working with a model
 /// user, a repository user, or a user in another service, and it
-/// composes with `rupirate-sanctum` and `rupirate-passport`, which
-/// authenticate the same account afterwards by token.
+/// composes with the framework personal access tokens and
+/// `rupirate-passport`, which authenticate the same account
+/// afterwards by token.
 #[derive(Clone)]
 pub struct RegisteredUsers {
     config: FortifyConfig,
@@ -118,7 +119,9 @@ impl RegisteredUsers {
 
     /// Register an account: validate, hash, store through `create`,
     /// and dispatch [`Registered`]. The caller logs the user in with
-    /// the framework guard and sends verification with
+    /// the framework guard (`login(&user).with_two_factor()`, so a
+    /// pre-enrolled account is still challenged) and sends
+    /// verification with
     /// [`EmailVerification`](laravel::auth::EmailVerification) when
     /// the application requires it.
     ///
@@ -126,7 +129,7 @@ impl RegisteredUsers {
     /// let user = fortify.registration().register(&form, |prepared| async move {
     ///     User::create(prepared).await.map_err(|_| CreateUserError::Duplicate)
     /// }).await?;
-    /// auth.login(&user).await?;
+    /// auth.login(&user).with_two_factor().await?;
     /// ```
     ///
     /// # Errors

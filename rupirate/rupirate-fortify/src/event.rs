@@ -28,7 +28,10 @@ pub struct Registered {
 pub struct LoginSucceeded {
     /// The user's ID, in its JSON form.
     pub user_id: serde_json::Value,
-    /// The login as typed, normalized.
+    /// The login as typed, normalized. On a two-factor challenge
+    /// completion it is the account name the framework shows in
+    /// the authenticator app, since the login was typed in an
+    /// earlier request.
     pub login: String,
     /// Whether a two-factor code or recovery code was required.
     pub two_factor: bool,
@@ -45,14 +48,14 @@ pub struct LoginFailed {
     pub throttled: bool,
 }
 
-/// Two-factor authentication was confirmed for an account.
+/// Framework two-factor authentication was confirmed for an account, through fortify's gate.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TwoFactorEnabled {
     /// The user's ID, in its JSON form.
     pub user_id: serde_json::Value,
 }
 
-/// Two-factor authentication was disabled for an account.
+/// Framework two-factor authentication was disabled for an account, through fortify's gate.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TwoFactorDisabled {
     /// The user's ID, in its JSON form.

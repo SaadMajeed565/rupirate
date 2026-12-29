@@ -8,7 +8,7 @@ use laravel::rate_limit::{self, Limit};
 use crate::config::FortifyConfig;
 use crate::error::FortifyError;
 use crate::event::PasswordReset as PasswordResetEvent;
-use crate::login::LoginAttempts;
+use crate::login::{pair_key, LoginAttempts};
 use crate::password_policy::{normalize_email, PasswordPolicy};
 use crate::two_factor::user_id_value;
 use std::time::Duration;
@@ -64,7 +64,7 @@ impl PasswordReset {
         if normalize_email(&normalized).is_err() {
             return Ok(RESET_LINK_SENT);
         }
-        let key = format!("fortify:reset:{}", LoginAttempts::key(&normalized, ip));
+        let key = format!("fortify:reset:{}", pair_key(&normalized, ip));
         // Per email-and-address, and per email across addresses,
         // so rotating addresses cannot flood one mailbox. (No
         // user is resolved in this layer — the framework's
@@ -90,9 +90,12 @@ impl PasswordReset {
     /// single-use token. The framework then verifies the token in
     /// constant time, stores the new hash, deletes the token, and
     /// logs the user's other sessions out. The caller decides
-    /// whether to log the user in with the returned account; when
-    /// the account has two-factor authentication, run the challenge
-    /// first instead of logging straight in.
+    /// whether to log the user in with the returned account; use
+    /// the framework guard's `login(&user).with_two_factor()` so an
+    /// enrolled account answers the framework challenge instead of
+    /// logging straight in, and complete it through
+    /// [`TwoFactorGate::challenge`](crate::TwoFactorGate::challenge)
+    /// so the fail-closed toggle holds.
     ///
     /// # Errors
     ///

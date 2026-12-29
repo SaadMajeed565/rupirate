@@ -4,12 +4,11 @@ use std::future::Future;
 
 use laravel::auth::{Auth, Authenticatable};
 use laravel::hash::Password;
-use laravel::session::Session;
 
 use crate::config::FortifyConfig;
 use crate::error::FortifyError;
 use crate::event::PasswordUpdated;
-use crate::password_confirmation::{check_password_throttled, PasswordConfirmation};
+use crate::password_confirmation::check_password_throttled;
 use crate::password_policy::{normalize_email, normalize_name, PasswordPolicy};
 use crate::two_factor::user_id_value;
 
@@ -60,36 +59,40 @@ impl Profile {
     }
 
     /// Apply a profile change through the application's `update`
-    /// closure, behind a fresh password confirmation when the email
-    /// changes. A name-only change needs no confirmation; an email
-    /// change is an account-recovery change and always does.
+    /// closure.
+    ///
+    /// An email change is an account-recovery change: the route
+    /// that calls this for an email change must sit behind the
+    /// framework's `RequirePassword` middleware (see
+    /// [`PasswordConfirmation::require_password`](crate::PasswordConfirmation::require_password)),
+    /// and the application must clear the verified timestamp and
+    /// send a new verification link when
+    /// [`PreparedProfile::email_changed`] is set. Fortify cannot
+    /// check the confirmation inside the handler any more — the
+    /// framework owns that session state and exposes it only
+    /// through the middleware — so a name-only route may stay
+    /// unguarded, but an email-change route without the middleware
+    /// is unprotected. When one handler serves both, guard the
+    /// route: confirming for a name change too is the safe side.
     ///
     /// # Errors
     ///
-    /// [`FortifyError::InvalidInput`] on a bad value,
-    /// [`FortifyError::PasswordConfirmationRequired`] when the email
-    /// changes without a fresh confirmation, or the closure's error.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn update<U, F, Fut>(
+    /// [`FortifyError::InvalidInput`] on a bad value, or the
+    /// closure's error.
+    pub async fn update<F, Fut>(
         &self,
-        session: &Session,
-        user: &U,
         current_email: &str,
         name: &str,
         email: &str,
         update: F,
     ) -> laravel::Result<PreparedProfile>
     where
-        U: Authenticatable,
         F: FnOnce(PreparedProfile) -> Fut,
         Fut: Future<Output = laravel::Result<()>>,
     {
         let prepared = self
             .prepare(current_email, name, email)
             .map_err(FortifyError::into_laravel)?;
-        if prepared.email_changed {
-            PasswordConfirmation::new(self.config.clone()).ensure_confirmed(session, user)?;
-        }
         update(prepared.clone()).await?;
         Ok(prepared)
     }

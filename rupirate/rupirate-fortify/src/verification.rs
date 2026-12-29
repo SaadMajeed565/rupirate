@@ -8,7 +8,7 @@ use laravel::mail::Address;
 use laravel::rate_limit::{self, Limit};
 
 use crate::config::FortifyConfig;
-use crate::login::LoginAttempts;
+use crate::login::{pair_key, LoginAttempts};
 
 /// The message every verification resend answers with.
 pub const VERIFICATION_LINK_SENT: &str = "We've sent you a new verification link.";
@@ -53,13 +53,13 @@ impl Verification {
         let _ = &self.config;
         let key = format!(
             "fortify:verify:{}",
-            LoginAttempts::key(&user.email_for_verification().to_lowercase(), ip)
+            pair_key(&user.email_for_verification().to_lowercase(), ip)
         );
         // Pair budget plus a per-account budget: rotating
         // addresses must not mint unlimited resends to one mailbox.
         let account_key = format!(
             "fortify:verify-account:{}",
-            LoginAttempts::account_key(&user.email_for_verification())
+            LoginAttempts::account_key(user.email_for_verification())
         );
         let pair_allowed = rate_limit::attempt(&key, Limit::per(5, Duration::from_secs(3600)))
             .await?

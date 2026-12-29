@@ -21,10 +21,12 @@ use crate::fortify::Fortify;
 /// registers one [`Fortify`] for handlers to inject. A bad setting
 /// fails the boot with a clear message. The provider registers no
 /// routes and no migrations: fortify is headless, the application
-/// owns its user table and its URLs, and each handler is a few lines
-/// over one concept class. That is also how it composes with
-/// `rupirate-sanctum` and `rupirate-passport`: fortify logs the
-/// session in, they issue tokens for the same account.
+/// owns its user table and its URLs (including the framework
+/// two-factor column and challenge/confirmation pages), and each
+/// handler is a few lines over one concept class. That is also how it composes with
+/// the framework personal access tokens and `rupirate-passport`:
+/// fortify logs the session in, they issue tokens for the same
+/// account.
 pub struct FortifyServiceProvider;
 
 impl ServiceProvider for FortifyServiceProvider {

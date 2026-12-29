@@ -8,7 +8,7 @@ use crate::password_policy::PasswordPolicy;
 use crate::password_reset::PasswordReset;
 use crate::profile::Profile;
 use crate::registration::RegisteredUsers;
-use crate::two_factor::TwoFactor;
+use crate::two_factor::TwoFactorGate;
 use crate::verification::Verification;
 
 /// Headless authentication flows for one application.
@@ -53,13 +53,15 @@ impl Fortify {
         RegisteredUsers::new(self.config.clone())
     }
 
-    /// Logging in and out, and the two-factor challenge.
+    /// Logging in and out through the framework guard, with the
+    /// distributed budgets and audit events.
     #[must_use]
     pub fn authentication(&self) -> Authentication {
         Authentication::new(self.config.clone())
     }
 
-    /// Login throttling on its own, for a custom login handler.
+    /// The distributed login budgets on their own, for a custom
+    /// login handler. The pair throttle is the framework guard's.
     #[must_use]
     pub fn login_attempts(&self) -> LoginAttempts {
         LoginAttempts::new(self.config.clone())
@@ -83,13 +85,15 @@ impl Fortify {
         Verification::new(self.config.clone())
     }
 
-    /// Two-factor enrollment, confirmation, and recovery codes.
+    /// The fail-closed gate over the framework's two-factor
+    /// enrollment, challenge, and recovery codes.
     #[must_use]
-    pub fn two_factor(&self) -> TwoFactor {
-        TwoFactor::new(self.config.clone())
+    pub fn two_factor(&self) -> TwoFactorGate {
+        TwoFactorGate::new(self.config.clone())
     }
 
-    /// Password confirmation for sensitive actions.
+    /// Password confirmation for sensitive actions, delegated to
+    /// the framework guard and `RequirePassword` middleware.
     #[must_use]
     pub fn password_confirmation(&self) -> PasswordConfirmation {
         PasswordConfirmation::new(self.config.clone())

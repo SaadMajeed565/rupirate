@@ -4,25 +4,25 @@
 //! The package generates the code and owns its whole lifecycle;
 //! the application owns the two things only it can do, finding the
 //! account for a login and delivering the code by email, SMS, or
-//! any other channel. That split is the same one registration and
-//! two-factor enrollment use: fortify validates and hashes, the
-//! application's closures store and send.
+//! any other channel. That split is the same one registration
+//! uses: fortify validates and hashes, the application's closures
+//! store and send. An enrolled account still answers the
+//! framework's two-factor challenge after the code.
 
 use std::future::Future;
 use std::time::Duration;
 
-use laravel::auth::{Auth, Authenticatable};
+use laravel::auth::{Auth, Authenticatable, TwoFactorRequired};
 use laravel::cache;
 use laravel::rate_limit::{self, Limit};
-use laravel::session::Session;
 use rand::Rng;
 use sha2::{Digest, Sha256};
 
 use crate::config::FortifyConfig;
 use crate::error::FortifyError;
 use crate::event::{LoginCodeSent, LoginFailed, LoginSucceeded};
-use crate::login::{LoginAttempts, LoginOutcome, PendingTwoFactor, PENDING_TWO_FACTOR_KEY};
-use crate::two_factor::{now, user_id_value, StoredTwoFactor};
+use crate::login::{pair_key, LoginAttempts, LoginOutcome};
+use crate::two_factor::{now, user_id_value};
 
 /// Digits in a one-time login code, as with a TOTP code.
 pub const LOGIN_CODE_DIGITS: u32 = 6;
@@ -93,12 +93,15 @@ struct Entry {
 /// [`login_code_max_attempts`](FortifyConfig::login_code_max_attempts)
 /// failed verifications, and a newer code replaces it. Requests
 /// are throttled per login and address and cool down between
-/// sends, and failed verifications count against the same login
-/// throttle as failed passwords, so this flow is never a weaker
-/// way in than the password form. An account with confirmed
-/// two-factor authentication still answers the challenge: a code
-/// proves the mailbox or phone, it does not replace the second
-/// factor.
+/// sends, and failed verifications count against fortify's
+/// distributed login budgets, as failed passwords do, so this
+/// flow is never a weaker way in than the password form. (The
+/// framework's pair throttle counts password attempts only; code
+/// guessing is bounded by the per-code attempt limit, the
+/// per-account verification budget, and the request budget.) An
+/// account with framework two-factor credentials still answers
+/// the framework challenge: a code proves the mailbox or phone,
+/// it does not replace the second factor.
 #[derive(Clone)]
 pub struct LoginCodes {
     config: FortifyConfig,
@@ -177,10 +180,7 @@ impl LoginCodes {
         {
             return Ok(LOGIN_CODE_SENT);
         }
-        let throttle_key = format!(
-            "fortify:login-code-request:{}",
-            LoginAttempts::key(&normalized, ip)
-        );
+        let throttle_key = format!("fortify:login-code-request:{}", pair_key(&normalized, ip));
         // Per login-and-address, and per login across addresses:
         // rotating addresses must not flood one mailbox with
         // codes (each request also replaces the previous code).
@@ -268,48 +268,45 @@ impl LoginCodes {
 
     /// Log in with a code instead of a password.
     ///
-    /// The existing login throttle is checked first and failed
-    /// verifications count against it, exactly as failed passwords
-    /// do, and a successful login clears it. The code is spent
-    /// before the session login, so it never works twice, and the
-    /// framework guard regenerates the session ID as it does for a
-    /// password login. `find_user` loads the account for the
-    /// normalized login and `two_factor` loads its stored
-    /// enrollment, as in
-    /// [`Authentication::attempt`](crate::Authentication::attempt):
-    /// a confirmed enrollment stops the login at the two-factor
-    /// challenge, and when two-factor is disabled in configuration
-    /// but the account has a confirmed enrollment, the login is
+    /// Fortify's distributed login budgets are checked first and
+    /// failed verifications count against them, as failed
+    /// passwords do, and a successful credential check clears the
+    /// account budget. The code is spent before the session login,
+    /// so it never works twice. `find_user` loads the account for
+    /// the normalized login; the login itself is the framework
+    /// guard's `login(..).with_two_factor()`, so an account with
+    /// framework two-factor credentials stops at the framework
+    /// challenge ([`LoginOutcome::TwoFactorRequired`], nobody
+    /// logged in), and when two-factor is disabled in
+    /// configuration but the account is enrolled, the login is
     /// refused outright. In that refusal the code is already
     /// spent; the user asks for a new one once two-factor is back
-    /// on.
+    /// on. Complete the challenge through
+    /// [`TwoFactorGate::challenge`](crate::TwoFactorGate::challenge).
     ///
     /// # Errors
     ///
     /// [`FortifyError::LoginCodeDisabled`] when login codes are
-    /// off, [`FortifyError::TooManyAttempts`] when the login
-    /// throttle refuses, [`FortifyError::InvalidLoginCode`] for an
+    /// off, [`FortifyError::TooManyAttempts`] when a distributed
+    /// budget refuses, [`FortifyError::InvalidLoginCode`] for an
     /// unknown login, no code pending, a wrong code, an expired
-    /// code, and a code whose attempts ran out alike, or a
+    /// code, and a code whose attempts ran out alike,
+    /// [`FortifyError::TwoFactorDisabled`] as above, or a
     /// framework error from a closure, the cache, or the guard.
     #[allow(clippy::too_many_arguments)]
-    pub async fn verify<U, Find, FindFut, Two, TwoFut>(
+    pub async fn verify<U, Find, FindFut>(
         &self,
         auth: &Auth<U>,
-        session: &Session,
         login: &str,
         code: &str,
         ip: &str,
         remember: bool,
         find_user: Find,
-        two_factor: Two,
     ) -> laravel::Result<LoginOutcome<U>>
     where
         U: Authenticatable,
         Find: FnOnce(String) -> FindFut,
         FindFut: Future<Output = laravel::Result<Option<U>>>,
-        Two: FnOnce(&U) -> TwoFut,
-        TwoFut: Future<Output = laravel::Result<Option<StoredTwoFactor>>>,
     {
         if !self.config.login_code_enabled {
             return Err(FortifyError::LoginCodeDisabled.into_laravel());
@@ -427,7 +424,8 @@ impl LoginCodes {
         .await?;
 
         // A contended lock fails closed with the same refusal as a
-        // wrong code, and counts against the throttle like one.
+        // wrong code, and counts against the distributed budgets
+        // like one.
         let Some(user) = user.filter(|_| verified == Some(true)) else {
             attempts.record_failure(&normalized, ip).await?;
             let _ = laravel::event::dispatch(LoginFailed {
@@ -441,26 +439,22 @@ impl LoginCodes {
         if let Some(budget_key) = &user_budget_key {
             let _ = rate_limit::clear(budget_key).await;
         }
-        if let Some(stored) = two_factor(&user).await?.filter(|s| s.confirmed) {
-            let _ = stored;
-            if !self.config.two_factor_enabled {
-                return Err(FortifyError::TwoFactorDisabled.into_laravel());
+        // The credential was proven; clearing the distributed
+        // account budget must not undo the spent code if the cache
+        // write fails, so that failure is ignored (the budget
+        // staying in place fails closed).
+        let _ = attempts.clear(&normalized, ip).await;
+        match auth.login(&user).with_two_factor().remember(remember).await {
+            Ok(()) => {}
+            Err(error) if error.is::<TwoFactorRequired>() => {
+                return if self.config.two_factor_enabled {
+                    Ok(LoginOutcome::TwoFactorRequired)
+                } else {
+                    Err(FortifyError::TwoFactorDisabled.into_laravel())
+                };
             }
-            session.put(
-                PENDING_TWO_FACTOR_KEY,
-                PendingTwoFactor {
-                    user_id: user_id_value(&user),
-                    login: normalized,
-                    remember,
-                    expires_at: now() + self.config.two_factor_challenge_seconds.clamp(30, 3600),
-                    attempts_left: self.config.two_factor_max_attempts.clamp(1, 20),
-                },
-            );
-            return Ok(LoginOutcome::TwoFactorRequired { user });
+            Err(error) => return Err(error),
         }
-
-        attempts.clear(&normalized, ip).await?;
-        auth.login(&user).remember(remember).await?;
         let _ = laravel::event::dispatch(LoginSucceeded {
             user_id: user_id_value(&user),
             login: normalized,
